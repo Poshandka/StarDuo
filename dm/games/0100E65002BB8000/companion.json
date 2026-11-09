@@ -1,0 +1,23 @@
+{
+  "name": "Stardew Duo",
+  "presentation_restore": true,
+  "adaptive_presentation": true,
+  "touch_walk_calibration": {"run_magnitude": 0.9, "axis_dead_zone": 0.24, "gain": 1.28},
+  "presentation_write_ranges": [["0xc78b6d8", 8], ["0xc78b648", 8], ["0xc78b628", 8],
+                                ["0xc78b778", 8], ["0xc788e30", 8], ["0xc7cc270", 8]],
+  "input_gates": {
+    "pdrv.a": 1,
+    "pdrv.b": 2,
+    "pdrv.x": 4,
+    "pdrv.y": 8,
+    "pdrv.zl": 256,
+    "pdrv.zr": 512,
+    "pdrv.minus": 2048,
+    "stardew.input.zl": 256,
+    "stardew.input.zr": 512
+  },
+  "write_builds": ["e7f845093e8cbc68dacf011ccb620d66"],
+  "guest_call_builds": ["e7f845093e8cbc68dacf011ccb620d66"],
+  "main_write_ranges": [["0xc95bea0", 4], ["0xc78b6d8", 8], ["0xc78b648", 8], ["0xc78b628", 8], ["0xc78b778", 8],
+                        ["0xc788e30", 8], ["0xc7c99b8", 8], ["0xc7cc270", 8], ["0xc7d4238", 8], ["0xc7c4cc0", 8], ["0xc7cdbd0", 8]]
+}

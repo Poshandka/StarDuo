@@ -1,0 +1,7 @@
+StarDuo 1.0 / application build 1.6.44 / 2026-11-10
+
+Changes from nxnative include the build-gated Stardew companion, portrait
+and landscape presentation, iOS world touch and controller handling, the
+Mac/iOS local transport, the offline catalog generator and resource/update
+packaging. Preserve the original license and authorship notices. See LICENSE,
+LICENSES.txt and PUBLIC-SOURCE.md.

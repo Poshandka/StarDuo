@@ -1,0 +1,28 @@
+StarDuo 1.0 — component licenses and attribution
+
+This project extends nxnative at b7a5cd43453722d448e07407d88a9c05ed294492.
+The original MIT license and authorship are preserved in LICENSE and in the
+affected source files. The StarDuo companion and its generators are available
+under GPL-3.0-or-later. The combined companion-enabled program is distributed
+under GPL-3.0-or-later, preserving component notices and terms.
+
+Eden Duo ABI and companion integration: GPL-3.0-or-later. See
+dm/third_party/eden_duo/LICENSE-GPL-3.0.txt and the revisions and notices in
+dm/third_party/eden_duo/UPSTREAM.json and dm/third_party/eden_duo/NOTICES.txt.
+The BC decoder is MPL-2.0. The stb components retain their MIT/public-domain
+notices. Shared tests retain the published Eden companion data and the MIT-0
+view adapter fixture (tests/fixtures/view_adapter/view.LICENSE).
+
+Zstandard, libvpx, Ryujinx, Vulkan-Headers and the other vendored components
+retain their own license texts; see dm/third_party/README.md. The pinned
+nxnative shader translation tools are unchanged from upstream and their
+sources and dependency declarations remain in dm/gfx/tools/dmsh_xlate.
+The licenses accompanying the translator's packaged NuGet dependencies are
+in licenses/shader-tool.
+
+xnb-js (LGPL-3.0-or-later) is a separate build-time tool, not vendored:
+https://github.com/lybell-art/xnb-js/tree/2e533abf07934de4ef5c75c19b8a0e6a3dc5abf9
+
+SV3DS is credited for the stacked-screen interaction concept. No SV3DS code,
+executables or artwork are included. Stardew Valley and its game assets belong
+to their respective rightsholders. StarDuo is an independent fan project.

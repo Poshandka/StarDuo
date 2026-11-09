@@ -1,0 +1,36 @@
+{
+  "project_version": "1.0",
+  "application_build": "1.6.44",
+  "switch_update": "1.6.15.13",
+  "upstream_revision": "b7a5cd43453722d448e07407d88a9c05ed294492",
+  "source_scope": "StarDuo host, adapters, build tools, license notices and asset-free tests. No private build inputs or archives.",
+  "local_checks": {
+    "mac_arm64_host": "PASS (Apple M1 baseline; macOS 27.0 target)",
+    "host_unit_and_lan_suite": "PASS",
+    "cpu_graphics_and_presentation_checks": "PASS",
+    "ios_source_compile": {
+      "compiled": 185,
+      "failed": 0
+    },
+    "ios_unsigned_synthetic_build": "PASS",
+    "ios_unit_tests": {
+      "passed": 46
+    },
+    "tool_unit_tests": {
+      "passed": 301,
+      "skipped": 9
+    },
+    "python_lint": "PASS; zero new findings against the existing ratchet",
+    "stardew_offline_catalog": {
+      "entries": 2325,
+      "recipes": 232,
+      "matches_previous_local_update": true
+    },
+    "ios_unsigned_local_resource_update_split": "PASS; matching metadata for 3713 previously released local resources, CRC and catalog verified"
+  },
+  "scope_of_gameplay_evidence": {
+    "ios_duo_simulator_offline_catalog": "Previously verified in build 1.6.44",
+    "physical_device_installation_and_lan": "Not verified",
+    "new_gameplay_runs_in_publication_preflight": false
+  }
+}
