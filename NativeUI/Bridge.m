@@ -1,0 +1,663 @@
+#import "Bridge.h"
+#import <GameController/GameController.h>
+#include "dm_input.h"
+#include "front.h"
+#include "ControllerRumble.h"
+#import "HudControls.h"
+#include <QuartzCore/QuartzCore.h>
+
+static StarDuoAction actionCallback;
+static BOOL physicalPad;
+static float toolbarBottomFraction;
+static CGSize hudCanvasSize;
+static uint32_t hudRevision;
+static BOOL hudLandscape;
+extern NSUInteger starduo_orientation_mask(void);
+static BOOL phoneLandscape;
+int starduo_phone_landscape(void){return phoneLandscape;}
+static CGRect hudSafeUnit={{0,0},{1,1}};
+// Window coordinates are in points. Game HUD coordinates are fractions of
+// the drawable, which can cover only part of that window during a resize.
+typedef struct {
+    CGRect canvas,window,occlusion;
+    CGFloat topRadius,bottomRadius;
+} PhoneHudGeometry;
+static PhoneHudGeometry phoneHud;
+
+static BOOL updatePhoneHudGeometry(UIView *game){
+    PhoneHudGeometry next={.occlusion=CGRectNull};
+    UIWindow *window=game.window;
+    if(phoneLandscape && window && !CGRectIsEmpty(game.bounds)){
+        next.canvas=[game convertRect:game.bounds toView:window];
+        next.window=window.bounds;
+        UIEdgeInsets insets=window.safeAreaInsets;
+        CGFloat fallback=MAX(insets.left,insets.right);
+        next.topRadius=next.bottomRadius=fallback;
+        if(@available(iOS 26.0,*)){
+            CGFloat top=[window effectiveRadiusForCorner:UIRectCornerTopRight];
+            CGFloat bottom=[window effectiveRadiusForCorner:UIRectCornerBottomRight];
+            if(top>0)next.topRadius=top;
+            if(bottom>0)next.bottomRadius=bottom;
+        }
+        if(@available(iOS 27.1,*)){
+            for(UIViewReservedRegion *region in [window reservedRegionsOfKind:UIViewReservedRegionKind.occlusionRegionKind options:UIViewReservedRegionQueryOptionsNone]){
+                CGRect frame=CGRectIntersection(region.frame,next.window);
+                if(!CGRectIsEmpty(frame) && CGRectGetMinX(frame)>CGRectGetMidX(next.window))
+                    next.occlusion=CGRectUnion(next.occlusion,frame);
+            }
+        }
+        if(CGRectIsNull(next.occlusion) && insets.right>0){
+            // On older systems UIKit reports one inset for the entire side.
+            // Locate the camera side by projecting the portrait top into the window.
+            id<UICoordinateSpace> fixed=window.screen.fixedCoordinateSpace;
+            CGPoint camera=[window convertPoint:CGPointMake(CGRectGetMidX(fixed.bounds),CGRectGetMinY(fixed.bounds)) fromCoordinateSpace:fixed];
+            if(camera.x>=CGRectGetMidX(next.window)){
+                CGFloat half=next.window.size.height*.24;
+                next.occlusion=CGRectMake(CGRectGetMaxX(next.window)-insets.right,
+                    CGRectGetMidY(next.window)-half,insets.right,half*2);
+            }
+        }
+    }
+    BOOL changed=!CGRectEqualToRect(phoneHud.canvas,next.canvas)||!CGRectEqualToRect(phoneHud.window,next.window)
+        ||!CGRectEqualToRect(phoneHud.occlusion,next.occlusion)||phoneHud.topRadius!=next.topRadius||phoneHud.bottomRadius!=next.bottomRadius;
+    phoneHud=next;
+    return changed;
+}
+
+static CGFloat cornerInset(CGFloat radius,CGFloat heightFromEdge){
+    CGFloat h=MAX(0,MIN(radius,heightFromEdge));
+    return radius-sqrt(h*(2*radius-h));
+}
+
+float starduo_phone_clock_top(void){
+    if(CGRectIsEmpty(phoneHud.canvas))return CGRectGetMinY(hudSafeUnit);
+    CGFloat top=CGRectGetMinY(phoneHud.window)+MIN(9,phoneHud.topRadius*.16);
+    return MAX(0,MIN(1,(top-CGRectGetMinY(phoneHud.canvas))/phoneHud.canvas.size.height));
+}
+
+float starduo_phone_hud_right(float top,float bottom){
+    if(CGRectIsEmpty(phoneHud.canvas))return CGRectGetMaxX(hudSafeUnit);
+    CGFloat y=CGRectGetMinY(phoneHud.canvas);
+    CGFloat first=y+top*phoneHud.canvas.size.height,last=y+bottom*phoneHud.canvas.size.height;
+    CGFloat inset=MAX(cornerInset(phoneHud.topRadius,first-CGRectGetMinY(phoneHud.window)),
+        cornerInset(phoneHud.bottomRadius,CGRectGetMaxY(phoneHud.window)-last));
+    CGFloat right=CGRectGetMaxX(phoneHud.window)-inset-3;
+    CGRect cutout=phoneHud.occlusion;
+    if(!CGRectIsNull(cutout) && first<CGRectGetMaxY(cutout) && last>CGRectGetMinY(cutout))
+        right=MIN(right,CGRectGetMinX(cutout)-3);
+    return MAX(0,MIN(1,(right-CGRectGetMinX(phoneHud.canvas))/phoneHud.canvas.size.width));
+}
+
+static CGRect hudClockFrame,hudPlaqueFrame,hudBuffFrame;
+static float hudHealthFraction;
+typedef struct {float x,y,width,height;} HudUnitRect;
+// Matches the sequential Layout passed by MobileHud.
+typedef struct {
+    float x,questY,menuY,halfWidth,halfHeight;
+    int32_t hasQuest;
+    HudUnitRect clock,buffs;
+    uint32_t canvas;
+} HudActions;
+static CGRect hudRect(HudUnitRect r,CGSize game){
+    return CGRectMake(r.x*game.width,r.y*game.height,r.width*game.width,r.height*game.height);
+}
+static HudActions hudActions;
+static BOOL hudActionsVisible;
+void starduo_hud_safe_bounds(float *left,float *top,float *right,float *bottom){
+    *left=CGRectGetMinX(hudSafeUnit);*top=CGRectGetMinY(hudSafeUnit);
+    *right=CGRectGetMaxX(hudSafeUnit);*bottom=CGRectGetMaxY(hudSafeUnit);
+}
+int starduo_hud_landscape(void){return hudLandscape;}
+float starduo_toolbar_bottom_fraction(void){return toolbarBottomFraction;}
+uint32_t starduo_hud_revision(void){return hudRevision;}
+int starduo_physical_pad(void){return physicalPad;}
+void starduo_pad_changed(BOOL connected){
+    if(physicalPad==connected)return;
+    physicalPad=connected;
+    [NSNotificationCenter.defaultCenter postNotificationName:@"StarDuoPadChanged" object:nil];
+}
+static StarDuoInput inputCallback;
+static uint64_t inputEventCount;
+@interface UIView (StarDuoPadTestGeometry)
+- (CGPoint)stickHome;
+- (CGFloat)stickR:(int)index;
+- (CGPoint)dropCenter:(int)button;
+- (CGFloat)dropR:(int)button;
+- (CGPoint)facePos:(int)button;
+- (CGFloat)faceR;
+- (CGFloat)starduoHealthLeft;
+- (CGFloat)faceDistance:(CGPoint)point;
+- (uint64_t)faceAt:(CGPoint)point;
+- (float)starduoControlsOpacity;
+- (int)btnAt:(CGPoint)point;
+@end
+
+NSDictionary *starduo_native_pad_geometry(UIView *pad,UIView *owner){
+    if(![pad respondsToSelector:@selector(stickHome)]||owner.bounds.size.width<=0||owner.bounds.size.height<=0)return @{};
+    CGPoint center=[pad convertPoint:[pad stickHome] toView:owner];
+    NSMutableDictionary *geometry=[@{@"nativeStickX":@(center.x/owner.bounds.size.width),@"nativeStickY":@(center.y/owner.bounds.size.height),@"nativeStickR":@([pad stickR:0]/owner.bounds.size.width)} mutableCopy];
+    CGPoint rightFace=[pad convertPoint:[pad facePos:0] toView:owner];
+    geometry[@"faceRightInset"]=@(CGRectGetWidth(owner.bounds)-rightFace.x-[pad faceR]);
+    CGPoint a=[pad facePos:0];
+    CGFloat health=[pad starduoHealthLeft];
+    if(health>0){
+        geometry[@"healthButtonGap"]=@(health-a.x-[pad faceR]);
+        geometry[@"aHit"]=@(([pad faceAt:a]&1)!=0);
+        geometry[@"healthHit"]=@([pad faceDistance:CGPointMake(health,a.y)]<=1);
+    }
+    geometry[@"screenPadOpacity"]=@([pad starduoControlsOpacity]);
+    if (dm_gamepad_remote_phone_enabled()) {
+        CGRect safe = UIEdgeInsetsInsetRect(owner.bounds, owner.safeAreaInsets);
+        BOOL full=physicalPad||[DMCompanionRemote.shared.snapshot[@"stardew.host.controller"] boolValue];
+        CGRect panel = starduo_companion_surface_make(safe.size, full?0:3).content;
+        geometry[@"contentWidth"] = @(panel.size.width);
+        geometry[@"contentHeight"] = @(panel.size.height);
+        geometry[@"safeWidth"] = @(safe.size.width);
+        geometry[@"safeHeight"] = @(safe.size.height);
+    }
+    {
+        NSMutableArray *shoulders = [NSMutableArray array];
+        // Switch HID button positions for ZL, L, R and ZR, in display order.
+        for (NSNumber *button in @[@8, @6, @7, @9]) {
+            CGPoint point = [pad dropCenter:button.intValue];
+            CGPoint screen = [pad convertPoint:point toView:owner];
+            [shoulders addObject:@{@"x":@(screen.x/owner.bounds.size.width), @"y":@(screen.y/owner.bounds.size.height),
+                @"hit":@([pad btnAt:point]), @"diameter":@(2.7*[pad dropR:button.intValue])}];
+        }
+        geometry[@"shoulders"] = shoulders;
+    }
+    return geometry;
+}
+static StarDuoImageRequest imageCallback;
+static NSDictionary *currentSnapshot;
+static NSMutableDictionary<NSString *, NSDictionary *> *images;
+static NSMutableDictionary<NSString *, NSMutableArray *> *requests;
+static BOOL keyboardVisible, companionVisible;
+static CGImageRef preview;
+static int64_t previewRevision;
+static __weak UIViewController *rootController;
+static UILabel *fpsLabel;
+static uint64_t localButtons,remoteButtons;
+static int32_t localAxes[4],remoteAxes[4];
+static CFTimeInterval remoteInputTime;
+static NSTimer *remoteInputTimer;
+extern void *starduo_companion_controller(void);
+extern void starduo_companion_presentation(int visible);
+extern void starduo_controls_editor(void *owner,int portrait);
+extern void dm_show_stardew_remote_host(void *owner);
+extern void starduo_remote_test_start(void);
+extern void dm_gamepad_pixel_theme(int enabled);
+extern void dm_gamepad_native_surface(BOOL enabled);
+extern CGRect dm_gamepad_settings_rect(UIView *parent);
+extern CGFloat dm_gamepad_settings_icon_size(void);
+extern void dm_gamepad_reset(void);
+
+void starduo_native_fps(double value) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        const char *setting=getenv("DM_SHOW_FPS");
+        if(setting && !strcmp(setting,"0")){fpsLabel.hidden=YES;return;}
+        if(!rootController.view.window || value<=0)return;
+        if(!fpsLabel){
+            fpsLabel=[[UILabel alloc]initWithFrame:CGRectMake(0,0,78,24)];
+            fpsLabel.font=[UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightSemibold];
+            fpsLabel.textColor=UIColor.whiteColor;fpsLabel.backgroundColor=[UIColor.blackColor colorWithAlphaComponent:.45];
+            fpsLabel.textAlignment=NSTextAlignmentCenter;fpsLabel.layer.cornerRadius=4;fpsLabel.clipsToBounds=YES;
+            fpsLabel.userInteractionEnabled=NO;fpsLabel.accessibilityIdentifier=@"StarDuoFPS";
+        }
+        if(fpsLabel.superview!=rootController.view){[fpsLabel removeFromSuperview];[rootController.view addSubview:fpsLabel];}
+        fpsLabel.frame=CGRectMake(rootController.view.safeAreaInsets.left+8,rootController.view.safeAreaInsets.top+8,78,24);
+        fpsLabel.text=[NSString stringWithFormat:@"%.0f FPS",value];fpsLabel.hidden=NO;
+        [rootController.view bringSubviewToFront:fpsLabel];
+    });
+}
+
+static void action(NSString *name,int64_t argument) {
+    if(DMCompanionRemote.shared.clientMode){[DMCompanionRemote.shared action:name argument:argument];return;}
+    if(actionCallback)actionCallback(name.UTF8String,argument);
+}
+void starduo_native_action(const char *name,int64_t argument){action([NSString stringWithUTF8String:name],argument);}
+int starduo_native_pointer_mode(void){return [currentSnapshot[@"stardew.touch.mode"] intValue];}
+NSDictionary *starduo_native_world_test_state(void) {
+    NSMutableDictionary *state=[NSMutableDictionary new];
+    NSString *prefix=@"stardew.touch.test.";
+    for(NSString *key in currentSnapshot)
+        if([key hasPrefix:prefix])state[[key substringFromIndex:prefix.length]]=currentSnapshot[key];
+    state[@"modsChests"]=currentSnapshot[@"stardew.mods.chests"]?:@0;
+    state[@"modsInfo"]=currentSnapshot[@"stardew.mods.info"]?:@0;
+    state[@"worldReady"]=currentSnapshot[@"stardew.ready"]?:@0;
+    NSMutableDictionary *library=[NSMutableDictionary new];
+    NSString *libraryPrefix=@"stardew.modlib.";
+    for(NSString *key in currentSnapshot)
+        if([key hasPrefix:libraryPrefix])library[[key substringFromIndex:libraryPrefix.length]]=currentSnapshot[key];
+    state[@"modLibrary"]=library;
+    NSMutableDictionary *configuration=[NSMutableDictionary new];
+    NSString *configurationPrefix=@"stardew.modconfig.";
+    for(NSString *key in currentSnapshot)
+        if([key hasPrefix:configurationPrefix])configuration[[key substringFromIndex:configurationPrefix.length]]=currentSnapshot[key];
+    state[@"modConfig"]=configuration;
+    UIView *root=rootController.view,*game=rootController.childViewControllers.firstObject.view;
+    state[@"nativeOpacity"]=@(root.alpha*game.alpha*root.window.alpha);
+    state[@"nativeAttached"]=@(rootController && root.window.rootViewController==rootController);
+    state[@"nativeRootWidth"]=@(root.bounds.size.width);state[@"nativeRootHeight"]=@(root.bounds.size.height);
+    UIView *pad=[rootController valueForKey:@"pad"];
+    state[@"nativeControlsHidden"]=@(pad.hidden);
+    [state addEntriesFromDictionary:starduo_native_pad_geometry(pad,game)];
+    state[@"nativeToolbarBottomFraction"]=@(toolbarBottomFraction);
+    state[@"nativeInputEvents"]=@(inputEventCount);
+    state[@"nativeWindowRoot"]=root.window.rootViewController?NSStringFromClass(root.window.rootViewController.class):@"";
+    return state;
+}
+extern UIView *starduo_world_touch_view(CGRect bounds);
+void starduo_native_callbacks(StarDuoAction a,StarDuoInput input,StarDuoImageRequest image) {
+    starduo_rumble_settings();
+    actionCallback=a;inputCallback=input;imageCallback=image;
+    images=[NSMutableDictionary new];requests=[NSMutableDictionary new];
+    starduo_remote_test_start();
+    if(!getenv("STARDUO_REMOTE_TEST_ROLE"))starduo_start_tablet_host();
+}
+void starduo_native_publish(const char *json) {
+    NSData *data=[NSData dataWithBytes:json length:strlen(json)];
+    id value=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if([value isKindOfClass:NSDictionary.class]){
+        NSMutableDictionary *state=[value mutableCopy];
+        state[@"stardew.host.controller"]=@(starduo_physical_pad());
+        currentSnapshot=state;
+    }
+    [[NSNotificationCenter defaultCenter]postNotificationName:@"StarDuoStateChanged" object:nil];
+}
+void starduo_native_image(const char *rawKey,const void *pixels,int width,int height,int64_t revision) {
+    if(!pixels||width<=0||height<=0)return;
+    NSString *key=[NSString stringWithUTF8String:rawKey];
+    NSData *data=[NSData dataWithBytes:pixels length:(NSUInteger)width*height*4];
+    if([key isEqual:@"__preview"]){
+        CGDataProviderRef provider=CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+        CGColorSpaceRef space=CGColorSpaceCreateDeviceRGB();
+        CGImageRef next=CGImageCreate(width,height,8,32,width*4,space,kCGImageAlphaPremultipliedLast,provider,NULL,NO,kCGRenderingIntentDefault);
+        CGColorSpaceRelease(space);CGDataProviderRelease(provider);
+        if(preview)CGImageRelease(preview);preview=next;previewRevision=revision;
+        return;
+    }
+    images[key]=@{@"data":data,@"w":@(width),@"h":@(height)};
+    NSArray *pending=[requests[key] copy];[requests removeObjectForKey:key];
+    for(void (^completion)(NSData *,NSUInteger,NSUInteger) in pending)completion(data,width,height);
+}
+void starduo_native_keyboard(int visible){keyboardVisible=visible!=0;}
+void starduo_native_notice(const char *message) {
+    if(!rootController)return;
+    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"Stardew" message:[NSString stringWithUTF8String:message] preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+    [rootController presentViewController:alert animated:YES completion:nil];
+}
+
+@implementation DMCompanion
++ (instancetype)shared {static DMCompanion *value;static dispatch_once_t once;dispatch_once(&once,^{value=[DMCompanion new];});return value;}
+- (BOOL)supported{return YES;}
+- (BOOL)adaptivePresentationSupported{return YES;}
+- (NSDictionary *)touchWalkCalibration{return @{@"run_magnitude":@0.5,@"axis_dead_zone":@0.1,@"gain":@1};}
+- (NSDictionary *)snapshot{return DMCompanionRemote.shared.clientMode?DMCompanionRemote.shared.snapshot:(currentSnapshot?:@{});}
+- (void)start{if(!DMCompanionRemote.shared.clientMode)action(@"native_ui_start",0);}
+- (void)setVisible:(BOOL)visible{if(DMCompanionRemote.shared.clientMode)return;companionVisible=visible;action(@"native_ui_visible",visible);}
+- (void)setRemotePresented:(BOOL)visible{action(@"native_remote_presented",visible);}
+- (void)setPresentationAspect:(double)aspect{action(@"native_aspect",(int64_t)(aspect*1000000));}
+- (void)setPresentationSuspended:(BOOL)suspended{action(@"native_suspended",suspended);}
+- (void)action:(NSString *)name argument:(int64_t)argument{
+    if(DMCompanionRemote.shared.clientMode){[DMCompanionRemote.shared action:name argument:argument];return;}
+    if([name isEqualToString:@"mod.import"]){dm_gamepad_reset();action(@"native_pointer_release",0);}
+    action(name,argument);
+}
+- (void)image:(NSString *)key completion:(void (^)(NSData *,NSUInteger,NSUInteger))completion {
+    if(DMCompanionRemote.shared.clientMode){[DMCompanionRemote.shared image:key completion:completion];return;}
+    NSDictionary *image=images[key];
+    if(image){completion(image[@"data"],[image[@"w"] unsignedIntegerValue],[image[@"h"] unsignedIntegerValue]);return;}
+    if(!requests[key])requests[key]=[NSMutableArray new];
+    [requests[key] addObject:[completion copy]];
+    if(requests[key].count==1&&imageCallback)imageCallback(key.UTF8String);
+}
+- (void)framePreview:(BOOL)enabled hold:(BOOL)hold{if(!DMCompanionRemote.shared.clientMode)action(@"native_preview",enabled);}
+- (CGImageRef)copyGameFrameForRevision:(int64_t)revision{if(DMCompanionRemote.shared.clientMode)return [DMCompanionRemote.shared copyFrame:revision];return preview&&revision==previewRevision?CGImageRetain(preview):NULL;}
+@end
+
+uint64_t dm_companion_title_id(void){return UINT64_C(0x0100E65002BB8000);}
+int dm_opmode(void){return 0; /* This UIKit host uses the handheld control layout. */}
+void dm_companion_ui_activity(int source,int busy){action(@"native_ui_activity",((int64_t)source<<32)|(unsigned)busy);}
+static void publishInput(void){
+    int32_t axes[4];for(int i=0;i<4;i++)axes[i]=abs(remoteAxes[i])>abs(localAxes[i])?remoteAxes[i]:localAxes[i];
+    inputEventCount++;if(inputCallback)inputCallback(localButtons|remoteButtons,axes[0],axes[1],axes[2],axes[3]);
+}
+void dm_input_set(uint64_t buttons,int32_t lx,int32_t ly,int32_t rx,int32_t ry){
+    @synchronized(DMCompanion.shared){localButtons=buttons;localAxes[0]=lx;localAxes[1]=ly;localAxes[2]=rx;localAxes[3]=ry;publishInput();}
+}
+void dm_input_remote_reset(void){
+    @synchronized(DMCompanion.shared){remoteButtons=0;memset(remoteAxes,0,sizeof remoteAxes);publishInput();}
+    [remoteInputTimer invalidate];remoteInputTimer=nil;
+}
+void dm_input_remote_set(uint64_t buttons,int32_t lx,int32_t ly,int32_t rx,int32_t ry){
+    @synchronized(DMCompanion.shared){remoteButtons=buttons;remoteAxes[0]=lx;remoteAxes[1]=ly;remoteAxes[2]=rx;remoteAxes[3]=ry;remoteInputTime=CACurrentMediaTime();publishInput();}
+    if(!remoteInputTimer){
+        remoteInputTimer=[NSTimer timerWithTimeInterval:.05 repeats:YES block:^(NSTimer *timer){if(CACurrentMediaTime()-remoteInputTime>.35)dm_input_remote_reset();}];
+        [NSRunLoop.mainRunLoop addTimer:remoteInputTimer forMode:NSRunLoopCommonModes];
+    }
+}
+void dm_stardew_manual_walk_input(int active){if(active)action(@"native_manual_walk",1);}
+void dm_touch_set(const dm_touch *touches,int n){
+    if(n>0)action(@"native_pointer",((int64_t)(unsigned)(touches[0].x*65535)<<32)|(unsigned)(touches[0].y*65535));
+    else action(@"native_pointer_release",0);
+}
+unsigned dm_view_touch_context(void){return keyboardVisible?1:0;}
+int front_native_keyboard_controls_hidden(unsigned context){return keyboardVisible;}
+void front_native_ui_context(unsigned context){/* Visibility is sampled directly by the original control view. */}
+int front_controls_full_canvas(void){return !companionVisible;}
+BOOL dm_canvas_half_turn(UIViewController *owner){return NO; /* UIKit owns the complete canvas orientation in this host. */}
+CGFloat dm_canvas_rotation(UIViewController *owner){return 0; /* Embedded views inherit the root orientation exactly once. */}
+
+@interface StarDuoCanvasController:UIViewController<UITextFieldDelegate>
+@property(nonatomic,strong)UIViewController *game,*companion;
+@property(nonatomic,strong)UIView *pad;
+@property(nonatomic,strong)UIButton *settings;
+@property(nonatomic,strong)UIButton *journalButton,*gameMenuButton;
+@property(nonatomic)BOOL portrait;
+@property(nonatomic)NSInteger menuState;
+@property(nonatomic)CGSize lastSize;
+@property(nonatomic,strong)UITextField *textInput;
+@property(nonatomic)int64_t textSession;
+@end
+@implementation StarDuoCanvasController
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations{return starduo_orientation_mask();}
+- (BOOL)shouldAutorotate{return YES;}
+- (BOOL)prefersStatusBarHidden{return YES;}
+- (void)viewDidLoad {
+    [super viewDidLoad];self.view.backgroundColor=UIColor.blackColor;
+    [self addChildViewController:self.game];[self.view addSubview:self.game.view];[self.game didMoveToParentViewController:self];
+    [self.game.view addSubview:starduo_world_touch_view(self.game.view.bounds)];
+    self.companion=(__bridge_transfer UIViewController *)starduo_companion_controller();
+    self.companion.view.hidden=YES;
+    [self addChildViewController:self.companion];[self.view addSubview:self.companion.view];[self.companion didMoveToParentViewController:self];
+    dm_gamepad_pixel_theme(1);self.pad=dm_gamepad_view(self.view.bounds);[self.view addSubview:self.pad];dm_gamepad_native_surface(YES);
+    self.settings=[UIButton buttonWithType:UIButtonTypeSystem];
+    [self.settings setImage:[UIImage systemImageNamed:@"slider.horizontal.3"] forState:UIControlStateNormal];
+    self.settings.accessibilityLabel=@"按键设置";
+    self.settings.accessibilityIdentifier=@"stardew.controls.settings";
+    self.settings.showsMenuAsPrimaryAction=YES;self.menuState=-1;
+    [self.view addSubview:self.settings];
+    self.journalButton=[self hudButton:@"任务日志" identifier:@"stardew.hud.journal" action:@selector(openJournal)];
+    self.gameMenuButton=[self hudButton:@"游戏菜单" identifier:@"stardew.hud.menu" action:@selector(openGameMenu)];
+    self.textInput=[[UITextField alloc]initWithFrame:CGRectMake(0,-100,1,1)];
+    self.textInput.delegate=self;self.textInput.autocorrectionType=UITextAutocorrectionTypeNo;
+    self.textInput.autocapitalizationType=UITextAutocapitalizationTypeNone;self.textInput.returnKeyType=UIReturnKeyDone;
+    [self.textInput addTarget:self action:@selector(textChanged) forControlEvents:UIControlEventEditingChanged];
+    UIToolbar *accessory=[[UIToolbar alloc]initWithFrame:CGRectMake(0,0,100,44)];
+    accessory.items=@[[[UIBarButtonItem alloc]initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil],[[UIBarButtonItem alloc]initWithTitle:@"完成" style:UIBarButtonItemStyleDone target:self action:@selector(finishText)]];
+    self.textInput.inputAccessoryView=accessory;[self.view addSubview:self.textInput];
+    [[NSNotificationCenter defaultCenter]addObserver:self selector:@selector(suspend) name:UIApplicationWillResignActiveNotification object:nil];
+    [[NSNotificationCenter defaultCenter]addObserver:self selector:@selector(refreshMenu) name:@"StarDuoStateChanged" object:nil];
+    [[NSNotificationCenter defaultCenter]addObserver:self selector:@selector(padDidChange) name:@"StarDuoPadChanged" object:nil];
+    [self refreshMenu];
+}
+- (void)padDidChange {[self.view setNeedsLayout];}
+- (UIButton *)hudButton:(NSString *)label identifier:(NSString *)identifier action:(SEL)selector {
+    UIButton *button=[UIButton buttonWithType:UIButtonTypeCustom];
+    button.accessibilityLabel=label;button.accessibilityIdentifier=identifier;button.hidden=YES;
+    button.multipleTouchEnabled=NO;
+    [button addTarget:self action:selector forControlEvents:UIControlEventTouchUpInside];
+    [self.view insertSubview:button belowSubview:self.settings];
+    return button;
+}
+- (void)openJournal {action(@"hud.journal",0);}
+- (void)openGameMenu {action(@"hud.menu",0);}
+- (void)toggleLandscapePad {
+    NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
+    [prefs setBool:![prefs boolForKey:@"StarDuo.HideLandscapePad"] forKey:@"StarDuo.HideLandscapePad"];
+    dm_gamepad_reset();
+    [self.view setNeedsLayout];[self.view layoutIfNeeded];
+}
+- (void)editControls {starduo_controls_editor((__bridge void *)self,self.portrait);}
+- (void)suspend {
+    dm_gamepad_reset();action(@"native_pointer_release",0);
+    UIBackgroundTaskIdentifier task=[[UIApplication sharedApplication]beginBackgroundTaskWithName:@"StarDuo checkpoint" expirationHandler:^{}];
+    action(@"native_checkpoint_now",0);
+    if(task!=UIBackgroundTaskInvalid)[[UIApplication sharedApplication]endBackgroundTask:task];
+}
+- (void)textChanged {action([@"native_text/" stringByAppendingString:self.textInput.text?:@""],self.textSession);}
+- (void)finishText {[self textChanged];action(@"native_text_done",self.textSession);[self.textInput resignFirstResponder];keyboardVisible=NO;}
+- (BOOL)textFieldShouldReturn:(UITextField *)field {[self finishText];return NO;}
+- (void)refreshMenu {
+    NSInteger flags=([currentSnapshot[@"stardew.mods.chests"] boolValue]?1:0)|([currentSnapshot[@"stardew.mods.info"] boolValue]?2:0)|([currentSnapshot[@"stardew.ready"] boolValue]?4:0);
+    BOOL hideLandscape=[NSUserDefaults.standardUserDefaults boolForKey:@"StarDuo.HideLandscapePad"];
+    if(!self.portrait)flags|=8;if(hideLandscape)flags|=16;
+    if(flags==self.menuState)return;self.menuState=flags;__weak typeof(self) weak=self;
+    NSMutableArray *entries=[NSMutableArray new];
+    if(!self.portrait){
+        UIAction *toggle=[UIAction actionWithTitle:hideLandscape?@"显示屏幕按键":@"隐藏屏幕按键"
+            image:[UIImage systemImageNamed:hideLandscape?@"eye":@"eye.slash"] identifier:nil
+            handler:^(UIAction *a){[weak toggleLandscapePad];}];
+        [entries addObject:toggle];
+    }
+    [entries addObject:[UIAction actionWithTitle:@"按键布局与慢走区域" image:[UIImage systemImageNamed:@"gamecontroller"] identifier:nil handler:^(UIAction *a){[weak editControls];}]];
+    [entries addObject:[UIAction actionWithTitle:@"iPhone 副屏" image:[UIImage systemImageNamed:@"iphone"] identifier:nil handler:^(UIAction *a){dm_show_stardew_remote_host((__bridge void *)weak);}]];
+    if(flags&1){
+        UIAction *item=[UIAction actionWithTitle:@"随处开箱" image:[UIImage systemImageNamed:@"shippingbox"] identifier:nil handler:^(UIAction *a){dm_gamepad_reset();action(@"host.key.B",0);}];
+        if(!(flags&4))item.attributes=UIMenuElementAttributesDisabled;[entries addObject:item];
+    }
+    if(flags&2){
+        UIAction *item=[UIAction actionWithTitle:@"UI Info Suite 2 设置" image:[UIImage systemImageNamed:@"info.circle"] identifier:nil handler:^(UIAction *a){dm_gamepad_reset();action(@"mod.info_suite",0);}];
+        if(!(flags&4))item.attributes=UIMenuElementAttributesDisabled;[entries addObject:item];
+    }
+    self.settings.menu=[UIMenu menuWithTitle:@"Stardew" children:entries];
+}
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];CGSize size=self.view.bounds.size;
+    BOOL supportsPortrait=(self.supportedInterfaceOrientations & UIInterfaceOrientationMaskPortrait)!=0;
+    BOOL portrait=supportsPortrait && size.height>size.width;
+    if(!CGSizeEqualToSize(size,self.lastSize)){NSLog(@"StarDuo canvas %@ portrait=%d",NSStringFromCGSize(size),portrait);self.lastSize=size;}
+    self.portrait=portrait;CGFloat split=portrait?floor(size.height*.5):size.height;
+    self.game.view.frame=CGRectMake(0,0,size.width,split);
+    hudLandscape=size.width>size.height;
+    phoneLandscape=!supportsPortrait && hudLandscape;
+    CGRect gameBounds=self.game.view.bounds;
+    CGRect safe=[self.game.view convertRect:self.view.safeAreaLayoutGuide.layoutFrame fromView:self.view];
+    safe=CGRectIntersection(gameBounds,safe);
+    if(CGRectIsEmpty(safe))safe=gameBounds;
+    if(!CGRectIsEmpty(gameBounds)){
+        BOOL phoneEdgesChanged=updatePhoneHudGeometry(self.game.view);
+        CGRect unit=CGRectMake((CGRectGetMinX(safe)-CGRectGetMinX(gameBounds))/gameBounds.size.width,
+            (CGRectGetMinY(safe)-CGRectGetMinY(gameBounds))/gameBounds.size.height,
+            safe.size.width/gameBounds.size.width,safe.size.height/gameBounds.size.height);
+        if(phoneEdgesChanged||!CGRectEqualToRect(hudSafeUnit,unit)||!CGSizeEqualToSize(hudCanvasSize,gameBounds.size)){
+            hudCanvasSize=gameBounds.size;
+            if(++hudRevision==0)hudRevision=1;
+            hudActionsVisible=NO; // The next game draw supplies anchors for this safe area.
+            hudHealthFraction=0;
+            [self.pad setNeedsLayout];
+        }
+        hudSafeUnit=unit;
+    }
+    self.pad.hidden=!portrait && [NSUserDefaults.standardUserDefaults boolForKey:@"StarDuo.HideLandscapePad"];
+    [self refreshMenu];
+    UIWindow *window=self.view.window;
+    toolbarBottomFraction=0;
+    if(!portrait && window && split>0){
+        CGRect gameRect=[self.game.view convertRect:self.game.view.bounds toView:window];
+        CGFloat clearance=MAX(18,window.safeAreaInsets.bottom+10);
+        CGFloat overlap=CGRectGetMaxY(gameRect)-(CGRectGetMaxY(window.bounds)-clearance);
+        toolbarBottomFraction=MIN(.25,MAX(0,overlap)/CGRectGetHeight(gameRect));
+    }
+    self.companion.view.frame=CGRectMake(0,split,size.width,size.height-split);self.companion.view.hidden=!portrait;
+    self.pad.frame=self.view.bounds;dm_gamepad_presentation(portrait,NO);
+    dm_gamepad_companion_frame(self.view,portrait?self.companion.view.frame:CGRectZero);
+    [self layoutHudActions];
+    self.settings.frame=dm_gamepad_settings_rect(self.view);
+    self.settings.layer.cornerRadius=self.settings.bounds.size.height/2;
+    self.settings.backgroundColor=portrait?[UIColor colorWithRed:1 green:.98 blue:.88 alpha:1]:[UIColor colorWithWhite:0 alpha:.16];
+    self.settings.tintColor=portrait?[UIColor colorWithRed:.28 green:.34 blue:.26 alpha:1]:[UIColor colorWithWhite:1 alpha:.7];
+    [self.settings setPreferredSymbolConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:dm_gamepad_settings_icon_size() weight:UIImageSymbolWeightRegular] forImageInState:UIControlStateNormal];
+    starduo_companion_presentation(portrait);
+    [[DMCompanion shared]setVisible:portrait];
+    [[NSNotificationCenter defaultCenter]postNotificationName:@"StarDuoCanvasResized" object:nil];
+}
+- (void)viewSafeAreaInsetsDidChange {
+    [super viewSafeAreaInsetsDidChange];
+    [self.view setNeedsLayout];
+}
+- (void)layoutHudActions {
+    UIView *game=self.game.view;
+    CGSize size=game.bounds.size;
+    BOOL valid=hudActions.halfWidth>0 && size.width>0 && size.height>0;
+    self.journalButton.hidden=!valid||!hudActionsVisible||!hudActions.hasQuest;
+    self.gameMenuButton.hidden=!valid||!hudActionsVisible;
+    if(!valid)return;
+    CGAffineTransform scale=CGAffineTransformMakeScale(size.width,size.height);
+    CGRect safe=CGRectApplyAffineTransform(hudSafeUnit,scale);
+    CGRect board=hudRect(hudActions.clock,size),plaques=CGRectNull;
+    CGFloat w=MIN(safe.size.width,MAX(44,2*hudActions.halfWidth*size.width));
+    CGFloat h=MIN(safe.size.height,MAX(44,2*hudActions.halfHeight*size.height));
+    CGFloat seam=(hudActions.questY+hudActions.menuY)*size.height/2;
+    for(UIButton *button in @[self.journalButton,self.gameMenuButton]){
+        BOOL journal=button==self.journalButton;
+        if(journal&&!hudActions.hasQuest)continue;
+        CGFloat y=(journal?hudActions.questY:hudActions.menuY)*size.height-h/2;
+        y=MAX(CGRectGetMinY(safe),MIN(CGRectGetMaxY(safe)-h,y));
+        if(hudActions.hasQuest){
+            y=journal?MIN(y,seam-h):MAX(y,seam);
+        }
+        CGRect band=safe;
+        if(phoneLandscape)band.size.width=MAX(0,starduo_phone_hud_right(y/size.height,(y+h)/size.height)*size.width-CGRectGetMinX(band));
+        CGFloat left=MAX(CGRectGetMinX(band),MIN(CGRectGetMaxX(band)-w,hudActions.x*size.width-w/2));
+        CGRect hit=CGRectIntersection(band,CGRectMake(left,y,w,h));
+        if(CGRectIsEmpty(hit)){button.hidden=YES;continue;}
+        plaques=CGRectUnion(plaques,hit);
+        CGRect frame=[game convertRect:hit toView:self.view];
+        if(!CGRectEqualToRect(frame,button.frame))button.frame=frame;
+    }
+    CGRect clock=[game convertRect:board toView:self.pad];
+    CGRect buffs=CGRectNull;
+    if(hudActions.buffs.width>0)buffs=[game convertRect:hudRect(hudActions.buffs,size) toView:self.pad];
+    if(!CGRectIsNull(plaques))plaques=[game convertRect:plaques toView:self.pad];
+    if(!CGRectEqualToRect(clock,hudClockFrame)||!CGRectEqualToRect(plaques,hudPlaqueFrame)||!CGRectEqualToRect(buffs,hudBuffFrame)){
+        hudClockFrame=clock;hudPlaqueFrame=plaques;hudBuffFrame=buffs;[self.pad setNeedsLayout];
+    }
+}
+@end
+void starduo_hud_layout(const HudActions *layout){
+    if(layout->canvas && layout->canvas!=hudRevision)return;
+    hudActionsVisible=layout->canvas!=0;
+    // Keep the controls in place while a menu temporarily hides the plaques.
+    if(hudActionsVisible)hudActions=*layout;
+    StarDuoCanvasController *root=(StarDuoCanvasController *)rootController;
+    if(root.isViewLoaded)[root layoutHudActions];
+}
+void starduo_pad_health_left(float fraction){
+    if(fraction<=0 || fraction>1 || fabs(hudHealthFraction-fraction)<.0002)return;
+    hudHealthFraction=fraction;
+    [((StarDuoCanvasController *)rootController).pad setNeedsLayout];
+}
+CGFloat starduo_hud_health_edge(UIView *pad){
+    if(hudHealthFraction>0)return pad.bounds.size.width*hudHealthFraction;
+    CGFloat scale=MAX(1,(pad.window.screen ?: UIScreen.mainScreen).scale);
+    CGFloat right=CGRectGetMaxX(hudSafeUnit),bottom=CGRectGetMaxY(hudSafeUnit);
+    if(phoneLandscape && pad.bounds.size.height>0)
+        right=starduo_phone_hud_right(bottom-240/(scale*pad.bounds.size.height),bottom-16/(scale*pad.bounds.size.height));
+    return pad.bounds.size.width*right-112/scale;
+}
+// Keep A by the gauges. On a short canvas, first try moving down before
+// moving the diamond left of a plaque that would cover one of its keys.
+CGPoint starduo_hud_face_center(UIView *pad,CGPoint center,CGFloat gap,CGFloat radius){
+    CGRect safe=UIEdgeInsetsInsetRect(pad.bounds,pad.safeAreaInsets);
+    CGFloat top=CGRectGetMinY(safe)+gap+radius,bottom=MAX(top,CGRectGetMaxY(safe)-gap-radius);
+    center.y=MAX(top,MIN(center.y,bottom));
+    CGRect obstacles[]={hudClockFrame,hudPlaqueFrame,hudBuffFrame};
+    CGPoint keys[]={{gap,0},{0,gap},{0,-gap},{-gap,0}};
+    CGFloat down=center.y,left=center.x;
+    BOOL overlaps=NO;
+    for(int i=0;i<3;i++){
+        if(CGRectIsEmpty(obstacles[i]))continue;
+        CGRect avoid=CGRectInset(obstacles[i],-radius-4,-radius-4);
+        for(int k=0;k<4;k++){
+            CGPoint key=CGPointMake(center.x+keys[k].x,center.y+keys[k].y);
+            if(CGRectContainsPoint(avoid,key))overlaps=YES;
+            // A vertical move must clear every key in the same column, even
+            // one initially above the board. Apply the same rule horizontally.
+            if(key.x>=CGRectGetMinX(avoid)&&key.x<CGRectGetMaxX(avoid)&&key.y<CGRectGetMaxY(avoid))
+                down=MAX(down,CGRectGetMaxY(avoid)-keys[k].y);
+            if(key.y>=CGRectGetMinY(avoid)&&key.y<CGRectGetMaxY(avoid)&&key.x>=CGRectGetMinX(avoid))
+                left=MIN(left,CGRectGetMinX(avoid)-keys[k].x);
+        }
+    }
+    if(overlaps){
+        if(down<=bottom)center.y=down;
+        else center.x=MIN(center.x,MAX(CGRectGetMinX(safe)+gap+radius,left));
+    }
+    return center;
+}
+
+// Solve for the outer shoulder of a pair. Mirror the same space on the left
+// so both rows stay level, including when the clock moves on a small map.
+CGPoint starduo_hud_shoulder_anchor(CGPoint outer,BOOL right,CGFloat step,CGFloat radius,CGRect safe,CGRect middle){
+    CGFloat mid=CGRectGetMidX(safe);
+    CGFloat maxX=CGRectGetMaxX(safe)-radius;
+    CGFloat minX=MIN(maxX,mid+step+radius);
+    CGFloat x=MAX(minX,MIN(maxX,right?outer.x:2*mid-outer.x));
+    CGFloat minY=CGRectGetMinY(safe)+radius,maxY=MAX(minY,CGRectGetMaxY(safe)-radius);
+    CGFloat y=MAX(minY,MIN(maxY,outer.y));
+    CGRect clock=CGRectUnion(hudClockFrame,hudPlaqueFrame);
+    if(!CGRectIsEmpty(clock))clock=CGRectInset(clock,-4,-4);
+    CGRect buffs=CGRectIsEmpty(hudBuffFrame)?CGRectZero:CGRectInset(hudBuffFrame,-4,-4);
+    CGFloat rows[]={y,CGRectGetMaxY(middle)+radius+1,CGRectGetMaxY(buffs)+radius+1,
+        CGRectGetMaxY(clock)+radius+1,CGRectGetMinY(clock)-radius-1};
+    CGFloat columns[]={x,CGRectGetMinX(clock)-radius-1,CGRectGetMaxX(clock)+step+radius+1,
+        CGRectGetMaxX(middle)+step+radius+1,CGRectGetMinX(buffs)-radius-1,CGRectGetMaxX(buffs)+step+radius+1};
+    for(size_t i=0;i<sizeof(rows)/sizeof(rows[0]);i++){
+        if(rows[i]<minY||rows[i]>maxY)continue;
+        CGFloat best=x,distance=CGFLOAT_MAX;
+        for(size_t j=0;j<sizeof(columns)/sizeof(columns[0]);j++){
+            CGFloat candidate=columns[j];
+            if(candidate<minX||candidate>maxX||fabs(candidate-x)>=distance)continue;
+            CGRect row=CGRectMake(candidate-step-radius,rows[i]-radius,step+2*radius,2*radius);
+            if(CGRectIntersectsRect(row,clock)||CGRectIntersectsRect(row,middle)||CGRectIntersectsRect(row,buffs))continue;
+            best=candidate;distance=fabs(candidate-x);
+        }
+        if(distance<CGFLOAT_MAX)return CGPointMake(right?best:2*mid-best,rows[i]);
+    }
+    return CGPointMake(right?x:2*mid-x,y);
+}
+// Previous releases measured horizontal ABXY offsets from the screen corner.
+// Rebase that single coordinate once when switching to the health-bar anchor.
+static void rebaseLandscapeFace(void) {
+    NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
+    if([defaults boolForKey:@"StarDuo.HealthAnchoredFaceV1"])return;
+    NSData *data=[defaults dataForKey:@"DmTouchLandscapeV1"];
+    if(data){
+        NSMutableDictionary *profile=[NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:nil];
+        NSMutableDictionary *face=[profile isKindOfClass:NSDictionary.class]&&[profile[@"offsets"] isKindOfClass:NSDictionary.class]?profile[@"offsets"][@"face"]:nil;
+        if([face isKindOfClass:NSMutableDictionary.class]&&[face[@"x"] doubleValue]!=0){
+            face[@"x"]=@0;
+            NSData *updated=[NSJSONSerialization dataWithJSONObject:profile options:0 error:nil];
+            if(updated)[defaults setObject:updated forKey:@"DmTouchLandscapeV1"];
+        }
+    }
+    [defaults setBool:YES forKey:@"StarDuo.HealthAnchoredFaceV1"];
+}
+void starduo_native_attach(void *rawController) {
+    UIViewController *game=(__bridge UIViewController *)rawController;UIWindow *window=game.view.window;
+    if(!window)return;
+    rebaseLandscapeFace();
+    StarDuoCanvasController *existing=(StarDuoCanvasController *)rootController;
+    if(existing && existing.game==game){
+        if(window.rootViewController!=existing){
+            NSLog(@"StarDuo restoring companion root after %@",NSStringFromClass(window.rootViewController.class));
+            if(game.view.superview!=existing.view)[existing.view insertSubview:game.view atIndex:0];
+            window.rootViewController=existing;[window makeKeyAndVisible];[existing.view setNeedsLayout];
+        }
+        return;
+    }
+    if(game.parentViewController){[game willMoveToParentViewController:nil];[game.view removeFromSuperview];[game removeFromParentViewController];}
+    StarDuoCanvasController *root=[StarDuoCanvasController new];root.game=game;rootController=root;
+    window.rootViewController=root;[window makeKeyAndVisible];
+}
+void dm_gamepad_layout_editor(void){if(rootController)starduo_controls_editor((__bridge void *)rootController,((StarDuoCanvasController *)rootController).portrait);}
+void starduo_native_keyboard_focus(int64_t session,const char *text) {
+    StarDuoCanvasController *root=(StarDuoCanvasController *)rootController;if(!root)return;
+    if(session==0){root.textSession=0;[root.textInput resignFirstResponder];keyboardVisible=NO;return;}
+    if(root.textSession==session)return;
+    root.textSession=session;root.textInput.text=[NSString stringWithUTF8String:text];
+    keyboardVisible=YES;[root.textInput becomeFirstResponder];
+}

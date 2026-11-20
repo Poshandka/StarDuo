@@ -1,0 +1,90 @@
+#include <TargetConditionals.h>
+#if TARGET_OS_OSX
+#include <OpenGL/OpenGL.h>
+#include <OpenGL/gl3.h>
+typedef CGLContextObj EGLContext;
+#define eglGetCurrentContext CGLGetCurrentContext
+#define EGL_NO_CONTEXT NULL
+#else
+#include <EGL/egl.h>
+#include <GLES3/gl3.h>
+#endif
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+// Only the game render thread uses this object. Polling never waits for GPU
+// completion; a ready fence owns the pixel buffer until its rows are copied.
+typedef struct {
+    EGLContext context;
+    GLuint buffer;
+    GLsync fence;
+    size_t bytes;
+    int width,height;
+    int64_t token;
+} StarDuoReadback;
+
+void *starduo_readback_create(void) {
+    EGLContext context=eglGetCurrentContext();
+    if(context==EGL_NO_CONTEXT)return NULL;
+    StarDuoReadback *reader=calloc(1,sizeof(*reader));
+    if(reader)reader->context=context;
+    return reader;
+}
+void starduo_readback_destroy(void *raw) {
+    StarDuoReadback *reader=raw;if(!reader)return;
+    // Destroying an EGL context releases its own GL objects. Never delete an
+    // old context's numeric names in a replacement context.
+    if(reader->context==eglGetCurrentContext()) {
+        if(reader->fence)glDeleteSync(reader->fence);
+        if(reader->buffer)glDeleteBuffers(1,&reader->buffer);
+    }
+    free(reader);
+}
+int starduo_readback_begin(void *raw,int x,int y,int width,int height,int64_t token) {
+    StarDuoReadback *reader=raw;
+    if(!reader||reader->context!=eglGetCurrentContext())return -2;
+    if(reader->fence)return 0;
+    if(x<0||y<0||width<=0||height<=0||width>16384||height>16384)return -3;
+    GLint previous,alignment,rowLength,skipRows,skipPixels;
+    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING,&previous);
+    glGetIntegerv(GL_PACK_ALIGNMENT,&alignment);glGetIntegerv(GL_PACK_ROW_LENGTH,&rowLength);
+    glGetIntegerv(GL_PACK_SKIP_ROWS,&skipRows);glGetIntegerv(GL_PACK_SKIP_PIXELS,&skipPixels);
+    if(!reader->buffer)glGenBuffers(1,&reader->buffer);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER,reader->buffer);
+    size_t bytes=(size_t)width*height*4;
+    if(reader->bytes!=bytes) {
+        glBufferData(GL_PIXEL_PACK_BUFFER,bytes,NULL,GL_STREAM_READ);
+        reader->bytes=bytes;
+    }
+    glPixelStorei(GL_PACK_ALIGNMENT,4);glPixelStorei(GL_PACK_ROW_LENGTH,0);
+    glPixelStorei(GL_PACK_SKIP_ROWS,0);glPixelStorei(GL_PACK_SKIP_PIXELS,0);
+    glReadPixels(x,y,width,height,GL_RGBA,GL_UNSIGNED_BYTE,(void *)0);
+    reader->fence=glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE,0);
+    glPixelStorei(GL_PACK_ALIGNMENT,alignment);glPixelStorei(GL_PACK_ROW_LENGTH,rowLength);
+    glPixelStorei(GL_PACK_SKIP_ROWS,skipRows);glPixelStorei(GL_PACK_SKIP_PIXELS,skipPixels);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER,(GLuint)previous);
+    reader->width=width;reader->height=height;reader->token=token;
+    return reader->fence?1:-4;
+}
+int starduo_readback_poll(void *raw,void *output,int capacity,int64_t *token) {
+    StarDuoReadback *reader=raw;
+    if(!reader||reader->context!=eglGetCurrentContext())return -2;
+    if(!reader->fence)return 0;
+    GLenum ready=glClientWaitSync(reader->fence,0,0);
+    if(ready==GL_TIMEOUT_EXPIRED)return 0;
+    if(ready!=GL_ALREADY_SIGNALED&&ready!=GL_CONDITION_SATISFIED)return -5;
+    if(!output||capacity<0||(size_t)capacity<reader->bytes)return -3;
+    GLint previous;glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING,&previous);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER,reader->buffer);
+    const uint8_t *source=glMapBufferRange(GL_PIXEL_PACK_BUFFER,0,reader->bytes,GL_MAP_READ_BIT);
+    if(!source){glBindBuffer(GL_PIXEL_PACK_BUFFER,(GLuint)previous);return -6;}
+    size_t rowBytes=(size_t)reader->width*4;
+    for(int y=0;y<reader->height;y++)
+        memcpy((uint8_t *)output+y*rowBytes,source+(reader->height-y-1)*rowBytes,rowBytes);
+    GLboolean intact=glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER,(GLuint)previous);
+    glDeleteSync(reader->fence);reader->fence=NULL;
+    *token=reader->token;
+    return intact?1:-7;
+}

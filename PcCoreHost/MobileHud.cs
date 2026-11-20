@@ -1,0 +1,469 @@
+#if PRECOMPILED_PC_CORE && !MACOS_PC_CORE
+using System.Runtime.InteropServices;
+using System.Reflection;
+using System.Reflection.Emit;
+using Microsoft.Xna.Framework;
+using Microsoft.Xna.Framework.Graphics;
+using Microsoft.Xna.Framework.Input;
+using StardewValley;
+using StardewValley.Extensions;
+using StardewValley.Menus;
+
+internal static class MobileHud
+{
+    [DllImport("__Internal",EntryPoint="starduo_hud_revision")]
+    private static extern uint CanvasRevision();
+    [DllImport("__Internal",EntryPoint="starduo_hud_landscape")]
+    private static extern int IsLandscape();
+    [DllImport("__Internal",EntryPoint="starduo_phone_landscape")]
+    private static extern int PhoneLandscape();
+    [DllImport("__Internal",EntryPoint="starduo_phone_hud_right")]
+    private static extern float NativePhoneRight(float top,float bottom);
+    [DllImport("__Internal",EntryPoint="starduo_phone_clock_top")]
+    private static extern float NativeClockTop();
+    [DllImport("__Internal",EntryPoint="starduo_hud_safe_bounds")]
+    private static extern void NativeSafeBounds(out float left,out float top,out float right,out float bottom);
+    [DllImport("__Internal",EntryPoint="starduo_pad_health_left")]
+    private static extern void NativeHealthLeft(float fraction);
+    [DllImport("__Internal",EntryPoint="starduo_menu_bounds")]
+    private static extern void NativeMenuBounds(float left,float top,float right,float bottom,int token);
+    [DllImport("__Internal",EntryPoint="starduo_hud_layout")]
+    private static extern void NativeLayout(in Layout layout);
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly record struct UnitRect(float X,float Y,float Width,float Height)
+    {
+        public static UnitRect From(Rectangle rect,float w,float h)=>new(rect.X/w,rect.Y/h,rect.Width/w,rect.Height/h);
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly record struct Layout(float X,float Journal,float Menu,float W,float H,int HasJournal,
+        UnitRect Clock,UnitRect Buffs,uint Canvas);
+    private static Layout last;
+    private static BuffsDisplay? previousBuffs;
+    private static readonly FieldInfo? buffField=typeof(BuffsDisplay).GetField("buffs",BindingFlags.Instance|BindingFlags.NonPublic);
+    private static Dictionary<ClickableTextureComponent,Buff>? buffIcons;
+    private static bool Available=>MobileWorld.WorldInput && CompanionMenus.Current==null && Game1.displayHUD &&
+        Game1.farmEvent==null && !Game1.dialogueUp &&
+        Game1.fadeToBlackAlpha<=0 && !Game1.showingEndOfNightStuff;
+    private static string? pending;
+    private static GameLocation? pendingLocation;
+    private static int pendingTicks;
+    private static IClickableMenu? backdrop;
+    private static Rectangle backdropBounds,backdropViewport;
+    private static IClickableMenu? leaf;
+    private static float backdropScale;
+    private static int generation;
+    internal static int ToolDraws {get;private set;}
+
+    internal static float ToolbarScale {get;private set;}=1;
+    internal static Vector2 ToolbarOffset {get;private set;}
+    private static SpriteBatch? toolbarBatch;
+    private static Matrix? toolbarMatrix;
+
+    internal static void BeginToolbar()
+    {
+        ToolbarScale=1;ToolbarOffset=Vector2.Zero;
+    }
+    public static IEnumerable<T> ToolbarFrame<T>(IEnumerable<T> instructions) where T:class
+    {
+        var operand=typeof(T).GetField("operand")!;
+        var replacement=typeof(MobileHud).GetMethod(nameof(DrawToolbarFrame))!;
+        foreach(var ins in instructions){
+            if(operand.GetValue(ins) is MethodInfo m && m.DeclaringType==typeof(IClickableMenu) && m.Name==nameof(IClickableMenu.drawTextureBox)
+                && m.GetParameters().Length==replacement.GetParameters().Length)operand.SetValue(ins,replacement);
+            yield return ins;
+        }
+    }
+    public static void DrawToolbarFrame(SpriteBatch b,Texture2D texture,Rectangle source,int x,int y,int width,int height,
+        Color color,float pixelScale,bool shadow,float depth)
+    {
+        if(PhoneLandscape()!=0 && width>0 && Game1.uiViewport.Width>0 && toolbarBatch==null){
+            float factor=Math.Min(1.2f,Game1.uiViewport.Width/(float)width);
+            // Vanilla chooses top or bottom. Scale inwards around the original
+            // outer edge, after the toolbar's Home indicator inset is applied.
+            int edge=y+height/2>=Game1.uiViewport.Height/2?y+height:y;
+            ToolbarScale=factor;
+            ToolbarOffset=new Vector2(MathF.Round((x+width*.5f)*(1-factor)),MathF.Round(edge*(1-factor)));
+            toolbarMatrix=b.HostedHudTransform;
+            b.HostedHudTransform=Matrix.CreateScale(factor,factor,1)*Matrix.CreateTranslation(ToolbarOffset.X,ToolbarOffset.Y,0)
+                *(toolbarMatrix??Matrix.Identity);
+            toolbarBatch=b;
+        }
+        IClickableMenu.drawTextureBox(b,texture,source,x,y,width,height,color,pixelScale,shadow,depth);
+    }
+    internal static void EndToolbar()
+    {
+        if(toolbarBatch!=null){
+            var batch=toolbarBatch;toolbarBatch=null;
+            batch.HostedHudTransform=toolbarMatrix;
+        }
+    }
+
+
+    internal static float MenuScale()
+    {
+        if(Game1.activeClickableMenu is not GameMenu menu || IsLandscape()==0)return 1;
+        return Math.Clamp(Math.Min(Game1.uiViewport.Width/(float)Math.Max(1,menu.width+48),
+            Game1.uiViewport.Height/(float)Math.Max(1,menu.height+112)),1,1.6f);
+    }
+
+    internal static float Project(float coordinate,float size,float scale)=>(coordinate-size*.5f)*scale+size*.5f;
+    private static Rectangle SafeBounds(int width,int height)
+    {
+        NativeSafeBounds(out float left,out float top,out float right,out float bottom);
+        int x=(int)MathF.Ceiling(left*width),y=(int)MathF.Ceiling(top*height);
+        return new Rectangle(x,y,Math.Max(0,(int)MathF.Floor(right*width)-x),Math.Max(0,(int)MathF.Floor(bottom*height)-y));
+    }
+
+    private static int PhoneRight(float top,float bottom)
+    {
+        float h=Game1.uiViewport.Height;
+        return (int)MathF.Floor(NativePhoneRight(top/h,bottom/h)*Game1.uiViewport.Width);
+    }
+    private static int GaugeHeight(Farmer player)=>240+(int)(Math.Max(0,Math.Max(player.MaxStamina-270,player.maxHealth-100))*.625f);
+
+    public static bool LimitGaugeToMap()=>PhoneLandscape()==0 && Game1.isOutdoorMapSmallerThanViewport();
+
+    private static int GaugeLeft(int right)
+    {
+        int energy=right-56;
+        if(Game1.currentLocation!=null && LimitGaugeToMap() && Game1.currentLocation.Map?.Layers.Count>0)
+            energy=Math.Min(energy,-Game1.viewport.X+Game1.currentLocation.Map.Layers[0].LayerWidth*64-48);
+        return energy-56;
+    }
+
+    // The first plaque extends 12 UI pixels below the stock board. A second
+    // plaque adds its 56-pixel sign and the original 8-pixel gap.
+    private static int ClockHeight(int boardHeight)=>boardHeight+12+(Game1.player?.hasVisibleQuests==true?64:0);
+
+    public static void PlaceClock(ref Vector2 position,int width,int height)
+    {
+        Utility.makeSafe(ref position,width,height);
+        var safe=SafeBounds(Game1.uiViewport.Width,Game1.uiViewport.Height);
+        if(safe.Width<=0||safe.Height<=0)return;
+        var player=Game1.player;
+        int plaqueBottom=ClockHeight(height);
+        float maxY=Math.Max(safe.Top,safe.Bottom-plaqueBottom);
+        bool landscape=IsLandscape()!=0;
+        position.Y=landscape?Math.Min(maxY,safe.Top+2):Math.Min(maxY,Math.Max(position.Y,safe.Top+8));
+        bool phone=PhoneLandscape()!=0;
+        int right=safe.Right;
+        if(phone){
+            position.Y=Math.Min(maxY,Math.Max(position.Y,MathF.Ceiling(NativeClockTop()*Game1.uiViewport.Height)));
+            // Only the signs extend past the bottom of the 300-pixel-wide board.
+            right=Math.Min(PhoneRight(position.Y,position.Y+240),
+                PhoneRight(position.Y+240,position.Y+plaqueBottom)+Math.Max(0,width-256));
+        }
+        // On a short game canvas the plaques can reach the top of the gauges.
+        if(player!=null){
+            var gauges=phone?ResolveGaugeArea(Game1.graphics.GraphicsDevice.Viewport,safe):safe;
+            int gaugeTop=gauges.Bottom-GaugeHeight(player);
+            if(position.Y+plaqueBottom>gaugeTop){
+                // Only the narrow signs extend below the board. Keep their real edge clear.
+                int signInset=landscape&&position.Y+240<=gaugeTop?Math.Max(0,width-256):0;
+                int gaugeLeft=GaugeLeft(gauges.Right)+(landscape&&!Game1.showingHealthBar?56:0);
+                right=Math.Min(right,gaugeLeft-4+signInset);
+            }
+        }
+        int maxX=Math.Max(safe.Left,right-width);
+        position.X=landscape?maxX:Math.Clamp(position.X,safe.Left,maxX);
+    }
+
+    private static Rectangle gaugeBounds;
+    public static void CaptureHealthBar()
+    {
+        var viewport=Game1.graphics.GraphicsDevice.Viewport;
+        gaugeBounds=ResolveGaugeArea(viewport,SafeBounds(Game1.uiViewport.Width,Game1.uiViewport.Height));
+        if(IsLandscape()!=0 && Game1.currentLocation!=null && Game1.uiViewport.Width>0)
+            NativeHealthLeft(GaugeLeft(gaugeBounds.Right)/(float)Game1.uiViewport.Width);
+    }
+    private static Rectangle ResolveGaugeArea(Viewport viewport,Rectangle safe)
+    {
+        var stock=FrameworkExtensions.GetTitleSafeArea(viewport);
+        if(safe.IsEmpty)return stock;
+        var bounds=Rectangle.Intersect(stock,safe);
+        if(PhoneLandscape()!=0 && !bounds.IsEmpty && Game1.player is {} player){
+            // The bars end 16 game pixels above the lower anchor and can shake by three.
+            int right=PhoneRight(bounds.Bottom-GaugeHeight(player)-3,bounds.Bottom-16+3);
+            bounds.Width=Math.Max(0,right-bounds.Left);
+        }
+        return bounds;
+    }
+    public static Rectangle GaugeArea(Viewport viewport)=>gaugeBounds.IsEmpty?FrameworkExtensions.GetTitleSafeArea(viewport):gaugeBounds;
+
+    public static Rectangle BuffArea(Viewport viewport)
+    {
+        var safe=SafeBounds(Game1.uiViewport.Width,Game1.uiViewport.Height);
+        var clock=Game1.dayTimeMoneyBox;
+        if(safe.Width<=0||safe.Height<=0||clock==null)return FrameworkExtensions.GetTitleSafeArea(viewport);
+        // The game subtracts the clock width and its 288-pixel icon row from
+        // this right edge. Wrap the row under the clock on a narrow canvas.
+        int rowRight=PhoneLandscape()!=0?clock.xPositionOnScreen:Math.Min(safe.Right-DayTimeMoneyBox.width,clock.xPositionOnScreen);
+        int rowTop=Math.Max(safe.Top+8,clock.yPositionOnScreen);
+        if(rowRight-288<safe.Left){
+            rowRight=safe.Left+288;
+            rowTop=Math.Clamp(rowTop+ClockHeight(DayTimeMoneyBox.height)+4,safe.Top,Math.Max(safe.Top,safe.Bottom-64));
+        }
+        int top=rowTop-8;
+        return new Rectangle(safe.Left,top,rowRight+DayTimeMoneyBox.width-safe.Left,Math.Max(0,safe.Bottom-top));
+    }
+
+    private static Rectangle VisibleBuffs()
+    {
+        var display=Game1.buffsDisplay;
+        if(display!=previousBuffs){
+            previousBuffs=display;
+            buffIcons=display==null?null:buffField?.GetValue(display) as Dictionary<ClickableTextureComponent,Buff>;
+        }
+        Rectangle area=Rectangle.Empty;
+        if(buffIcons!=null){
+            foreach(var icon in buffIcons.Keys)
+                if(icon.visible)area=area.IsEmpty?icon.bounds:Rectangle.Union(area,icon.bounds);
+        }
+        return area;
+    }
+
+    public static IEnumerable<T> HudAnchors<T>(IEnumerable<T> instructions,MethodBase original) where T:class
+    {
+        var operand=typeof(T).GetField("operand")!;
+        var stockClock=typeof(Utility).GetMethod(nameof(Utility.makeSafe),[typeof(Vector2).MakeByRefType(),typeof(int),typeof(int)])!;
+        var stockGauge=typeof(FrameworkExtensions).GetMethod(nameof(FrameworkExtensions.GetTitleSafeArea),[typeof(Viewport)])!;
+        var clock=typeof(MobileHud).GetMethod(nameof(PlaceClock))!;
+        var area=typeof(MobileHud).GetMethod(original.DeclaringType==typeof(BuffsDisplay)?nameof(BuffArea):nameof(GaugeArea))!;
+        var mapLimit=typeof(MobileHud).GetMethod(nameof(LimitGaugeToMap))!;
+        var stockLimit=typeof(Game1).GetMethod(nameof(Game1.isOutdoorMapSmallerThanViewport))!;
+        foreach(var instruction in instructions){
+            if(operand.GetValue(instruction) is MethodInfo call){
+                if(call==stockClock)operand.SetValue(instruction,clock);
+                else if(call==stockGauge)operand.SetValue(instruction,area);
+                else if(original.DeclaringType==typeof(Game1) && call==stockLimit)operand.SetValue(instruction,mapLimit);
+            }
+            yield return instruction;
+        }
+    }
+
+    // The game's menu layer owns a complete Begin/End pair, including the SMAPI
+    // menu callbacks. Restore the batch transform before any other layer draws.
+    private static Matrix? oldMatrix;
+    private static float renderScale;
+    private static Rectangle originalClip,logicalClip,physicalClip;
+    public static bool BeginMenu(out bool __state)
+    {
+        __state=false;
+        if(!PcCompanion.DrawMenuLayer())return false;
+        float s=MenuScale();
+        if(s<=1)return true;
+        oldMatrix=SpriteBatch.globalMatrix;
+        var device=Game1.graphics.GraphicsDevice;
+        originalClip=logicalClip=physicalClip=device.ScissorRectangle;
+        var center=new Vector3(Game1.uiViewport.Width*.5f,Game1.uiViewport.Height*.5f,0);
+        var zoom=Matrix.CreateTranslation(-center)*Matrix.CreateScale(s,s,1)*Matrix.CreateTranslation(center);
+        SpriteBatch.globalMatrix=zoom*(oldMatrix??Matrix.Identity);
+        renderScale=s;__state=true;
+        return true;
+    }
+    public static Exception? EndMenu(Exception? __exception,bool __state)
+    {
+        if(__state){
+            renderScale=0;SpriteBatch.globalMatrix=oldMatrix;
+            Game1.graphics.GraphicsDevice.ScissorRectangle=originalClip;
+        }
+        return __exception;
+    }
+    public static IEnumerable<T> SocialPageClip<T>(IEnumerable<T> instructions) where T:class
+    {
+        var clip=typeof(GraphicsDevice).GetProperty(nameof(GraphicsDevice.ScissorRectangle))!;
+        var operand=typeof(T).GetField("operand")!;var opcode=typeof(T).GetField("opcode")!;
+        foreach(var instruction in instructions){
+            var called=operand.GetValue(instruction);
+            if(Equals(called,clip.GetMethod)||Equals(called,clip.SetMethod)){
+                string name=Equals(called,clip.SetMethod)?nameof(SetMenuClip):nameof(GetMenuClip);
+                opcode.SetValue(instruction,OpCodes.Call);operand.SetValue(instruction,typeof(MobileHud).GetMethod(name)!);
+            }
+            yield return instruction;
+        }
+    }
+    public static void SetMenuClip(GraphicsDevice device,Rectangle clip)
+    {
+        if(renderScale<=1){device.ScissorRectangle=clip;return;}
+        var viewport=device.Viewport.Bounds;
+        logicalClip=clip;
+        if(clip!=viewport){
+            int l=(int)MathF.Floor(Project(clip.Left,viewport.Width,renderScale));
+            int t=(int)MathF.Floor(Project(clip.Top,viewport.Height,renderScale));
+            int r=(int)MathF.Ceiling(Project(clip.Right,viewport.Width,renderScale));
+            int b=(int)MathF.Ceiling(Project(clip.Bottom,viewport.Height,renderScale));
+            clip=Rectangle.Intersect(viewport,new Rectangle(l,t,r-l,b-t));
+        }
+        device.ScissorRectangle=physicalClip=clip;
+    }
+    public static Rectangle GetMenuClip(GraphicsDevice device)
+    {
+        var clip=device.ScissorRectangle;
+        return renderScale>1&&clip==physicalClip?logicalClip:clip;
+    }
+
+    public static void DrawActions(DayTimeMoneyBox __instance,SpriteBatch b)
+    {
+        if(!Available || __instance.questButton is not { } journal)return;
+        float w=Game1.uiViewport.Width,h=Game1.uiViewport.Height;
+        uint canvas=CanvasRevision();
+        if(w<=0||h<=0||canvas==0)return;
+        var bounds=journal.bounds;
+        var plaque=journal.sourceRect;
+        int unit=Math.Max(1,(int)MathF.Round(journal.baseScale));
+        int artWidth=plaque.Width*unit,artHeight=plaque.Height*unit;
+        int pitch=artHeight+2*unit;
+        bool hasJournal=Game1.player.hasVisibleQuests;
+        int x=bounds.X,y=bounds.Y+(hasJournal?pitch:0);
+        // Preserve the hooks and bevel of the original journal sign. Sample
+        // the sign itself so its fill and list marks follow texture packs.
+        b.Draw(journal.texture,new Rectangle(x,y,artWidth,artHeight),plaque,Color.White);
+        var fill=new Rectangle(plaque.X+2,plaque.Y+7,1,1);
+        var ink=new Rectangle(plaque.X,plaque.Y+7,1,1);
+        b.Draw(journal.texture,new Rectangle(x+3*unit,y+4*unit,5*unit,8*unit),fill,Color.White);
+        for(int row=0;row<3;row++)
+            b.Draw(journal.texture,new Rectangle(x+3*unit,y+(5+row*2)*unit,5*unit,unit),ink,Color.White);
+        IClickableMenu clock=__instance;
+        var layout=new Layout((x+artWidth*.5f)/w,(bounds.Y+artHeight*.5f)/h,
+            (y+artHeight*.5f)/h,artWidth/(2*w),artHeight/(2*h),hasJournal?1:0,
+            UnitRect.From(new Rectangle(clock.xPositionOnScreen,clock.yPositionOnScreen,clock.width,clock.height),w,h),
+            UnitRect.From(VisibleBuffs(),w,h),canvas);
+        if(Game1.player.UsingTool)ToolDraws++;
+        if(layout==last)return;
+        last=layout;
+        NativeLayout(in last);
+    }
+    internal static void ClearIfInactive()
+    {
+        if(last==default||Available)return;
+        last=default;
+        NativeLayout(in last);
+    }
+    internal static void Open(string action,MobileWorld world)
+    {
+        if(!Available||last==default)return;
+        if(!Game1.player.CanMove||Game1.player.UsingTool){
+            if(Game1.player.UsingTool){pending=action;pendingLocation=Game1.currentLocation;pendingTicks=90;}
+            return;
+        }
+        var box=Game1.dayTimeMoneyBox;
+        if(action=="hud.journal" && (!Game1.player.hasVisibleQuests||box?.questButton==null))return;
+        world.Cancel();
+        if(action=="hud.journal")
+        {
+            var point=box!.questButton.bounds.Center;
+            box.receiveLeftClick(point.X,point.Y);
+        }
+        else Game1.activeClickableMenu=new GameMenu();
+        TouchMenu=Game1.activeClickableMenu;
+        finger=Game1.getMousePosition(true);
+        ClearIfInactive();
+    }
+    // Windows supplies the prepared game after the portable iOS host is linked.
+    [System.Diagnostics.CodeAnalysis.DynamicDependency(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicMethods,
+        typeof(StarDuo.ModRuntime.DialogueTextScale))]
+    internal static void Update(MobileWorld world)
+    {
+        StarDuo.ModRuntime.DialogueTextScale.Factor=PhoneLandscape()!=0 && PcCompanion.DrawDialogue()?1.2f:1f;
+        if(pending==null)return;
+        if(!Available || pendingLocation!=Game1.currentLocation || --pendingTicks<=0){pending=null;pendingLocation=null;return;}
+        if(Game1.player.UsingTool||!Game1.player.CanMove)return;
+        string action=pending;pending=null;pendingLocation=null;Open(action,world);
+    }
+    internal static void SyncMenuBounds()
+    {
+        var menu=Game1.activeClickableMenu;
+        if(menu is not (GameMenu or QuestLog))menu=null;
+        var target=menu;
+        while(target?.GetChildMenu() is {} child)target=child;
+        var viewport=new Rectangle(0,0,Game1.uiViewport.Width,Game1.uiViewport.Height);
+        float scale=MenuScale();
+        bool changed=!ReferenceEquals(menu,backdrop)||target!=leaf||viewport!=backdropViewport||scale!=backdropScale;
+        if(changed){backdrop=menu;leaf=target;backdropViewport=viewport;backdropScale=scale;
+            generation=generation==int.MaxValue?1:generation+1;gestureMenu=null;
+            if(TouchMenu!=menu)TouchMenu=null;}
+        if(menu==null){if(changed)NativeMenuBounds(0,0,0,0,0);return;}
+        var box=new Rectangle(menu.xPositionOnScreen-8,menu.yPositionOnScreen-8,menu.width+16,menu.height+16);
+        void Include(ClickableComponent? component){
+            if(component?.visible==true && component.bounds.Width>0&&component.bounds.Height>0)
+                box=Rectangle.Union(box,component.bounds);
+        }
+        Include(menu.upperRightCloseButton);
+        if(menu is GameMenu gm){
+            foreach(var tab in gm.tabs)Include(tab);
+            if(gm.currentTab>=0&&gm.currentTab<gm.pages.Count && gm.pages[gm.currentTab].allClickableComponents is {} controls)
+                foreach(var component in controls)
+                    if(component!=null && component.bounds.Intersects(new Rectangle(0,0,Game1.uiViewport.Width,Game1.uiViewport.Height)))Include(component);
+        }
+        if(target!=menu)box=viewport;
+        if(viewport.Width<=0||viewport.Height<=0||(!changed&&box==backdropBounds))return;
+        backdropBounds=box;
+        NativeMenuBounds(Project(box.Left,viewport.Width,scale)/viewport.Width,Project(box.Top,viewport.Height,scale)/viewport.Height,
+            Project(box.Right,viewport.Width,scale)/viewport.Width,Project(box.Bottom,viewport.Height,scale)/viewport.Height,generation);
+    }
+    private static IClickableMenu? gestureMenu,gesturePage;
+    internal static IClickableMenu? TouchMenu;
+    private static Point origin,finger;
+    private static int scrollY;
+    private static bool dragging,scrolling;
+    internal static int DirectTaps {get;private set;}
+    internal static int DirectScrolls {get;private set;}
+    public static void MenuHover(ref int x,ref int y)
+    {
+        if(TouchMenu!=null&&TouchMenu==Game1.activeClickableMenu){x=finger.X;y=finger.Y;}
+    }
+    private static IClickableMenu? Page(IClickableMenu? target)=>target is GameMenu gm?gm.GetCurrentPage():target;
+    internal static void Touch(string phase,long data)
+    {
+        if((int)((ulong)data>>32)!=generation||backdrop==null||backdrop!=Game1.activeClickableMenu||leaf==null)return;
+        var p=new Point((int)MathF.Round(Project(((data>>16)&65535)*backdropViewport.Width/65535f,backdropViewport.Width,1/backdropScale)),
+            (int)MathF.Round(Project((data&65535)*backdropViewport.Height/65535f,backdropViewport.Height,1/backdropScale)));
+        if(phase=="menu.touch.begin"){
+            TouchMenu=backdrop;gestureMenu=leaf;gesturePage=Page(leaf);finger=origin=p;scrollY=p.Y;
+            Game1.setMousePosition(p.X,p.Y,true);
+            dragging=scrolling=false;return;
+        }
+        if(gestureMenu!=leaf||gesturePage!=Page(leaf)){gestureMenu=null;return;}
+        if(phase=="menu.touch.cancel"){gestureMenu=null;return;}
+        finger=p;
+        Game1.setMousePosition(p.X,p.Y,true);
+        if(phase=="menu.touch.move")return;
+        if(phase=="menu.touch.drag"){
+            if(!dragging){
+                dragging=true;
+                int dx=Math.Abs(p.X-origin.X),dy=Math.Abs(p.Y-origin.Y);
+                // Keep the scroll thumb and horizontal sliders directly draggable.
+                scrolling=dy>dx && gesturePage is (OptionsPage or SocialPage or CraftingPage or QuestLog)
+                    && origin.X<gesturePage.xPositionOnScreen+gesturePage.width-52;
+                if(!scrolling)leaf.receiveLeftClick(origin.X,origin.Y,true);
+            }
+            if(backdrop!=Game1.activeClickableMenu||gesturePage!=Page(leaf))return;
+            if(scrolling){
+                int steps=(p.Y-scrollY)/48;
+                scrollY+=steps*48;
+                for(int i=0;i<Math.Abs(steps);i++){leaf.receiveScrollWheelAction(Math.Sign(steps)*120);DirectScrolls++;}
+            }else leaf.leftClickHeld(p.X,p.Y);
+            return;
+        }
+        gestureMenu=null;
+        if(!dragging){
+            // A tap ends at its absolute touch position. Deliver one edge pair
+            // through the game so SMAPI can consume its own painted controls.
+            DirectTaps++;
+            var position=Mouse.GetState();
+            Mouse.QueuePointerInput(position.X,position.Y,ButtonState.Pressed,false);
+            Mouse.QueuePointerInput(position.X,position.Y,ButtonState.Released,false);
+            return;
+        }
+        if(!scrolling&&backdrop==Game1.activeClickableMenu&&leaf.GetChildMenu()==null&&gesturePage==Page(leaf))leaf.releaseLeftClick(p.X,p.Y);
+    }
+    internal static void Dismiss(long token)
+    {
+        if(token!=generation||backdrop==null||!ReferenceEquals(Game1.activeClickableMenu,backdrop)||
+            backdrop.GetChildMenu()!=null||Game1.player.CursorSlotItem!=null||
+            (backdrop is GameMenu && GameMenu.forcePreventClose)||!backdrop.readyToClose())return;
+        backdrop.exitThisMenu();
+        SyncMenuBounds();
+    }
+}
+#endif

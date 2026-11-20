@@ -1,0 +1,19 @@
+{
+  "gameVersion": "1.6.15.24356",
+  "steamBuild": 16826371,
+  "contentFiles": 3561,
+  "contentSHA256": "69d2d37a89d171ca9a5d7eaba0bef2a202c52fa30c878bd1132c6d1a8011e0f1",
+  "assemblies": {
+    "Stardew Valley.dll": "7f1e5b8e58d2758b78570ba771bbeb03d33522f62188bf6c32edf0cf626deaee",
+    "MonoGame.Framework.dll": "92e5423a5d002b399de4369e483577007274c5634745f5414fd508981b7494de",
+    "BmFont.dll": "e9f39a344fea524125abe53d0854ec69d159bba1cf34a1497145908942fd91f5",
+    "GalaxyCSharp.dll": "6d2264a2815d92e062a381b566dbba60fc3f4077f997f32d3f7c6decc7129e31",
+    "Lidgren.Network.dll": "272c26c18709ac0e93bcea8ef797dbc26c9a24562277c1a5d6557c3932139faf",
+    "StardewValley.GameData.dll": "9c03497c2d2ac24c94e2f25b3c2fc39ecde1bc97341e514c5f9fdcc1e759cb81",
+    "Steamworks.NET.dll": "98abebbc16c215255a4d39b77501a4b095ad9dca50a7477def3c002bfd0503b4",
+    "System.Data.HashFunction.Core.dll": "7e074642f221764f1c10c21e378ca718dea5460409cd6811f0d7cb8af21c9a18",
+    "System.Data.HashFunction.Interfaces.dll": "991756120a4f30f5091dab4ab80570e196c6eaa441366ef1e15b00faa614b1d7",
+    "System.Data.HashFunction.xxHash.dll": "04e6de2b6b28364366b311d4b7793d1f4aed35c8e745fa62ae48d1e153026567",
+    "xTile.dll": "a7c0a758ac446bb4f7715651478e3097b7b3bb6fbd4daca52bfa8e80ee1e7df1"
+  }
+}

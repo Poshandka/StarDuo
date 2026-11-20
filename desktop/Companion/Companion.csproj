@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <AssemblyName>StarDuo.Companion</AssemblyName>
+    <Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks><PlatformTarget>x64</PlatformTarget>
+    <DefineConstants>$(DefineConstants);PRECOMPILED_PC_CORE;MACOS_PC_CORE</DefineConstants>
+    <DefineConstants Condition="'$(DesktopPlatform)' == 'windows'">$(DefineConstants);WINDOWS_DESKTOP</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../StarDuo.ModLibrary/StarDuo.ModLibrary.csproj" />
+    <Compile Include="../../PcCoreHost/PcCompanion.cs;../../PcCoreHost/MobileWorld.cs;../../PcCoreHost/MobileCheckpoint.cs;../../PcCoreHost/CheckpointMapCodec.cs;../../PcCoreHost/GameBitmapFont.cs;../../PcCoreHost/PcModSettings.cs;../../PcCoreHost/CompanionMapMarkers.cs;../../PcCoreHost/FarmHelpers.cs;../../PcCoreHost/FurnitureEditor.cs;../../PcCoreHost/CompanionMenus.cs;../../ModManagement/CompanionModLibrary.cs" />
+    <Compile Include="../../PcCoreHost/GpuFrameReader.cs" Condition="'$(DesktopPlatform)' != 'windows'" />
+    <Compile Include="../Windows/*.cs" Condition="'$(DesktopPlatform)' == 'windows'" />
+    <Reference Include="Stardew Valley"><HintPath>$(GameReferences)/Stardew Valley.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="StardewValley.GameData"><HintPath>$(GameReferences)/StardewValley.GameData.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="xTile"><HintPath>$(GameReferences)/xTile.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="MonoGame.Framework"><HintPath>$(GameReferences)/MonoGame.Framework.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="StardewModdingAPI"><HintPath>$(SmapiRoot)/StardewModdingAPI.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="SMAPI.Toolkit.CoreInterfaces"><HintPath>$(SmapiRoot)/smapi-internal/SMAPI.Toolkit.CoreInterfaces.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="0Harmony"><HintPath>$(SmapiRoot)/smapi-internal/0Harmony.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>

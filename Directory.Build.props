@@ -1,0 +1,16 @@
+<Project>
+  <PropertyGroup>
+    <StarDuoVersion>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)VERSION').Trim())</StarDuoVersion>
+    <StarDuoBuildNumber>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)APP_BUILD').Trim())</StarDuoBuildNumber>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <TrimmerRemoveSymbols>true</TrimmerRemoveSymbols>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(StarDuoPrivateBuildRoot)' != ''">
+    <BaseIntermediateOutputPath>$(StarDuoPrivateBuildRoot)/obj/$(MSBuildProjectName)/</BaseIntermediateOutputPath>
+    <BaseOutputPath>$(StarDuoPrivateBuildRoot)/bin/$(MSBuildProjectName)/</BaseOutputPath>
+  </PropertyGroup>
+</Project>

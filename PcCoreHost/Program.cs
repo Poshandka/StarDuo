@@ -1,0 +1,564 @@
+using System.Globalization;
+using System.Diagnostics;
+using System.Reflection;
+using System.Runtime.Loader;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Foundation;
+using Microsoft.Xna.Framework;
+using UIKit;
+using StarDuo.ModManagement;
+using StarDuo.ModLibrary;
+using ModLibrary = StarDuo.ModLibrary.ModLibrary;
+
+// The interpreter supports visibility-skipping DynamicMethods. Cecil-generated
+// assemblies cannot access private game fields on Mono, even with access-check
+// attributes, so use the managed DynamicMethod generator for real Harmony IL.
+AppContext.SetData("MonoMod.DMDType","dynamicmethod");
+UIApplication.Main(args, null, typeof(CoreAppDelegate));
+
+[Register("StarDuoPcCoreAppDelegate")]
+public sealed class CoreAppDelegate : UIApplicationDelegate
+{
+#if STARDUO_NATIVE_UI
+    [DllImport("__Internal", EntryPoint="starduo_orientation_mask")]
+    private static extern nuint OrientationMask();
+    public override UIInterfaceOrientationMask GetSupportedInterfaceOrientations(UIApplication application,UIWindow? window)
+        =>(UIInterfaceOrientationMask)(ulong)OrientationMask();
+#endif
+    public override bool FinishedLaunching(UIApplication application, NSDictionary? launchOptions) => true;
+#if PRECOMPILED_PC_CORE
+    public override void WillTerminate(UIApplication application)=>PcCompanion.Suspend();
+#endif
+}
+
+[Register("StarDuoPcCoreSceneDelegate")]
+public sealed class CoreSceneDelegate : UIWindowSceneDelegate
+{
+    public override UIWindow? Window { get; set; }
+    private Game? game;
+    private Assembly? gameAssembly;
+    private object? smapiCore;
+    private readonly Dictionary<string, object?> report = new();
+    private string documentRoot = "";
+    private string? embeddedGame;
+    private UITextView? statusView;
+    private ModLibrary? modLibrary;
+    private ModDiagnostics? diagnostics;
+    private StartupLoadingController? loading;
+    private bool startupAttempted, startupFailed, recoveryVisible, preparing;
+    private readonly Stopwatch startupClock = Stopwatch.StartNew();
+    private long gameStarted;
+    private long playRequested;
+    private readonly List<object> startupPhases = [];
+    private static bool LoadMods=>Environment.GetEnvironmentVariable("STARDUO_CORE_MODE") switch {
+        "smapi"=>true,"vanilla"=>false,_=>Maintenance||NSUserDefaults.StandardUserDefaults.BoolForKey("StarDuo.LoadMods")
+    };
+    private static bool Maintenance => Environment.GetEnvironmentVariable("STARDUO_TEST_RESTORE_PREFERENCES") == "1"
+        || Environment.GetEnvironmentVariable("STARDUO_INTEGRATION_TEST") == "1";
+#if PRECOMPILED_PC_CORE
+    public override void DidEnterBackground(UIScene scene){if(!recoveryVisible)PcCompanion.Suspend();}
+    public override void WillResignActive(UIScene scene){if(!recoveryVisible)PcCompanion.Suspend();}
+#endif
+#if STARDUO_NATIVE_UI
+    [DllImport("__Internal", EntryPoint="starduo_apply_orientation")]
+    private static extern void ApplyOrientation(IntPtr window);
+#endif
+    public override void DidBecomeActive(UIScene scene)
+    {
+#if STARDUO_NATIVE_UI
+        ApplyOrientation(Window?.Handle??IntPtr.Zero);
+#endif
+#if PRECOMPILED_PC_CORE
+        if(!recoveryVisible)PcCompanion.Resume();
+#endif
+    }
+
+    public override void WillConnect(UIScene scene, UISceneSession session, UISceneConnectionOptions connectionOptions)
+    {
+        if (scene is not UIWindowScene windowScene) return;
+        documentRoot = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        // Device tests can run in the installed app while keeping the player's
+        // saves, Mod choices, recovery history and resume checkpoint isolated.
+        // Diagnostic checks need the ordinary SMAPI startup callbacks as well as
+        // a disposable farm. Keep their profiles separate from maintenance runs.
+        var deviceProfile = Environment.GetEnvironmentVariable("STARDUO_ISOLATED_DEVICE_TEST") switch
+        {
+            "1" when Environment.GetEnvironmentVariable("STARDUO_INTEGRATION_TEST") == "1" => "StarDuoDeviceValidation",
+            "mods" => "StarDuoModValidation",
+            "mods-missing" => "StarDuoModDependencyValidation",
+            _ => null
+        };
+        if (deviceProfile is not null)
+        {
+            documentRoot = Path.Combine(NSFileManager.DefaultManager.GetUrls(NSSearchPathDirectory.CachesDirectory,
+                NSSearchPathDomain.User).First().Path!, deviceProfile);
+            var reports = Path.Combine(documentRoot, "TestResults");
+            Directory.CreateDirectory(reports);
+            Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", Path.Combine(documentRoot, "Data"));
+#if PRECOMPILED_PC_CORE
+            var saves=Path.Combine(documentRoot,"Data","StardewValley","Saves");
+            Directory.CreateDirectory(saves);
+            MobileCheckpoint.TestSaveRoot=saves+Path.DirectorySeparatorChar;
+#endif
+            Environment.SetEnvironmentVariable("STARDUO_VALIDATION_DIRECTORY", reports);
+            if (Environment.GetEnvironmentVariable("STARDUO_REMOTE_TEST_REPORT") == "documents")
+                Environment.SetEnvironmentVariable("STARDUO_REMOTE_TEST_REPORT", Path.Combine(reports, "remote-status.json"));
+        }
+        diagnostics = new ModDiagnostics(Path.Combine(documentRoot, "ModDiagnostics"));
+        report["mode"] = LoadMods ? "smapi-pc-core" : "vanilla-pc-core";
+        report["gameplayVerified"] = false;
+        report["smapiVerified"] = false;
+#if PORTABLE_PC_HOST
+        report["runtimeStrategy"] = "portable-interpreter";
+#else
+        report["runtimeStrategy"] = "precompiled-game";
+#endif
+        statusView = new UITextView { Editable = false, Hidden = true };
+        loading = new StartupLoadingController();
+        loading.Show("正在准备游戏资源…");
+        Environment.SetEnvironmentVariable("DM_ROOT", documentRoot);
+        Environment.SetEnvironmentVariable("DM_SAVE", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "StardewValley", "Saves"));
+        Environment.SetEnvironmentVariable("DM_LANG", "zh-Hans");
+        NativeLauncher.ConfigurePaths(documentRoot, Environment.GetEnvironmentVariable("DM_SAVE")!);
+        Window = new UIWindow(windowScene) { RootViewController = loading };
+        Window.MakeKeyAndVisible();
+#if STARDUO_NATIVE_UI
+        ApplyOrientation(Window.Handle);
+#endif
+        AppDomain.CurrentDomain.UnhandledException += (_, arguments) =>
+        {
+            if (!Maintenance) diagnostics.Fail(arguments.ExceptionObject as Exception ?? new Exception(arguments.ExceptionObject.ToString()));
+        };
+        Save("starting");
+        UIApplication.SharedApplication.BeginInvokeOnMainThread(() => Prepare(windowScene));
+    }
+
+    private async void Prepare(UIWindowScene scene,bool startGame=false)
+    {
+        if (preparing) return;
+        preparing = true;
+        try
+        {
+            var mode = Environment.GetEnvironmentVariable("STARDUO_LIBRARY_MODE")??"launcher";
+            if(mode=="launcher"&&!startGame&&(!LoadMods||(!diagnostics!.RecoveryRequested&&!diagnostics.PreviousIncomplete&&diagnostics.ReadError is null)))
+            {
+                // A companion phone needs neither a game installation nor a
+                // running core. Show the shared launcher before staging either.
+                if(!NativeLauncher.Show(Window!.RootViewController!,()=>Prepare(scene,startGame:true),()=>
+                {
+                    modLibrary??=PrepareModLibrary(NSBundle.MainBundle.BundlePath);
+                    return new UINavigationController(new ModLibraryController(modLibrary,NativeLauncher.CloseMods,gameRunning:true,
+                        diagnostics:diagnostics,diagnose:()=>ShowRecovery(scene)));
+                }))throw new InvalidDataException("The bundled Stardew launcher is missing or invalid.");
+                Save("launcher-ready");return;
+            }
+            playRequested = Stopwatch.GetTimestamp();
+            if(startGame){loading?.Show("正在准备游戏资源…");Window!.RootViewController=loading;}
+            var gameRoot=Path.Combine(documentRoot,"Game");
+            var bundledRuntime=Path.Combine(NSBundle.MainBundle.BundlePath,"GameRuntime");
+            string bundleRoot = NSBundle.MainBundle.BundlePath;
+            bool needsLibrary = mode=="manager" || (LoadMods && mode is ("1" or "launcher"));
+            // Game resources and the writable Mod library have separate roots.
+            // A companion-only launch has already returned above.
+            Task<(ModLibrary Library, double Milliseconds)>? prepareMods = needsLibrary && modLibrary is null && (Maintenance || !diagnostics!.RecoveryRequested)
+                ? Task.Run(() => {
+                    var clock = Stopwatch.StartNew();
+                    return (PrepareModLibrary(bundleRoot), clock.Elapsed.TotalMilliseconds);
+                }) : null;
+            // A complete IPA can run vanilla directly from its signed resources.
+            // An existing imported Content directory keeps its own installation.
+            embeddedGame=!LoadMods && mode!="manager" && !GameResourceInstaller.IsInstalled(gameRoot) &&
+                File.Exists(Path.Combine(bundleRoot,"StarDuoFullPackage.json")) && GameResourceInstaller.IsInstalled(bundledRuntime)
+                ? bundledRuntime:null;
+            if(embeddedGame!=null){report["resourcesInBundle"]=true;Save("resources-ready");}
+            else if(Directory.Exists(bundledRuntime))
+            {
+                string index = Path.Combine(NSBundle.MainBundle.BundlePath, "GameRuntimeManifest.json");
+                var updates = new ResourceProgress(value => UIApplication.SharedApplication.BeginInvokeOnMainThread(() =>
+                    loading?.Show("正在准备游戏资源…", (double)value.CompletedFiles / Math.Max(1, value.TotalFiles))));
+                var install = Task.Run(() => BundledRuntimeInstaller.Install(bundledRuntime,
+                    index, gameRoot, Path.Combine(documentRoot, "RuntimeCache", "installed.json"), updates));
+                if (prepareMods is not null)
+                {
+                    if (await Task.WhenAny(install, prepareMods) == install && install.IsCompletedSuccessfully && !prepareMods.IsCompleted)
+                        loading?.Show("正在准备 Mod…");
+                    await Task.WhenAll(install, prepareMods);
+                }
+                report["resourcePreparation"] = await install;
+                Save("resources-ready");
+                if(!GameResourceInstaller.IsInstalled(gameRoot))
+                {
+                    Window!.RootViewController=new GameSetupController(gameRoot,()=>Prepare(scene));
+                    Save("resource-import-required");return;
+                }
+            }
+            if (LoadMods && !Maintenance && diagnostics!.RecoveryRequested) { Start(scene, safeMode: true); return; }
+            if (needsLibrary)
+            {
+                if (prepareMods is not null)
+                {
+                    if (!prepareMods.IsCompleted) loading?.Show("正在准备 Mod…");
+                    var prepared = await prepareMods;
+                    modLibrary = prepared.Library;
+                    report["modPreparationMilliseconds"] = Math.Round(prepared.Milliseconds, 2);
+                }
+                modLibrary ??= await Task.Run(() => PrepareModLibrary(bundleRoot));
+                Save("mod-library-ready");
+                if (!Maintenance && (diagnostics!.PreviousIncomplete || diagnostics.ReadError is not null))
+                { ShowRecovery(scene); return; }
+                if (mode == "manager")
+                {
+                    Window!.RootViewController = new UINavigationController(new ModLibraryController(modLibrary, () => Start(scene),
+                        diagnostics: diagnostics, diagnose: () => ShowRecovery(scene)));
+                    Save("mod-manager-ready");
+                    return;
+                }
+                if (mode == "launcher"&&!startGame)
+                {
+                    if (!NativeLauncher.Show(Window!.RootViewController!, () => Start(scene), () =>
+                    {
+                        var controller = new ModLibraryController(modLibrary!, NativeLauncher.CloseMods, gameRunning: true,
+                            diagnostics: diagnostics, diagnose: () => ShowRecovery(scene));
+                        return new UINavigationController(controller);
+                    })) throw new InvalidDataException("The bundled Stardew launcher is missing or invalid.");
+                    Save("launcher-ready");
+                    return;
+                }
+            }
+            Start(scene);
+        }
+        catch (Exception error)
+        {
+            if (!Maintenance)
+            {
+                if (diagnostics!.Current is null) diagnostics.Begin([], false);
+                diagnostics.Fail(error);
+            }
+            Save("failed", error.ToString()); ShowRecovery(scene, error: error.Message);
+        }
+        finally { preparing = false; }
+    }
+
+    private ModLibrary PrepareModLibrary(string bundleRoot)
+    {
+        var library = new ModLibrary(Path.Combine(documentRoot, "ModLibrary"), Path.Combine(documentRoot, "Game", "Mods"));
+        string seed = Path.Combine(bundleRoot, "ModSeed.zip");
+        if (!File.Exists(seed)) seed = Path.Combine(documentRoot, "ModImports", "OriginalModBundle.zip");
+        string seeded = Path.Combine(documentRoot, "ModLibrary", ".seed-imported");
+        if (!File.Exists(seeded) && File.Exists(seed))
+        {
+            if (library.GetStates().Count == 0) { using var archive = File.OpenRead(seed); library.ImportZip(archive); }
+            File.WriteAllText(seeded, "1");
+        }
+        string gmcmSeed = Path.Combine(bundleRoot, "ModSeed-GMCM.zip");
+        string gmcmMarker = Path.Combine(documentRoot, "ModLibrary", ".gmcm-seeded-1");
+        if (!File.Exists(gmcmMarker) && File.Exists(gmcmSeed))
+        {
+            if (!library.GetStates().Any(state => state.Package.UniqueID == "spacechase0.GenericModConfigMenu"))
+            { using var archive = File.OpenRead(gmcmSeed); library.ImportZip(archive); }
+            File.WriteAllText(gmcmMarker, "1");
+        }
+        library.InstallBundledCosmetics(bundleRoot);
+        return library;
+    }
+
+    private void Start(UIWindowScene scene, bool safeMode = false)
+    {
+        if (startupAttempted) { ShowRecovery(scene); return; }
+        startupAttempted = true; recoveryVisible = false;
+        gameStarted = Stopwatch.GetTimestamp();
+        loading?.Show("正在启动游戏…");
+        Save("game-starting");
+        try
+        {
+            var gameRoot = embeddedGame??Path.Combine(documentRoot, "Game");
+            var loadSteps = new Dictionary<string, double>();
+            var loadClock = Stopwatch.StartNew();
+            void Step(string name) { loadSteps[name] = Math.Round(loadClock.Elapsed.TotalMilliseconds, 2); loadClock.Restart(); }
+            report["gameLoadSteps"] = loadSteps;
+            bool usesSmapi=LoadMods;
+#if PRECOMPILED_PC_CORE
+            MobileCheckpoint.StockFarmRestore=!usesSmapi;
+#endif
+            report["mode"]=usesSmapi?"smapi-pc-core":"vanilla-pc-core";
+            if(!usesSmapi)report["modPreparationMilliseconds"]=0;
+            try { if(usesSmapi)modLibrary ??= new ModLibrary(Path.Combine(documentRoot,"ModLibrary"),Path.Combine(gameRoot,"Mods")); }
+            catch (Exception catalogError) when (safeMode) { report["modCatalogError"] = catalogError.Message; }
+            var selected = usesSmapi ? modLibrary?.GetStates().Where(state => state.Package.Enabled && !state.Package.PendingDelete)
+                .Select(state => state.Package.UniqueID).ToArray() ?? [] : [];
+            if (!Maintenance) diagnostics!.Begin(selected, safeMode);
+            Environment.SetEnvironmentVariable("STARDUO_RECOVERY_MODE", safeMode ? "1" : "0");
+            report["recoveryMode"] = safeMode;
+            if (usesSmapi && !safeMode) modLibrary?.ApplyBeforeGameStart();
+            Step("modActivation");
+            report["selectedModIds"] = selected;
+            var gameDll = Path.Combine(gameRoot, "Stardew Valley.dll");
+            if (!File.Exists(gameDll)) throw new FileNotFoundException("Game inputs have not been staged into this test container.", gameDll);
+            var fingerprint = Path.Combine(NSBundle.MainBundle.BundlePath, "CompiledCore.json");
+            if (File.Exists(fingerprint))
+            {
+                using var expected = JsonDocument.Parse(File.ReadAllText(fingerprint));
+                using var input = File.OpenRead(gameDll);
+                var actual = Convert.ToHexString(SHA256.HashData(input)).ToLowerInvariant();
+                if (actual != expected.RootElement.GetProperty("preparedSHA256").GetString())
+                    throw new InvalidDataException("The staged game core does not match this private precompiled test build.");
+                report["precompiledGameSHA256"] = actual;
+            }
+            Step("coreVerification");
+            Directory.SetCurrentDirectory(gameRoot);
+            Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
+            AssemblyLoadContext.Default.Resolving += (context, name) =>
+            {
+                if (name.Name == "MonoGame.Framework") return typeof(Game).Assembly;
+                if (name.Name == "SkiaSharp") return typeof(SkiaSharp.SKBitmap).Assembly;
+                if (name.Name == "TextCopy") return typeof(TextCopy.ClipboardService).Assembly;
+                foreach (var relative in new[] { name.Name + ".dll", Path.Combine("smapi-internal", name.Name + ".dll") })
+                {
+                    var path = Path.Combine(gameRoot, relative);
+                    if (File.Exists(path)) return context.LoadFromAssemblyPath(path);
+                }
+                return null;
+            };
+            typeof(TitleContainer).GetProperty("Location", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)!.SetValue(null, gameRoot);
+            gameAssembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(gameDll);
+            Step("assemblyLoad");
+#if PRECOMPILED_PC_CORE
+            if (Environment.GetEnvironmentVariable("STARDUO_NATIVE_UI") != "0")
+            {
+                var lz4 = NativeLz4Library();
+                if (lz4 == IntPtr.Zero) throw new DllNotFoundException("The linked LAN compression entry points are unavailable.");
+                NativeLibrary.SetDllImportResolver(gameAssembly, (name, assembly, path) => name == "liblwjgl_lz4" ? lz4 : IntPtr.Zero);
+                report["lanCompressionLinked"] = true;
+                var codecType = gameAssembly.GetType("StardewValley.Network.Compress.LZ4NetCompression", true)!;
+                var codec = Activator.CreateInstance(codecType)!;
+                var input = Enumerable.Range(0, 65536).Select(index => (byte)(index / 7 % 251)).ToArray();
+                var packed = (byte[])codecType.GetMethod("CompressAbove")!.Invoke(codec, [input, 256])!;
+                var unpacked = (byte[])codecType.GetMethod("DecompressBytes")!.Invoke(codec, [packed])!;
+                if (!input.SequenceEqual(unpacked)) throw new InvalidDataException("The original LAN codec failed its native round-trip check.");
+                report["lanCompressionSelfTest"] = new { inputBytes = input.Length, packedBytes = packed.Length, passed = true };
+            }
+            Step("lanCodecInitialization");
+            var selectedLanguage = NativeLauncher.Language;
+            StardewValley.LocalizedContentManager.CurrentLanguageCode = selectedLanguage.Split('-')[0] switch
+            {
+                "ja" => StardewValley.LocalizedContentManager.LanguageCode.ja,
+                "fr" => StardewValley.LocalizedContentManager.LanguageCode.fr,
+                "de" => StardewValley.LocalizedContentManager.LanguageCode.de,
+                "es" => StardewValley.LocalizedContentManager.LanguageCode.es,
+                "pt" => StardewValley.LocalizedContentManager.LanguageCode.pt,
+                "ru" => StardewValley.LocalizedContentManager.LanguageCode.ru,
+                "ko" => StardewValley.LocalizedContentManager.LanguageCode.ko,
+                "it" => StardewValley.LocalizedContentManager.LanguageCode.it,
+                "zh" => StardewValley.LocalizedContentManager.LanguageCode.zh,
+                _ => StardewValley.LocalizedContentManager.LanguageCode.en,
+            };
+            Step("languageInitialization");
+#endif
+            report["gameAssembly"] = gameAssembly.FullName;
+            report["frameworkAssembly"] = typeof(Game).Assembly.FullName;
+            Save("game-assembly-loaded");
+
+            var program = gameAssembly.GetType("StardewValley.Program", throwOnError: true)!;
+            program.GetField("releaseBuild", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)?.SetValue(null, true);
+            var nullSdkType = gameAssembly.GetType("StardewValley.SDKs.NullSDKHelper");
+            if (nullSdkType is not null)
+            {
+                var sdk = Activator.CreateInstance(nullSdkType);
+                var field = program.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
+                    .SingleOrDefault(candidate => candidate.FieldType.IsAssignableFrom(nullSdkType));
+                if (field is null) throw new MissingFieldException("No SDK helper storage was found for the game's offline SDK implementation.");
+                field.SetValue(null, sdk);
+                report["sdkImplementation"] = nullSdkType.FullName;
+            }
+            var runner = gameAssembly.GetType("StardewValley.GameRunner", throwOnError: true)!;
+            if (usesSmapi)
+            {
+                var modsPath = safeMode ? Path.Combine(documentRoot, "ModDiagnostics", "SafeMods", Guid.NewGuid().ToString("N"))
+                    : Path.Combine(gameRoot, "Mods");
+                Directory.CreateDirectory(modsPath);
+                var smapi = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(gameRoot, "StardewModdingAPI.dll"));
+                var core = smapi.GetType("StardewModdingAPI.Framework.SCore", throwOnError: true)!;
+                smapiCore = Activator.CreateInstance(core, [modsPath, false, (bool?)false])!;
+                core.GetProperty("HostOwnsLifetime")!.SetValue(smapiCore, true);
+                core.GetProperty("HostExitRequested")!.SetValue(smapiCore, new Action<int>(code =>
+                {
+                    if (code != 0 && !Maintenance)
+                    {
+                        startupFailed = true;
+                        if (diagnostics!.Current?.Phase != "failed") diagnostics.Fail(new Exception("SMAPI exited with code " + code));
+                        UIApplication.SharedApplication.BeginInvokeOnMainThread(() => ShowRecovery(scene));
+                    }
+                }));
+                if (!Maintenance)
+                {
+                    core.GetProperty("HostModDiagnostic")!.SetValue(smapiCore, new Action<string,string,string,string>(diagnostics!.Notify));
+                    core.GetProperty("HostModLog")!.SetValue(smapiCore, new Action<string,string,string>((id, level, message) =>
+                    {
+                        diagnostics!.LogError(id, level, message);
+                        if (id == "SMAPI" && level == "Critical")
+                        { startupFailed = true; diagnostics.Fail(new Exception(message)); }
+                    }));
+                }
+                report["smapiAssembly"] = smapi.FullName;
+                Save("smapi-constructed");
+                loading?.Show("正在加载游戏画面和 Mod…");
+                loadClock.Restart();
+                core.GetMethod("RunInteractively")!.Invoke(smapiCore, null);
+                Step("smapiRunAndFirstAssets");
+                game = core.GetField("Game", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance)?.GetValue(smapiCore) as Game
+                    ?? throw new InvalidOperationException("SMAPI did not initialize a game. Inspect its generated log for the cause.");
+            }
+            else
+            {
+                game = (Game)Activator.CreateInstance(runner)!;
+                runner.GetField("instance", BindingFlags.Public | BindingFlags.Static)?.SetValue(null, game);
+                game.Content.RootDirectory = "Content";
+                if (!Maintenance) diagnostics!.Notify("", "ready", "", "");
+            }
+            var gameWindow = game.Services.GetService(typeof(UIWindow)) as UIWindow
+                ?? throw new InvalidOperationException("The iOS graphics platform did not provide its window.");
+            gameWindow.WindowScene = scene;
+            Window = gameWindow;
+            game.Components.Add(new FrameMonitor(game, this));
+#if PRECOMPILED_PC_CORE
+            if (Environment.GetEnvironmentVariable("STARDUO_NATIVE_UI") != "0")
+            {
+                ModLibrary OpenLibrary()=>modLibrary??=safeMode
+                    ? new ModLibrary(Path.Combine(documentRoot,"ModDiagnostics","SafeLibrary"),Path.Combine(documentRoot,"ModDiagnostics","SafeLibraryMods"))
+                    : PrepareModLibrary(NSBundle.MainBundle.BundlePath);
+                game.Components.Add(new PcCompanion(game, new CompanionModLibrary(OpenLibrary, () => Window?.RootViewController, diagnostics!,usesSmapi)));
+            }
+#endif
+            Save("game-constructed");
+            if (!usesSmapi) game.Run();
+            Save("async-game-started");
+        }
+        catch (Exception ex)
+        {
+            startupFailed = true;
+            if (!Maintenance) diagnostics!.Fail(ex);
+            Save("failed", ex.ToString());
+            ShowRecovery(scene, error: ex.GetBaseException().Message);
+        }
+    }
+
+    private void ShowRecovery(UIWindowScene scene, string? error = null)
+    {
+        recoveryVisible = true;
+        var oldWindow = Window;
+        Window = new UIWindow(scene)
+        {
+            RootViewController = new UINavigationController(new ModRecoveryController(modLibrary, diagnostics!,
+                safeMode => Start(scene, safeMode), startupAttempted, error))
+        };
+        Window.MakeKeyAndVisible();
+        if (oldWindow is not null) oldWindow.Hidden = true;
+    }
+
+#if PRECOMPILED_PC_CORE
+    [DllImport("__Internal", EntryPoint="starduo_lz4_library")]
+    private static extern IntPtr NativeLz4Library();
+    // The iOS linker exports __Internal imports discovered in host metadata.
+    // Keep the original game's three dynamically resolved names in that set.
+    [DllImport("__Internal", EntryPoint="Java_org_lwjgl_util_lz4_LZ4_LZ4_1compressBound")]
+    private static extern int NativeLz4Bound(IntPtr environment, IntPtr type, int size);
+    [DllImport("__Internal", EntryPoint="Java_org_lwjgl_util_lz4_LZ4_nLZ4_1compress_1default")]
+    private static extern int NativeLz4Compress(IntPtr environment, IntPtr type, byte[] source, IntPtr destination, int size, int capacity);
+    [DllImport("__Internal", EntryPoint="Java_org_lwjgl_util_lz4_LZ4_nLZ4_1decompress_1safe")]
+    private static extern int NativeLz4Decompress(IntPtr environment, IntPtr type, IntPtr source, [Out] byte[] destination, int size, int capacity);
+#endif
+
+    private void Save(string stage, string? error = null)
+    {
+        if (stage != "drawing" && stage != (report.GetValueOrDefault("stage") as string))
+            startupPhases.Add(new { stage, milliseconds = Math.Round(startupClock.Elapsed.TotalMilliseconds, 2) });
+        report["startupPhases"] = startupPhases;
+        report["stage"] = stage;
+        report["timestampUtc"] = DateTime.UtcNow.ToString("O");
+        if (error is not null) report["error"] = error;
+        Directory.CreateDirectory(documentRoot);
+        var json = JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true });
+        File.WriteAllText(Path.Combine(documentRoot, "pc-core-status.json"), json);
+        Console.WriteLine(json);
+        if (statusView is not null) statusView.Text = json;
+    }
+
+    [DllImport("__Internal", EntryPoint="starduo_native_fps")]
+    private static extern void NativeFramesPerSecond(double frames);
+
+    private sealed class FrameMonitor : DrawableGameComponent
+    {
+        private readonly CoreSceneDelegate owner;
+        private int draws;
+        private bool recordedPlayable;
+        private long lastReport = Stopwatch.GetTimestamp();
+        private int lastReportDraws;
+        private readonly PerformanceRecorder performance = new();
+        public FrameMonitor(Game game, CoreSceneDelegate owner) : base(game) { this.owner = owner; }
+        public override void Draw(GameTime gameTime)
+        {
+            draws++;
+            if (draws == 1)
+            {
+                owner.report["firstFrameMilliseconds"] = Math.Round(owner.startupClock.Elapsed.TotalMilliseconds, 2);
+                owner.report["gameStartToFirstFrameMilliseconds"] = Math.Round(Stopwatch.GetElapsedTime(owner.gameStarted).TotalMilliseconds, 2);
+            }
+            performance.Sample();
+            bool justPlayable = false;
+#if PRECOMPILED_PC_CORE
+            if (!recordedPlayable && PcCompanion.FarmerCanMove)
+            {
+                justPlayable = recordedPlayable = true;
+                owner.report["playToControlMilliseconds"] = Math.Round(Stopwatch.GetElapsedTime(owner.playRequested).TotalMilliseconds, 2);
+            }
+#endif
+            if (draws == 1 || justPlayable || draws % 120 == 0)
+            {
+                var now = Stopwatch.GetTimestamp();
+                if (draws > 1)
+                    owner.report["recentFramesPerSecond"] = Math.Round((draws - lastReportDraws) / Stopwatch.GetElapsedTime(lastReport, now).TotalSeconds, 2);
+                if (draws > 1 && Environment.GetEnvironmentVariable("STARDUO_NATIVE_UI") != "0")
+                    NativeFramesPerSecond((double)owner.report["recentFramesPerSecond"]!);
+                lastReport = now;
+                lastReportDraws = draws;
+                owner.report["draws"] = draws;
+                var game1 = owner.gameAssembly?.GetType("StardewValley.Game1");
+                var menu = game1?.GetField("activeClickableMenu", BindingFlags.Public | BindingFlags.Static)?.GetValue(null)
+                    ?? game1?.GetProperty("activeClickableMenu", BindingFlags.Public | BindingFlags.Static)?.GetValue(null);
+                owner.report["activeMenu"] = menu?.GetType().FullName;
+                owner.report["gameIsActive"] = Game.IsActive;
+                owner.report["targetFrameMilliseconds"] = Game.TargetElapsedTime.TotalMilliseconds;
+                if (owner.smapiCore is not null)
+                {
+                    var context = owner.smapiCore.GetType().Assembly.GetType("StardewModdingAPI.Context");
+                    owner.report["smapiVerified"] = context?.GetProperty("IsGameLaunched", BindingFlags.Public | BindingFlags.Static)?.GetValue(null) as bool? == true;
+                    owner.report["worldReady"] = context?.GetProperty("IsWorldReady", BindingFlags.Public | BindingFlags.Static)?.GetValue(null) as bool? == true;
+                    if (!Maintenance && !owner.startupFailed && owner.report["smapiVerified"] is true)
+                        owner.diagnostics!.MarkHealthy();
+                }
+                else {
+#if PRECOMPILED_PC_CORE
+                    owner.report["worldReady"]=MobileWorld.Ready;
+#endif
+                    if (!Maintenance && !owner.startupFailed) owner.diagnostics!.MarkHealthy();
+                }
+                owner.report["modDiagnostics"] = owner.diagnostics?.Current;
+                owner.Save("drawing");
+            }
+            base.Draw(gameTime);
+        }
+    }
+
+    private sealed class ResourceProgress(Action<BundledRuntimeInstaller.Progress> update) : IProgress<BundledRuntimeInstaller.Progress>
+    {
+        private long last;
+        public void Report(BundledRuntimeInstaller.Progress value)
+        {
+            long now = Stopwatch.GetTimestamp();
+            if (value.CompletedFiles != value.TotalFiles && last != 0 && Stopwatch.GetElapsedTime(last, now).TotalMilliseconds < 100) return;
+            last = now; update(value);
+        }
+    }
+}

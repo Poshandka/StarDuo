@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework><OutputType>Exe</OutputType><AssemblyName>StarDuo</AssemblyName>
+    <AssemblyTitle>Stardew</AssemblyTitle><Product>Stardew</Product>
+    <Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><LangVersion>latest</LangVersion>
+    <PlatformTarget>x64</PlatformTarget>
+  </PropertyGroup>
+  <ItemGroup><ProjectReference Include="../../StarDuo.ModLibrary/StarDuo.ModLibrary.csproj" /></ItemGroup>
+</Project>

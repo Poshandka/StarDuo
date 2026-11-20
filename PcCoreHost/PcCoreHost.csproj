@@ -1,0 +1,116 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-ios27.2</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <SupportedOSPlatformVersion>18.0</SupportedOSPlatformVersion>
+    <ApplicationId>org.nxnative.stardew.pccore.dev</ApplicationId>
+    <ApplicationTitle>Stardew</ApplicationTitle>
+    <ApplicationVersion>$(StarDuoBuildNumber)</ApplicationVersion>
+    <ApplicationDisplayVersion>$(StarDuoVersion)</ApplicationDisplayVersion>
+    <!-- Keep the interpreter available for imported PC assemblies and generated
+         Harmony methods; compile bundled platform/framework assemblies ahead of time. -->
+    <MtouchInterpreter>all,-MonoGame.Framework,-PcCoreHost,-StarDuo.ModRuntime,-Microsoft.iOS</MtouchInterpreter>
+    <MtouchUseLlvm Condition="$(RuntimeIdentifier.StartsWith('iossimulator-'))">false</MtouchUseLlvm>
+    <MtouchLink>None</MtouchLink>
+    <PublishTrimmed>true</PublishTrimmed>
+    <EnableCodeSigning>false</EnableCodeSigning>
+    <StarDuoDependencyRoot Condition="'$(StarDuoDependencyRoot)' == ''">$(PcPrivateInputs)</StarDuoDependencyRoot>
+    <StarDuoNativeUIRoot Condition="'$(StarDuoNativeUIRoot)' == ''">$(StarDuoDependencyRoot)/NativeUI</StarDuoNativeUIRoot>
+    <StarDuoMonoGameAssembly Condition="'$(StarDuoMonoGameAssembly)' == ''">$(StarDuoDependencyRoot)/ConcernedApe-MonoGame-88e9a3dfbf24/Artifacts/MonoGame.Framework/iOS/Release/MonoGame.Framework.dll</StarDuoMonoGameAssembly>
+    <StarDuoUISourceRoot Condition="'$(StarDuoUISourceRoot)' == ''">$(MSBuildThisFileDirectory)..</StarDuoUISourceRoot>
+    <PrecompilePcCore Condition="'$(PrecompilePcCore)' == ''">false</PrecompilePcCore>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(PrecompilePcCore)' == 'true'">
+    <DefineConstants>$(DefineConstants);PRECOMPILED_PC_CORE</DefineConstants>
+    <MtouchInterpreter>$(MtouchInterpreter),-Stardew Valley,-StardewValley.GameData,-xTile,-Lidgren.Network,-BmFont</MtouchInterpreter>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(PortablePcHost)' == 'true'">
+    <!-- The portable host keeps game-facing code interpreted. Its native
+         executable must not contain an owner's AOT-compiled game bodies. -->
+    <DefineConstants>$(DefineConstants);PORTABLE_PC_HOST</DefineConstants>
+    <MtouchInterpreter>all,-MonoGame.Framework,-StarDuo.ModRuntime,-Microsoft.iOS</MtouchInterpreter>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(BundlePrivateRuntime)' == 'true'">
+    <PreparedModSeeds>$(BaseIntermediateOutputPath)PreparedModSeeds/$(RuntimeIdentifier)</PreparedModSeeds>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(BundlePrivateRuntime)' == 'true'">
+    <BundleResource Include="$(PcPrivateInputs)/RuntimeBundle/GameRuntime/**/*" LogicalName="GameRuntime/%(RecursiveDir)%(Filename)%(Extension)" />
+    <StarDuoModSeed Include="$(PcPrivateInputs)/RuntimeBundle/ModSeed*.zip" />
+    <StarDuoCosmeticInput Include="$(StarDuoDependencyRoot)/RuntimeBundle/CosmeticMods/*.zip" />
+    <BundleResource Include="$(PreparedModSeeds)/ModSeed.zip" LogicalName="ModSeed.zip" Condition="Exists('$(PcPrivateInputs)/RuntimeBundle/ModSeed.zip')" />
+    <BundleResource Include="$(PreparedModSeeds)/ModSeed-GMCM.zip" LogicalName="ModSeed-GMCM.zip" Condition="Exists('$(PcPrivateInputs)/RuntimeBundle/ModSeed-GMCM.zip')" />
+    <BundleResource Include="@(StarDuoCosmeticInput->'$(PreparedModSeeds)/CosmeticMods/%(Filename)%(Extension)')" LogicalName="CosmeticMods/%(Filename)%(Extension)" />
+    <BundleResource Include="$(PcPrivateInputs)/RuntimeBundle/stardew-wiki.json" LogicalName="dm/stardew-wiki.json" />
+    <BundleResource Include="$(StarDuoUISourceRoot)/dm/ios/Sources/zh-Hans.lproj/Companion.strings" LogicalName="zh-Hans.lproj/Companion.strings" />
+    <BundleResource Include="$(PcPrivateInputs)/RuntimeBundle/LauncherAssets/**/*" LogicalName="%(RecursiveDir)%(Filename)%(Extension)" Condition="Exists('$(PcPrivateInputs)/RuntimeBundle/LauncherAssets')" />
+    <BundleResource Include="$(PcPrivateInputs)/RuntimeBundle/StarDuoFullPackage.json" LogicalName="StarDuoFullPackage.json" Condition="Exists('$(PcPrivateInputs)/RuntimeBundle/StarDuoFullPackage.json')" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(UseStarDuoNativeUI)' == 'true'">
+    <DefineConstants>$(DefineConstants);STARDUO_NATIVE_UI</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(UseStarDuoNativeUI)' == 'true'">
+    <NativeReference Include="$(StarDuoNativeUIRoot)/iphonesimulator/libStarDuoNativeUI.a" Condition="$(RuntimeIdentifier.StartsWith('iossimulator-'))">
+      <Kind>Static</Kind><ForceLoad>true</ForceLoad><LinkWithSwiftSystemLibraries>true</LinkWithSwiftSystemLibraries>
+      <Frameworks>UIKit Foundation SwiftUI Combine GameController CoreHaptics AVFAudio CoreMotion QuartzCore CoreText Metal Network Security ImageIO</Frameworks>
+    </NativeReference>
+    <NativeReference Include="$(StarDuoNativeUIRoot)/iphoneos/libStarDuoNativeUI.a" Condition="'$(RuntimeIdentifier)' == 'ios-arm64'">
+      <Kind>Static</Kind><ForceLoad>true</ForceLoad><LinkWithSwiftSystemLibraries>true</LinkWithSwiftSystemLibraries>
+      <Frameworks>UIKit Foundation SwiftUI Combine GameController CoreHaptics AVFAudio CoreMotion QuartzCore CoreText Metal Network Security ImageIO</Frameworks>
+    </NativeReference>
+    <NativeReference Include="$(StarDuoDependencyRoot)/ANGLE-a92df08/libEGL.xcframework"><Kind>Framework</Kind></NativeReference>
+    <NativeReference Include="$(StarDuoDependencyRoot)/ANGLE-a92df08/libGLESv2.xcframework"><Kind>Framework</Kind></NativeReference>
+  </ItemGroup>
+  <PropertyGroup Condition="'$(PrecompilePcCore)' == 'true' and '$(PrecompileRuntimeBcl)' == 'true'">
+    <MtouchInterpreter>-all</MtouchInterpreter>
+  </PropertyGroup>
+  <Target Name="RequirePrivateGameBuildRoot" BeforeTargets="PrepareForBuild" Condition="'$(PrecompilePcCore)' == 'true'">
+    <Error Condition="'$(StarDuoPrivateBuildRoot)' == ''" Text="Precompiled game experiments must use an external StarDuoPrivateBuildRoot; proprietary game outputs must stay outside the source workspace." />
+  </Target>
+  <Target Name="PrepareModSeeds" BeforeTargets="PrepareForBuild" Condition="'$(BundlePrivateRuntime)' == 'true' and ('@(StarDuoModSeed)' != '' or '@(StarDuoCosmeticInput)' != '')"
+          Inputs="$(MSBuildProjectDirectory)/../prepare_mod_seeds.py;@(StarDuoModSeed);@(StarDuoCosmeticInput)"
+          Outputs="@(StarDuoModSeed->'$(PreparedModSeeds)/%(Filename)%(Extension)');@(StarDuoCosmeticInput->'$(PreparedModSeeds)/CosmeticMods/%(Filename)%(Extension)')">
+    <Exec Command="python3 &quot;$(MSBuildProjectDirectory)/../prepare_mod_seeds.py&quot; --runtime &quot;$(PcPrivateInputs)/RuntimeBundle&quot; --cosmetics &quot;$(StarDuoDependencyRoot)/RuntimeBundle/CosmeticMods&quot; --output &quot;$(PreparedModSeeds)&quot;" />
+  </Target>
+  <Target Name="IndexBundledRuntime" BeforeTargets="PrepareForBuild" Condition="'$(BundlePrivateRuntime)' == 'true'">
+    <Error Condition="'$(StarDuoPrivateBuildRoot)' == ''" Text="Bundled runtime indexes must use an external StarDuoPrivateBuildRoot." />
+    <Exec Command="python3 &quot;$(MSBuildProjectDirectory)/../build_runtime_manifest.py&quot; --runtime &quot;$(PcPrivateInputs)/RuntimeBundle/GameRuntime&quot; --output &quot;$(StarDuoPrivateBuildRoot)/RuntimeManifests/$(RuntimeIdentifier)/GameRuntimeManifest.json&quot;" />
+    <ItemGroup><BundleResource Include="$(StarDuoPrivateBuildRoot)/RuntimeManifests/$(RuntimeIdentifier)/GameRuntimeManifest.json" LogicalName="GameRuntimeManifest.json" /></ItemGroup>
+  </Target>
+  <!-- This SDK's incremental manifest target omits the main plist from its
+       inputs. Track it explicitly so orientation/scene edits reach the app. -->
+  <Target Name="TrackStarDuoManifest" BeforeTargets="_CompileAppManifest">
+    <ItemGroup><_CompileAppManifestInputFile Include="$(MSBuildProjectDirectory)/Info.plist" /></ItemGroup>
+  </Target>
+  <!-- The SDK only timestamps each AOT input itself. Game dependencies can
+       change while its own assembly stays identical, leaving an unusable
+       native module. Invalidate only modules with changed managed MVIDs. -->
+  <Target Name="TrackStarDuoAotDependencies" BeforeTargets="_AOTCompile" Condition="'$(PrecompilePcCore)' == 'true'">
+    <Exec Command="python3 &quot;$(MSBuildProjectDirectory)/../invalidate_aot_cache.py&quot; &quot;$(IntermediateLinkDir)&quot; &quot;$(_AOTOutputDirectory)&quot;" />
+  </Target>
+  <ItemGroup>
+    <BundleResource Include="../Vendor/lz4/LICENSE" LogicalName="ThirdPartyNotices/LZ4.txt" />
+    <Reference Include="MonoGame.Framework">
+      <HintPath>$(StarDuoMonoGameAssembly)</HintPath>
+    </Reference>
+    <ProjectReference Include="../StarDuo.ModRuntime/StarDuo.ModRuntime.csproj" />
+    <ProjectReference Include="../ModManagement/ModManagement.csproj" />
+    <ProjectReference Include="../TextCopy.Ios/TextCopy.Ios.csproj" />
+    <PackageReference Include="SkiaSharp" Version="2.88.9" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(PrecompilePcCore)' == 'true'">
+    <Reference Include="Stardew Valley" HintPath="$(PcPrivateInputs)/PreparedGame/Stardew Valley.dll" />
+    <Reference Include="StardewValley.GameData" HintPath="$(PcPrivateInputs)/GameInputs/StardewValley.GameData.dll" />
+    <Reference Include="xTile" HintPath="$(PcPrivateInputs)/GameInputs/xTile.dll" />
+    <Reference Include="Lidgren.Network" HintPath="$(PcPrivateInputs)/GameInputs/Lidgren.Network.dll" />
+    <Reference Include="BmFont" HintPath="$(PcPrivateInputs)/GameInputs/BmFont.dll" />
+    <Reference Include="GalaxyCSharp" HintPath="$(PcPrivateInputs)/GameInputs/GalaxyCSharp.dll" />
+    <Reference Include="Steamworks.NET" HintPath="$(PcPrivateInputs)/GameInputs/Steamworks.NET.dll" />
+    <Reference Include="System.Data.HashFunction.Core" HintPath="$(PcPrivateInputs)/GameInputs/System.Data.HashFunction.Core.dll" />
+    <Reference Include="System.Data.HashFunction.Interfaces" HintPath="$(PcPrivateInputs)/GameInputs/System.Data.HashFunction.Interfaces.dll" />
+    <Reference Include="System.Data.HashFunction.xxHash" HintPath="$(PcPrivateInputs)/GameInputs/System.Data.HashFunction.xxHash.dll" />
+    <BundleResource Include="$(PcPrivateInputs)/PreparedGame/CompiledCore.json" LogicalName="CompiledCore.json" />
+  </ItemGroup>
+</Project>

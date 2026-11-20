@@ -1,0 +1,482 @@
+#!/usr/bin/env python3
+"""Build the unchanged StarDuo UI sources with the PC host adapter."""
+from pathlib import Path
+import argparse
+import subprocess
+import sys
+import adapt_remote_ui
+from adapt_remote_ui import replace_once
+
+ROOT = Path(__file__).resolve().parent
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--device', action='store_true')
+parser.add_argument('--dependencies', type=Path, required=True)
+parser.add_argument('--ui-source', type=Path)
+parser.add_argument('--output-root', type=Path)
+args = parser.parse_args()
+WORK = args.dependencies.resolve()
+SOURCE = (args.ui_source or WORK/'ui').resolve()
+device = args.device
+sdk = 'iphoneos' if device else 'iphonesimulator'
+triple = 'arm64-apple-ios18.0' + ('' if device else '-simulator')
+out = (args.output_root or WORK/'NativeUI').resolve() / sdk
+out.mkdir(parents=True, exist_ok=True)
+generated = out / 'include'
+generated.mkdir(exist_ok=True)
+(generated / 'game_profile.h').write_text('#pragma once\n#include <stdint.h>\n#define DM_GAME_PAD_LAYOUT 0\n#define DM_GAME_PROGRAM_ID UINT64_C(0x5354445043434F52)\n')
+sdk_path = subprocess.check_output(['xcrun', '--sdk', sdk, '--show-sdk-path'], text=True).strip()
+includes = [generated, SOURCE / 'dm/host', SOURCE / 'dm/ios/Sources', ROOT / 'NativeUI', WORK / 'ANGLE-a92df08/include']
+clang = ['xcrun', '--sdk', sdk, 'clang', '-target', triple, '-isysroot', sdk_path, '-fobjc-arc', '-fblocks', '-O2']
+for directory in includes: clang.extend(['-I', str(directory)])
+objects = []
+# The save format identity is independent of the app update version. A PC-only
+# title key also keeps PC save trees separate from Switch-format cloud saves.
+save_sync = (SOURCE/'dm/host/save_sync_apple.m').read_text()
+anchor = '[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"unknown"'
+assert save_sync.count(anchor) == 1
+save_copy = out/'SaveSync.m'
+save_copy.write_text(save_sync.replace(anchor, '[NSBundle.mainBundle objectForInfoDictionaryKey:@"DMGameVersion"] ?: @"unknown"'))
+pad_copy = out / 'DmGamepad.m'
+pad_source = (SOURCE / 'dm/ios/Sources/DmGamepad.m').read_text()
+pad_source = replace_once(pad_source, '#include "haptics_apple.h"', 'extern void starduo_select_controller(GCController *);')
+pad_source = replace_once(pad_source, 'dm_haptics_apple_controller(0, g.controller)', 'starduo_select_controller(g.controller)')
+pad_source = replace_once(pad_source, 'dm_haptics_apple_controller(0, nil)', 'starduo_select_controller(nil)')
+pad_source = replace_once(pad_source, '    BOOL hide=any;', '    extern void starduo_pad_changed(BOOL);\n    BOOL hide=any;')
+# The simulator can supply an MFi gamepad even in touch mode. Use the same
+# simulator override for the remote layout and its advertisement as for the pad.
+layout_controller = 'any' if device else 'hide'
+pad_source = replace_once(pad_source, 'self->_padOff = hide; self->_controls.hidden = hide;',
+    f'self->_starduoPhysicalHide = hide; self->_padOff = g_remote_phone ? {layout_controller} : (self->_sideControls && hide); self->_controls.hidden = self->_padOff; starduo_pad_changed({layout_controller});')
+pad_source = replace_once(pad_source, '    BOOL _padOff;', '    BOOL _starduoPhysicalHide;\n    BOOL _padOff;')
+pad_source = replace_once(pad_source, '_sideControls=dock;_suppressed=suppressed;', '''_sideControls=dock;_suppressed=suppressed;
+    if(!g_remote_phone){_padOff=dock && _starduoPhysicalHide;_controls.hidden=_padOff;}''')
+pad_source = replace_once(pad_source, '_fade.mode=MAX(0,MIN(2,mode));','_fade.mode=0;')
+pad_source = replace_once(pad_source, 'dm_control_fade_hidden(&_fade,CACurrentMediaTime()) ? 0:0.65', '0.65')
+pad_source = replace_once(pad_source, '- (void)updateArtwork {', '- (float)starduoControlsOpacity {return self.hidden||_controls.hidden ? 0 : _controls.opacity;}\n- (void)updateArtwork {')
+pad_source=replace_once(pad_source,'- (CGPoint)stickHome {CGRect s=self.corner;', '''- (CGPoint)stickHome {
+    if(!_sideControls && !g_remote_phone && front_controls_full_canvas() && self.bounds.size.width>self.bounds.size.height){
+        CGRect safe=UIEdgeInsetsInsetRect(self.bounds,self.safeAreaInsets);
+        CGFloat r=[self stickR:0]+2;
+        CGPoint p=[self moved:CGPointMake(CGRectGetMinX(safe)+r,CGRectGetMaxY(safe)-r) group:@"leftStick" radius:r];
+        p.x=MAX(CGRectGetMinX(safe)+r,MIN(CGRectGetMaxX(safe)-r,p.x));
+        p.y=MAX(CGRectGetMinY(safe)+r,MIN(CGRectGetMaxY(safe)-r,p.y));
+        return p;
+    }
+    CGRect s=self.corner;''')
+pad_source=replace_once(pad_source,'    // Keep companion artwork inside the ring without shortening the HID throw.',
+    '''    if(!i && !_sideControls && !g_remote_phone && front_controls_full_canvas() && self.bounds.size.width>self.bounds.size.height && r>0){
+        CGFloat travel=MAX(0,r-K_KNOB_R*self.u)/r;
+        return CGPointMake(p.x*travel,p.y*travel);
+    }
+    // Keep companion artwork inside the ring without shortening the HID throw.''')
+pad_source = replace_once(pad_source, 'side(s,1,K_FACE_X*u,CGRectGetMaxY(s)-K_PAD_Y*u);return [self moved:p group:@"face" radius:self.faceGap+self.faceR];',
+    '''side(s,1,K_FACE_X*u,CGRectGetMaxY(s)-K_PAD_Y*u);
+    CGFloat edge=[self starduoHealthLeft];
+    CGFloat maxX=edge-self.faceGap-self.faceR-4;
+    if(edge>0)p.x=maxX;
+    p=[self moved:p group:@"face" radius:self.faceGap+self.faceR];
+    if(edge>0){
+        p.x=MIN(p.x,maxX);
+        p=starduo_hud_face_center(self,p,self.faceGap,self.faceR);
+    }
+    return p;''')
+pad_source=replace_once(pad_source,'- (CGPoint)faceCenter {','''- (CGFloat)starduoHealthLeft {
+    if(_sideControls || g_remote_phone || !front_controls_full_canvas() || self.bounds.size.width<=self.bounds.size.height)return 0;
+    return starduo_hud_health_edge(self);
+}
+- (CGPoint)faceCenter {''')
+pad_source=replace_once(pad_source,'- (CGFloat)faceDistance:(CGPoint)p {','''- (CGFloat)faceDistance:(CGPoint)p {
+    CGFloat edge=[self starduoHealthLeft];if(edge>0 && p.x>=edge)return CGFLOAT_MAX;''')
+pad_source=replace_once(pad_source,'- (uint64_t)faceAt:(CGPoint)p {','''- (uint64_t)faceAt:(CGPoint)p {
+    CGFloat edge=[self starduoHealthLeft];if(edge>0 && p.x>=edge)return 0;''')
+pad_source = replace_once(pad_source, '#include "companion_layout.h"', '#include "RemoteLayout.h"\n#import "HudControls.h"')
+pad_source=replace_once(pad_source,
+    'dm_companion_pad_primary_focus(dm_companion_pad_remote_phone(canvas.size,self.controlScale),self.controlScale,0)',
+    'starduo_remote_phone_pad(canvas.size,self.controlScale,self.window.windowScene.interfaceOrientation==UIInterfaceOrientationLandscapeRight ? MAX(0,CGRectGetMaxX(self.bounds)-CGRectGetMaxX(canvas)-9):0)')
+pad_source=replace_once(pad_source,'''    if(!_sideControls && front_controls_full_canvas() && (b==B_ZL || b==B_L)){
+        // Stack the left shoulders in the lower rail, below the camera's
+        // middle-height strip. The left stick and D-pad have a separate lane.
+        p.y=CGRectGetMaxY(s)-(K_L_R*1.05+8)*u;
+        if(z)p.y-=((K_L_R+K_ZL_R)*1.05+12)*u;
+    }''','''    if(!_sideControls && !g_remote_phone && front_controls_full_canvas() && self.bounds.size.width>self.bounds.size.height){
+        BOOL right=b==B_R || b==B_ZR;
+        CGFloat edge=MAX(self.safeAreaInsets.left,self.safeAreaInsets.right);
+        CGRect safe=UIEdgeInsetsInsetRect(self.bounds,UIEdgeInsetsMake(self.safeAreaInsets.top,edge,self.safeAreaInsets.bottom,edge));
+        CGFloat radius=K_ZL_R*K_DROP_TIP*u,step=(K_ZL_R+K_L_R+15)*u;
+        CGPoint outer=side(safe,right,K_ZL_X*u,CGRectGetMinY(safe)+K_ZL_Y*u);
+        outer=[self moved:outer group:right?@"shoulderR":@"shoulderL" radius:radius];
+        CGRect middle=CGRectInset(CGRectUnion([self pillRect:B_MINUS],[self pillRect:B_PLUS]),-8*u,-8*u);
+        outer=starduo_hud_shoulder_anchor(outer,right,step,radius,safe,middle);
+        if(!z)outer.x+=right?-step:step;
+        return outer;
+    }''')
+pad_source+='''
+CGSize starduo_remote_recess_size(UIView *view, BOOL face) {
+    if(![view isKindOfClass:DmGamepad.class])return CGSizeZero;
+    dm_companion_pad_layout pad=[(DmGamepad *)view sideGeometry];
+    return face?dm_companion_pad_face_box(pad,pad.face_grab).size:CGSizeMake(pad.stick_r*2.2,pad.stick_r*2.2);
+}
+'''
+pad_copy.write_text(pad_source)
+# Both the host and the remote phone use the original controller driver. The
+# PC input adapter applies launcher strength once, before routing a game event.
+rumble = (SOURCE/'dm/host/haptics_apple.m').read_text()
+begin = rumble.index('        const char *e = getenv("DM_RUMBLE_GAIN");')
+end = rumble.index('#if TARGET_OS_IPHONE', begin)
+rumble = rumble[:begin] + '        dm_haptics_init(apply, 1);\n' + rumble[end:]
+rumble = replace_once(rumble, 'phoneSupported = CHHapticEngine.capabilitiesForHardware.supportsHaptics;', 'phoneSupported = NO;')
+rumble = replace_once(rumble, '    self.failures = 0;', '    extern void starduo_rumble_engine_level(float);\n    starduo_rumble_engine_level(level.intensity);\n    self.failures = 0;')
+rumble = replace_once(rumble, 'return [h createEngineWithLocality:GCHapticsLocalityDefault];', '''NSSet *locations = h.supportedLocalities;
+        for (GCHapticsLocality location in @[GCHapticsLocalityDefault, GCHapticsLocalityHandles, GCHapticsLocalityAll, GCHapticsLocalityLeftHandle, GCHapticsLocalityRightHandle])
+            if ([locations containsObject:location]) { CHHapticEngine *engine = [h createEngineWithLocality:location]; if (engine) return engine; }
+        return nil;''')
+rumble_copy = out/'ControllerHaptics.m'
+rumble_copy.write_text(rumble)
+for source in [pad_copy, rumble_copy, ROOT/'NativeUI/ControllerRumble.m', ROOT / 'NativeUI/Bridge.m', ROOT/'NativeUI/ModPreview.m', ROOT/'NativeUI/RemoteCapture.m', ROOT/'NativeUI/LanTransport.m', ROOT/'NativeUI/PairingStore.m', ROOT / 'NativeUI/WorldTouch.m', ROOT / 'NativeUI/Angle.m', ROOT / 'NativeUI/FrameReadback.m', ROOT/'NativeUI/LauncherSupport.m', save_copy]:
+    obj = out / (source.stem + '.o')
+    subprocess.run([*clang, '-c', str(source), '-o', str(obj)], check=True)
+    objects.append(obj)
+remote = out/'RemoteSession.o'
+subprocess.run([*clang, '-std=c++17', '-c', str(ROOT/'NativeUI/RemoteSession.mm'), '-o', str(remote)], check=True)
+objects.append(remote)
+for source in [WORK/'lz4/lz4.c',ROOT/'NativeUI/Lz4.c', SOURCE/'dm/host/hle_haptics.c']:
+    obj=out/(source.parent.name+'_'+source.stem+'.o')
+    subprocess.run(['xcrun','--sdk',sdk,'clang','-target',triple,'-isysroot',sdk_path,
+        '-O3','-I',str(WORK/'lz4'),'-c',str(source),'-o',str(obj)],check=True)
+    objects.append(obj)
+swift = [SOURCE / 'dm/ios/Sources' / (name + '.swift') for name in
+    ['StardewCompanion', 'StardewRemoteScreen', 'StardewWiki', 'StardewSessionStatus', 'StardewUpdates', 'TouchControls', 'GameHostingController',
+     'LauncherSettings', 'CloudSaves', 'ControllerHapticsTest']]
+launcher = (SOURCE/'dm/ios/Sources/Launcher.swift').read_text()
+changes = {
+    '@State private var showSecondScreen=false':
+        '@State private var showSecondScreen = pcUITestSavedHost != nil || pcRemoteTestEnvironment["STARDUO_UI_TEST_OPEN_COMPANION"] == "1"',
+    '.font(.title.weight(.bold)).multilineTextAlignment(.center)':
+        '.font(.title.weight(.bold)).multilineTextAlignment(.center).lineLimit(1).minimumScaleFactor(0.6)',
+    '.font(.callout).foregroundStyle(.secondary)\n                    playButton':
+        '.font(.callout).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.6)\n                    playButton',
+    'locked ? (s.note.isEmpty ? "" : s.note + " · ") + "Set by an env file" : s.note':
+        '!pcLauncherSettingAvailable(s.env) ? pcLauncherSettingNote(s.env) : (locked ? (s.note.isEmpty ? "" : s.note + " · ") + "Set by an env file" : s.note)',
+    '.disabled(locked)': '.disabled(locked || !pcLauncherSettingAvailable(s.env))',
+    '@State private var showResidents = false': '@State private var showResidents = false\n    @State private var showMods = false',
+    '                        if isStardewCompanion() {': '''                        PcModStartupToggle()
+                        Button { showMods = true } label: { Label("Mod 管理", systemImage: "puzzlepiece.extension") }
+                            .accessibilityIdentifier("launcher.mods")
+                        if isStardewCompanion() {''',
+    '.sheet(isPresented:$showSecondScreenHost){StardewRemoteHost()}':
+        '.sheet(isPresented:$showSecondScreenHost){StardewRemoteHost()}\n        .sheet(isPresented:$showMods){PcLauncherMods()}\n        .onReceive(NotificationCenter.default.publisher(for: .init("StarDuoLauncherCloseMods"))) { _ in showMods = false }',
+}
+for before, after in changes.items():
+    assert launcher.count(before) == 1, before
+    launcher = launcher.replace(before, after)
+begin = launcher.index('                    if residentCatalogURL != nil {')
+end = launcher.index('                    if m.settings.contains', begin)
+launcher = launcher[:begin] + launcher[end:]
+begin = launcher.index('        .sheet(isPresented: $showResidents) {')
+end = launcher.index('        .sheet(isPresented: $showControllerTest)', begin)
+launcher = launcher[:begin] + launcher[end:]
+launcher_copy = out/'Launcher.swift'
+launcher_copy.write_text(launcher)
+performance = (SOURCE/'dm/ios/Sources/PerformanceSettings.swift').read_text()
+begin = performance.index('        #if targetEnvironment(simulator)')
+end = performance.index('\n    }', begin)
+performance = performance[:begin] + '        return false // The PC ANGLE renderer has no interpolation submission path.' + performance[end:]
+performance_copy = out/'PerformanceSettings.swift'
+performance_copy.write_text(performance)
+swift += [launcher_copy, performance_copy, ROOT/'NativeUI/LauncherSupport.swift', ROOT/'NativeUI/RemoteDisplay.swift']
+remote_source=SOURCE/'dm/ios/Sources/StardewRemoteScreen.swift'
+remote_text=adapt_remote_ui.remote_controller(remote_source.read_text())
+remote_text=replace_once(remote_text, 'if status.text("role") != "client" { status.remote.browse(); status.refresh() }',
+    'if status.text("role") != "client" { starduo_begin_companion_client(); status.refresh() }')
+remote_text=replace_once(remote_text, '        .onChange(of: phase) { _, next in status.remote.active(next == .active) }',
+    '''        .onChange(of: selected) { _, id in starduo_request_pairing_display(id) }
+        .task(id: status.peers) {
+            guard !status.paired, selected.isEmpty, let id = pcRemoteTestEnvironment["STARDUO_UI_TEST_PAIR_HOST"],
+                  status.peers.contains(where: { $0["id"] == id && $0["saved"] != "1" }) else { return }
+            selected = id
+        }
+        .task(id: selected) {
+            guard !selected.isEmpty, selected == pcRemoteTestEnvironment["STARDUO_UI_TEST_PAIR_HOST"],
+                  let pin = pcRemoteTestEnvironment["STARDUO_UI_TEST_PAIR_CODE"], pin.count == 6 else { return }
+            do { try await Task.sleep(for: .seconds(12)) } catch { return }
+            code = pin
+            submitPairingCode()
+        }
+        .onChange(of: phase) { _, next in status.remote.active(next == .active) }''')
+remote_text=replace_once(remote_text, '''                    codeFocused = false
+                    status.remote.connect(selected, code: code)
+                    status.refresh()''', '                    submitPairingCode()')
+remote_text=replace_once(remote_text, '    private func leave() {', '''    private func submitPairingCode() {
+        codeFocused = false
+        status.remote.connect(selected, code: code)
+        status.refresh()
+    }
+    private func leave() {''')
+remote_text=remote_text.replace('On Mac or iPad, open iPhone second screen and start sharing.', 'iPad 打开游戏后可直接连接。首次连接请在 iPhone 输入 iPad 画面上的配对码。Mac 请先开启共享。')
+remote_text=replace_once(remote_text, '            status.remote.active(true)', '''            status.remote.active(true)
+            if let host = pcUITestSavedHost,
+               status.peers.contains(where: { $0["id"] == host && $0["saved"] == "1" }) {
+                status.remote.connect(host, code: "")
+            }''')
+remote_text+='''
+// Repeat a paired-device capture using the regular saved-host connection.
+let pcRemoteTestEnvironment: [String:String] = {
+    let env = ProcessInfo.processInfo.environment
+    return env["STARDUO_REMOTE_UI_TEST"] == "1" ? env : [:]
+}()
+var pcUITestSavedHost: String? {
+    guard let raw = pcRemoteTestEnvironment["STARDUO_UI_TEST_SAVED_HOST"] else { return nil }
+    return UUID(uuidString: raw)?.uuidString
+}
+'''
+anchor='''        dm_gamepad_companion_frame(view, area)
+    }'''
+replacement='''        dm_gamepad_companion_frame(view, area)
+        if ProcessInfo.processInfo.environment["STARDUO_REMOTE_UI_TEST"] == "1" {
+            if view.viewWithTag(9401) == nil {
+                let diagnostic = PcRemoteDiagnostic(frame: CGRect(x: 1, y: 1, width: 2, height: 2))
+                diagnostic.tag = 9401; diagnostic.isAccessibilityElement = true
+                diagnostic.pad = pad; diagnostic.owner = view
+                diagnostic.accessibilityIdentifier = "StarDuoRemoteState"
+                view.addSubview(diagnostic)
+                if pcRemoteTestEnvironment["STARDUO_UI_TEST_CALENDAR"] == "1" {
+                    starduo_capture_remote_calendar(pad, view)
+                }
+            }
+        }
+    }'''
+assert remote_text.count(anchor)==1
+remote_text=remote_text.replace(anchor,replacement)
+remote_text+='''
+private final class PcRemoteDiagnostic: UIView {
+    weak var pad: UIView?
+    weak var owner: UIView?
+    override var accessibilityValue: String? {
+        get {
+            var value = DMCompanionRemote.shared().snapshot as? [String:Any] ?? [:]
+            value["remoteSession"] = DMCompanionRemote.shared().status["session"]
+            if let focus = pcRemoteMapFocus() { value["mapFocusX"] = focus.x; value["mapFocusY"] = focus.y }
+            if let pad, let owner {
+                for (key,item) in starduo_native_pad_geometry(pad,owner) as? [String:Any] ?? [:] {value[key]=item}
+            }
+            guard let data = try? JSONSerialization.data(withJSONObject: value), let text = String(data: data, encoding: .utf8) else { return nil }
+            return text
+        }
+        set {}
+    }
+}
+'''
+remote_copy=out/'StardewRemoteScreen.swift';remote_copy.write_text(remote_text)
+swift=[remote_copy if source==remote_source else source for source in swift]
+# The PC app has its own release number. Keep the original wiki's data-version
+# check tied to the actual game version, without changing the frontend source.
+wiki=SOURCE/'dm/ios/Sources/StardewWiki.swift'
+original=wiki.read_text()
+anchor='let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""'
+assert original.count(anchor)==1
+patched=out/'StardewWiki.swift'
+patched.write_text(original.replace(anchor,'let version = (bundle.object(forInfoDictionaryKey: "DMGameVersion") as? String) ?? (bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")'))
+swift=[patched if source==wiki else source for source in swift]
+# Add phased room input in the generated adapter copy.
+companion=SOURCE/'dm/ios/Sources/StardewCompanion.swift'
+original=companion.read_text()
+original=replace_once(original,'struct StardewMapPosition: Equatable {','''private struct SVTrackedVillager: Identifiable, Decodable, Equatable {
+    let id, name, icon: String
+    let x, y, w, h: Int
+    let dim: Bool
+}
+struct StardewMapPosition: Equatable {''')
+original=replace_once(original,'    @Published var mapFocus: CGPoint?', '''    @Published fileprivate var trackedVillagers: [SVTrackedVillager] = []
+    private var trackedSource = ""
+    @Published var mapFocus: CGPoint?''')
+original=replace_once(original,'        if mapPosition != position { mapPosition = position }','''        let raw = ready && page == Self.mapPage ? text("map.tracked") : ""
+        if raw != trackedSource {
+            trackedSource = raw
+            let markers = (try? JSONDecoder().decode([SVTrackedVillager].self, from: Data(raw.utf8))) ?? []
+            if trackedVillagers != markers { trackedVillagers = markers }
+        }
+        for marker in trackedVillagers { requestImage(marker.icon) }
+        if mapPosition != position { mapPosition = position }''')
+original=replace_once(original,'                    if let player, model.panel.page == StardewDuoModel.mapPage, let face = model.panel.image {','''                    ForEach(model.trackedVillagers) { marker in
+                        if let head = model.images[marker.icon] {
+                            let extent = min(30, max(11, 12 * scale))
+                            let factor = extent / CGFloat(max(1, max(marker.w, marker.h)))
+                            Image(decorative: head, scale: 1).resizable().interpolation(.none)
+                                .frame(width: CGFloat(marker.w) * factor, height: CGFloat(marker.h) * factor)
+                                .brightness(marker.dim ? -0.22 : 0)
+                                .position(x: x + CGFloat(marker.x) * scale / 4, y: y + CGFloat(marker.y) * scale / 4)
+                                .accessibilityElement(children: .ignore).accessibilityLabel(marker.name)
+                                .accessibilityIdentifier("stardew.map.npc." + marker.id)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    if let player, model.panel.page == StardewDuoModel.mapPage, let face = model.panel.image {''')
+anchor='''        view.picture.event = { kind, point in
+            guard kind != "cancel", model.number("room.selected") != 0 else { return }
+            let tx = max(0, min(512, Int((x + point.x / frame.width * w) / 64)))
+            let ty = max(0, min(512, Int((y + point.y / frame.height * h) / 64)))
+            model.action(kind == "up" ? "furniture_place" : "furniture_preview", (ty << 16) | tx)
+        }'''
+replacement='''        let selection = UInt64(UInt32(truncatingIfNeeded: model.number("room.selection")))
+        view.picture.event = { kind, point in
+            if kind == "cancel" {
+                model.action("furniture_touch_cancel", Int(truncatingIfNeeded: selection << 32)); return
+            }
+            guard model.number("room.selected") != 0 else { return }
+            let tx = max(0, min(512, Int((x + point.x / frame.width * w) / 64)))
+            let ty = max(0, min(512, Int((y + point.y / frame.height * h) / 64)))
+            let token = Int(truncatingIfNeeded: (selection << 32) | UInt64((ty << 16) | tx))
+            if kind == "down" { model.action("furniture_touch_begin", token) }
+            model.action(kind == "up" ? "furniture_place" : "furniture_preview", token)
+        }'''
+assert original.count(anchor)==1
+original=original.replace(anchor,replacement)
+# Keep exact game-font geometry during async loading and list recycling. A
+# system-font fallback changes intrinsic widths and makes ViewThatFits change
+# sizes. Read metrics from the owner's installed font, without its GPU texture.
+before='''        let glyphHeight = height * scale
+        Group {
+            if let image = model.images["text/" + value] {
+                let aspect = CGFloat(image.width) / CGFloat(image.height)
+                let fittedHeight = min(glyphHeight, (fitWidth ?? .infinity) / aspect)
+                Image(decorative: image, scale: 1).resizable().interpolation(.none)
+                    .frame(width: aspect * fittedHeight, height: fittedHeight)
+            } else {
+                Text(value).font(.system(size: glyphHeight * 0.66, weight: .medium, design: .monospaced))
+                    .lineLimit(fitWidth == nil ? nil : 1).minimumScaleFactor(0.65).frame(maxWidth: fitWidth)
+            }
+        }.frame(height: glyphHeight).accessibilityElement(children: .ignore).accessibilityLabel(value).accessibilityHidden(false)
+            .task(id: value) { model.requestText(value) }'''
+after='''        let glyphHeight = height * scale
+        let measured = SVBitmapTextMetrics.shared.measure(value)
+        let controlWidth = model.number("font.control.\\(value).w"), controlHeight = model.number("font.control.\\(value).h")
+        let metrics = controlWidth > 0 && controlHeight > 0 ? CGSize(width: controlWidth, height: controlHeight) : measured
+        let aspect = metrics.width / metrics.height
+        let fittedHeight = min(glyphHeight, (fitWidth ?? .infinity) / aspect)
+        let ready = model.images["text/" + value] != nil
+        Group {
+            if let image = model.images["text/" + value] {
+                Image(decorative: image, scale: 1).resizable().interpolation(.none)
+            } else {
+                Color.clear
+            }
+        }.frame(width: aspect * fittedHeight, height: fittedHeight)
+            .frame(height: glyphHeight).accessibilityElement(children: .ignore).accessibilityLabel(value).accessibilityHidden(false)
+            .accessibilityValue(SVBitmapTextMetrics.diagnostics ? "bitmap:\\(fittedHeight):\\(metrics.width)x\\(metrics.height):\\(ready ? 1 : 0)" : "")
+            .transaction { $0.animation = nil }
+            .task(id: value) { model.requestText(value) }'''
+assert original.count(before)==1
+original=original.replace(before,after)
+before='''        Group {
+            if let image = model.images[key] {
+                Image(decorative: image, scale: 1).renderingMode(tint == nil ? .original : .template)
+                    .resizable().interpolation(.none)
+                    .frame(width: min(width, CGFloat(image.width) * scale), height: CGFloat(image.height) * scale)
+            } else {
+                Text(verbatim: text).font(.system(size: size * 0.72, weight: .medium))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }.foregroundStyle(tint ?? svInk).frame(width: width, alignment: .leading)
+            .accessibilityElement(children: .ignore).accessibilityLabel(text)
+            .task(id: key) { model.requestBlockText(key) }'''
+after='''        let metrics = SVBitmapTextMetrics.shared.measure(text, wrap: wrap)
+        let ready = model.images[key] != nil
+        Group {
+            if let image = model.images[key] {
+                Image(decorative: image, scale: 1).renderingMode(tint == nil ? .original : .template)
+                    .resizable().interpolation(.none)
+            } else {
+                Color.clear
+            }
+        }.frame(width: min(width, metrics.width * scale), height: metrics.height * scale)
+            .foregroundStyle(tint ?? svInk).frame(width: width, alignment: .leading)
+            .accessibilityElement(children: .ignore).accessibilityLabel(text)
+            .accessibilityValue(SVBitmapTextMetrics.diagnostics ? "bitmap:\\(metrics.height * scale):\\(metrics.width)x\\(metrics.height):\\(ready ? 1 : 0)" : "")
+            .transaction { $0.animation = nil }
+            .task(id: key) { model.requestBlockText(key) }'''
+assert original.count(before)==1
+original=original.replace(before,after)
+before='''if blockImages.count > 12 { images.removeValue(forKey: blockImages.removeFirst()) }'''
+after='''if blockImages.count > 48 { images.removeValue(forKey: blockImages.removeFirst()) }'''
+assert original.count(before)==1
+original=original.replace(before,after)
+before='''                }.scrollBounceBehavior(.basedOnSize)
+                    .padding(5).background(SVBox(model: model, edge: 7, fill: svTray))'''
+after='''                }.scrollBounceBehavior(.basedOnSize)
+                    .accessibilityIdentifier("StarDuoSocialList")
+                    .padding(5).background(SVBox(model: model, edge: 7, fill: svTray))'''
+assert original.count(before)==1
+original=original.replace(before,after)
+before='''if wantedText.count > 256 { images.removeValue(forKey: wantedText.removeFirst()) }'''
+after='''if wantedText.count > 2048 { images.removeValue(forKey: wantedText.removeFirst()) }'''
+assert original.count(before)==1
+original=original.replace(before,after)
+# Keep library controls inside the companion using the same game artwork.
+anchor='''                    SVWorkbenchButton(model: model, title: "合作与存档", height: 48) {'''
+replacement='''                    SVWorkbenchButton(model: model, title: "Mod 管理", height: 48) {
+                        extrasOpen = false
+                        modsOpen = true
+                    }
+'''+anchor
+assert original.count(anchor)==1
+original=original.replace(anchor,replacement)
+for before,after in {
+    '@State private var extrasOpen = false':'@State private var extrasOpen = false\n    @State private var modsOpen = false',
+    '                    } else if sessionOpen {':'''                    } else if modsOpen {
+                        SVModLibraryPage(model: model) { modsOpen = false; extrasOpen = true }
+                    } else if sessionOpen {''',
+    'let selectedPage = sessionOpen || extrasOpen || wikiRequest != nil ? -1 : model.page':
+        'let selectedPage = sessionOpen || extrasOpen || modsOpen || wikiRequest != nil ? -1 : model.page',
+    'selected: wikiRequest != nil || extrasOpen || sessionOpen || [2, 6, 9].contains(selectedPage)':
+        'selected: wikiRequest != nil || extrasOpen || sessionOpen || modsOpen || [2, 6, 9].contains(selectedPage)',
+    '                sessionOpen = false\n                if extrasOpen':
+        '                sessionOpen = false\n                modsOpen = false\n                if extrasOpen',
+    '        extrasOpen = false\n        model.selectPage(page)':
+        '        extrasOpen = false\n        modsOpen = false\n        model.selectPage(page)',
+}.items():
+    assert original.count(before)==1, before
+    original=original.replace(before,after)
+original+='\n'+(ROOT/'NativeUI/CompanionMods.swift.inc').read_text()
+original+='\n'+(ROOT/'NativeUI/ModSettings.swift.inc').read_text()
+original+='\n'+(ROOT/'NativeUI/BitmapText.swift.inc').read_text()
+original=adapt_remote_ui.companion(original)
+original=adapt_remote_ui.dialogue(original)
+original+='\n'+(ROOT/'NativeUI/DialogueTouches.swift.inc').read_text()
+original=replace_once(original, '                        case 3, 4, 7, 11: SVNotebookPanel(',
+    '                        case 3 where remoteMenu != nil && PcRemoteDisplay.landscapePhone && geo.size.width > geo.size.height: SVPhoneCalendar(model: model)\n                        case 3, 4, 7, 11: SVNotebookPanel(')
+original+='\n'+(ROOT/'NativeUI/PhoneCalendar.swift.inc').read_text()
+original=replace_once(original, '.onChange(of: model.ready) { _, ready in if !ready { wikiRequest = nil } }',
+    '''.onChange(of: model.ready, initial: true) { _, ready in
+                if !ready { wikiRequest = nil }
+                if ready, remoteMenu != nil, pcRemoteTestEnvironment["STARDUO_UI_TEST_CALENDAR"] == "1" { model.selectPage(3) }
+                if ready, remoteMenu != nil, pcRemoteTestEnvironment["STARDUO_UI_TEST_MOD_DETAIL"] != nil { modsOpen = true }
+            }''')
+original+='\n'+(ROOT/'NativeUI/RemoteMenu.swift.inc').read_text()
+before='''                    shortcut("检查更新") { updatesOpen = true }
+                        .frame(width: min(200, surface.content.width), height: navHeight)
+                        .background(SVBox(model: model, edge: 7))'''
+after='''                    HStack(spacing: 6) {
+                        shortcut("Mod 诊断") { modsOpen = true; extrasOpen = false; sessionOpen = false }
+                            .background(SVBox(model: model, edge: 7))
+                        shortcut("检查更新") { updatesOpen = true }
+                            .background(SVBox(model: model, edge: 7))
+                    }.frame(width: max(1, surface.content.width - 12), height: navHeight)'''
+assert original.count(before)==1
+original=original.replace(before,after)
+for before,after in {
+    '两端进入合作 / 本地交流':'标题页 → 合作 → 输入 IP',
+    '合作 / 本地交流 / 主持':'标题页 → 合作 → 主持',
+    '合作 / 本地交流 / 加入':'标题页 → 合作 → 输入 IP',
+    '房主切后台会关闭房间':'房主请保持游戏运行',
+    '切至后台后需重新加入':'连接中断后可重新加入',
+}.items():
+    assert original.count(before)==1
+    original=original.replace(before,after)
+patched=out/'StardewCompanion.swift';patched.write_text(original)
+swift=[patched if source==companion else source for source in swift]
+command = ['xcrun', '--sdk', sdk, 'swiftc', '-target', triple, '-sdk', sdk_path, '-O', '-swift-version', '5',
+    '-module-name', 'StarDuoNativeUI', '-import-objc-header', str(ROOT / 'NativeUI/Bridge.h')]
+for directory in includes: command.extend(['-I', str(directory)])
+subprocess.run([*command, '-emit-library', '-static', '-o', str(out / 'libStarDuoNativeUI.a'),
+    *map(str, swift), str(ROOT / 'NativeUI/Support.swift'), *map(str, objects)], check=True)
+print(out / 'libStarDuoNativeUI.a')

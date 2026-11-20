@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+"""Build an iOS IPA, desktop game or offline Windows kit from your own Steam installation."""
+
+import argparse
+import errno
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT/'scripts'))
+
+from build_full_ipa import RUNTIME_NAMES, SUPPORTED_SHA256, find_game
+from local_toolchain import setup
+from public_inputs import fetch_all, sha256, unzip
+
+
+def run(command, *, cwd, env):
+    command = [str(value) for value in command]
+    with Path(env['STARDUO_BUILD_LOG']).open('a') as log:
+        subprocess.run(command, cwd=cwd, env=env, check=True, stdout=log, stderr=subprocess.STDOUT)
+
+
+def apply_patch(directory, name, env):
+    patch = ROOT/'patches'/name
+    for line in patch.read_text().splitlines():
+        if line.startswith('--- a/'):
+            file = directory / line[6:]
+            data = file.read_bytes()
+            if b'\r\n' in data:
+                file.write_bytes(data.replace(b'\r\n', b'\n'))
+    run(['git','apply','--whitespace=nowarn',patch], cwd=directory,
+        env={**env,'GIT_CEILING_DIRECTORIES':str(directory.parent)})
+
+
+def prepare_sources(downloads, deps, env):
+    ui = deps/'ui'
+    wanted = (ROOT/'packaging/ui-files.txt').read_text().splitlines()
+    unzip(downloads['ui'],ui,keep=wanted)
+    apply_patch(ui, 'shared-ui.patch', env)
+    framework = deps/'ConcernedApe-MonoGame-88e9a3dfbf24'
+    unzip(downloads['monogame'], framework)
+    for name, directory in [('stb-read', 'StbImageSharp'), ('stb-write','StbImageWriteSharp'), ('nvorbis','NVorbis')]:
+        unzip(downloads[name],framework/'ThirdParty'/directory)
+    apply_patch(framework, 'monogame-ios.patch', env)
+    smapi = deps/'SMAPI-source-4.5.2'
+    unzip(downloads['smapi'],smapi)
+    apply_patch(smapi, 'smapi-ios.patch', env)
+    unzip(downloads['harmony'],deps/'harmony',prefix=False,keep=['lib/net6.0/0Harmony.dll'])
+    unzip(downloads['angle'],deps/'ANGLE-a92df08',prefix=False)
+    xnb = deps/'xnb'
+    unzip(downloads['xnb'],xnb)
+    (deps/'lz4').mkdir()
+    for name in ('lz4.c', 'lz4.h', 'LICENSE'):
+        shutil.copyfile(downloads['lz4-'+name],deps/'lz4'/name)
+    return ui, framework, smapi, xnb
+
+
+def build_components(dotnet, node, game, content, artwork, run_dir, deps, sources, env):
+    ui, framework, smapi, xnb = sources
+    runtime = deps/'RuntimeBundle'
+    internal = runtime/'GameRuntime/smapi-internal'
+    internal.mkdir(parents=True)
+
+    # SMAPI's upstream build normally deploys into the game. Give it a local
+    # copy of the required references and disable the deploy target explicitly.
+    refs = deps/'GameInputs'
+    refs.mkdir()
+    for name in (*RUNTIME_NAMES, 'Stardew Valley.dll', 'MonoGame.Framework.dll', 'SkiaSharp.dll'):
+        shutil.copyfile(game/name, refs/name)
+    tools = run_dir/'preparation'
+    flags = ['-c','Release','--nologo','-p:DebugType=None','-p:DebugSymbols=false']
+    run([dotnet,'build',framework/'MonoGame.Framework/MonoGame.Framework.iOS.csproj',*flags],
+        cwd=framework,env=env)
+    run([dotnet,'build',smapi/'src/SMAPI/SMAPI.csproj',*flags,'-p:CopyToGameFolder=false','-p:GamePath='+str(refs)],
+        cwd=smapi,env=env)
+    product = smapi/'src/SMAPI/bin/Release'
+    for item in product.glob('*.dll'):
+        shutil.copyfile(item, (runtime/'GameRuntime' if item.name=='StardewModdingAPI.dll' else internal)/item.name)
+    for name in ('config','blacklist','metadata'):
+        shutil.copyfile(product/f'SMAPI.{name}.json',internal/f'{name}.json')
+    shutil.copytree(product/'i18n',internal/'i18n')
+    run([dotnet,'build',ROOT/'AssemblyPreparation/AssemblyPreparation.csproj',*flags,
+         '-p:StarDuoPrivateBuildRoot='+str(tools)],cwd=ROOT,env=env)
+    run([dotnet,tools/'bin/AssemblyPreparation/Release/net10.0/AssemblyPreparation.dll',
+         'harmony',deps/'harmony/lib/net6.0/0Harmony.dll',internal/'0Harmony.dll'],cwd=ROOT,env=env)
+    run([sys.executable,ROOT/'scripts/prepare_launcher.py','--artwork',artwork,
+         '--ui-source',ui,'--output',runtime/'LauncherAssets'],cwd=ROOT,env=env)
+    with (run_dir/'wiki.log').open('w') as wiki_log:
+        subprocess.run([node,ui/'scripts/build_stardew_wiki.mjs',content,xnb,runtime/'stardew-wiki.json'],
+                       cwd=run_dir,env=env,stdout=wiki_log,stderr=subprocess.STDOUT,check=True)
+
+
+def deliver(source, destination):
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=destination.parent, prefix='.starduo-', delete=False) as partial:
+        scratch = Path(partial.name)
+    try:
+        shutil.copyfile(source,scratch)
+        if sha256(source) != sha256(scratch):
+            raise IOError('Final IPA copy failed its integrity check')
+        try:
+            os.link(scratch, destination)
+        except OSError as error:
+            if error.errno not in (errno.EPERM, errno.ENOTSUP, errno.EXDEV):
+                raise
+            # Some external volumes do not implement hard links. Exclusive creation
+            # still preserves an existing file, including one created by a concurrent run.
+            with destination.open('xb') as target:
+                try:
+                    with scratch.open('rb') as original:
+                        shutil.copyfileobj(original, target, 1024 * 1024)
+                    target.flush()
+                    os.fsync(target.fileno())
+                except BaseException:
+                    destination.unlink(missing_ok=True)
+                    raise
+    finally:
+        scratch.unlink(missing_ok=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('game', type=Path, help='Stardew Valley Steam folder, .app, or Contents')
+    parser.add_argument('-o','--output', type=Path)
+    target=parser.add_mutually_exclusive_group()
+    target.add_argument('--update-only',action='store_true',help='Build an iOS update for an existing resource installation')
+    target.add_argument('--desktop',action='store_true',help='Build a directly playable Mac app')
+    target.add_argument('--windows-kit', action='store_true', help='Prepare the offline Windows x64 kit on this Mac')
+    parser.add_argument('--icon', type=Path, help='Use this artwork for the current build')
+    parser.add_argument('--cache',type=Path,default=Path.home()/'Library/Caches/StarDuoBuilder')
+    args = parser.parse_args()
+    if sys.platform != 'darwin' or platform.machine() != 'arm64':
+        parser.error('Use starduo.cmd from the Windows x64 kit, or run this source build on an Apple silicon Mac with Xcode.')
+    try:
+        game, content = find_game(args.game.expanduser())
+    except ValueError as error:
+        parser.error(str(error))
+    artwork = args.icon
+    if artwork is None and not args.desktop:
+        saved_icon = Path.home()/'Library/Application Support/StarDuoBuilder/AppIcon.png'
+        if saved_icon.is_file():
+            artwork = saved_icon
+    artwork = (artwork or game.parent/'Resources/App.icns').expanduser().resolve()
+    if not artwork.is_file():
+        parser.error('The local app icon is missing. Select a valid Steam installation or supply --icon.')
+    if sha256(game/'Stardew Valley.dll') != SUPPORTED_SHA256:
+        parser.error('This recipe supports macOS Steam 1.6.15.24356.')
+    name = 'StarDuo-2.0-Windows-x64.zip' if args.windows_kit else 'Stardew-2.0-Mac.zip' if args.desktop else 'Stardew-2.0.ipa'
+    if args.update_only:
+        name='Stardew-2.0-Update.ipa'
+    cache = args.cache.expanduser().resolve()
+    output = (args.output or Path.home()/'Downloads'/name).expanduser().resolve()
+    if output.suffix.lower() != Path(name).suffix or output.exists():
+        parser.error('Choose a new output path ending in ' + Path(name).suffix)
+    if any(path.is_relative_to(folder) for path in (cache,output) for folder in (ROOT,game.parent)):
+        parser.error('Keep the build cache and output outside the source and Steam folders')
+    if not args.desktop:
+        sdk_version = subprocess.check_output(['xcrun','--sdk','iphoneos','--show-sdk-version'],text=True).strip()
+        if tuple(map(int,sdk_version.split('.')[:2])) != (27,2):
+            parser.error('Select Xcode with the iPhoneOS 27.2 SDK.')
+    cache.mkdir(mode=0o700,parents=True,exist_ok=True)
+    dotnet, node, env = setup(cache,desktop=args.desktop)
+    names = ['ui','monogame','stb-read','stb-write','nvorbis','smapi','harmony','angle','xnb','lz4-lz4.c','lz4-lz4.h','lz4-LICENSE']
+    runs = cache/'runs'
+    runs.mkdir(exist_ok=True)
+    run_dir = Path(tempfile.mkdtemp(prefix='build-',dir=runs))
+    deps = run_dir/'dependencies'
+    work = run_dir/'game-build'
+    env['STARDUO_BUILD_LOG'] = str(run_dir/'build.log')
+    env['STARDUO_BUILD_CACHE'] = str(cache)
+    try:
+        if args.desktop:
+            import json
+            from desktop.pack import package
+            from desktop_build import compile_host
+            print('Compiling the Mac game and iPhone companion adapter',flush=True)
+            runtime=compile_host('mac',game,run_dir/'desktop',dotnet,env,cache)
+            result=package('mac',game,content,runtime,run_dir,
+                           json.loads((ROOT/'desktop/steam.json').read_text()),
+                           json.loads((ROOT/'packaging/windows-steam.json').read_text()),icon=artwork)
+        else:
+            downloads = fetch_all(names,cache/'downloads')
+            print('Preparing the public framework, SMAPI and local launcher',flush=True)
+            sources = prepare_sources(downloads,deps,env)
+            build_components(dotnet,node,game,content,artwork,run_dir,deps,sources,env)
+            print('Compiling the iOS host and checking the Windows kit' if args.windows_kit
+                  else 'Compiling for iPhone and iPad, then checking the IPA', flush=True)
+            result = work/'Delivery'/name
+            run([sys.executable,ROOT/'build_full_ipa.py','--game',game,'--dependencies',deps,'--dotnet',dotnet,
+                 '--ui-source',sources[0],'--work-dir',work,'--output',result,
+                 *(['--windows-kit'] if args.windows_kit else ['--update-only'] if args.update_only else [])],cwd=ROOT,env=env)
+            if args.windows_kit:
+                from desktop_build import extend_windows_kit
+                complete=run_dir/'windows-complete.zip'
+                extend_windows_kit(result,complete,run_dir/'desktop',dotnet,game,cache,env)
+                result=complete
+        deliver(result,output)
+    except BaseException:
+        print(f'Local build logs: {run_dir}/build.log and {work}/Logs',file=sys.stderr)
+        raise
+    shutil.rmtree(run_dir)
+    print(f'{"Windows kit" if args.windows_kit else "Mac app" if args.desktop else "IPA"}: {output}\nSHA-256: {sha256(output)}')
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        sys.exit(f'Build failed: {error}')

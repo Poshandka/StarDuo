@@ -1,0 +1,109 @@
+"""Build the privately distributed Windows x64 tools and their matching device template."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import plistlib
+import struct
+import subprocess
+import sys
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from make_portable_template import USER_ASSEMBLIES
+from package_full_ipa import checked_member, digest, local_prefixes
+from starduo import deliver
+
+
+def verify_template(template, paths):
+    prefixes = local_prefixes([Path.home(), ROOT, template, *paths])
+    with zipfile.ZipFile(template) as archive:
+        meta = json.loads(archive.read('starduo-template.json'))
+        prefix = meta['appPrefix']
+        info = plistlib.loads(archive.read(prefix + 'Info.plist'))
+        if (info['DTPlatformName'] != 'iphoneos' or info['UIDeviceFamily'] != [1, 2]
+                or info['CFBundleShortVersionString'] != (ROOT/'VERSION').read_text().strip()
+                or info['CFBundleVersion'] != (ROOT/'APP_BUILD').read_text().strip()):
+            raise ValueError('A matching universal iPhoneOS device template is required.')
+        catalog = json.loads((ROOT/'packaging/windows-steam.json').read_text())
+        if (catalog['assemblies']['Stardew Valley.dll'] not in meta['supportedOriginalSHA256']
+                or any(meta[k] for k in ('gameAotIncluded', 'originalGameAssembliesIncluded', 'gameContentIncluded'))):
+            raise ValueError('The template must support the verified Windows Steam game.')
+        blocked = {'content', 'saves', 'mods', 'modlibrary', 'cosmeticmods', 'xcuserdata', '_codesignature'}
+        expected = {entry['path']: entry for entry in meta['files']}
+        names = archive.namelist()
+        if len(names) != len(set(names)) or set(names) != set(expected) | {'starduo-template.json'}:
+            raise ValueError('Incomplete template manifest.')
+        for name, entry in expected.items():
+            path = Path(name.lower())
+            if (path.name in USER_ASSEMBLIES or blocked.intersection(path.parts) or path.suffix in {
+                    '.ipa', '.mobileprovision', '.p12', '.pfx', '.pdb', '.xnb', '.zip'}):
+                raise ValueError('Unexpected file in the template: ' + name)
+            with archive.open(name) as stream:
+                if checked_member(stream, prefixes, name) != entry['sha256']:
+                    raise ValueError('Template checksum failed: ' + name)
+
+
+def require_x64(path):
+    with path.open('rb') as stream:
+        if stream.read(2) != b'MZ':
+            raise ValueError('Missing Windows executable: ' + path.name)
+        stream.seek(0x3c)
+        stream.seek(struct.unpack('<I', stream.read(4))[0])
+        if stream.read(6) != b'PE\0\0\x64\x86':
+            raise ValueError('Expected a Windows x64 executable: ' + path.name)
+
+
+def build_kit(template, output, work, dotnet, local_paths=()):
+    work.mkdir(parents=True, exist_ok=True)
+    verify_template(template, [work, dotnet.parent, *local_paths])
+    tools = work/'tools'
+    subprocess.run([dotnet, 'publish', ROOT/'PortableBuilder/PortableBuilder.csproj', '-c', 'Release',
+                    '-r', 'win-x64', '--self-contained', 'true', '--nologo', '-o', tools,
+                    '-p:StarDuoPrivateBuildRoot=' + str(work/'build'),
+                    '-p:StarDuoHostSHA256=' + digest(template)], cwd=ROOT, check=True)
+    require_x64(tools/'StarDuo.Builder.exe')
+    require_x64(tools/'coreclr.dll')
+    deps = json.loads((tools/'StarDuo.Builder.deps.json').read_text())
+    runtime = next(k.split('/')[1] for k in deps['libraries'] if k.startswith('runtimepack.Microsoft.NETCore.App.Runtime.win-x64/'))
+    packages = Path(os.environ.get('NUGET_PACKAGES', Path.home()/'.nuget/packages'))
+    notices = packages/'microsoft.netcore.app.runtime.win-x64'/runtime
+    stage = work/'windows-x64.zip'
+    with zipfile.ZipFile(stage, 'x', zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+        archive.write(template, 'ios-host.zip', zipfile.ZIP_STORED)
+        archive.writestr('starduo.cmd', (ROOT/'starduo.cmd').read_text().replace('\n', '\r\n').encode('ascii'))
+        archive.write(ROOT/'docs/WINDOWS.zh-CN.md', 'README.md')
+        for name in ['LICENSE', 'LICENSES.txt', 'Vendor/lz4/LICENSE', 'TextCopy.Ios/Upstream/LICENSE']:
+            archive.write(ROOT/name, name)
+        for file in sorted((ROOT/'licenses').glob('*.txt')):
+            archive.write(file, 'licenses/' + file.name)
+        for name in ['LICENSE.TXT', 'THIRD-PARTY-NOTICES.TXT']:
+            archive.write(notices/name, 'licenses/dotnet-' + name)
+        for file in sorted(tools.rglob('*')):
+            if file.is_file():
+                if file.suffix.lower() in ('.pdb', '.user'):
+                    raise ValueError('Unexpected debug or personal file: ' + file.name)
+                archive.write(file, 'tools/' + file.relative_to(tools).as_posix())
+    with zipfile.ZipFile(stage) as archive:
+        if archive.testzip() is not None:
+            raise ValueError('The Windows kit failed ZIP verification.')
+    deliver(stage, output)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ('app', 'dotnet', 'work-dir', 'output'):
+        parser.add_argument('--' + name, type=Path, required=True)
+    args = parser.parse_args()
+    work = args.work_dir.resolve()
+    work.mkdir(parents=True, exist_ok=False)
+    template = work/'ios-host.zip'
+    subprocess.run([sys.executable, ROOT/'make_portable_template.py', '--app', args.app,
+                    '--work-dir', work/'template-stage', '--output', template], check=True)
+    build_kit(template, args.output.resolve(), work, args.dotnet.resolve(), [args.app.resolve()])
+
+
+if __name__ == '__main__':
+    main()

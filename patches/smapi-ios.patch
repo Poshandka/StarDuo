@@ -1,0 +1,306 @@
+diff --git a/src/SMAPI.Toolkit/Framework/LowLevelEnvironmentUtility.cs b/src/SMAPI.Toolkit/Framework/LowLevelEnvironmentUtility.cs
+index dc9205508ec42adbac12c96f995d18e1704a54dd..9ecd267094ff50a791193c0ae2bdd2c816193d7d 100644
+--- a/src/SMAPI.Toolkit/Framework/LowLevelEnvironmentUtility.cs
++++ b/src/SMAPI.Toolkit/Framework/LowLevelEnvironmentUtility.cs
+@@ -29,6 +29,11 @@ internal static class LowLevelEnvironmentUtility
+     /// <summary>Detect the current OS.</summary>
+     public static string DetectPlatform()
+     {
++#if NET6_0_OR_GREATER
++        // The native iOS host runs the Mac/desktop game and asset conventions.
++        if (OperatingSystem.IsIOS())
++            return nameof(Platform.Mac);
++#endif
+         switch (Environment.OSVersion.Platform)
+         {
+             case PlatformID.MacOSX:
+@@ -52,6 +57,10 @@ internal static class LowLevelEnvironmentUtility
+     /// <param name="platform">The current platform.</param>
+     public static string GetFriendlyPlatformName(string platform)
+     {
++#if NET6_0_OR_GREATER
++        if (OperatingSystem.IsIOS())
++            return $"iOS {Environment.OSVersion.Version}";
++#endif
+         string name = Environment.OSVersion.ToString();
+ 
+         switch (platform)
+diff --git a/src/SMAPI/Constants.cs b/src/SMAPI/Constants.cs
+index 89012a1964382bcfd569f0d1bb37ff87cdabb2a6..f46972cc00f567f09d356e94d35f40d9eaea07b5 100644
+--- a/src/SMAPI/Constants.cs
++++ b/src/SMAPI/Constants.cs
+@@ -342,6 +342,10 @@ public static class Constants
+ 
+         string gamePath = EarlyConstants.GamePath;
+ 
++        // Imported game assets live together inside the native app's sandbox.
++        if (OperatingSystem.IsIOS())
++            return Path.Combine(gamePath, "Content");
++
+         // most platforms
+         if (EarlyConstants.Platform != GamePlatform.Mac)
+             return Path.Combine(gamePath, "Content");
+diff --git a/src/SMAPI/Framework/ContentManagers/ModContentManager.cs b/src/SMAPI/Framework/ContentManagers/ModContentManager.cs
+index 503fd9845cfab89221eb5e629f07b4b9adb2c2b3..0313dcc15c574af126531bd55ff40d8ca4f03b22 100644
+--- a/src/SMAPI/Framework/ContentManagers/ModContentManager.cs
++++ b/src/SMAPI/Framework/ContentManagers/ModContentManager.cs
+@@ -233,6 +233,28 @@ internal sealed class ModContentManager : BaseContentManager
+             if (bitmap is null)
+                 throw new InvalidDataException($"Failed to load {file.FullName}. This doesn't seem to be a valid PNG image.");
+ 
++            // MonoGame stores Color as RGBA bytes on little-endian iOS. Copy the
++            // already premultiplied pixels in Skia instead of converting both ways.
++            if (OperatingSystem.IsIOS() && BitConverter.IsLittleEndian
++                && bitmap.ColorType is SKColorType.Rgba8888 or SKColorType.Bgra8888
++                && bitmap.AlphaType is SKAlphaType.Premul or SKAlphaType.Opaque
++                && (bitmap.Info.ColorSpace?.IsSrgb ?? true))
++            {
++                using var source = bitmap.PeekPixels();
++                if (source is not null)
++                {
++                    var rgba = new SKImageInfo(bitmap.Width, bitmap.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
++                    var colors = GC.AllocateUninitializedArray<Color>(checked(rgba.Width * rgba.Height));
++                    var pin = System.Runtime.InteropServices.GCHandle.Alloc(colors, System.Runtime.InteropServices.GCHandleType.Pinned);
++                    try
++                    {
++                        if (source.ReadPixels(rgba, pin.AddrOfPinnedObject(), rgba.RowBytes))
++                            return new RawTextureData(rgba.Width, rgba.Height, colors);
++                    }
++                    finally { pin.Free(); }
++                }
++            }
++
+             rawPixels = SKPMColor.PreMultiply(bitmap.Pixels);
+             width = bitmap.Width;
+             height = bitmap.Height;
+diff --git a/src/SMAPI/Framework/Logging/LogManager.cs b/src/SMAPI/Framework/Logging/LogManager.cs
+index 59edad261ab710c953dbebd6c49fe8b33dfcdb14..a8d99834c8574129bb3a728712cd7a7efdccad54 100644
+--- a/src/SMAPI/Framework/Logging/LogManager.cs
++++ b/src/SMAPI/Framework/Logging/LogManager.cs
+@@ -41,6 +41,9 @@ internal class LogManager : IDisposable
+     /// <summary>The core logger and monitor for SMAPI.</summary>
+     public Monitor Monitor { get; }
+ 
++    /// <summary>Optional native-host error observer; never changes log handling.</summary>
++    public Action<string, string, string>? HostMessage { get; set; }
++
+     /// <summary>The core logger and monitor on behalf of the game.</summary>
+     public Monitor MonitorForGame { get; }
+ 
+@@ -91,6 +94,9 @@ internal class LogManager : IDisposable
+     /// <param name="title">The new window title.</param>
+     public void SetConsoleTitle(string title)
+     {
++        // The native host has a game window and file log, but no terminal title.
++        if (!this.Monitor.WriteToConsole)
++            return;
+         Console.Title = title;
+     }
+ 
+@@ -115,12 +121,17 @@ internal class LogManager : IDisposable
+     public void RunConsoleInputLoop(CommandManager commandManager, Action reloadTranslations, Action<string> handleInput, Func<bool> continueWhile)
+     {
+         // prepare console
+-        this.Monitor.Log("Type 'help' for help, or 'help <cmd>' for a command's usage", LogLevel.Info);
+         commandManager
+             .Add(new HelpCommand(commandManager), this.Monitor)
+             .Add(new HarmonySummaryCommand(), this.Monitor)
+             .Add(new ReloadI18nCommand(reloadTranslations), this.Monitor);
+ 
++        // Native UI commands remain registered. A host with no terminal cannot
++        // read Console.In and doesn't need a background console reader thread.
++        if (!this.Monitor.WriteToConsole)
++            return;
++        this.Monitor.Log("Type 'help' for help, or 'help <cmd>' for a command's usage", LogLevel.Info);
++
+         // start handling command line input
+         Thread inputThread = new(() =>
+         {
+@@ -154,6 +165,10 @@ internal class LogManager : IDisposable
+     /// <param name="showMessage">Whether to print a 'press any key to exit' message to the console.</param>
+     public void PressAnyKeyToExit(bool showMessage)
+     {
++        // Return failures to the native host instead of blocking on console input
++        // or terminating the app behind its session lifecycle.
++        if (OperatingSystem.IsIOS())
++            throw new OperationCanceledException("SMAPI requested session shutdown. See the SMAPI log for the original failure.");
+         if (showMessage)
+             this.Monitor.Log("Game has ended. Press any key to exit.");
+         Thread.Sleep(100);
+@@ -363,6 +378,7 @@ internal class LogManager : IDisposable
+             WriteToConsole = writeToConsole
+         };
+ 
++        monitor.HostMessage = (id, level, message) => this.HostMessage?.Invoke(id, level, message);
+         this.ApplySettings(monitor, verboseLogging, isDeveloperMode);
+ 
+         this.Monitors.Add(monitor);
+diff --git a/src/SMAPI/Framework/Models/SConfig.cs b/src/SMAPI/Framework/Models/SConfig.cs
+index febb71f50b0bcf5011c9e2cb5ac018aeff4d0b52..16c5a87ec8acb8cc565c19a703b9fdb1da979480 100644
+--- a/src/SMAPI/Framework/Models/SConfig.cs
++++ b/src/SMAPI/Framework/Models/SConfig.cs
+@@ -28,7 +28,8 @@ internal class SConfig
+         [nameof(SConfig.RewriteMods)] = true,
+         [nameof(SConfig.EnableConfigMenu)] = true,
+         [nameof(SConfig.FixHarmony)] = true,
+-        [nameof(SConfig.UseCaseInsensitivePaths)] = Constants.Platform is Platform.Android or Platform.Linux,
++        // iOS follows the Mac game API conventions, but its device filesystem is case-sensitive.
++        [nameof(SConfig.UseCaseInsensitivePaths)] = OperatingSystem.IsIOS() || Constants.Platform is Platform.Android or Platform.Linux,
+         [nameof(SConfig.SuppressHarmonyDebugMode)] = true
+     };
+ 
+diff --git a/src/SMAPI/Framework/Monitor.cs b/src/SMAPI/Framework/Monitor.cs
+index 8e13ab1dc26d388f521d483958b40502b9013a67..22ad8f2a78ba3e840c2b0a0793fd7c865eb80662 100644
+--- a/src/SMAPI/Framework/Monitor.cs
++++ b/src/SMAPI/Framework/Monitor.cs
+@@ -10,6 +10,8 @@ namespace StardewModdingAPI.Framework;
+ /// <summary>Encapsulates monitoring and logic for a given module.</summary>
+ internal class Monitor : IMonitor
+ {
++    internal Action<string, string, string>? HostMessage { get; set; }
++
+     /*********
+     ** Fields
+     *********/
+@@ -154,6 +156,11 @@ internal class Monitor : IMonitor
+     /// <param name="level">The log level.</param>
+     private void LogImpl(string source, string message, ConsoleLogLevel level)
+     {
++        if (level is ConsoleLogLevel.Error or ConsoleLogLevel.Critical)
++        {
++            try { this.HostMessage?.Invoke(this.ModId, level.ToString(), message); }
++            catch (Exception error) { Console.WriteLine("[StarDuo diagnostics] " + error.Message); }
++        }
+         // generate message
+         string prefix = this.GenerateMessagePrefix(source, level);
+         string fullMessage = $"{prefix} {message}";
+diff --git a/src/SMAPI/Framework/SCore.cs b/src/SMAPI/Framework/SCore.cs
+index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9b580d4af 100644
+--- a/src/SMAPI/Framework/SCore.cs
++++ b/src/SMAPI/Framework/SCore.cs
+@@ -62,6 +62,24 @@ namespace StardewModdingAPI.Framework;
+ /// <summary>The core class which initializes and manages SMAPI.</summary>
+ internal class SCore : IDisposable
+ {
++    /// <summary>Whether a native application owns the asynchronous game lifetime.</summary>
++    public bool HostOwnsLifetime { get; set; }
++
++    /// <summary>Notifies the native host after the core has actually disposed.</summary>
++    public Action<int>? HostExitRequested { get; set; }
++
++    /// <summary>Reports real discovery, dependency, assembly and Entry outcomes.</summary>
++    public Action<string, string, string, string>? HostModDiagnostic { get; set; }
++
++    /// <summary>Reports Mod errors with the original monitor's unique ID.</summary>
++    public Action<string, string, string>? HostModLog { get; set; }
++
++    private void NotifyHostMod(string id, string state, string reason = "", string details = "")
++    {
++        try { this.HostModDiagnostic?.Invoke(id, state, reason, details); }
++        catch (Exception error) { Console.WriteLine("[StarDuo diagnostics] " + error.Message); }
++    }
++
+     /*********
+     ** Fields
+     *********/
+@@ -202,6 +220,7 @@ internal class SCore : IDisposable
+         // init basics
+         this.LogManager = new LogManager(logPath: logPath, colorSchemeId: this.Settings.ConsoleColorScheme, colorConfig: this.Settings.ConsoleColorSchemes, writeToConsole: writeToConsole, verboseLogging: this.Settings.VerboseLogging, isDeveloperMode: this.Settings.DeveloperMode, getScreenIdForLog: this.GetScreenIdForLog);
+         this.CommandManager = new CommandManager(this.Monitor);
++        this.LogManager.HostMessage = (id, level, message) => this.HostModLog?.Invoke(id, level, message);
+         this.EventManager = new EventManager(this.ModRegistry);
+         SCore.DeprecationManager = new DeprecationManager(this.Monitor, this.ModRegistry);
+         SDate.Translations = this.Translator;
+@@ -311,7 +330,10 @@ internal class SCore : IDisposable
+             this.IsGameRunning = true;
+             StardewValley.Program.releaseBuild = true; // game's debug logic interferes with SMAPI opening the game window
+             this.Game.Run();
+-            this.Dispose(isError: false);
++            // iOS returns after starting its display link. The native host keeps
++            // the core alive and requests normal disposal when the session ends.
++            if (!this.HostOwnsLifetime)
++                this.Dispose(isError: false);
+         }
+         catch (NoSuitableGraphicsDeviceException ex)
+         {
+@@ -394,7 +416,11 @@ internal class SCore : IDisposable
+ 
+         // end game with error code
+         // This helps the OS decide whether to keep the window open (e.g. Windows may keep it open on error).
+-        Environment.Exit(this.ExitState == ExitState.Crash ? 1 : 0);
++        int exitCode = this.ExitState == ExitState.Crash ? 1 : 0;
++        if (this.HostOwnsLifetime)
++            this.HostExitRequested?.Invoke(exitCode);
++        else
++            Environment.Exit(exitCode);
+     }
+ 
+ 
+@@ -484,6 +510,10 @@ internal class SCore : IDisposable
+                 this.Monitor.Log($"  Skipped {mod.GetRelativePathWithRoot()} (folder name starts with a dot).");
+             mods = mods.Where(p => !p.IsIgnored).ToArray();
+ 
++            foreach (IModMetadata mod in mods)
++                this.NotifyHostMod(mod.Manifest?.UniqueID ?? "path:" + Path.GetFileName(mod.DirectoryPath),
++                    "found", mod.Manifest?.Version?.ToString() ?? "", mod.DisplayName);
++
+             // validate manifests
+             resolver.ValidateManifests(mods, Constants.ApiVersion, Constants.GameVersion, toolkit.GetUpdateUrl, getFileLookup: this.GetFileLookup);
+ 
+@@ -1967,7 +1997,11 @@ internal class SCore : IDisposable
+                 {
+                     mod.SetStatus(ModMetadataStatus.Failed, failReason.Value, errorPhrase, errorDetails);
+                     skippedMods.Add(mod);
++                    this.NotifyHostMod(mod.Manifest?.UniqueID ?? "path:" + Path.GetFileName(mod.DirectoryPath),
++                        "failed", failReason.Value.ToString(), errorPhrase + "\n" + errorDetails);
+                 }
++                else
++                    this.NotifyHostMod(mod.Manifest.UniqueID, mod.IsContentPack ? "content-pack" : "assembly-loaded");
+             }
+         }
+ 
+@@ -1998,10 +2032,13 @@ internal class SCore : IDisposable
+                 // call entry method
+                 try
+                 {
++                    this.NotifyHostMod(metadata.Manifest.UniqueID, "initializing");
+                     mod.Entry(mod.Helper);
++                    this.NotifyHostMod(metadata.Manifest.UniqueID, "loaded");
+                 }
+                 catch (Exception ex)
+                 {
++                    this.NotifyHostMod(metadata.Manifest.UniqueID, "entry-failed", "EntryFailed", ex.GetLogSummary());
+                     metadata.LogAsMod($"Mod crashed on entry and might not work correctly. Technical details:\n{ex.GetLogSummary()}", LogLevel.Error);
+                 }
+ 
+@@ -2021,6 +2058,7 @@ internal class SCore : IDisposable
+                 }
+                 catch (Exception ex)
+                 {
++                    this.NotifyHostMod(metadata.Manifest.UniqueID, "api-failed", "ApiFailed", ex.GetLogSummary());
+                     this.Monitor.Log($"Failed loading mod-provided API for {metadata.DisplayName}. Integrations with other mods may not work. Error: {ex.GetLogSummary()}", LogLevel.Error);
+                 }
+ 
+@@ -2033,6 +2071,7 @@ internal class SCore : IDisposable
+ 
+         // unlock mod integrations
+         this.ModRegistry.AreAllModsInitialized = true;
++        this.NotifyHostMod("", "ready");
+ 
+         this.Monitor.Log("Mods loaded and ready!", LogLevel.Debug);
+     }
+diff --git a/src/SMAPI/Framework/TemporaryHacks/MiniMonoModHotfix.cs b/src/SMAPI/Framework/TemporaryHacks/MiniMonoModHotfix.cs
+index e89eb3d7d57013e35117d617b10306021aa16524..eb084a8246449a6f825af1ddb6bafef70dc0c355 100644
+--- a/src/SMAPI/Framework/TemporaryHacks/MiniMonoModHotfix.cs
++++ b/src/SMAPI/Framework/TemporaryHacks/MiniMonoModHotfix.cs
+@@ -50,6 +50,10 @@ static class MiniMonoModHotfix
+ 
+     public static void Apply()
+     {
++        // Mono's iOS runtime does not have the CLR member-cache layout that this
++        // hotfix repairs. There is no affected cache to patch on that runtime.
++        if (t_RuntimeType == null || p_RuntimeType_Cache == null || m_RuntimeTypeCache_GetFieldList == null || m_RuntimeTypeCache_GetPropertyList == null)
++            return;
+         var harmony = new Harmony("MiniMonoModHotfix");
+ 
+         harmony.Patch(

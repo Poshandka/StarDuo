@@ -1,79 +1,45 @@
-# StarDuo 构建与安装
+# 用自己的 Steam 游戏制作 IPA
 
-[中文首页](../README.md) · [English source guide](../PUBLIC-SOURCE.md)
+准备一台 Apple 芯片 Mac，安装并打开一次 Xcode 27.2，完成 Xcode 的首次设置，确认已安装 iOS 27.2 平台。终端里的 `python3 --version` 需要是 3.12 或更新版本。为第一次下载工具和编译游戏留出约 15 GB 临时空间。准备一份未修改的 macOS Steam 游戏，支持版本为 1.6.15.24356。
 
-## 版本和准备
-
-StarDuo **1.0** 对应应用构建 **1.6.44**，游戏内容来自 Switch **1.6.15.13**（`v1310720`，基础 Title ID `0100E65002BB8000`）。游戏内容、密钥和构建输出放在源码目录之外。适配器依赖这个游戏构建的内存结构。
-
-在 Apple Silicon Mac 上准备 Xcode（验证使用 27.2）、XcodeGen、Python 3.14、.NET SDK 10、Zstandard、SPIRV-Cross，以及 Node.js 22 或更新版本。Python 构建依赖为 `lz4 capstone fonttools`；可在源码目录外创建虚拟环境。按 [Xcode 的组件设置](https://developer.apple.com/documentation/xcode/downloading-and-installing-additional-xcode-components)安装 Metal 工具链，确认 Xcode 已选中。iOS 工程面向 iPhone 和 iPad，最低目标为 iOS 26；本次 Mac 宿主编译使用 Apple M1 指令基线和 macOS 27.0 部署目标。
+在 GitHub 下载源码 ZIP 并解压，或在 2.0 发布后用下面的命令只克隆当前版本。
 
 ```sh
-python3 -m venv /external/starduo-venv
-source /external/starduo-venv/bin/activate
-python3 -m pip install lz4 capstone fonttools==4.67.0
+git clone --depth 1 --branch v2.0 https://github.com/Poshandka/StarDuo.git
+cd StarDuo
 ```
 
-## 提取与本地百科
-
-在源码根目录运行。将 `/external/game-packages` 换成包含自己游戏基础包和对应更新的目录，密钥文件也用自己的。第一步提取资源、重写游戏模块并准备 Mac 着色器；生成物在游戏目录下。若 .NET 主机找不到运行时，将 `DOTNET_ROOT` 设为本机 .NET 安装根目录。
+从 Steam 的游戏属性中选择「已安装文件 → 浏览」，即能找到游戏目录。把这个目录拖进终端也能输入完整路径。
 
 ```sh
-python3 scripts/build_ipa_from_nsp.py /external/game-packages \
-  -k /external/keys/prod.keys --package v1310720 --platform mac \
-  --keep-extracted --language zh-Hans
-
-git clone https://github.com/lybell-art/xnb-js.git /external/xnb-js
-git -C /external/xnb-js checkout 2e533abf07934de4ef5c75c19b8a0e6a3dc5abf9
-node scripts/build_stardew_wiki.mjs \
-  /external/game-packages/0100E65002BB8000_build/extract/v1310720/RomFS/Content \
-  /external/xnb-js /external/stardew-wiki.json
+python3 starduo.py "/自己的 Steam 游戏库/steamapps/common/Stardew Valley"
 ```
 
-生成器读取固定版本 xnb-js 中已有的 `dist` 模块。百科资料来自你的游戏目录，游戏中的物品、配方和任务互相关联；动态、随机或未解析的条件会影响覆盖。首次本地生成以后，百科在应用内可离线查看，无须导入。公开源码没有生成结果。
+通常输出是 `~/Downloads/Stardew-2.0.ipa`。想指定文件名时，使用 `-o` 和一个尚不存在的路径。用自己的签名工具安装。iPhone 和 iPad 共用这个文件。
 
-## iPhone、iPad 和 Duo
+要沿用旧 Switch 转译版的桌面图标，在 Mac 上把自己旧工程里的 `dm/ios/Gen/Assets.xcassets/AppIcon.appiconset/icon.png` 存为 `~/Library/Application Support/StarDuoBuilder/AppIcon.png`。以后生成 IPA 或制作 Windows 离线工具包都会使用这张图。也可以用 `--icon "/自己的图标.png"` 为单次构建指定图片。未设置时使用 Steam 自带的图标。
 
-先用生成好的目录构建通用未签名 iOS IPA，再拆成 Resources 和 Update。在上一节的同一虚拟环境下执行：
+### 命令会做什么
+
+1. 在本地验证 Steam 游戏程序的 SHA-256 和 iPhoneOS SDK 版本。
+2. 下载并校验公开的 MonoGame、SMAPI、Harmony、ANGLE、LZ4、百科读取器和原双屏界面源码。缺少匹配的 .NET 或 Node 工具时，自动安装到当前用户的构建缓存。
+3. 在临时目录里应用 StarDuo 适配，编译图形和触控界面，用本地图稿生成应用图标，从自己的游戏素材生成离线百科。
+4. 准备游戏程序、存档读写组件和资源，把它们编入同一个未签名 IPA，逐项检查包内文件的校验值，并扫描是否写入了用户目录、游戏目录或编译路径。成功后清理本次临时目录，输出安装包及它的 SHA-256。
+
+默认缓存目录是 `~/Library/Caches/StarDuoBuilder`。外接盘可通过 `--cache` 指定缓存位置。构建失败时，终端会显示本地诊断日志的位置。请把缓存和输出放在 Steam 游戏目录及源码目录之外。
+
+### 为什么没有现成的 IPA
+
+每个用户用自己有权使用的 Steam 文件生成安装包。GitHub 只保存必要的适配源码、版本锁定信息和构建步骤。构建工具通过固定的网址下载公开依赖，不接收游戏文件。新应用从默认设置开始，玩家可以在 App 中导入自己的 Mod。
+
+### Windows x64 离线工具包
+
+Windows 玩家在解压后的离线工具包里运行 `.\starduo.cmd "自己的 Windows Steam 游戏目录"`，即可在 `output` 文件夹取得完整 IPA。[Windows 操作步骤](WINDOWS.zh-CN.md)
+
+维护者可以复用上述 Mac 环境、Steam 安装和依赖缓存，从本仓库制作工具包。
 
 ```sh
-DM_APP_VERSION=1.6.15 DM_STARDEW_WIKI=/external/stardew-wiki.json \
-python3 scripts/build_ipa_from_nsp.py /external/game-packages \
-  -k /external/keys/prod.keys --package v1310720 --platform ios \
-  --keep-extracted --language zh-Hans --gpu none --no-show-fps \
-  --app-name StarDuo --bundle-id org.nxnative.stardew.duo \
-  -o /external/StarDuo-Full.ipa
-
-python3 scripts/split_stardew_ipa.py /external/StarDuo-Full.ipa \
-  --output /external/StarDuo-Packages
+python3 starduo.py --windows-kit "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"
 ```
 
-分包工具将应用构建号设为 `APP_BUILD` 中的 1.6.44。Resources 包包含程序和资源初始化器，Update 包包含程序和百科，复用同一资源描述。首次安装 Resources，打开并完成初始化；之后覆盖安装匹配的 Update。保持相同的侧载签名身份和应用标识，先备份存档。薄更新不能初始化新安装。更换游戏或着色器版本时重新生成对应的 Resources。
-
-设备 IPA 与模拟器产物不可互换。上面的命令构建设备 IPA；公开包不附模拟器游戏应用。模拟器编译和游戏回归的验证范围见[源码说明](../PUBLIC-SOURCE.md#validation)。
-
-## Mac 与局域网
-
-```sh
-MACOSX_DEPLOYMENT_TARGET=27.0 \
-python3 scripts/build_ipa_from_nsp.py /external/game-packages \
-  -k /external/keys/prod.keys --package v1310720 --platform mac-app \
-  --keep-extracted --language zh-Hans --gpu none --app-name StarDuo \
-  --env-file packaging/lan.env -o /external/StarDuo.app
-```
-
-Mac 命令通过 `packaging/lan.env` 开启局域网。iOS 也需要在打包命令中加上 `--env-file packaging/lan.env` 并允许系统的本地网络权限。双方使用相同的游戏构建和兼容的 StarDuo 版本，从原游戏标题菜单选「合作 → 本地联机」。已有单人存档需要有空的小屋才可作为房主打开；Mac 使用原生宿主，iOS 副屏界面不在 Mac 启动器中。断线或锁屏后从本地联机菜单重新加入；房主重新开房时以最后成功保存的进度为准。
-
-局域网已在本机 Mac 和 iOS 模拟器完成双向开房与加入。实体设备 Wi-Fi、长期会话与锁屏恢复仍需实测；官方 PC、Mac、移动版及实体 Switch 的联机不在兼容范围内。
-
-## 无游戏资源的开发检查
-
-在 Apple Silicon Mac 上可以直接编译宿主和无签名的合成 iOS 应用：
-
-```sh
-make -C dm/host GAME=0100E65002BB8000 dmhost
-GAME=0100E65002BB8000 python3 dm/ios/tools/build_smoke.py --output /external/starduo-smoke
-python3 -m unittest dm.tools.tests.test_docs dm.ios.tests.test_companion
-```
-
-[开发文档](development.md)有宿主和图形回归方法。反馈问题时附项目版本、应用构建、系统和复现步骤；先移除日志中的个人路径、设备标识和网络地址。
+成品在下载文件夹，文件名为 `StarDuo-2.0-Windows-x64.zip`。这一步生成可复用的 iOS 模板并导出 Windows x64 程序，按 SHA-256 将两者配对。玩家使用工具包时只读取自己 Windows Steam 安装里的游戏程序和资源。源码、版本记录和这套构建方法进入 GitHub，工具包与个人生成的 IPA 留在本地。

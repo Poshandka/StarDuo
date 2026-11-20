@@ -1,0 +1,40 @@
+{
+  "repository": "https://github.com/CopyText/TextCopy",
+  "license": "MIT",
+  "assemblyIdentity": "TextCopy, Version=1.0.0.0, Culture=neutral, PublicKeyToken=1ca091877d12ca03",
+  "files": [
+    {
+      "path": "src/TextCopy/ClipboardService.cs",
+      "gitBlob": "4b2951ea48df57f89f4ff0f192da5b436b931598"
+    },
+    {
+      "path": "src/TextCopy/Clipboard.cs",
+      "gitBlob": "6b1874bcfb5e30a5aa70a49d9996709b871316e4"
+    },
+    {
+      "path": "src/TextCopy/IClipboard.cs",
+      "gitBlob": "2b2828dc9b916d0d9b3dfa40ea0f0ab86b6d4961"
+    },
+    {
+      "path": "src/TextCopy/ClipboardService_GetiOS.cs",
+      "gitBlob": "f34240214b82705efb1781bb87373b85e86b20a6"
+    },
+    {
+      "path": "src/TextCopy/ClipboardService_SetiOS.cs",
+      "gitBlob": "e1bca524f540d74f8674615036ebec8cb1c03710"
+    },
+    {
+      "path": "src/TextCopy/ServiceExtensions.cs",
+      "gitBlob": "c5b80e8c3b8560ad01e3a0607ef52cbc7e946a65"
+    },
+    {
+      "path": "src/TextCopy/MockClipboard.cs",
+      "gitBlob": "ad768ae17b22cb8e678c849c3c15395d2a1ce5ac"
+    },
+    {
+      "path": "license.txt",
+      "gitBlob": "fc223d79241968168babffb5b809c11c9bf8a722"
+    }
+  ],
+  "revision": "75c059a924c7ad124c9cdc09998d82bfe7d4ba27"
+}

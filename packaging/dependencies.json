@@ -1,0 +1,18 @@
+{
+  "ui": ["https://codeload.github.com/Poshandka/StarDuo/zip/ab0b59da65942e280db35e8a874d3b3ce93a4416", "dc05ca24564ca3f5bfb674c30b20cec65abc388247b117d64937427a6608e064"],
+  "monogame": ["https://codeload.github.com/ConcernedApe/MonoGame/zip/88e9a3dfbf24419d8eea3c336928034f89fbfb68", "8672cffa2acd31a30f2860db9e182189238e06eacd32e1e326a07a09b5b0d071"],
+  "stb-read": ["https://codeload.github.com/StbSharp/StbImageSharp/zip/8a8cbdb30cad1268a3b38fd80f15de8d95367c7c", "7d9f96c0ebe5ef2e7ab1dc066002f1aa8bae2df9fa70ef53347e85243360fb6b"],
+  "stb-write": ["https://codeload.github.com/StbSharp/StbImageWriteSharp/zip/3aede22e4d8456c4724c83eb72938ebf6ec77b8a", "77ba74fe657959aeaf52835b3414bc8ad21e435074fcb977e13fa8a157c64e02"],
+  "nvorbis": ["https://codeload.github.com/NVorbis/NVorbis/zip/478eb45c3996e45a6bd19777c0549b85a7bb6851", "ef36efa1cb30e9543cd95b693c48e62d4c34140d0ebf08f677ae9af9500e27b9"],
+  "smapi": ["https://codeload.github.com/Pathoschild/SMAPI/zip/refs/tags/4.5.2", "36288b1414cd9919462be74de1bdf9327ad9704814430b578ef3af26d7eee89c"],
+  "angle": ["https://github.com/jeremyfa/build-angle/releases/download/angle-a92df08/angle-ios-universal.zip", "f9ed13b13e3e33b30931d6baee28c32a73e62a7a1527dcadd44077d6ec97b095"],
+  "xnb": ["https://codeload.github.com/lybell-art/xnb-js/zip/2e533abf07934de4ef5c75c19b8a0e6a3dc5abf9", "78c7decb2e2139be48ab71db178a897bef71758a7f081e2babb2b7a9ccaa44ad"],
+  "sdk-win-x64": ["https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.404/dotnet-sdk-10.0.404-win-x64.zip", "330ddd2665b43cd2e428216a0d8ea1ac7bb19b5434fdc530e62010dc3b52823a620bf95489d628e1ed6f5122401793ee4887cca4a019122361a1231497f632ee"],
+  "sdk": ["https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.404/dotnet-sdk-10.0.404-osx-arm64.tar.gz", "acf7ebe726a030fa3d2bd03b06196971bd9ef123c579b9345d380bc0ef0d4e44"],
+  "node": ["https://nodejs.org/dist/v22.16.0/node-v22.16.0-darwin-arm64.tar.gz", "1d7f34ec4c03e12d8b33481e5c4560432d7dc31a0ef3ff5a4d9a8ada7cf6ecc9"],
+  "harmony": ["https://api.nuget.org/v3-flatcontainer/lib.harmony/2.4.3/lib.harmony.2.4.3.nupkg", "f07af11a0d62447e7e1b6e3fcf1e28fc75d9f8d1abf2d6ee79aabcdc4db43e88"],
+  "python-windows": ["https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip", "9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38"],
+  "zeroconf-windows": ["https://files.pythonhosted.org/packages/5e/69/5f4f9eb14506e2afd2d423472e566d5455334d0c8740b933914d642bdbb5/zeroconf-0.148.0-cp313-cp313-win_amd64.whl", "ee3fcc2edcc04635cf673c400abac2f0c22c9786490fbfb971e0a860a872bf26"],
+  "ifaddr": ["https://files.pythonhosted.org/packages/9c/1f/19ebc343cc71a7ffa78f17018535adc5cbdd87afb31d7c34874680148b32/ifaddr-0.2.0-py3-none-any.whl", "085e0305cfe6f16ab12d72e2024030f5d52674afad6911bb1eee207177b8a748"],
+  "smapi-desktop": ["https://github.com/Pathoschild/SMAPI/releases/download/4.5.2/SMAPI-4.5.2-installer.zip", "dd01ddca7b566bfe0d3b3d2d03833496abc56c53da976241f2ab443f5484acc4"]
+}

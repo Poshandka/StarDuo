@@ -1,0 +1,36 @@
+#import <UIKit/UIKit.h>
+#import "companion_apple.h"
+#import "RemoteLayout.h"
+#import "companion_remote.h"
+#import "TouchControlsBridge.h"
+#import "save_sync_apple.h"
+void dm_gamepad_pixel_theme(int enabled);
+int starduo_physical_pad(void);
+void starduo_request_pairing_display(NSString *hostID);
+void starduo_begin_companion_client(void);
+void starduo_start_tablet_host(void);
+void dm_gamepad_pixel_art(CGImageRef image);
+void dm_gamepad_pixel_label(NSString *text,CGImageRef image);
+
+typedef void (*StarDuoAction)(const char *, int64_t);
+typedef void (*StarDuoInput)(uint64_t, int32_t, int32_t, int32_t, int32_t);
+typedef void (*StarDuoImageRequest)(const char *);
+void starduo_native_callbacks(StarDuoAction action, StarDuoInput input, StarDuoImageRequest image);
+void starduo_native_attach(void *controller);
+void starduo_native_publish(const char *json);
+void starduo_native_image(const char *key, const void *pixels, int width, int height, int64_t revision);
+void starduo_native_keyboard(int visible);
+void starduo_native_notice(const char *message);
+void dm_launch_transition(void);
+typedef void (*StarDuoLauncherStart)(void);
+typedef void *(*StarDuoLauncherMods)(void);
+void starduo_launcher_callbacks(StarDuoLauncherStart start, StarDuoLauncherMods mods);
+void starduo_launcher_start(void);
+void *starduo_launcher_mods(void);
+NSDictionary *starduo_native_pad_geometry(UIView *pad,UIView *owner);
+void starduo_capture_remote_calendar(UIView *pad,UIView *owner);
+CGSize starduo_remote_recess_size(UIView *view, BOOL face);
+@interface DMCompanionRemote (StarDuoDirectAddress)
+- (void)connectAddress:(NSString *)address code:(NSString *)code;
+- (void)forgetHost:(NSString *)hostID;
+@end

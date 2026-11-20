@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>StarDuo.Builder</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="SharpZipLib" Version="1.4.2" />
+    <ProjectReference Include="../AssemblyPreparation/AssemblyPreparation.csproj" />
+    <EmbeddedResource Include="../packaging/windows-steam.json" LogicalName="WindowsSteam.json" />
+    <AssemblyMetadata Include="StarDuoHostSHA256" Value="$(StarDuoHostSHA256)" Condition="'$(StarDuoHostSHA256)' != ''" />
+  </ItemGroup>
+  <ItemGroup><Compile Include="../ModManagement/BundledRuntimeInstaller.cs" Link="BundledRuntimeInstaller.cs" /></ItemGroup>
+</Project>

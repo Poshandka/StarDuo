@@ -1,0 +1,204 @@
+{
+ "game": "0100E65002BB8000",
+ "settings": [
+  {
+   "env": "DM_OPMODE",
+   "kind": "choice",
+   "section": "Game",
+   "label": "Console mode",
+   "note": "",
+   "default": "1",
+   "options": [
+    [
+     "1",
+     "Docked"
+    ],
+    [
+     "0",
+     "Handheld"
+    ]
+   ]
+  },
+  {
+   "env": "DM_PRESENT_UPSCALE",
+   "kind": "choice",
+   "section": "Game",
+   "label": "Upscaling",
+   "note": "Uses more GPU time and can increase heat.",
+   "default": "off",
+   "options": [
+    [
+     "off",
+     "Standard"
+    ],
+    [
+     "metalfx",
+     "MetalFX"
+    ]
+   ]
+  },
+  {
+   "env": "DM_LANG",
+   "kind": "choice",
+   "section": "Game",
+   "label": "Game language",
+   "note": "",
+   "default": "zh-Hans",
+   "options": [
+    [
+     "en-US",
+     "American English"
+    ],
+    [
+     "en-GB",
+     "British English"
+    ],
+    [
+     "ja",
+     "Japanese"
+    ],
+    [
+     "fr",
+     "French"
+    ],
+    [
+     "de",
+     "German"
+    ],
+    [
+     "es-419",
+     "Latin American Spanish"
+    ],
+    [
+     "es",
+     "Spanish"
+    ],
+    [
+     "it",
+     "Italian"
+    ],
+    [
+     "pt",
+     "Portuguese"
+    ],
+    [
+     "ru",
+     "Russian"
+    ],
+    [
+     "ko",
+     "Korean"
+    ],
+    [
+     "zh-Hant",
+     "Traditional Chinese"
+    ],
+    [
+     "zh-Hans",
+     "Simplified Chinese"
+    ]
+   ]
+  },
+  {
+   "env": "DM_SHOW_FPS",
+   "kind": "toggle",
+   "section": "Game",
+   "label": "Frame-rate counter",
+   "note": "",
+   "default": "1",
+   "on": "1",
+   "off": "0"
+  },
+  {
+   "env": "DM_LDN",
+   "kind": "toggle",
+   "section": "Game",
+   "label": "Local multiplayer",
+   "note": "Connect devices on the same local network.",
+   "default": "0",
+   "on": "1",
+   "off": "0"
+  },
+  {
+   "env": "DM_TOUCH_HAPTICS",
+   "kind": "toggle",
+   "section": "Controls",
+   "label": "Touch feedback",
+   "note": "",
+   "default": "1",
+   "on": "1",
+   "off": "0"
+  },
+  {
+   "env": "DM_RUMBLE",
+   "kind": "toggle",
+   "section": "Controls",
+   "label": "Game rumble",
+   "note": "",
+   "default": "1",
+   "on": "1",
+   "off": "0"
+  },
+  {
+   "env": "DM_RUMBLE_GAIN",
+   "kind": "range",
+   "section": "Controls",
+   "label": "Rumble strength",
+   "note": "",
+   "default": "1.0",
+   "min": 0.0,
+   "max": 3.0,
+   "step": 0.1
+  },
+  {
+   "env": "DM_PRESENT_SNAP",
+   "kind": "toggle",
+   "section": "Performance",
+   "label": "Frame buffering",
+   "note": "Up to one frame more display latency.",
+   "default": "0",
+   "on": "1",
+   "off": "0"
+  },
+  {
+   "env": "DM_PSO_MTL4",
+   "kind": "toggle",
+   "section": "Performance",
+   "label": "Metal 4 pipelines",
+   "note": "Keeps a pipeline archive; uses more memory.",
+   "default": "0",
+   "on": "1",
+   "off": "0"
+  },
+  {
+   "env": "DM_PSO_PREBUILD",
+   "kind": "toggle",
+   "section": "Performance",
+   "label": "Pipeline prebuild",
+   "note": "The first start waits a few minutes for it, once.",
+   "default": "1",
+   "on": "1",
+   "off": "0"
+  },
+  {
+   "env": "DM_NVN_ENC_THREAD",
+   "kind": "toggle",
+   "section": "Performance",
+   "label": "Encode thread",
+   "note": "",
+   "default": "1",
+   "on": "1",
+   "off": "0"
+  },
+  {
+   "env": "DM_METAL_HUD",
+   "kind": "toggle",
+   "section": "Performance",
+   "label": "Performance HUD",
+   "note": "",
+   "default": "0",
+   "on": "1",
+   "off": "0"
+  }
+ ]
+}
