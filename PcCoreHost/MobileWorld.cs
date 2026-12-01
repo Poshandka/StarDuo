@@ -20,20 +20,34 @@ internal sealed class MobileWorld
     private static MobileWorld? current;
     private readonly List<Point> route=[];
     private readonly List<Vector2> steering=[];
+    private readonly List<Rectangle> characterBounds=[];
     private int steeringNode=-1,steeringLeg;
-    private Vector2 steeringGoal;
+    private Vector2 steeringOrigin,steeringGoal;
     private Target? target,swing;
     private GameLocation? location,swingLocation,markerLocation;
     private Tool? swingTool;
-    private int next,ticks,lastPlan,markerState;
+    private int next,ticks,lastPlan,markerState,detourCorners;
     private bool held,dragging,replanned,pending;
-    private ulong pendingPoint;
+    private Vector2 pendingPoint;
+    private GameLocation? pendingLocation;
     private bool pendingQuiet,pendingHeld;
+    private GameLocation? pressedLocation;
+    private Point pressedTile;
+    private bool showPress;
+    private Target? tapDestination;
+    private IEnumerator<List<Point>?>? tapSearch;
+    private Point tapOrigin;
+    private long nextSearchSlice,requestTime,walkingSince;
+    private Vector2 walkStart;
+    private double? lastTapToMoveMilliseconds;
     private Vector2 progressPosition;
     private double stalled,markerUntil,clock;
+    private double nextDetour,nextProbe,nextActorPlan;
     private Point markerTile;
     private bool groundMarker;
+    internal const float MinimumZoom=.75f;
     private float zoomStart,zoomVisual,zoomTarget;
+    private double zoomCommitAt;
     private bool zooming,zoomSettling,settingsApplied;
     private static readonly bool PinchTest=Environment.GetEnvironmentVariable("STARDUO_PINCH_UI_TEST")=="1";
     private bool testGesture,testWalkingAtStart,testGoalRetained;
@@ -54,41 +68,70 @@ internal sealed class MobileWorld
         !(ReadField<Response[]>(dialogue,"responses") is {Length:>0})?2:WorldInput?1:0;
     public object Diagnostic=>new {walking=Walking,action=target?.Action.ToString(),tile=target?.Tile.ToString(),
         routeNodes=route.Count,routeIndex=next,marker=markerState,quiet=target?.Quiet??false,
+        planning=tapDestination!=null,lastTapToMoveMilliseconds,
         tool=Ready?Game1.player.CurrentTool?.GetType().Name:null,swings,selections,planMilliseconds,
         position=Ready?Game1.player.Position.ToString():null,usingTool=Ready&&Game1.player.UsingTool,
         canMove=Ready&&Game1.player.CanMove,recentInputs=recentInputs.ToArray(),
-        autoCombat=AutoCombat,zoom=Ready?Game1.options.zoomLevel:0,zoomTarget,
+        autoCombat=AutoCombat,zoom=Ready?VisibleZoom:0,zoomTarget,
         pinch=PinchTest?PinchDiagnostic:null};
     private object PinchDiagnostic=>new {active=testGesture,walkingAtStart=testWalkingAtStart,
-        goalRetained=testGoalRetained,goal=testGoal?.ToString(),frames=testFrames,movingFrames=testMovingFrames,
+        goalRetained=testGoalRetained,goal=testGoal?.ToString()??"",frames=testFrames,movingFrames=testMovingFrames,
         stoppedFrames=testStoppedFrames,maxStoppedRun=testMaxStoppedRun,distance=testDistance,
         beginTick=testBeginTick,endTick=testEndTick,startZoom=testStartZoom,endZoom=testEndZoom};
     public void Publish(Action<string,object?> put)
     {
         put("touch.mode",PointerMode);put("combat.enabled",AutoCombat?1:0);
         put("walk.active",Walking?1:0);put("walk.action",target?.Action.ToString()??"");
-        put("walk.marker",markerState);put("camera.zoom",Ready?Game1.options.zoomLevel:1);
+        put("walk.marker",markerState);put("camera.zoom",Ready?VisibleZoom:1);
         if(PinchTest&&Ready)
         {
             put("touch.test.fixtureReady",Environment.GetEnvironmentVariable("STARDUO_PINCH_FIXTURE_READY")=="1");
             put("touch.test.tick",ticks);put("touch.test.x",Game1.player.Position.X);put("touch.test.y",Game1.player.Position.Y);
-            put("touch.test.zoom",Game1.options.zoomLevel);put("touch.test.width",Game1.viewport.Width);
+            put("touch.test.zoom",VisibleZoom);put("touch.test.width",Game1.viewport.Width);
+            put("touch.test.renderZoom",Game1.options.zoomLevel);
             put("touch.test.height",Game1.viewport.Height);put("touch.test.viewportX",Game1.viewport.X);put("touch.test.viewportY",Game1.viewport.Y);
             put("touch.test.walking",Walking);put("touch.test.goal",target?.Tile.ToString()??"");
+            put("touch.test.press",showPress);put("touch.test.planning",tapSearch!=null);
+            put("touch.test.tapToMoveMs",lastTapToMoveMilliseconds??0);
             put("touch.test.pinch",PinchDiagnostic);
         }
     }
-    public bool Handle(string name,long argument)
+    internal double? LastTapToMoveMilliseconds => lastTapToMoveMilliseconds;
+    private static float VisibleZoom =>
+#if MACOS_PC_CORE
+        Game1.options.zoomLevel;
+#else
+        MobileCamera.VisibleZoom(Game1.options.zoomLevel);
+#endif
+    private static Vector2 WorldPoint(ulong point)
     {
-        if(name.StartsWith("world.")||name.StartsWith("camera."))Trace(name+":"+argument);
+        var unit=new Vector2((point>>32)/65535f,(point&0xffff)/65535f);
+#if MACOS_PC_CORE
+        return new Vector2(Game1.viewport.X,Game1.viewport.Y)+unit*new Vector2(Game1.viewport.Width,Game1.viewport.Height);
+#else
+        return MobileCamera.WorldPoint(unit);
+#endif
+    }
+    private static Point TileAt(Vector2 point) => new((int)MathF.Floor(point.X/64),(int)MathF.Floor(point.Y/64));
+    public bool Handle(string name,long argument,long queuedAt)
+    {
+        if(name is not ("world.preview" or "world.preview_cancel")&&
+            (name.StartsWith("world.",StringComparison.Ordinal)||name.StartsWith("camera.",StringComparison.Ordinal)))Trace(name+":"+argument);
+        if(name=="world.preview")
+        {
+            pressedLocation=Ready?Game1.currentLocation:null;
+            showPress=WorldInput&&Game1.fadeToBlackAlpha<=0 && GamePad.GetHostedManualState().ThumbSticks.Left.LengthSquared()<=.01f;
+            if(showPress)pressedTile=TileAt(WorldPoint((ulong)argument));
+            return true;
+        }
+        if(name=="world.preview_cancel"){pressedLocation=null;showPress=false;return true;}
         if(name=="stardew_auto_combat")
         {AutoCombat=argument!=0;NSUserDefaults.StandardUserDefaults.SetBool(AutoCombat,"StarDuo.PcAutoCombat");return true;}
         if(name.StartsWith("camera."))
         {
             if(name=="camera.cancel")
             {
-                zooming=zoomSettling=false;
-                if(Ready){zoomTarget=zoomVisual=Game1.options.desiredBaseZoomLevel;NSUserDefaults.StandardUserDefaults.SetDouble(zoomVisual,"StarDuo.PcZoom");}
+                InterruptCamera();
                 FinishPinchTest();return true;
             }
             if(name=="camera.begin")
@@ -96,17 +139,29 @@ internal sealed class MobileWorld
                 if(!WorldInput)return true;
                 // Discard only the unfinished one-finger gesture. The route and
                 // hosted movement remain live throughout the camera gesture.
-                pending=held=dragging=false;zooming=true;zoomSettling=true;
-                zoomStart=zoomVisual=zoomTarget=Game1.options.desiredBaseZoomLevel;
+                if(pendingQuiet||pendingHeld)pending=false;
+                showPress=held=dragging=false;zooming=true;zoomSettling=true;
+                zoomStart=zoomVisual=zoomTarget=VisibleZoom;
+#if !MACOS_PC_CORE
+                MobileCamera.Begin(zoomStart);
+#endif
                 if(PinchTest)
                 {
                     testGesture=true;testWalkingAtStart=Walking;testGoal=target?.Tile;testGoalRetained=true;
                     testPrevious=Game1.player.Position;testFrames=testMovingFrames=testStoppedFrames=testStoppedRun=testMaxStoppedRun=0;
-                    testDistance=0;testBeginTick=testLastSampleTick=ticks;testEndTick=0;testStartZoom=testEndZoom=Game1.options.zoomLevel;
+                    testDistance=0;testBeginTick=testLastSampleTick=ticks;testEndTick=0;testStartZoom=testEndZoom=VisibleZoom;
                 }
             }
             else if(name is "camera.change" or "camera.end")
-            {if(zooming&&Ready)zoomTarget=Math.Clamp(zoomStart*argument/1000000f,.75f,1.65f);if(name=="camera.end"){zooming=false;FinishPinchTest();}}
+            {
+                if(zooming&&Ready)zoomTarget=Math.Clamp(zoomStart*argument/1000000f,MinimumZoom,1.65f);
+                if(name=="camera.end")
+                {
+                    zooming=false;
+                    zoomCommitAt=clock+.12;
+                    FinishPinchTest();
+                }
+            }
             return true;
         }
         if(name=="world.hold_end"){held=false;return true;}
@@ -117,10 +172,13 @@ internal sealed class MobileWorld
         }
         if(name is "world.tap" or "world.drag" or "world.hold")
         {
-            if(!WorldInput)return true;
+            showPress=false;
+            if(!WorldInput||Game1.fadeToBlackAlpha>0||(pressedLocation!=null&&pressedLocation!=Game1.currentLocation))return true;
             var manual=GamePad.GetHostedManualState();
             if(manual.ThumbSticks.Left.LengthSquared()>.01f)return true;
-            pending=true;pendingPoint=(ulong)argument;pendingQuiet=name=="world.drag";pendingHeld=name=="world.hold";
+            pending=true;pendingPoint=WorldPoint((ulong)argument);pendingLocation=Game1.currentLocation;
+            pendingQuiet=name=="world.drag";pendingHeld=name=="world.hold";
+            requestTime=name=="world.tap"?queuedAt:0;
             dragging=pendingQuiet;held=pendingHeld;
             if(pendingQuiet)markerState=0;
             return true;
@@ -128,11 +186,15 @@ internal sealed class MobileWorld
         return false;
     }
     public void Cancel()
-    {pending=held=dragging=false;target=null;route.Clear();steeringNode=-1;next=0;stalled=0;GamePad.SetHostedAssistance(Vector2.Zero);}
+    {
+        pending=held=dragging=showPress=false;target=null;
+        ClearTapSearch();walkingSince=0;
+        route.Clear();steeringNode=-1;next=0;stalled=0;GamePad.SetHostedAssistance(Vector2.Zero);
+    }
     private void FinishPinchTest()
     {
         if(!PinchTest||!testGesture)return;
-        SamplePinchTest();testGesture=false;testEndTick=ticks;testEndZoom=Ready?Game1.options.zoomLevel:0;
+        SamplePinchTest();testGesture=false;testEndTick=ticks;testEndZoom=Ready?VisibleZoom:0;
     }
     private void SamplePinchTest()
     {
@@ -145,11 +207,44 @@ internal sealed class MobileWorld
         if(distance>.1f){testMovingFrames++;testStoppedRun=0;}
         else{testStoppedFrames++;testMaxStoppedRun=Math.Max(testMaxStoppedRun,++testStoppedRun);}
     }
+    internal void InterruptCamera()
+    {
+        bool active=zooming||zoomSettling;
+        zooming=zoomSettling=false;
+        if(!active||!Ready)return;
+        zoomTarget=zoomVisual;
+        ApplyZoom();
+    }
+    private void ApplyZoom()
+    {
+#if MACOS_PC_CORE
+        Game1.options.desiredBaseZoomLevel=zoomVisual;
+#else
+        MobileCamera.SetZoom(zoomVisual,zoomTarget,!zoomSettling);
+#endif
+        if(!zoomSettling)NSUserDefaults.StandardUserDefaults.SetDouble(zoomVisual,"StarDuo.PcZoom");
+    }
     public void Update(GameTime time)
     {
         ticks++;double dt=Math.Clamp(time.ElapsedGameTime.TotalSeconds,0,.1);clock+=dt;
         SamplePinchTest();
-        if(!Ready){Cancel();markerState=0;settingsApplied=false;return;}
+        if(!Ready)
+        {
+            Cancel();markerState=0;settingsApplied=zooming=zoomSettling=false;
+#if !MACOS_PC_CORE
+            MobileCamera.Clear();
+            MobileCamera.ReleaseSpare();
+#endif
+            return;
+        }
+#if !MACOS_PC_CORE
+        MobileCamera.Update();
+#endif
+        if(walkingSince!=0&&Walking&&Vector2.DistanceSquared(Game1.player.Position,walkStart)>1)
+        {
+            lastTapToMoveMilliseconds=Math.Round(Stopwatch.GetElapsedTime(walkingSince).TotalMilliseconds,2);
+            walkingSince=0;
+        }
         if(markerState!=0)
         {
             if(Game1.currentLocation!=markerLocation||Game1.fadeToBlack||Game1.eventUp)markerState=0;
@@ -160,15 +255,19 @@ internal sealed class MobileWorld
         if(!settingsApplied)
         {
             float saved=(float)NSUserDefaults.StandardUserDefaults.DoubleForKey("StarDuo.PcZoom");
-            if(saved>=.75f&&saved<=1.65f)Game1.options.desiredBaseZoomLevel=saved;
+            if(saved>=MinimumZoom&&saved<=1.65f)Game1.options.desiredBaseZoomLevel=saved;
             settingsApplied=true;
         }
+        if(zoomSettling&&!WorldInput)InterruptCamera();
         if(zoomSettling)
         {
-            zoomVisual+=(zoomTarget-zoomVisual)*(float)(1-Math.Exp(-dt/.028));
-            if(!zooming&&Math.Abs(zoomTarget-zoomVisual)<.001f){zoomVisual=zoomTarget;zoomSettling=false;}
-            Game1.options.desiredBaseZoomLevel=zoomVisual;
-            if(!zoomSettling)NSUserDefaults.StandardUserDefaults.SetDouble(zoomVisual,"StarDuo.PcZoom");
+            zoomVisual+=(zoomTarget-zoomVisual)*(float)(1-Math.Exp(-dt/.018));
+            if(!zooming&&Math.Abs(zoomTarget-zoomVisual)<.001f)
+            {
+                zoomVisual=zoomTarget;
+                zoomSettling=clock<zoomCommitAt;
+            }
+            ApplyZoom();
         }
         if(swing!=null&&(!Game1.player.UsingTool||Game1.currentLocation!=swingLocation||Game1.player.CurrentTool!=swingTool))
         {swing=null;swingTool=null;}
@@ -177,26 +276,43 @@ internal sealed class MobileWorld
         bool manual=input.ThumbSticks.Left.LengthSquared()>.01f||input.DPad.Up==ButtonState.Pressed||
             input.DPad.Down==ButtonState.Pressed||input.DPad.Left==ButtonState.Pressed||input.DPad.Right==ButtonState.Pressed;
         if(manual)Cancel();
-        if(!WorldInput){GamePad.SetHostedAssistance(Vector2.Zero);return;}
+        if(!WorldInput){ClearTapSearch();pending=showPress=false;GamePad.SetHostedAssistance(Vector2.Zero);return;}
+        if(pending && pendingLocation!=Game1.currentLocation)pending=false;
+        if(pending||target!=null||tapSearch!=null)RefreshCharacterBounds();
         if(pending&&(!pendingQuiet||!dragging||ticks-lastPlan>=2))
         {
-            var point=new Vector2(Game1.viewport.X+(pendingPoint>>32)/65535f*Game1.viewport.Width,
-                Game1.viewport.Y+(pendingPoint&0xffff)/65535f*Game1.viewport.Height);
-            var request=Classify(point,pendingQuiet);
+            var request=Classify(pendingPoint,pendingQuiet);
             if(pendingHeld&&request.Action==Intent.Walk)request=request with{Quiet=true};
             pending=false;lastPlan=ticks;
-            if(target==null||request.Tile!=target.Tile||request.Action!=target.Action||request.Subject!=target.Subject||request.Seed!=target.Seed||request.Quiet!=target.Quiet)
-                Request(request);
-            else if(request.GroundPoint is Vector2 aim){
-                if(target.GroundPoint is not Vector2 old||Vector2.DistanceSquared(old,aim)>16)
-                    target=target with{GroundPoint=aim};
-                if(!request.Quiet)Mark(target,true);
-            }else Mark(target,true);
+            if(requestTime!=0)
+            {
+                request=ResolveTarget(request);
+                if(!SameTarget(request,tapDestination)&&!SameTarget(request,target))BeginTapSearch(request,requestTime);
+                else if(SameTarget(request,target))Mark(target!,true);
+            }
+            else
+            {
+                ClearTapSearch();
+                if(!SameTarget(request,target))Request(request);
+                else if(request.GroundPoint is Vector2 aim){
+                    if(target!.GroundPoint is not Vector2 old||Vector2.DistanceSquared(old,aim)>16)
+                        target=target with{GroundPoint=aim};
+                    if(!request.Quiet)Mark(target,true);
+                }else Mark(target!,true);
+            }
         }
+        AdvanceTapSearch();
         if(target?.Action==Intent.CollectDrop&&target.Subject is Chunk moving){
             if(!Valid(target)){Cancel();return;}
             var landing=DropTile(moving);
             if(landing!=target.Tile)Request(target with{Tile=landing});
+        }
+        if(target?.Actor is NPC actor && actor.TilePoint!=target.Tile &&
+            (clock>=nextActorPlan || Distance(Game1.player.TilePoint,actor.TilePoint)<=1))
+        {
+            if(!Valid(target)){Cancel();return;}
+            nextActorPlan=clock+.3;
+            Request(target with{Tile=actor.TilePoint});
         }
         if(Game1.player.CanMove&&!Game1.player.UsingTool)
         {
@@ -227,7 +343,7 @@ internal sealed class MobileWorld
     private static string? TileAction(Point tile)=>MapTile(tile)?Game1.currentLocation.doesTileHaveProperty(tile.X,tile.Y,"Action","Buildings"):null;
     private static Target Classify(Vector2 point,bool quiet)
     {
-        var tile=new Point((int)Math.Floor(point.X/64),(int)Math.Floor(point.Y/64));
+        var tile=TileAt(point);
         if(quiet)return new(tile,Quiet:true,GroundPoint:point);
         // Chunks also represent sparks and tool animations. Only target real loot.
         Chunk? closest=null;float nearest=32*32;
@@ -241,6 +357,7 @@ internal sealed class MobileWorld
         if(closest!=null)return new(DropTile(closest),Intent.CollectDrop,Subject:closest);
         foreach(var npc in Game1.currentLocation.characters)
         {
+            if(npc.IsInvisible)continue;
             var body=npc.GetBoundingBox();body.Y-=64;body.Height+=64;
             if(body.Contains(point))return new(npc.TilePoint,npc is Monster?Intent.Weapon:Intent.Talk,npc,npc);
         }
@@ -352,12 +469,54 @@ internal sealed class MobileWorld
         return result;
     }
     private static bool NeedsTool(Intent action)=>action>=Intent.Axe;
-    private void Request(Target value)
+    private static bool SameTarget(Target candidate,Target? active)=>active!=null&&candidate.Tile==active.Tile&&
+        candidate.Action==active.Action&&candidate.Subject==active.Subject&&candidate.Seed==active.Seed&&candidate.Quiet==active.Quiet;
+    private static Target ResolveTarget(Target value)
     {
         bool unavailable=(value.Action==Intent.Seed&&(!(value.Seed is SObject seed)||
             Game1.currentLocation.GetHoeDirtAtTile(Vector(value.Tile))?.canPlantThisSeedHere(seed.ItemId)!=true))||
             (NeedsTool(value.Action)&&FindTool(value.Action)<0)||(value.Action!=Intent.Walk&&!Valid(value));
-        if(unavailable)value=new(value.Tile,Intent.Approach,Quiet:value.Quiet);
+        return unavailable?new(value.Tile,Intent.Approach,Quiet:value.Quiet):value;
+    }
+    private void BeginTapSearch(Target value,long requestedAt)
+    {
+        Cancel();
+        location=Game1.currentLocation;tapOrigin=Game1.player.TilePoint;
+        tapDestination=value;tapSearch=Search(value,sliced:true).GetEnumerator();
+        nextSearchSlice=0;requestTime=requestedAt;
+    }
+    private void ClearTapSearch()
+    {
+        tapSearch?.Dispose();tapSearch=null;tapDestination=null;
+    }
+    private void AdvanceTapSearch()
+    {
+        if(tapSearch==null||tapDestination is not Target value||!Game1.player.CanMove||Game1.player.UsingTool||Game1.fadeToBlackAlpha>0)return;
+        if(Stopwatch.GetTimestamp()<nextSearchSlice)return;
+        if(tapOrigin!=Game1.player.TilePoint)BeginTapSearch(value,requestTime);
+        if(tapSearch!.MoveNext())
+        {
+            if(tapSearch.Current is not List<Point> path)
+            {
+                // Fixed-step catch-up can call Update more than once per draw.
+                nextSearchSlice=Stopwatch.GetTimestamp()+Stopwatch.Frequency/100;
+                return;
+            }
+            ClearTapSearch();
+            ApplyRoute(value,path);
+            if(Walking){walkingSince=requestTime;walkStart=Game1.player.Position;}
+        }
+        else if(value.Action!=Intent.Approach)
+            BeginTapSearch(new(value.Tile,Intent.Approach,Quiet:value.Quiet),requestTime);
+        else
+        {
+            ClearTapSearch();
+            Mark(value,false);
+        }
+    }
+    private void Request(Target value)
+    {
+        value=ResolveTarget(value);
         var plan=Plan(value);
         if(plan==null&&value.Action!=Intent.Approach)
         {
@@ -365,6 +524,10 @@ internal sealed class MobileWorld
             plan=Plan(value);
         }
         if(plan==null){Cancel();Mark(value,false);return;}
+        ApplyRoute(value,plan);
+    }
+    private void ApplyRoute(Target value,List<Point> plan)
+    {
         if(value.Action==Intent.Walk&&(plan.Count==0?Game1.player.TilePoint:plan[^1])!=value.Tile)
             value=new(value.Tile,Intent.Approach,Quiet:value.Quiet);
         Mark(value,true);
@@ -373,8 +536,8 @@ internal sealed class MobileWorld
     }
     private void StartRoute(Target value,List<Point> plan)
     {
-        target=value;location=Game1.currentLocation;route.Clear();route.AddRange(plan);next=0;steeringNode=-1;replanned=false;
-        progressPosition=Game1.player.Position;stalled=0;
+        target=value;location=Game1.currentLocation;route.Clear();route.AddRange(plan);next=detourCorners=0;steeringNode=-1;replanned=false;
+        progressPosition=Game1.player.Position;stalled=nextDetour=nextProbe=0;
     }
     private void FinishGroundRoute(Target arrived)
     {
@@ -397,9 +560,14 @@ internal sealed class MobileWorld
             StartRoute(entrance with{FromApproach=true},lastSteps);
         }
     }
-    private List<Point>? Plan(Target value)
+    private List<Point>? Plan(Target value,bool detour=false)
     {
-        var started=Stopwatch.GetTimestamp();var start=Game1.player.TilePoint;
+        using var search=Search(value,detour).GetEnumerator();
+        return search.MoveNext()?search.Current:null;
+    }
+    private IEnumerable<List<Point>?> Search(Target value,bool detour=false,bool sliced=false)
+    {
+        var started=Stopwatch.GetTimestamp();var sliceStarted=started;var start=Game1.player.TilePoint;
         var goals=new HashSet<Point>();var pass=new Dictionary<Point,bool>();
         var feet=Game1.player.getStandingPosition();
         var body=Game1.player.GetBoundingBox();
@@ -407,13 +575,25 @@ internal sealed class MobileWorld
         {
             if(p==start)return true;
             if(pass.TryGetValue(p,out bool cached))return cached;
-            bool valid=MapTile(p)&&CanStandAt(Center(p),feet,body);
+            var center=Center(p);
+            bool valid=MapTile(p)&&(!detour||!CharactersBlock(center,center,feet,body))&&CanStandAt(center,feet,body);
             pass[p]=valid;return valid;
         }
-        if(value.GroundPoint is Vector2 direct&&MapTile(value.Tile)&&CanTravel(feet,direct))
-            return [value.Tile];
+        if(!detour&&value.GroundPoint is Vector2 direct&&MapTile(value.Tile)&&CanTravel(feet,direct,false))
+        {
+            yield return [value.Tile];
+            yield break;
+        }
         bool approachGround=value.Action is Intent.Walk or Intent.CollectDrop;
-        if(approachGround)
+        if(detour && (approachGround||value.Action==Intent.Approach))
+        {
+            // A temporary obstruction must preserve even a nearest-reachable
+            // ground destination chosen by the original tap.
+            var destination=route[^1];
+            if(!Clear(destination))yield break;
+            goals.Add(destination);
+        }
+        else if(approachGround)
         {
             // If all four entrances are blocked, the tile cannot be reached
             // by a diagonal either. Search its surroundings immediately.
@@ -430,8 +610,8 @@ internal sealed class MobileWorld
             foreach(var d in Directions){var tile=value.Tile+d;if(Clear(tile))goals.Add(tile);}
             if(Distance(start,value.Tile)<=1)goals.Add(start);
         }
-        bool fallbackAllowed=approachGround||value.Action==Intent.Approach;
-        if(goals.Count==0&&!fallbackAllowed)return null;
+        bool fallbackAllowed=!detour&&(approachGround||value.Action==Intent.Approach);
+        if(goals.Count==0&&!fallbackAllowed)yield break;
         int Estimate(Point tile){
             if(goals.Count==0)return Distance(tile,value.Tile)*10;
             int best=int.MaxValue;
@@ -467,20 +647,31 @@ internal sealed class MobileWorld
                 if(diagonal&&(!Clear(new(tile.X+d.X,tile.Y))||!Clear(new(tile.X,tile.Y+d.Y))))continue;
                 int nextCost=cost[tile]+(diagonal?14:10);
                 if(cost.TryGetValue(near,out int known)&&known<=nextCost)continue;
+                if(detour)
+                {
+                    var from=tile==start?feet:Center(tile);
+                    if(CharactersBlock(from,Center(near),feet,body) ||
+                        (tile==start&&!CanTravel(from,Center(near),false)))continue;
+                }
                 cost[near]=nextCost;parent[near]=tile;
                 int heuristic=Estimate(near);open.Enqueue(near,(nextCost+heuristic,heuristic));
+            }
+            if(sliced&&(closed.Count&7)==0&&Stopwatch.GetElapsedTime(sliceStarted).TotalMilliseconds>=2)
+            {
+                yield return null;
+                sliceStarted=Stopwatch.GetTimestamp();
             }
         }
         planMilliseconds=Math.Round(Stopwatch.GetElapsedTime(started).TotalMilliseconds,2);
         end??=fallback;
-        if(end==null)return null;
+        if(end==null)yield break;
         var result=new List<Point>();var cursor=end.Value;
         while(cursor!=start){result.Add(cursor);cursor=parent[cursor];}
         result.Reverse();
         // Actions finish on an adjacent tile. Warps require one final step
         // onto the trigger, including when recovering a stalled route.
         if(value.Action==Intent.Exit&&end!=value.Tile)result.Add(value.Tile);
-        return result;
+        yield return result;
     }
     private static readonly Point[] Directions=[new(0,-1),new(1,0),new(0,1),new(-1,0)];
     private static readonly Point[] TravelDirections=[..Directions,new(1,-1),new(1,1),new(-1,1),new(-1,-1)];
@@ -489,16 +680,56 @@ internal sealed class MobileWorld
         body.Offset((int)Math.Round(point.X-feet.X),(int)Math.Round(point.Y-feet.Y));
         return !Game1.currentLocation.isCollidingPosition(body,Game1.viewport,true,0,false,Game1.player,true,false,false,true);
     }
-    private static bool CanTravel(Vector2 from,Vector2 to)
+    private void RefreshCharacterBounds()
     {
+        characterBounds.Clear();
+        var mount=Game1.player.mount;
+        foreach(var npc in Game1.currentLocation.characters)
+        {
+            if(npc.IsInvisible||npc.farmerPassesThrough||ReferenceEquals(npc,mount)||
+                npc is Monster monster && (monster.Health<=0||monster.isGlider.Value))continue;
+            var bounds=npc.GetBoundingBox();
+            if(npc.layingDown){bounds.Y-=64;bounds.Height+=64;}
+            characterBounds.Add(bounds);
+        }
+    }
+    private bool CharactersBlock(Vector2 from,Vector2 to,Vector2 feet,Rectangle body)
+    {
+        if(characterBounds.Count==0)return false;
+        var start=body;
+        start.Offset((int)Math.Round(from.X-feet.X),(int)Math.Round(from.Y-feet.Y));
+        var end=body;
+        end.Offset((int)Math.Round(to.X-feet.X),(int)Math.Round(to.Y-feet.Y));
+        var sweep=Rectangle.Union(start,end);
+        int dx=end.X-start.X,dy=end.Y-start.Y;
+        foreach(var bounds in characterBounds)
+        {
+            if(!sweep.Intersects(bounds))continue;
+            // An NPC can walk into the farmer between updates. Allow escape
+            // from that overlap, while still preventing movement deeper into it.
+            int x=bounds.Center.X-start.Center.X,y=bounds.Center.Y-start.Center.Y;
+            if((dx!=0||dy!=0)&&body.Intersects(bounds)&&start.Intersects(bounds)&&dx*x+dy*y<=0)continue;
+            if(dx==0||dy==0)return true;
+            // For a diagonal sweep, also test the axis perpendicular to travel.
+            // Use doubled centres so odd-sized modded hitboxes retain half pixels.
+            float cx=bounds.Left+bounds.Right-start.Left-start.Right;
+            float cy=bounds.Top+bounds.Bottom-start.Top-start.Bottom;
+            if(Math.Abs(dx*cy-dy*cx)<Math.Abs(dx)*(bounds.Height+start.Height)+Math.Abs(dy)*(bounds.Width+start.Width))return true;
+        }
+        return false;
+    }
+    private bool CanTravel(Vector2 from,Vector2 to,bool checkCharacters=true)
+    {
+        if(from==to)return true;
         var body=Game1.player.GetBoundingBox();var feet=Game1.player.getStandingPosition();
+        if(checkCharacters&&CharactersBlock(from,to,feet,body))return false;
         int steps=(int)Math.Ceiling(Vector2.Distance(from,to)/12);
         for(int i=1;i<=steps;i++){
             if(!CanStandAt(Vector2.Lerp(from,to,(float)i/steps),feet,body))return false;
         }
         return true;
     }
-    private bool SetSteeringCourse(Vector2 from,Vector2 to)
+    private bool SetSteeringCourse(Vector2 from,Vector2 to,bool checkCharacters=true)
     {
         var offset=to-from;
         float x=Math.Abs(offset.X),y=Math.Abs(offset.Y),minor=Math.Min(x,y),extra=Math.Abs(x-y);
@@ -509,7 +740,7 @@ internal sealed class MobileWorld
         bool Fit(float lead)
         {
             var first=from+major*lead;var second=first+diagonal;
-            if(!CanTravel(from,first)||!CanTravel(first,second)||!CanTravel(second,to))return false;
+            if(!CanTravel(from,first,checkCharacters)||!CanTravel(first,second,checkCharacters)||!CanTravel(second,to,checkCharacters))return false;
             steering.Clear();
             if(Vector2.DistanceSquared(from,first)>1)steering.Add(first);
             if(Vector2.DistanceSquared(first,second)>1)steering.Add(second);
@@ -521,15 +752,18 @@ internal sealed class MobileWorld
     }
     private void Follow(double dt)
     {
-        if(target==null)return;
+        if(target==null||clock<nextProbe)return;
         var position=Game1.player.getStandingPosition();
         Vector2 Waypoint(int index){
             var center=Center(route[index]);
             if(index==route.Count-1&&route[index]==target.Tile&&target.GroundPoint is Vector2 point&&
-                (CanTravel(center,point)||CanTravel(position,point)))return point;
+                (CanTravel(center,point,false)||CanTravel(position,point,false)))return point;
             return center;
         }
-        float tolerance=Math.Max(6,Game1.player.getMovementSpeed()+1);
+        float speed=Game1.player.getMovementSpeed();
+        float tolerance=Math.Max(6,speed+1);
+        float cornerTolerance=Math.Max(3,speed*.75f);
+        float legTolerance=tolerance;
         var delta=Vector2.Zero;
         while(next<route.Count)
         {
@@ -537,16 +771,43 @@ internal sealed class MobileWorld
                 &&Vector2.DistanceSquared(steeringGoal,exact)<1?steeringGoal:Waypoint(next);
             if(steeringNode!=next||Vector2.DistanceSquared(steeringGoal,aim)>4){
                 int last=target.Action==Intent.Exit?route.Count-2:route.Count-1;
+                // Follow the first turns around the blocker before smoothing
+                // again, otherwise shortcuts can keep selecting its near edge.
+                if(next<detourCorners)last=Math.Min(last,next);
                 bool fitted=false;
                 for(int i=Math.Min(next+5,last);i>=next;i--){
                     var candidate=Waypoint(i);
                     if(!SetSteeringCourse(position,candidate))continue;
                     next=i;aim=candidate;fitted=true;break;
                 }
-                if(!fitted){steering.Clear();steering.Add(aim);}
-                steeringNode=next;steeringLeg=0;steeringGoal=aim;
+                if(!fitted)
+                {
+                    if(target.Action==Intent.Exit&&next==route.Count-1)
+                    {
+                        // Some warp triggers sit past the last walkable map tile.
+                        steering.Clear();steering.Add(aim);
+                    }
+                    else if(!SetSteeringCourse(position,aim,false)){RouteAroundObstacle();return;}
+                }
+                steeringNode=next;steeringLeg=0;steeringOrigin=position;steeringGoal=aim;
             }
-            while(steeringLeg<steering.Count&&Vector2.Distance(position,steering[steeringLeg])<=tolerance)steeringLeg++;
+            while(steeringLeg<steering.Count)
+            {
+                // The running step can cross the end of a leg between updates.
+                // Advance after crossing inside the narrow turn corridor.
+                legTolerance=steeringLeg+1<steering.Count||next+1<route.Count?cornerTolerance:tolerance;
+                var end=steering[steeringLeg];
+                var error=end-position;
+                if(error.LengthSquared()>legTolerance*legTolerance)
+                {
+                    var start=steeringLeg==0?steeringOrigin:steering[steeringLeg-1];
+                    var leg=end-start;
+                    float sideways=leg.X*error.Y-leg.Y*error.X;
+                    if(leg==Vector2.Zero||Vector2.Dot(error,leg)>0||
+                        sideways*sideways>legTolerance*legTolerance*leg.LengthSquared())break;
+                }
+                steeringLeg++;
+            }
             if(steeringLeg<steering.Count){delta=steering[steeringLeg]-position;break;}
             steeringNode=-1;next++;
         }
@@ -561,19 +822,56 @@ internal sealed class MobileWorld
         // walking animation. A one-shot route is never written into Position.
         // A sub-step sideways error is already inside the footfall. Do not
         // face left and right to correct it as the farmer runs straight.
-        if(Math.Abs(delta.X)<=tolerance*.65f)delta.X=0;
-        if(Math.Abs(delta.Y)<=tolerance*.65f)delta.Y=0;
-        if(delta.LengthSquared()>0)delta.Normalize();
+        if(Math.Abs(delta.X)<=legTolerance*.65f)delta.X=0;
+        if(Math.Abs(delta.Y)<=legTolerance*.65f)delta.Y=0;
+        float remaining=delta.Length();
+        if(remaining>0)
+        {
+            // Send the same one of the eight game directions that we probe.
+            // Otherwise the game can round an analog vector into a hitbox.
+            float x=Math.Abs(delta.X),y=Math.Abs(delta.Y);
+            const float octantBoundary=.41421356f; // tan(22.5 degrees)
+            delta=new Vector2(x<y*octantBoundary?0:Math.Sign(delta.X),y<x*octantBoundary?0:Math.Sign(delta.Y));
+            delta.Normalize();
+            float stride=Math.Max(remaining,speed);
+            var ahead=position+delta*Math.Min(stride,64);
+            bool warpStep=target.Action==Intent.Exit&&next==route.Count-1;
+            if(CharactersBlock(position,ahead,position,Game1.player.GetBoundingBox()) ||
+                (!warpStep&&!CanTravel(position,position+delta*Math.Min(stride,Math.Max(16,tolerance*2)),false)))
+            {RouteAroundObstacle();return;}
+        }
         GamePad.SetHostedAssistance(new Vector2(delta.X,-delta.Y));
         if(Vector2.DistanceSquared(Game1.player.Position,progressPosition)>4){progressPosition=Game1.player.Position;stalled=0;}
         else stalled+=dt;
         if(stalled>.8)
         {
-            var retry=!replanned?Plan(target):null;replanned=true;stalled=0;
+            var retry=!replanned?Plan(target,detour:true):null;replanned=true;stalled=0;
             if(retry!=null){route.Clear();route.AddRange(retry);next=0;steeringNode=-1;}
             else if(target.Action!=Intent.Approach&&!target.FromApproach){Request(new(target.Tile,Intent.Approach,Quiet:target.Quiet));}
             else{var failed=target;Cancel();Mark(failed,false);}
         }
+    }
+    private void RouteAroundObstacle()
+    {
+        GamePad.SetHostedAssistance(Vector2.Zero);
+        steeringNode=-1;stalled=0;
+        if(target!=null&&clock>=nextDetour)
+        {
+            var alternate=Plan(target,detour:true);
+            if(alternate!=null)
+            {
+                if(alternate.Count==0 && target.Action is Intent.Walk or Intent.Approach or Intent.CollectDrop)
+                    alternate.Add(route[^1]);
+                route.Clear();route.AddRange(alternate);next=0;
+                detourCorners=Math.Min(2,alternate.Count);
+                progressPosition=Game1.player.Position;nextDetour=clock+.3;
+                return;
+            }
+            // A single-file passage may have no detour. Probe the existing
+            // route frequently, but do not search the whole map every frame.
+            nextDetour=clock+1.25;
+        }
+        nextProbe=clock+.15;
     }
     private bool Perform(Target value)
     {
@@ -642,20 +940,33 @@ internal sealed class MobileWorld
     }
     public static void DrawWorldMarker(Game1 __instance)
     {
-        if(__instance==Game1.game1)current?.DrawMarker(Game1.spriteBatch);
+        if(__instance!=Game1.game1)return;
+#if !MACOS_PC_CORE
+        MobileShader.Current?.WorldDrawn();
+#endif
+        current?.DrawMarker(Game1.spriteBatch);
     }
     private void DrawMarker(SpriteBatch batch)
     {
-        if(!WorldInput||markerState==0||dragging||Game1.fadeToBlackAlpha>0||markerLocation!=Game1.currentLocation)return;
-        var p=Game1.GlobalToLocal(Game1.viewport,Vector(markerTile)*64);
+        if(!WorldInput||dragging||Game1.fadeToBlackAlpha>0)return;
+        bool preview=showPress&&pressedLocation==Game1.currentLocation;
+        bool planning=tapDestination!=null&&location==Game1.currentLocation;
+        if(!preview&&!planning&&(markerState==0||markerLocation!=Game1.currentLocation))return;
+        var tile=preview?pressedTile:planning?tapDestination!.Tile:markerTile;
+        var p=Game1.GlobalToLocal(Game1.viewport,Vector(tile)*64);
         int x=(int)MathF.Round(p.X),y=(int)MathF.Round(p.Y);
-        Color outline=markerState>0?new(51,78,42):new(106,55,44);
-        Color accent=markerState>0?new(166,213,106):new(240,151,114);
-        float fade=(float)Math.Clamp((markerUntil-clock)/.25,0,1);
+        bool tentative=preview||planning,compact=tentative||groundMarker;
+        Color outline=tentative?new(104,72,43):markerState>0?new(51,78,42):new(106,55,44);
+        Color accent=tentative?new(249,222,156):markerState>0?new(166,213,106):new(240,151,114);
+        float fade=tentative?1:(float)Math.Clamp((markerUntil-clock)/.25,0,1);
         batch.Begin(samplerState:SamplerState.PointClamp,blendState:BlendState.AlphaBlend);
-        void Rect(int dx,int dy,int w,int h,Color color)=>batch.Draw(Game1.staminaRect,new Rectangle(x+dx,y+dy,w,h),color*fade);
+        var pixel=Game1.staminaRect;
+#if !MACOS_PC_CORE
+        pixel=MobileShader.Current?.MarkerPixel(pixel)??pixel;
+#endif
+        void Rect(int dx,int dy,int w,int h,Color color)=>batch.Draw(pixel,new Rectangle(x+dx,y+dy,w,h),color*fade);
         // Mirror each pixel around the tile centre so all four tips meet the same grid.
-        int inset=groundMarker?13:4,arm=groundMarker?9:12;
+        int inset=compact?13:4,arm=compact?9:12;
         void Corner(bool right,bool bottom)
         {
             void Pixel(int px,int py,int w,int h,Color color)=>
@@ -663,9 +974,12 @@ internal sealed class MobileWorld
             Pixel(2,0,arm,4,outline);Pixel(0,2,4,arm,outline);
             Pixel(3,1,arm-2,2,accent);Pixel(1,3,2,arm-2,accent);Pixel(2,2,2,2,accent);
         }
-        if(!groundMarker)Rect(inset+2,inset+2,60-2*inset,60-2*inset,accent*.12f);
+        if(!compact)Rect(inset+2,inset+2,60-2*inset,60-2*inset,accent*.12f);
         Corner(false,false);Corner(true,false);Corner(false,true);Corner(true,true);
-        if(groundMarker){Rect(30,29,4,6,outline);Rect(29,31,6,2,outline);Rect(31,30,2,3,accent);}
+        if(compact){Rect(30,29,4,6,outline);Rect(29,31,6,2,outline);Rect(31,30,2,3,accent);}
+#if !MACOS_PC_CORE
+        MobileShader.Current?.ProjectCompletedMarker(batch);
+#endif
         batch.End();
     }
     public static bool ToolLocation(Character __instance,ref Vector2 __result)

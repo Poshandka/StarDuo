@@ -2,7 +2,7 @@ using Foundation;
 using StarDuo.ModLibrary;
 using UIKit;
 using CoreGraphics;
-using System.Runtime.InteropServices;
+using System.Text.Json;
 using UniformTypeIdentifiers;
 using Library = StarDuo.ModLibrary.ModLibrary;
 
@@ -11,24 +11,38 @@ namespace StarDuo.ModManagement;
 /// <summary>Edits next-launch selections. Loaded mod assemblies are never hot-unloaded.</summary>
 public sealed class ModLibraryController : UITableViewController
 {
-    private readonly Library library;
+    private readonly Func<Library> openLibrary;
     private readonly Action start;
     private readonly bool gameRunning;
     private readonly ModDiagnostics? diagnostics;
     private readonly Action? diagnose;
-    private ModState[] rows = [];
-    private string? expanded;
-    private UIImage? expandedPreview;
-    [DllImport("__Internal",EntryPoint="starduo_create_mod_preview")]
-    private static extern IntPtr CreatePreview(string path,int crop);
-    private UIBarButtonItem? importButton, startButton;
+    private ModCatalogEntry[] rows = [];
+    private ModCatalogEntry[] visibleRows = [];
+    private int expandedIndex = -1, detailRequest;
+    private string? expandedKey;
+    private ModPresentation? expandedPresentation;
+    private UIImage? expandedThumbnail;
+    private bool detailReadFailed;
+    private string[] searchWords = [];
+    private ModListFilter filter;
+    private string? readError;
+    private UIBarButtonItem? importButton, startButton, diagnosisButton;
+    private UILabel selectionCount = null!;
+    private UIButton batchButton = null!;
     private bool busy;
     private UIDocumentPickerViewController? picker;
+    private bool CanEdit => !busy && readError is null;
+    private int DetailIndex => expandedIndex < 0 ? -1 : expandedIndex + 1;
+    private int ListIndex(int tableIndex) => DetailIndex >= 0 && tableIndex > DetailIndex ? tableIndex - 1 : tableIndex;
 
     public ModLibraryController(Library library, Action start, bool gameRunning = false,
+        ModDiagnostics? diagnostics = null, Action? diagnose = null)
+        : this(() => library, start, gameRunning, diagnostics, diagnose) { }
+
+    public ModLibraryController(Func<Library> openLibrary, Action start, bool gameRunning = false,
         ModDiagnostics? diagnostics = null, Action? diagnose = null) : base(UITableViewStyle.InsetGrouped)
     {
-        this.library = library;
+        this.openLibrary = openLibrary;
         this.start = start;
         this.gameRunning = gameRunning;
         this.diagnostics = diagnostics; this.diagnose = diagnose;
@@ -42,28 +56,92 @@ public sealed class ModLibraryController : UITableViewController
         TableView.AccessibilityIdentifier = "StarDuoModLibrary";
         TableView.RowHeight = UITableView.AutomaticDimension;
         TableView.EstimatedRowHeight = 76;
-        importButton = new UIBarButtonItem("导入 ZIP", UIBarButtonItemStyle.Plain, (_, _) => PickArchives());
-        startButton = new UIBarButtonItem(gameRunning ? "完成" : "开始游戏", UIBarButtonItemStyle.Done, async (_, _) =>
+        TableView.KeyboardDismissMode = UIScrollViewKeyboardDismissMode.OnDrag;
+        var header = new UIView(new CGRect(0, 0, TableView.Bounds.Width, 130));
+        var search = new UISearchBar
         {
-            if (gameRunning) start();
-            else await Start();
+            TranslatesAutoresizingMaskIntoConstraints = false,
+            SearchBarStyle = UISearchBarStyle.Minimal,
+            Placeholder = "搜索名称、Mod ID 或 N 网尾号",
+            AutocapitalizationType = UITextAutocapitalizationType.None,
+            AutocorrectionType = UITextAutocorrectionType.No,
+            AccessibilityIdentifier = "StarDuoModSearch"
+        };
+        search.TextChanged += (_, args) =>
+        {
+            searchWords = (args.SearchText ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            FilterRows();
+        };
+        search.SearchButtonClicked += (_, _) => search.ResignFirstResponder();
+        var filters = new UISegmentedControl(new[] { "全部", "已勾选", "已停用", "有问题" })
+        {
+            TranslatesAutoresizingMaskIntoConstraints = false,
+            SelectedSegment = 0,
+            AccessibilityIdentifier = "StarDuoModFilters"
+        };
+        filters.ValueChanged += (_, _) =>
+        {
+            filter = (ModListFilter)(int)filters.SelectedSegment;
+            search.ResignFirstResponder();
+            FilterRows();
+        };
+        selectionCount = new UILabel
+        {
+            TranslatesAutoresizingMaskIntoConstraints = false,
+            Font = UIFont.PreferredSubheadline,
+            TextColor = UIColor.SecondaryLabel,
+            AdjustsFontSizeToFitWidth = true,
+            AccessibilityIdentifier = "StarDuoModSelectionCount"
+        };
+        batchButton = UIButton.FromType(UIButtonType.System);
+        batchButton.TranslatesAutoresizingMaskIntoConstraints = false;
+        batchButton.SetTitle("批量操作 ▾", UIControlState.Normal);
+        batchButton.ShowsMenuAsPrimaryAction = true;
+        batchButton.AccessibilityIdentifier = "StarDuoModBatch";
+        header.AddSubviews(search, filters, selectionCount, batchButton);
+        var bounds = header.SafeAreaLayoutGuide;
+        NSLayoutConstraint.ActivateConstraints([
+            search.LeadingAnchor.ConstraintEqualTo(bounds.LeadingAnchor, 8),
+            search.TrailingAnchor.ConstraintEqualTo(bounds.TrailingAnchor, -8),
+            search.TopAnchor.ConstraintEqualTo(header.TopAnchor),
+            search.HeightAnchor.ConstraintEqualTo(48),
+            filters.LeadingAnchor.ConstraintEqualTo(bounds.LeadingAnchor, 16),
+            filters.TrailingAnchor.ConstraintEqualTo(bounds.TrailingAnchor, -16),
+            filters.TopAnchor.ConstraintEqualTo(search.BottomAnchor, 1),
+            filters.HeightAnchor.ConstraintEqualTo(33),
+            batchButton.TrailingAnchor.ConstraintEqualTo(bounds.TrailingAnchor, -16),
+            batchButton.TopAnchor.ConstraintEqualTo(filters.BottomAnchor, 3),
+            batchButton.WidthAnchor.ConstraintEqualTo(88),
+            batchButton.HeightAnchor.ConstraintEqualTo(42),
+            selectionCount.LeadingAnchor.ConstraintEqualTo(bounds.LeadingAnchor, 16),
+            selectionCount.TrailingAnchor.ConstraintEqualTo(batchButton.LeadingAnchor, -8),
+            selectionCount.CenterYAnchor.ConstraintEqualTo(batchButton.CenterYAnchor)
+        ]);
+        TableView.TableHeaderView = header;
+        importButton = new UIBarButtonItem("导入 ZIP", UIBarButtonItemStyle.Plain, (_, _) =>
+        {
+            if (readError is not null) _ = Refresh();
+            else PickArchives();
         });
+        startButton = new UIBarButtonItem(gameRunning ? "完成" : "开始游戏", UIBarButtonItemStyle.Done, (_, _) => start());
         startButton.AccessibilityIdentifier = "StarDuoModLibraryDone";
         NavigationItem.LeftBarButtonItem = importButton;
         if (diagnose is null) NavigationItem.RightBarButtonItem = startButton;
         else
         {
-            var diagnosis = new UIBarButtonItem("启动诊断", UIBarButtonItemStyle.Plain, (_, _) => diagnose());
-            diagnosis.AccessibilityIdentifier = "StarDuoModStartupDiagnostics";
-            NavigationItem.RightBarButtonItems = [startButton, diagnosis];
+            diagnosisButton = new UIBarButtonItem("启动诊断", UIBarButtonItemStyle.Plain, (_, _) => diagnose());
+            diagnosisButton.AccessibilityIdentifier = "StarDuoModStartupDiagnostics";
+            NavigationItem.RightBarButtonItems = [startButton, diagnosisButton];
         }
-        Reload();
+        _ = Refresh();
     }
 
-    private void Reload()
+    public override void ViewDidLayoutSubviews()
     {
-        rows = library.GetStates().OrderBy(row => row.Package.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
-        TableView.ReloadData();
+        base.ViewDidLayoutSubviews();
+        if (TableView.TableHeaderView is not { } header || header.Frame.Width == TableView.Bounds.Width) return;
+        header.Frame = new CGRect(0, 0, TableView.Bounds.Width, header.Frame.Height);
+        TableView.TableHeaderView = header;
     }
 
     private void PickArchives()
@@ -71,123 +149,331 @@ public sealed class ModLibraryController : UITableViewController
         picker = new UIDocumentPickerViewController([UTTypes.Zip], asCopy: true) { AllowsMultipleSelection = true };
         picker.DidPickDocumentAtUrls += async (_, args) =>
         {
-            await Perform(async () =>
+            var urls = args.Urls;
+            var access = urls.Select(url => url.StartAccessingSecurityScopedResource()).ToArray();
+            try
             {
-                foreach (var url in args.Urls)
+                await Refresh(library =>
                 {
-                    bool access = url.StartAccessingSecurityScopedResource();
-                    try
+                    foreach (var url in urls)
                     {
-                        await Task.Run(() =>
-                        {
-                            using var file = File.OpenRead(url.Path ?? throw new IOException("The selected file has no local path."));
-                            library.ImportZip(file);
-                        });
+                        using var file = File.OpenRead(url.Path ?? throw new IOException("The selected file has no local path."));
+                        library.ImportZip(file);
                     }
-                    finally { if (access) url.StopAccessingSecurityScopedResource(); }
-                }
-            });
+                });
+            }
+            finally
+            {
+                for (int i = 0; i < urls.Length; i++)
+                    if (access[i]) urls[i].StopAccessingSecurityScopedResource();
+            }
         };
         PresentViewController(picker, true, null);
     }
 
-    private Task Start()
-    {
-        // The host owns activation and its durable launch guard, so failures
-        // reach the recovery screen instead of an isolated import alert.
-        if (!busy) start();
-        return Task.CompletedTask;
-    }
-
-    private async Task Perform(Func<Task> work)
+    private async Task Refresh(Action<Library>? edit = null)
     {
         if (busy) return;
         busy = true;
-        if (importButton is not null) importButton.Enabled = false;
-        if (startButton is not null) startButton.Enabled = false;
-        TableView.UserInteractionEnabled = false;
-        try { await work(); }
-        catch (Exception error)
+        readError = null;
+        importButton!.Enabled = false;
+        startButton!.Enabled = gameRunning && edit is null;
+        if (diagnosisButton is not null) diagnosisButton.Enabled = false;
+        if (edit is not null && NavigationController is { } nav) nav.ModalInPresentation = true;
+        UpdateEditControls();
+        if (rows.Length == 0)
         {
-            var alert = UIAlertController.Create("无法完成 Mod 操作", error.Message, UIAlertControllerStyle.Alert);
-            alert.AddAction(UIAlertAction.Create("好", UIAlertActionStyle.Default, null));
-            PresentViewController(alert, true, null);
+            var spinner = new UIActivityIndicatorView(UIActivityIndicatorViewStyle.Medium);
+            spinner.StartAnimating();
+            TableView.BackgroundView = spinner;
+            TableView.ReloadData();
         }
+        string? editError = null;
+        try
+        {
+            rows = await Task.Run(() =>
+            {
+                var library = openLibrary();
+                // A multi-file import can commit earlier ZIPs before a later one fails.
+                try { edit?.Invoke(library); }
+                catch (Exception error) { editError = error.Message; }
+                return ModCatalogEntry.Build(library.GetManagementStates(), diagnostics?.Current ?? diagnostics?.Previous);
+            });
+        }
+        catch (Exception error) { readError = error.Message; }
         finally
         {
             busy = false;
-            if (importButton is not null) importButton.Enabled = true;
-            if (startButton is not null) startButton.Enabled = true;
-            TableView.UserInteractionEnabled = true;
-            Reload();
+            if (edit is not null && NavigationController is { } navAfter) navAfter.ModalInPresentation = false;
+            importButton.Title = readError is null ? "导入 ZIP" : "重新读取";
+            importButton.Enabled = true;
+            startButton.Enabled = gameRunning || readError is null;
+            if (diagnosisButton is not null) diagnosisButton.Enabled = true;
+            TableView.BackgroundView = null;
+            FilterRows();
+            UpdateEditControls();
+        }
+        if (editError is not null && ViewIfLoaded?.Window is not null)
+        {
+            var alert = UIAlertController.Create("无法完成 Mod 操作", editError, UIAlertControllerStyle.Alert);
+            alert.AddAction(UIAlertAction.Create("好", UIAlertActionStyle.Default, null));
+            PresentViewController(alert, true, null);
+        }
+    }
+
+    private void FilterRows()
+    {
+        var previous = visibleRows;
+        int previousDetail = DetailIndex;
+        visibleRows = rows.Where(entry => entry.Matches(filter, searchWords)).ToArray();
+        if (expandedKey is not null)
+        {
+            expandedIndex = Array.FindIndex(visibleRows, entry => entry.Package.Key == expandedKey && !entry.Package.PendingDelete);
+            if (expandedIndex < 0) ClearDetails();
+        }
+        UpdateBatchMenu();
+        if (readError is not null || previousDetail != DetailIndex || previous.Length == 0 || visibleRows.Length != previous.Length ||
+            !previous.Select(row => row.Package.Key).SequenceEqual(visibleRows.Select(row => row.Package.Key)))
+        {
+            TableView.ReloadData();
+            return;
+        }
+        RefreshRows(index => previous[index] != visibleRows[index]);
+    }
+
+    private void UpdateEditControls()
+    {
+        batchButton.Enabled = CanEdit && rows.Any(entry => !entry.Package.PendingDelete);
+        foreach (var cell in TableView.VisibleCells.OfType<ModCell>()) cell.UpdateEditability();
+        foreach (var detail in TableView.VisibleCells.OfType<ModDetailsRow>()) detail.UpdateEditability(CanEdit);
+    }
+
+    private void SetPerspective(ModPackage package, bool enabled)
+    {
+        if (!CanEdit) return;
+        try { ShaderPerspectiveControl.Set(openLibrary(), package, enabled); }
+        catch (Exception failure)
+        {
+            if (DetailIndex >= 0) TableView.ReloadRows([NSIndexPath.FromRowSection(DetailIndex, 0)], UITableViewRowAnimation.None);
+            var alert = UIAlertController.Create("无法保存三维透视设置", failure.GetBaseException().Message, UIAlertControllerStyle.Alert);
+            alert.AddAction(UIAlertAction.Create("好", UIAlertActionStyle.Default, null));
+            PresentViewController(alert, true, null);
+        }
+        _ = Refresh();
+    }
+
+    private void UpdateBatchMenu()
+    {
+        var installed = rows.Where(entry => !entry.Package.PendingDelete).ToArray();
+        selectionCount.Text = $"已勾选 {installed.Count(entry => entry.Selected)} / {installed.Length}";
+        UIAction Action(string title, bool enable, bool available, string[]? scope = null)
+        {
+            var item = UIAction.Create(title, null, null, action => { _ = Refresh(library => library.SetSelection(enable, scope)); });
+            if (!available) item.Attributes = UIMenuElementAttributes.Disabled;
+            return item;
+        }
+        var actions = new List<UIMenuElement>
+        {
+            Action("全选", true, installed.Any(entry => !entry.Selected)),
+            Action("取消全选", false, installed.Any(entry => entry.Selected)),
+        };
+        if (filter != ModListFilter.All || searchWords.Length != 0)
+        {
+            var matches = visibleRows.Where(entry => !entry.Package.PendingDelete).ToArray();
+            var scope = matches.Select(entry => entry.Package.UniqueID).ToArray();
+            actions.Add(Action("全选当前结果", true, matches.Any(entry => !entry.Selected), scope));
+            actions.Add(Action("停用当前结果", false, matches.Any(entry => entry.Selected), scope));
+        }
+        batchButton.Menu = UIMenu.Create(actions.ToArray());
+    }
+
+    private void RefreshRows(Func<int,bool> changed)
+    {
+        var paths = Enumerable.Range(0, visibleRows.Length).Where(changed)
+            .Select(index => NSIndexPath.FromRowSection(DetailIndex >= 0 && index > expandedIndex ? index + 1 : index, 0)).ToList();
+        if (expandedIndex >= 0 && changed(expandedIndex)) paths.Add(NSIndexPath.FromRowSection(DetailIndex, 0));
+        if (paths.Count != 0) TableView.ReloadRows(paths.ToArray(), UITableViewRowAnimation.None);
+    }
+
+    private void ClearDetails()
+    {
+        expandedIndex = -1;
+        expandedKey = null;
+        detailRequest++;
+        expandedPresentation = null;
+        expandedThumbnail?.Dispose();
+        expandedThumbnail = null;
+        detailReadFailed = false;
+    }
+
+    private void ToggleDetails(ModCatalogEntry entry)
+    {
+        int previous = DetailIndex;
+        string key = entry.Package.Key;
+        int next = key == expandedKey ? -1 : Array.FindIndex(visibleRows,
+            row => row.Package.Key == key && !row.Package.PendingDelete);
+        if (previous < 0 && next < 0) return;
+
+        TableView.BeginUpdates();
+        ClearDetails();
+        if (previous >= 0)
+            TableView.DeleteRows([NSIndexPath.FromRowSection(previous, 0)], UITableViewRowAnimation.Fade);
+        if (next >= 0)
+        {
+            expandedKey = key;
+            expandedIndex = next;
+            TableView.InsertRows([NSIndexPath.FromRowSection(DetailIndex, 0)], UITableViewRowAnimation.Fade);
+        }
+        TableView.EndUpdates();
+        foreach (var cell in TableView.VisibleCells.OfType<ModCell>()) cell.UpdateDetailToggle();
+        if (next >= 0) _ = LoadDetails(entry.Package, detailRequest);
+    }
+
+    private async Task LoadDetails(ModPackage package, int request)
+    {
+        try
+        {
+            var (presentation, bitmap) = await Task.Run(() => ModDetailsRow.Read(openLibrary(), package));
+            using (bitmap)
+            {
+                if (request != detailRequest) return;
+                expandedPresentation = presentation;
+                if (bitmap is not null) expandedThumbnail = UIImage.FromImage(bitmap);
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
+        {
+            if (request != detailRequest) return;
+            detailReadFailed = true;
+        }
+        if (DetailIndex >= 0)
+            TableView.ReloadRows([NSIndexPath.FromRowSection(DetailIndex, 0)], UITableViewRowAnimation.None);
+    }
+
+    private sealed class ModCell : UITableViewCell
+    {
+        internal const string Reuse = "StarDuoModRow";
+        private readonly ModLibraryController owner;
+        private readonly UISwitch toggle = new();
+        private readonly UIButton details = UIButton.FromType(UIButtonType.System);
+        private ModCatalogEntry? entry;
+
+        public ModCell(ModLibraryController owner) : base(UITableViewCellStyle.Subtitle, Reuse)
+        {
+            this.owner = owner;
+            details.SetTitle("详情", UIControlState.Normal);
+            details.TouchUpInside += (_, _) =>
+            {
+                if (entry is { Package.PendingDelete: false } current) owner.ToggleDetails(current);
+            };
+            AccessoryView = new UIStackView([details, toggle])
+            {
+                Frame = new CGRect(0, 0, 112, 44),
+                Axis = UILayoutConstraintAxis.Horizontal,
+                Alignment = UIStackViewAlignment.Center,
+                Spacing = 8
+            };
+            toggle.ValueChanged += (_, _) =>
+            {
+                if (entry?.Package is not { PendingDelete: false } current || !owner.CanEdit) return;
+                bool enabled = toggle.On;
+                _ = owner.Refresh(library => library.SetEnabled(current.UniqueID, enabled));
+            };
+        }
+
+        public void SetEntry(ModCatalogEntry nextEntry)
+        {
+            entry = nextEntry;
+            var next = nextEntry.Package;
+            toggle.On = next.Enabled && !next.PendingDelete;
+            toggle.AccessibilityLabel = next.Name + " 启用";
+            toggle.AccessibilityIdentifier = "StarDuoModToggle." + next.UniqueID;
+            details.AccessibilityIdentifier = "StarDuoModDetails." + next.UniqueID;
+            details.Hidden = next.PendingDelete;
+            AccessibilityIdentifier = "StarDuoModRow." + next.UniqueID;
+            UpdateEditability();
+            UpdateDetailToggle();
+        }
+
+        public void UpdateDetailToggle()
+        {
+            if (entry is null) return;
+            bool open = owner.expandedKey == entry.Package.Key;
+            details.SetTitle(open ? "收起" : "详情", UIControlState.Normal);
+            details.AccessibilityLabel = entry.Title + " 详情";
+            details.AccessibilityValue = open ? "已展开" : "已收起";
+        }
+
+        public void UpdateEditability()
+        {
+            var package = entry?.Package;
+            toggle.Enabled = owner.CanEdit && package is { PendingDelete: false };
+            if (owner.CanEdit && package is not null) toggle.On = package.Enabled && !package.PendingDelete;
         }
     }
 
     private sealed class Source(ModLibraryController owner) : UITableViewSource
     {
-        public override nint RowsInSection(UITableView tableView, nint section) => owner.rows.Length;
-        public override string TitleForHeader(UITableView tableView, nint section) => owner.rows.Length == 0 ? "尚未导入 Mod" : "已导入的 Mod";
+        public override nint RowsInSection(UITableView tableView, nint section) =>
+            owner.visibleRows.Length + (owner.DetailIndex >= 0 ? 1 : 0);
+        public override string? TitleForHeader(UITableView tableView, nint section)
+        {
+            if (owner.readError is { } error) return "无法读取 Mod：" + error;
+            if (owner.rows.Length == 0) return owner.busy ? "正在读取 Mod…" : "尚未导入 Mod";
+            if (owner.visibleRows.Length == 0)
+                return owner.filter == ModListFilter.Issues && owner.searchWords.Length == 0
+                    ? "已勾选的 Mod 中没有发现问题" : "没有匹配的 Mod";
+            return null;
+        }
         public override string TitleForFooter(UITableView tableView, nint section) =>
-            "导入作者发布的 Mod ZIP。开关和删除在下次启动游戏时生效，依赖项会一起调整。勾选表示选择加载，实际兼容情况以游戏内加载结果为准。待删除项目可点按撤销。";
+            "开关和删除在下次启动游戏时生效，所需依赖一起调整。DynamicShader 和 SDV-Radiance 一次选用一个。待删除项目可点按撤销。";
         public override UITableViewCell GetCell(UITableView tableView, NSIndexPath indexPath)
         {
-            var state = owner.rows[indexPath.Row];
-            var package = state.Package;
-            var cell = new UITableViewCell(UITableViewCellStyle.Subtitle, null);
+            if (indexPath.Row == owner.DetailIndex)
+            {
+                var row = tableView.DequeueReusableCell(ModDetailsRow.Reuse) as ModDetailsRow ?? new ModDetailsRow(owner.SetPerspective);
+                row.SetEntry(owner.visibleRows[owner.expandedIndex], owner.expandedPresentation, owner.expandedThumbnail,
+                    owner.detailReadFailed, owner.diagnostics?.Current is not null, owner.CanEdit);
+                return row;
+            }
+            var entry = owner.visibleRows[owner.ListIndex(indexPath.Row)];
+            var state = entry.State;
+            var package = entry.Package;
+            var cell = tableView.DequeueReusableCell(ModCell.Reuse) as ModCell ?? new ModCell(owner);
             var content = UIListContentConfiguration.SubtitleCellConfiguration;
-            content.Text = package.Name + "  " + package.Version;
+            content.Text = entry.Title + "  " + package.Version;
+            content.TextProperties.NumberOfLines = 0;
             content.SecondaryText = package.PendingDelete ? "待删除 · 重启后移除，点按可撤销"
                 : owner.gameRunning && state.RequiresRestart ? package.Enabled ? "待启用 · 重启游戏后生效" : "待停用 · 重启游戏后生效"
                 : package.Enabled ? owner.gameRunning ? "本次启动已选用" : "已勾选 · 启动游戏时加载" : "已停用";
-            if ((owner.diagnostics?.Current ?? owner.diagnostics?.Previous) is { } launch)
-            {
-                var actual = ModDiagnosticView.Describe(package, launch);
-                content.SecondaryText += "\n" + (owner.diagnostics?.Current is null ? "上次：" : "本次：") + actual.Label;
-                if (actual.IsError) content.SecondaryText += "\n" + actual.Reason;
-            }
-            var info=owner.library.GetPresentation(package);
-            if(info.Description.Length>0)content.SecondaryText=info.Description+"\n"+content.SecondaryText;
-            if(owner.expanded==package.Key&&owner.expandedPreview!=null){
-                content.Image=owner.expandedPreview;
-                content.ImageProperties.MaximumSize=new CGSize(96,84);
-                content.SecondaryText+="\n"+info.Preview?.Caption;
-            }
+            if (entry.Runtime.Code != "not-started" && (entry.Selected || state.Activated))
+                content.SecondaryText += " · " + (owner.diagnostics?.Current is null ? "上次：" : "本次：") + entry.Runtime.Label;
+            if (entry.Selected && entry.DependencyWarning.Length > 0) content.SecondaryText += "\n" + entry.DependencyWarning;
             content.SecondaryTextProperties.NumberOfLines = 0;
             cell.ContentConfiguration = content;
-            cell.SelectionStyle = package.PendingDelete||info.Preview!=null ? UITableViewCellSelectionStyle.Default : UITableViewCellSelectionStyle.None;
-            var toggle = new UISwitch { On = package.Enabled && !package.PendingDelete, Enabled = !package.PendingDelete };
-            toggle.AccessibilityLabel = package.Name + " 启用";
-            toggle.AccessibilityIdentifier = "StarDuoModToggle." + package.UniqueID;
-            cell.AccessibilityIdentifier = "StarDuoModRow." + package.UniqueID;
-            toggle.ValueChanged += async (_, _) => await owner.Perform(() =>
-            {
-                owner.library.SetEnabled(package.UniqueID, toggle.On);
-                return Task.CompletedTask;
-            });
-            cell.AccessoryView = toggle;
+            cell.SelectionStyle = UITableViewCellSelectionStyle.Default;
+            cell.AccessibilityHint = package.PendingDelete ? "点按撤销删除" : "点按查看详情";
+            cell.SetEntry(entry);
             return cell;
         }
-        public override bool CanEditRow(UITableView tableView, NSIndexPath indexPath) => !owner.rows[indexPath.Row].Package.PendingDelete;
+        public override bool CanEditRow(UITableView tableView, NSIndexPath indexPath) =>
+            owner.CanEdit && indexPath.Row != owner.DetailIndex &&
+            !owner.visibleRows[owner.ListIndex(indexPath.Row)].Package.PendingDelete;
         public override void CommitEditingStyle(UITableView tableView, UITableViewCellEditingStyle editingStyle, NSIndexPath indexPath)
         {
-            if (editingStyle != UITableViewCellEditingStyle.Delete) return;
-            string id = owner.rows[indexPath.Row].Package.UniqueID;
-            _ = owner.Perform(() => { owner.library.Remove(id); return Task.CompletedTask; });
+            if (editingStyle != UITableViewCellEditingStyle.Delete || !CanEditRow(tableView, indexPath)) return;
+            string id = owner.visibleRows[owner.ListIndex(indexPath.Row)].Package.UniqueID;
+            _ = owner.Refresh(library => library.Remove(id));
         }
         public override void RowSelected(UITableView tableView, NSIndexPath indexPath)
         {
-            var package = owner.rows[indexPath.Row].Package;
-            if (package.PendingDelete)
-                _ = owner.Perform(() => { owner.library.UndoRemove(package.UniqueID); return Task.CompletedTask; });
-            else if(owner.library.GetPresentation(package).Preview is {} art){
-                owner.expandedPreview?.Dispose();owner.expandedPreview=null;
-                owner.expanded=owner.expanded==package.Key?null:package.Key;
-                if(owner.expanded!=null&&CreatePreview(art.File,art.Crop) is var handle&&handle!=IntPtr.Zero){
-                    using var image=ObjCRuntime.Runtime.GetINativeObject<CGImage>(handle,true);
-                    if(image!=null)owner.expandedPreview=UIImage.FromImage(image);
-                }
-                tableView.ReloadData();
-            }
+            tableView.DeselectRow(indexPath, true);
+            if (!owner.CanEdit || indexPath.Row == owner.DetailIndex) return;
+            var entry = owner.visibleRows[owner.ListIndex(indexPath.Row)];
+            if (entry.Package.PendingDelete)
+                _ = owner.Refresh(library => library.UndoRemove(entry.Package.UniqueID));
+            else
+                owner.ToggleDetails(entry);
         }
     }
 }

@@ -4,15 +4,19 @@ public sealed record ModRuntimeView(string Code, string Label, string Reason = "
 
 public static class ModDiagnosticView
 {
-    public static ModRuntimeView Describe(ModPackage package, ModLaunchRecord? launch)
+    public static ModRuntimeView Describe(ModPackage package, ModLaunchRecord? launch) => Describe(package, launch,
+        id => launch?.Mods.FirstOrDefault(mod => mod.UniqueID.Equals(id, StringComparison.OrdinalIgnoreCase)),
+        id => launch?.SelectedIDs.Contains(id, StringComparer.OrdinalIgnoreCase) == true);
+
+    internal static ModRuntimeView Describe(ModPackage package, ModLaunchRecord? launch,
+        Func<string, ModLoadResult?> find, Func<string, bool> selected)
     {
         if (launch is null) return new("not-started", "尚未启动", "启动后显示 SMAPI 的实际结果");
         if (launch.SafeMode) return new("recovery", "恢复模式 · 本次未加载", "仅本次跳过用户 Mod，原勾选和存档保留");
-        var result = launch.Mods.FirstOrDefault(mod => mod.UniqueID.Equals(package.UniqueID, StringComparison.OrdinalIgnoreCase)
-            || mod.UniqueID.Equals("path:" + package.Key, StringComparison.OrdinalIgnoreCase));
+        var result = find(package.UniqueID) ?? find("path:" + package.Key);
         if (result is null)
         {
-            if (!launch.SelectedIDs.Contains(package.UniqueID, StringComparer.OrdinalIgnoreCase))
+            if (!selected(package.UniqueID))
                 return new("not-selected", "本次未加载", "本次启动未选择此 Mod");
             return launch.ModsReady
                 ? new("not-found", "未被 SMAPI 识别", "本次扫描没有找到这个 Mod，请检查文件和清单", IsError: true)
@@ -26,7 +30,7 @@ public static class ModDiagnosticView
         {
             if (result.Reason == "MissingDependencies")
             {
-                var missing = RequiredIDs(package).Where(id => !launch.Mods.Any(mod => mod.UniqueID.Equals(id, StringComparison.OrdinalIgnoreCase))).ToArray();
+                var missing = RequiredIDs(package).Where(id => find(id) is null).ToArray();
                 return new("dependency-failed", missing.Length > 0 ? "缺少依赖" : "依赖不满足",
                     missing.Length > 0 ? "缺少：" + string.Join("、", missing) : "依赖版本不符、未启用或加载失败，见具体原因", details, true);
             }
@@ -59,18 +63,9 @@ public static class ModDiagnosticView
         .Where(dependency => dependency.IsRequired).Select(dependency => dependency.UniqueID)
         .Concat(package.ContentPackFor is { } parent ? new[] { parent } : Array.Empty<string>()).Distinct(StringComparer.OrdinalIgnoreCase);
 
-    public static string Dependencies(ModPackage package, IReadOnlyList<ModState> catalog, ModLaunchRecord? launch)
-    {
-        return string.Join("\n", RequiredIDs(package).Select(id =>
-        {
-            string? minimum = package.Dependencies.FirstOrDefault(value => value.UniqueID.Equals(id, StringComparison.OrdinalIgnoreCase))?.MinimumVersion;
-            var installed = catalog.FirstOrDefault(value => value.Package.UniqueID.Equals(id, StringComparison.OrdinalIgnoreCase));
-            var observed = launch?.Mods.FirstOrDefault(value => value.UniqueID.Equals(id, StringComparison.OrdinalIgnoreCase));
-            string status = installed is { Package.PendingDelete: true } ? "已安排删除"
-                : installed is { Package.Enabled: false } ? "已安装，下次停用"
-                : installed is not null ? "已安装 " + installed.Package.Version
-                : observed is not null ? "本次发现 " + observed.Version : "未安装";
-            return id + (minimum is null ? "" : " ≥ " + minimum) + "：" + status;
-        }));
-    }
+    public static string Dependencies(ModPackage package, IReadOnlyList<ModState> catalog, ModLaunchRecord? launch) =>
+        ModCatalogEntry.InspectDependencies(package,
+            id => catalog.FirstOrDefault(s => s.Package.UniqueID.Equals(id, StringComparison.OrdinalIgnoreCase))?.Package,
+            id => launch?.Mods.FirstOrDefault(mod => mod.UniqueID.Equals(id, StringComparison.OrdinalIgnoreCase)),
+            id => launch?.SelectedIDs.Contains(id, StringComparer.OrdinalIgnoreCase) == true).Report;
 }

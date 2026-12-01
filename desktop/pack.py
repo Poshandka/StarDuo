@@ -129,7 +129,8 @@ def windows_main():
     args=parser.parse_args()
     game=args.game.resolve()
     if not (game/'Stardew Valley.dll').is_file():parser.error('Choose the original Windows Steam game folder.')
-    output=(args.output or HERE.parent/'output/Stardew-2.0-Windows-x64.zip').resolve()
+    version = (HERE.parent/'VERSION').read_text().strip()
+    output=(args.output or HERE.parent/'output'/f'Stardew-{version}-Windows-x64.zip').resolve()
     if output.suffix.lower()!='.zip' or output.is_relative_to(game) or output.is_relative_to(HERE):
         parser.error('Choose a ZIP output outside the Steam game and desktop tools.')
     output.parent.mkdir(parents=True,exist_ok=True)

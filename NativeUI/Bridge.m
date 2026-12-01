@@ -6,13 +6,24 @@
 #import "HudControls.h"
 #include <QuartzCore/QuartzCore.h>
 
+// Public iOS 27.1 selectors. An app linked with the 26.2 SDK can still query
+// the precise camera cutout when it runs on a newer phone.
+#if !__has_include(<UIKit/UIViewReservedRegion.h>)
+@protocol StardewOcclusionKind
++ (id)occlusionRegionKind;
+@end
+@protocol StardewRegionQuery
+- (NSArray *)reservedRegionsOfKind:(id)kind options:(NSUInteger)options;
+@end
+#endif
+
 static StarDuoAction actionCallback;
 static BOOL physicalPad;
 static float toolbarBottomFraction;
 static CGSize hudCanvasSize;
 static uint32_t hudRevision;
 static BOOL hudLandscape;
-extern NSUInteger starduo_orientation_mask(void);
+extern NSUInteger starduo_game_orientation_mask(void);
 static BOOL phoneLandscape;
 int starduo_phone_landscape(void){return phoneLandscape;}
 static CGRect hudSafeUnit={{0,0},{1,1}};
@@ -40,8 +51,15 @@ static BOOL updatePhoneHudGeometry(UIView *game){
             if(bottom>0)next.bottomRadius=bottom;
         }
         if(@available(iOS 27.1,*)){
-            for(UIViewReservedRegion *region in [window reservedRegionsOfKind:UIViewReservedRegionKind.occlusionRegionKind options:UIViewReservedRegionQueryOptionsNone]){
-                CGRect frame=CGRectIntersection(region.frame,next.window);
+#if __has_include(<UIKit/UIViewReservedRegion.h>)
+            NSArray *regions=[window reservedRegionsOfKind:UIViewReservedRegionKind.occlusionRegionKind options:UIViewReservedRegionQueryOptionsNone];
+#else
+            Class<StardewOcclusionKind> kindClass=(Class<StardewOcclusionKind>)NSClassFromString(@"UIViewReservedRegionKind");
+            id kind=[kindClass occlusionRegionKind];
+            NSArray *regions=kind ? [(id<StardewRegionQuery>)window reservedRegionsOfKind:kind options:0] : nil;
+#endif
+            for(id region in regions){
+                CGRect frame=CGRectIntersection([region frame],next.window);
                 if(!CGRectIsEmpty(frame) && CGRectGetMinX(frame)>CGRectGetMidX(next.window))
                     next.occlusion=CGRectUnion(next.occlusion,frame);
             }
@@ -288,6 +306,19 @@ void starduo_native_notice(const char *message) {
     [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
     [rootController presentViewController:alert animated:YES completion:nil];
 }
+void starduo_native_resume_failure(int loadingStarted, StarDuoLauncherStart retry) {
+    if(!rootController)return;
+    NSString *message=loadingStarted
+        ?@"请重新打开 Stardew，再选择「恢复上一份可用进度」。如果刚更改了 Mod，可以先恢复原来的启用状态。"
+        :@"这份进度的文件缺失或无法读取。";
+    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"未能读取这份进度" message:message preferredStyle:UIAlertControllerStyleAlert];
+    if(retry)
+        [alert addAction:[UIAlertAction actionWithTitle:@"恢复上一份可用进度" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){retry();}]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+    UIViewController *presenter=rootController;
+    while(presenter.presentedViewController)presenter=presenter.presentedViewController;
+    [presenter presentViewController:alert animated:YES completion:nil];
+}
 
 @implementation DMCompanion
 + (instancetype)shared {static DMCompanion *value;static dispatch_once_t once;dispatch_once(&once,^{value=[DMCompanion new];});return value;}
@@ -362,7 +393,7 @@ CGFloat dm_canvas_rotation(UIViewController *owner){return 0; /* Embedded views 
 @property(nonatomic)int64_t textSession;
 @end
 @implementation StarDuoCanvasController
-- (UIInterfaceOrientationMask)supportedInterfaceOrientations{return starduo_orientation_mask();}
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations{return starduo_game_orientation_mask();}
 - (BOOL)shouldAutorotate{return YES;}
 - (BOOL)prefersStatusBarHidden{return YES;}
 - (void)viewDidLoad {

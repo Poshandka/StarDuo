@@ -74,10 +74,42 @@ def compile_host(platform, game, work, dotnet, env, cache):
 
 def extend_windows_kit(base,output,work,dotnet,game,cache,env):
     runtime=compile_host('windows',game,work,dotnet,env,cache)
-    write_windows_kit(base,output,runtime,work/'python')
+    # Only public readers, tools and notices are copied to the distributable kit.
+    local = work/'local'
+    downloads = fetch_all(['node-win-x64', 'xnb', 'harmony', 'nvorbis'], cache/'downloads')
+    unzip(downloads['node-win-x64'], local, keep=['node.exe', 'LICENSE'])
+    (local/'LICENSE').rename(local/'Node-LICENSE.txt')
+    for name in ('build_stardew_wiki.mjs', 'stardew_wiki_guide.mjs'):
+        shutil.copyfile(work.parent/'dependencies/ui/scripts'/name, local/name)
+    modules = ['core/xnb-core.module.js', 'readers/xnb-readers.module.js', 'plugins/stardewvalley/index.module.js']
+    unzip(downloads['xnb'], local/'xnb', keep=['dist/'+name for name in modules] + ['LICENSE'])
+    (local/'xnb/package.json').write_text('{"type":"module"}\n')
+    for name in ['game_icons.py', 'xml_reader_names.py']:
+        shutil.copyfile(ROOT/'scripts'/name, local/name)
+    for name in ['LICENSE.txt', 'ThirdPartyNotices.txt']:
+        source = dotnet.parent/name
+        if source.is_file():
+            shutil.copy2(source, local/('dotnet-sdk-'+name))
+    notices = local/'notices'
+    for component in ('harmony', 'nvorbis'):
+        unzip(downloads[component], notices/component, prefix=component != 'harmony', keep=['LICENSE'])
+    builds = [work.parent/'dependencies/SMAPI-source-4.5.2/src/SMAPI/obj/project.assets.json',
+              work.parent/'game-build/Builds/ios-arm64/obj/PcCoreHost/project.assets.json']
+    packages = Path(env['NUGET_PACKAGES'])
+    bundled = {'skiasharp', 'skiasharp.nativeassets.ios', 'newtonsoft.json', 'newtonsoft.json.bson', 'pintail'}
+    versions = {name.lower() for build in builds for name in json.loads(build.read_text())['libraries']}
+    for package in sorted(versions):
+        if package.split('/')[0] not in bundled:
+            continue
+        for file in sorted((packages/package).glob('*')):
+            if file.is_file() and ('license' in file.name.lower() or 'notice' in file.name.lower()):
+                target = notices/package
+                target.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(file, target/file.name)
+    write_windows_kit(base,output,runtime,work/'python',local)
 
 
-def write_windows_kit(base,output,runtime,python):
+def write_windows_kit(base,output,runtime,python,local):
     inputs={'pack.py':ROOT/'desktop/pack.py','steam.json':ROOT/'desktop/steam.json',
             'content.json':ROOT/'packaging/windows-steam.json'}
     for folder,prefix in ((runtime,'runtime'),(python,'python')):
@@ -91,6 +123,9 @@ def write_windows_kit(base,output,runtime,python):
         kit.writestr('starduo.cmd',(ROOT/'starduo.cmd').read_text().replace('\n','\r\n').encode('ascii'))
         kit.write(ROOT/'docs/WINDOWS.zh-CN.md','README.md')
         kit.write(ROOT/'LICENSES.txt','LICENSES.txt')
+        for file in sorted(local.rglob('*')):
+            if file.is_file():
+                kit.write(file, 'local/'+file.relative_to(local).as_posix())
         for name,source in inputs.items():kit.write(source,'desktop/'+name)
         kit.writestr('desktop/layout.json',json.dumps({k:sha256(p) for k,p in inputs.items()},indent=2))
     with zipfile.ZipFile(output) as kit:

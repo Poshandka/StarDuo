@@ -1,5 +1,6 @@
 #if PRECOMPILED_PC_CORE
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -27,12 +28,18 @@ internal sealed partial class PcCompanion : DrawableGameComponent
     private static readonly ActionCallback OnAction=ReceiveAction;
     private static readonly InputCallback OnInput=ReceiveInput;
     private static readonly ImageCallback OnImage=ReceiveImage;
+#if !MACOS_PC_CORE && !WINDOWS_DESKTOP
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void RetryCheckpointCallback();
+    private static readonly RetryCheckpointCallback OnRetryCheckpoint=ReceiveCheckpointRetry;
+    [MonoPInvokeCallback(typeof(RetryCheckpointCallback))]
+    private static void ReceiveCheckpointRetry()=>instance?.checkpoint.QueuePrevious();
+#endif
     private static PcCompanion? instance;
     private static readonly FieldInfo MultiplayerField=typeof(Game1).GetField("multiplayer",BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic)!;
     private static readonly FieldInfo CapacityField=typeof(Multiplayer).GetField("playerLimit",BindingFlags.Static|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)!;
     private static readonly FieldInfo SelectedResponseField=typeof(DialogueBox).GetField("selectedResponse",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)!;
     private static readonly MethodInfo FindSocialEntries=typeof(SocialPage).GetMethod("FindSocialCharacters",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)!;
-    private readonly ConcurrentQueue<(string Name,long Argument)> actions=new();
+    private readonly ConcurrentQueue<(string Name,long Argument,long QueuedAt)> actions=new();
     private readonly CompanionModLibrary mods;
     private readonly PcModSettings modSettings = new();
     private readonly CompanionMapMarkers mapMarkers = new();
@@ -119,13 +126,17 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         render=new {client=Game.Window.ClientBounds.ToString(),backbuffer=$"{GraphicsDevice.PresentationParameters.BackBufferWidth}x{GraphicsDevice.PresentationParameters.BackBufferHeight}",
             preferred=$"{Game1.graphics?.PreferredBackBufferWidth}x{Game1.graphics?.PreferredBackBufferHeight}",viewport=Game1.viewport.ToString(),ui=Game1.uiViewport.ToString()}};
 
-    public PcCompanion(Game game, CompanionModLibrary mods) : base(game)
+    public PcCompanion(Game game, CompanionModLibrary mods, Func<bool>? coveredStartup = null, bool worldDialogueBubbles = false) : base(game)
     {
         this.mods=mods;
         mods.SettingsAvailable=modSettings.Available;mods.OpenSettings=modSettings.Open;
         instance=this;DrawOrder=int.MaxValue-1;
-        world=new MobileWorld();checkpoint=new MobileCheckpoint(world);checkpoint.Register();
+        world=new MobileWorld();checkpoint=new MobileCheckpoint(world, coveredStartup);checkpoint.Register();
+#if !MACOS_PC_CORE && !WINDOWS_DESKTOP
+        checkpoint.OfferRecovery=(loadingStarted,canRetry)=>NativeResumeFailure(loadingStarted?1:0,canRetry?OnRetryCheckpoint:null);
+#endif
         helpers=new FarmHelpers();furniture=new FurnitureEditor();
+        CompanionMenus.RenderWorldDialogue=worldDialogueBubbles;
         CompanionMenus.Presented=menu=>visible&&(menu is DialogueBox||!originalChest);
         NativeCallbacks(OnAction,OnInput,OnImage);
         GamePad.QueueHostedInput(new GamePadState(Vector2.Zero,Vector2.Zero,0,0,(Buttons)0));
@@ -158,6 +169,7 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         }
         foreach(var pair in new[]{(typeof(DialogueBox),nameof(DrawDialogue)),(typeof(ItemGrabMenu),nameof(DrawChest)),(typeof(BobberBar),nameof(DrawFishing))})
         {
+            if(pair.Item1==typeof(DialogueBox) && CompanionMenus.RenderWorldDialogue)continue;
             var prefix=Activator.CreateInstance(patchType,[typeof(PcCompanion).GetMethod(pair.Item2,BindingFlags.Static|BindingFlags.Public)!]);
             Install(pair.Item1.GetMethod("draw",[typeof(SpriteBatch)])!,prefix);
         }
@@ -168,6 +180,12 @@ internal sealed partial class PcCompanion : DrawableGameComponent
             postfix:Activator.CreateInstance(patchType,[typeof(MobileHud).GetMethod(nameof(MobileHud.DrawActions))!]));
         object HudPatch(string name)=>Activator.CreateInstance(patchType,[typeof(MobileHud).GetMethod(name)!])!;
         var instructionType=assembly.GetType("HarmonyLib.CodeInstruction",true)!;
+        var worldComposite=typeof(MobileCamera).GetMethod(nameof(MobileCamera.ReplaceWorldComposite))!.MakeGenericMethod(instructionType);
+        Install(typeof(Game1).GetMethod("renderScreenBuffer",BindingFlags.Instance|BindingFlags.NonPublic)!,
+            transpiler:Activator.CreateInstance(patchType,[worldComposite]));
+        Install(typeof(Game1).GetMethod(nameof(Game1.ShouldDrawOnBuffer))!,
+            postfix:Activator.CreateInstance(patchType,[typeof(MobileCamera).GetMethod(nameof(MobileCamera.KeepWorldBuffer))!]));
+        Prefix(typeof(Game1).GetMethod(nameof(Game1.refreshWindowSettings))!,typeof(MobileCamera).GetMethod(nameof(MobileCamera.RefreshPinchViewport))!);
         var phoneToolbar=typeof(MobileHud).GetMethod(nameof(MobileHud.ToolbarFrame))!.MakeGenericMethod(instructionType);
         var socialClip=typeof(MobileHud).GetMethod(nameof(MobileHud.SocialPageClip))!.MakeGenericMethod(instructionType);
         var anchors=typeof(MobileHud).GetMethod(nameof(MobileHud.HudAnchors))!.MakeGenericMethod(instructionType);
@@ -213,7 +231,7 @@ internal sealed partial class PcCompanion : DrawableGameComponent
             Install(original,prefix,finalizer:finalizer);
         }
         Install(typeof(Game1).GetMethod(nameof(Game1.shouldTimePass))!,
-            Activator.CreateInstance(patchType,[typeof(CompanionMenus).GetMethod(nameof(CompanionMenus.DrawPrefix))!]),finalizer:finalizer);
+            Activator.CreateInstance(patchType,[typeof(CompanionMenus).GetMethod(nameof(CompanionMenus.TimePrefix))!]),finalizer:finalizer);
     }
 #if !MACOS_PC_CORE
     // The original toolbar uses this height for its bottom anchor and updates
@@ -251,7 +269,8 @@ internal sealed partial class PcCompanion : DrawableGameComponent
     }
     // DrawMenu dispatches SMAPI's menu-layer events even with no active menu.
     // Route that whole layer to the companion, including cached mod overlays.
-    public static bool DrawMenuLayer()=>!CompanionMenus.Owns(CompanionMenus.Current)&&!(instance?.visible==true&&Game1.activeClickableMenu is BobberBar);
+    public static bool DrawMenuLayer()=>(CompanionMenus.ShowsWorldDialogue || !CompanionMenus.Owns(CompanionMenus.Current)) &&
+        !(instance?.visible==true&&Game1.activeClickableMenu is BobberBar);
     public static bool DrawChest(ItemGrabMenu __instance)=>instance?.visible!=true||instance.originalChest||(__instance.context is not Chest&&__instance.sourceItem is not Chest);
     public static bool DrawFishing()=>instance?.visible!=true||instance.capturingFishing;
     [MonoPInvokeCallback(typeof(ActionCallback))] private static void ReceiveAction(IntPtr name,long argument)
@@ -261,13 +280,16 @@ internal sealed partial class PcCompanion : DrawableGameComponent
     private static void QueueAction(string value,long argument)
     {
         if(value=="native_checkpoint_now"){Suspend();return;}
-        instance?.actions.Enqueue((value,argument));
+        instance?.actions.Enqueue((value,argument,value=="world.tap"?Stopwatch.GetTimestamp():0));
     }
     internal static void Suspend()
     {
         var owner=instance;if(owner==null)return;
         if(owner.suspended)return;owner.suspended=true;
-        owner.world.Cancel();owner.furniture.CancelTouch();owner.roomResetRequested=true;owner.roomReferenceMatch=null;owner.checkpoint.Save("background");
+        owner.world.InterruptCamera();owner.world.Cancel();owner.furniture.CancelTouch();owner.roomResetRequested=true;owner.roomReferenceMatch=null;owner.checkpoint.Save("background");
+#if !MACOS_PC_CORE
+        MobileCamera.ReleaseSpare();
+#endif
     }
     internal static void Resume(){if(instance!=null)instance.suspended=false;}
     [MonoPInvokeCallback(typeof(ImageCallback))] private static void ReceiveImage(IntPtr key)
@@ -283,12 +305,12 @@ internal sealed partial class PcCompanion : DrawableGameComponent
             if(CompanionMenus.Current is DialogueBox)
             {
                 if((mask&1)!=0&&(owner.lastButtons&1)==0)
-                {owner.actions.Enqueue(("native_dialogue_button",0));owner.consumedButtons|=1;}
+                {owner.actions.Enqueue(("native_dialogue_button",0,0));owner.consumedButtons|=1;}
             }
             if(CompanionMenus.Owns(CompanionMenus.Current)&&(mask&2)!=0)
             {
                 if((owner.lastButtons&2)==0)
-                {owner.actions.Enqueue(("native_side_close",0));owner.consumedButtons|=2;}
+                {owner.actions.Enqueue(("native_side_close",0,0));owner.consumedButtons|=2;}
             }
             owner.lastButtons=mask;
             // A confirmation belongs to its original menu until the physical
@@ -310,7 +332,7 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         if(worldHooks.Count>0)
         {
             if(MobileWorld.Ready){while(worldHooks.TryDequeue(out var install))install();}
-            else if(drewFirstFrame)worldHooks.Dequeue()();
+            else if(drewFirstFrame || checkpoint.IsRestoring)worldHooks.Dequeue()();
         }
         ticks++;
         if(!languageSet && Ready && Game1.menuTexture!=null && Game1.smallFont!=null)
@@ -325,14 +347,27 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         }
 #endif
         while(actions.TryDequeue(out var action))
-            try { Handle(action.Name,action.Argument); }
+        {
+            // Pinch samples are absolute scales. Apply the most recent sample
+            // before the next input event and keep begin/end ordering intact.
+            if(action.Name=="camera.change")
+                while(actions.TryPeek(out var next)&&next.Name=="camera.change"&&actions.TryDequeue(out next))
+                    action=next;
+            try { Handle(action.Name,action.Argument,action.QueuedAt); }
             catch(Exception error) { Console.WriteLine("[StarDuo UI] "+action.Name+": "+error); NativeNotice(error.Message); }
+        }
 #if !MACOS_PC_CORE
+        MobileShader.FindLoadedShader();
+        MobileShader.Current?.UpdateThermalState(Game,suspended);
         MobileHud.Update(world);
 #endif
         if(heldFishing!=null&&(!visible||!ReferenceEquals(heldFishing,Game1.activeClickableMenu)))
         {heldFishing=null;Mouse.QueuePointerInput(pointerX,pointerY,ButtonState.Released,false);}
-        helpers.Update();furniture.Update();checkpoint.Update(drewFirstFrame);world.Update(gameTime);
+        helpers.Update();furniture.Update();
+        bool restoreBehindLoadingPage = !drewFirstFrame && checkpoint.CanStartBeforeFirstDraw;
+        checkpoint.Update(drewFirstFrame || restoreBehindLoadingPage);
+        if (restoreBehindLoadingPage && checkpoint.IsRestoring) Game.SuppressDraw();
+        world.Update(gameTime);
         if(pendingInfoMenu!=null && ticks>pendingInfoTick)
         {
             if(Game1.activeClickableMenu!=pendingInfoMenu)pendingInfoMenu=null;
@@ -357,8 +392,13 @@ internal sealed partial class PcCompanion : DrawableGameComponent
     internal static bool FarmerCanMove => instance is { } owner && !owner.checkpoint.IsRestoring && Ready &&
         Game1.player.CanMove && Game1.activeClickableMenu == null && !Game1.eventUp &&
         !Game1.fadeToBlack && Game1.fadeToBlackAlpha <= 0 && !SaveGame.IsProcessing;
+    internal static bool WaitingForStartupResume => instance?.checkpoint.WaitingForStartupResume == true;
+    internal static bool IsRestoringCheckpoint => instance?.checkpoint.IsRestoring == true;
+    internal static double? LastTapToMoveMilliseconds => instance?.world.LastTapToMoveMilliseconds;
+    internal static IReadOnlyDictionary<string,double>? ResumeLoadSteps => instance?.checkpoint.LoadTimings;
+    internal static object? ResumeOutcome => instance?.checkpoint.ResumeOutcome;
     private static ItemGrabMenu? CurrentChestMenu=>CompanionMenus.Current is ItemGrabMenu menu&&(menu.context is Chest||menu.sourceItem is Chest)?menu:null;
-    private void Handle(string name,long argument)
+    private void Handle(string name,long argument,long queuedAt)
     {
 #if !MACOS_PC_CORE
         if(name is "hud.journal" or "hud.menu"){MobileHud.Open(name,world);return;}
@@ -371,10 +411,14 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         { focusedText.Text=name[12..];return; }
         if(name=="native_text_done" && argument==textSession && focusedText!=null)
         { focusedText.Selected=false;Game1.keyboardDispatcher.Subscriber=null;return; }
-        if(name=="native_ui_visible"){localVisible=argument!=0;dirty=true;return;}
+        if(name=="native_ui_visible")
+        {
+            localVisible=argument!=0;mods.KeepPresentedSurfaces(localVisible,remoteVisible);dirty=true;return;
+        }
         if(name=="native_remote_presented")
         {
             remoteVisible=argument!=0;
+            mods.KeepPresentedSurfaces(localVisible,remoteVisible);
 #if WINDOWS_DESKTOP
             // A returning phone starts with an empty atlas and image cache.
             if(remoteVisible){previewPage=-1;dialogueHash=int.MinValue;previousState.Clear();}
@@ -424,7 +468,7 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         {
             AdvanceDialogue(current,null);dirty=true;return;
         }
-        if(world.Handle(name,argument))return;
+        if(world.Handle(name,argument,queuedAt))return;
         if(helpers.Handle(name,argument)||furniture.Handle(name,argument,page)){dirty=true;return;}
         if(name=="mod.info_suite")
         {
@@ -674,6 +718,13 @@ internal sealed partial class PcCompanion : DrawableGameComponent
                 Put("touch.test.optionsY",Project(options.bounds.Center.Y,Game1.uiViewport.Height));}
             if(gameMenu.GetCurrentPage() is OptionsPage op)Put("touch.test.optionsIndex",Field<int>(op,"currentItemIndex"));
         }
+        if(Game1.activeClickableMenu is ShopMenu shop&&shop.forSaleButtons.Count>=3){
+            var row=shop.forSaleButtons[2].bounds;var first=shop.forSaleButtons[0].bounds.Center;
+            Put("touch.test.shopX",Project(row.Center.X,Game1.uiViewport.Width));
+            Put("touch.test.shopY",Project(row.Center.Y,Game1.uiViewport.Height));
+            Put("touch.test.shopFirstY",Project(first.Y,Game1.uiViewport.Height));
+            Put("touch.test.shopIndex",shop.currentItemIndex);Put("touch.test.shopMoney",farmer.Money);
+        }
 #endif
         Put("touch.test.tool",farmer.CurrentTool?.GetType().Name??"");Put("touch.test.usingTool",farmer.UsingTool);
         Put("touch.test.bagWood",farmer.Items.Where(item=>item?.QualifiedItemId=="(O)388").Sum(item=>item.Stack));
@@ -748,8 +799,11 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         }
         else if(!furniture.Dragging&&roomReader.TryRead(out long token))CompleteRoomFrame(token);
         if(!dirty)return;
-        if(parkedDialogue!=Game1.activeClickableMenu || !visible || !Ready)parkedDialogue=null;
+        // Dropping the link doesn't change the player's selected page. Keep
+        // the bookmark while the same conversation remains open on the host.
+        if(parkedDialogue!=Game1.activeClickableMenu || !Ready)parkedDialogue=null;
         dirty=false;(state,previousState)=(previousState,state);state.Clear();Put("ready",Ready?1:0);Put("title",Game1.gameMode==0?1:0);Put("page",page);
+        Put("host.remotePresented",remoteVisible);
         if(parkedDialogue!=null)Put("dialogue.parked",parkedDialogueToken);
         if(!ReferenceEquals(controlFont,Game1.smallFont))
         {
@@ -769,11 +823,11 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         state["host.save.busy"]=SaveGame.IsProcessing?1:0;
         state["host.save.error"]=!Game1.IsMultiplayer&&checkpoint.Error!=null?1:0;
         world.Publish(Put);helpers.Publish(Put);Put("resume.status",checkpoint.Status);
-        modSettings.RefreshAvailability();
+        modSettings.RefreshAvailability(mods.IsOpen);
         Put("mods.chests",modSettings.ChestsAvailable?1:0);
         Put("mods.info",modSettings.InfoAvailable?1:0);
         mods.Publish(Put);
-        modSettings.Publish(Put);
+        if(mods.IsOpen)modSettings.Publish(Put);
         Put("ui.viewportW",GraphicsDevice.Viewport.Width);Put("ui.viewportH",GraphicsDevice.Viewport.Height);
         if(Ready&&Environment.GetEnvironmentVariable("STARDUO_COMPANION_UI_TEST")=="1")PublishTouchTestState();
         // Landscape still needs the real mod availability for its shortcuts.
@@ -1214,6 +1268,8 @@ internal sealed partial class PcCompanion : DrawableGameComponent
     private static extern int ControllerCanRumble(int index);
     [DllImport("__Internal",EntryPoint="starduo_controller_vibration")]
     private static extern int ControllerVibration(int index,float left,float right,float leftTrigger,float rightTrigger);
+    [DllImport("__Internal",EntryPoint="starduo_native_resume_failure")]
+    private static extern void NativeResumeFailure(int loadingStarted,RetryCheckpointCallback? retry);
 #endif
     [DllImport("__Internal",EntryPoint="starduo_native_attach")] private static extern void NativeAttach(IntPtr controller);
     [DllImport("__Internal",EntryPoint="starduo_native_publish")] private static extern void NativePublish(string json);

@@ -1,19 +1,63 @@
 // Compiled in the generated companion file to reuse its original game artwork.
+private enum SVModListFilter: String, CaseIterable {
+    case all = "全部", selected = "已勾选", disabled = "已停用", issues = "有问题"
+
+    func includes(selected: Bool, issue: Bool) -> Bool {
+        switch self {
+        case .all: true
+        case .selected: selected
+        case .disabled: !selected
+        case .issues: selected && issue
+        }
+    }
+
+    static func matches(_ words: [String], name: String, original: String, id: String) -> Bool {
+        words.allSatisfy { word in
+            name.localizedCaseInsensitiveContains(word) || original.localizedCaseInsensitiveContains(word)
+                || id.localizedCaseInsensitiveContains(word)
+        }
+    }
+}
+
 private struct SVModLibraryPage: View {
+    private struct Item: Identifiable { let id: Int; let index: Int }
     @ObservedObject var model: StardewDuoModel
+    let surface: Int
     let close: () -> Void
     @State private var detail: Int?
-    @State private var issuesOnly = false
+    @State private var filter = SVModListFilter.all
+    @State private var search = ""
+    @FocusState private var editingSearch: Bool
+    @State private var batchOpen = false
     @State private var recoveryOpen = false
     @State private var reportToken: Int?
     @State private var settingsID: String?
     @State private var checkedPairedSelection = false
     private var busy: Bool { model.number("modlib.busy") != 0 }
     private var count: Int { max(0, model.number("modlib.count")) }
-    private var needsInformation: Bool {
-        model.ready && count > 0 && model.values["stardew.modlib.0.description"] == nil
+    private var hasCatalog: Bool { model.values["stardew.modlib.count"] != nil }
+    private var supportsBatch: Bool { model.number("modlib.batch") != 0 }
+    private var detailNeedingInformation: Int? {
+        guard let detail,
+              let index = (0..<count).first(where: { model.number(key($0) + ".token") == detail }),
+              model.values["stardew." + key(index) + ".description"] == nil else { return nil }
+        return detail
     }
-    private var indices: [Int] { (0..<count).filter { !issuesOnly || model.number(key($0) + ".error") != 0 } }
+    private var visibleItems: [Item] {
+        let words = search.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        return (0..<count).compactMap { index in
+            let prefix = key(index)
+            if filter != .all {
+                let selected = model.number(prefix + ".enabled") != 0
+                // Older paired hosts only publish the runtime error flag.
+                let issue = model.number(prefix + ".attention") != 0 || model.number(prefix + ".error") != 0
+                guard filter.includes(selected: selected, issue: issue) else { return nil }
+            }
+            if !words.isEmpty && !SVModListFilter.matches(words, name: model.text(prefix + ".name"),
+                original: model.text(prefix + ".original"), id: model.text(prefix + ".id")) { return nil }
+            return Item(id: model.number(prefix + ".token"), index: index)
+        }
+    }
     private func key(_ index: Int) -> String { "modlib.\(index)" }
     private func text(_ value: String, _ height: CGFloat = 20, width: CGFloat? = nil) -> some View {
         SVText(model: model, value: value, height: height, fitWidth: width)
@@ -27,83 +71,156 @@ private struct SVModLibraryPage: View {
                 recoveryPage
             } else if let reportToken, let index = (0..<count).first(where: { model.number(key($0) + ".token") == reportToken }) {
                 reportPage(index)
-            } else if let detail, let index = (0..<count).first(where: { model.number(key($0) + ".token") == detail }) {
-                VStack(spacing: 5) {
-                    HStack {
-                        text("Mod 详情", 22)
-                        Spacer(minLength: 4)
-                        SVWorkbenchButton(model: model, title: "返回列表", height: 31) { self.detail = nil }.frame(width: 90)
-                    }
-                    ScrollView(.vertical) { row(index, width: max(1, geometry.size.width - 28)) }
-                }.padding(10)
             } else {
                 library(width: geometry.size.width)
             }
         }.background(SVBox(model: model, edge: 12, dialoguePaper: true))
-            .onAppear { model.action("mod.open") }
-            .onChange(of: needsInformation, initial: true) { _, needed in
-                if needed { model.action("mod.info") }
+            .onAppear { model.action("mod.open", surface) }
+            .onDisappear { if supportsBatch { model.action("mod.close", surface) } }
+            .onChange(of: hasCatalog) { _, available in
+                if supportsBatch && !available { model.action("mod.open", surface) }
+            }
+            .onChange(of: detailNeedingInformation, initial: true) { _, token in
+                if let token {
+                    if model.number("modlib.detailOnDemand") != 0 { model.action("mod.detail", token) }
+                    else { model.action("mod.info") }
+                }
             }
             .task(id: count) {
                 if let id = pcRemoteTestEnvironment["STARDUO_UI_TEST_MOD_DETAIL"],
-                   let index = indices.first(where: { model.text(key($0) + ".id") == id }) {
+                   let index = (0..<count).first(where: { model.text(key($0) + ".id") == id }) {
                     detail = model.number(key(index) + ".token")
                 }
             }
     }
 
     private func library(width: CGFloat) -> some View {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    text("Mod 管理", 27)
-                    Spacer(minLength: 4)
-                    SVWorkbenchButton(model: model, title: "恢复", height: 34) { recoveryOpen = true }
-                        .frame(width: 58).accessibilityIdentifier("StarDuoModRecovery")
-                    SVWorkbenchButton(model: model, title: "返回", height: 34, action: close)
-                        .frame(width: 66).accessibilityIdentifier("StarDuoModLibraryDone")
+        let items = visibleItems
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                text("Mod 管理", 23)
+                Spacer(minLength: 4)
+                SVWorkbenchButton(model: model, title: "恢复", height: 34) { recoveryOpen = true }
+                    .frame(width: 58).accessibilityIdentifier("StarDuoModRecovery")
+                SVWorkbenchButton(model: model, title: "返回", height: 34, action: close)
+                    .frame(width: 66).accessibilityIdentifier("StarDuoModLibraryDone")
+            }
+            HStack(spacing: 5) {
+                HStack(spacing: 4) {
+                    Image(systemName: "magnifyingglass").accessibilityHidden(true)
+                    TextField("名称、ID 或 #尾号", text: $search)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .focused($editingSearch).submitLabel(.done).onSubmit { editingSearch = false }
+                        .accessibilityIdentifier("StarDuoModSearch")
+                    if !search.isEmpty {
+                        Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.plain).accessibilityLabel("清除搜索")
+                    }
+                }.font(.system(size: 15)).padding(.horizontal, 8).frame(minHeight: 34)
+                    .background(SVBox(model: model, edge: 4, fill: svCream))
+                Menu {
+                    ForEach(SVModListFilter.allCases, id: \.self) { choice in
+                        Button {
+                            filter = choice
+                            editingSearch = false
+                        } label: {
+                            if filter == choice { Label(choice.rawValue, systemImage: "checkmark") }
+                            else { Text(choice.rawValue) }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        text(filter.rawValue, 17)
+                        Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
+                    }.padding(.horizontal, 7).frame(minHeight: 34)
+                        .background(SVBox(model: model, edge: 4, fill: svHoney))
+                }.foregroundStyle(svInk).accessibilityLabel("筛选，" + filter.rawValue)
+                    .accessibilityIdentifier("StarDuoModFilters")
+            }
+            ScrollView(.vertical) {
+                LazyVStack(spacing: 4) {
+                    if count == 0 { text(busy || !hasCatalog ? "正在读取 Mod…" : "导入作者发布的 Mod ZIP", 20).padding(.vertical, 24) }
+                    else if items.isEmpty {
+                        text(filter == .issues && search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            ? "已勾选的 Mod 中没有发现问题" : "没有匹配的 Mod", 17, width: max(1, width - 28))
+                            .padding(.vertical, 16)
+                    }
+                    ForEach(items) { item in
+                        row(item.index, width: max(1, width - 28))
+                    }
+                }.padding(2)
+            }.scrollBounceBehavior(.basedOnSize)
+                .accessibilityIdentifier("StarDuoModLibrary")
+            if !editingSearch {
+                if supportsBatch && batchOpen { batchOptions(items) }
+                if model.number("modlib.error") != 0 {
+                    Text(model.text("modlib.message"))
+                        .font(.system(size: 12, weight: .medium)).foregroundStyle(svRed)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("StarDuoModLibraryError")
+                } else {
+                    text(model.text("modlib.message"), 15, width: max(1, width - 28))
+                        .accessibilityIdentifier("StarDuoModLibraryMessage")
                 }
-                HStack(spacing: 5) {
-                    text(model.number("modlib.startDisabled") != 0 ? "原版模式" : model.number("modlib.safeMode") != 0 ? "恢复模式" : "已加载 \(model.number("modlib.loaded"))", 17)
-                    text("内容包 \(model.number("modlib.packs"))", 17)
+                HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        text(supportsBatch
+                             ? "已勾选 \(model.number("modlib.selected")) / \(model.number("modlib.selectable"))"
+                             : "显示 \(items.count) / \(count)", 16)
+                        text(model.number("modlib.startDisabled") != 0 ? "原版模式" : model.number("modlib.safeMode") != 0
+                             ? "恢复模式" : "已加载 \(model.number("modlib.loaded")) · 内容包 \(model.number("modlib.packs"))", 15)
+                    }
                     Spacer(minLength: 0)
-                    SVWorkbenchButton(model: model, title: issuesOnly ? "全部" : "异常 \(model.number("modlib.failures"))",
-                                      selected: issuesOnly, height: 31) { issuesOnly.toggle() }
-                        .frame(width: 78).accessibilityIdentifier("StarDuoModShowIssues")
-                }
-                ScrollView(.vertical) {
-                    LazyVStack(spacing: 7) {
-                        if count == 0 { text("导入作者发布的 Mod ZIP", 20).padding(.vertical, 24) }
-                        if issuesOnly && indices.isEmpty { text("本次没有加载错误", 20).padding(.vertical, 24) }
-                        ForEach(indices, id: \.self) { index in
-                            row(index, width: max(1, width - 28))
-                        }
-                    }.padding(2)
-                }.scrollBounceBehavior(.basedOnSize)
-                    .accessibilityIdentifier("StarDuoModLibrary")
-                VStack(alignment: .leading, spacing: 4) {
-                    if model.number("modlib.error") != 0 {
-                        Text(model.text("modlib.message"))
-                            .font(.system(size: 12, weight: .medium)).foregroundStyle(svRed)
-                            .lineLimit(3)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityIdentifier("StarDuoModLibraryError")
-                    } else {
-                        text(model.text("modlib.message"), 16, width: max(1, width - 28))
-                            .accessibilityIdentifier("StarDuoModLibraryMessage")
+                    if supportsBatch {
+                        Button { batchOpen.toggle() } label: {
+                            HStack(spacing: 3) {
+                                text("批量", 17)
+                                Image(systemName: batchOpen ? "chevron.up" : "chevron.down")
+                                    .font(.system(size: 10, weight: .bold))
+                            }.padding(.horizontal, 8).frame(height: 39)
+                                .background(SVBox(model: model, edge: 4, fill: svHoney))
+                        }.buttonStyle(SVPressFeedback())
+                            .foregroundStyle(svInk)
+                            .disabled(busy || model.number("modlib.selectable") == 0)
+                            .accessibilityLabel("批量操作").accessibilityIdentifier("StarDuoModBatch")
                     }
-                    HStack(spacing: 6) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            text("勾选决定下次启动", 16)
-                            text("本次游戏继续原设置", 16)
-                        }
-                        Spacer(minLength: 0)
-                        SVWorkbenchButton(model: model, title: busy ? "处理中" : "导入 ZIP", height: 39) {
-                            model.action("mod.import")
-                        }.frame(width: 105).disabled(busy)
-                            .accessibilityIdentifier("StarDuoModImport")
-                    }
+                    SVWorkbenchButton(model: model, title: busy ? "处理中" : "导入 ZIP", height: 39) {
+                        model.action("mod.import")
+                    }.frame(width: 105).disabled(busy)
+                        .accessibilityIdentifier("StarDuoModImport")
                 }
-            }.padding(12)
+            }
+        }.padding(12)
+    }
+
+    private func batchOptions(_ items: [Item]) -> some View {
+        let selected = model.number("modlib.selected")
+        let selectable = model.number("modlib.selectable")
+        let matches = items.filter { model.number(key($0.index) + ".deleted") == 0 }
+        let filtered = filter != .all || !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return VStack(spacing: 4) {
+            HStack(spacing: 4) {
+                batchAction("全选", command: "mod.bulk.enable.all", enabled: selected < selectable)
+                batchAction("取消全选", command: "mod.bulk.disable.all", enabled: selected > 0)
+            }
+            if filtered {
+                let tokens = matches.map { String($0.id) }.joined(separator: ",")
+                HStack(spacing: 4) {
+                    batchAction("全选当前结果", command: "mod.bulk.enable/" + tokens,
+                                enabled: matches.contains { model.number(key($0.index) + ".enabled") == 0 })
+                    batchAction("停用当前结果", command: "mod.bulk.disable/" + tokens,
+                                enabled: matches.contains { model.number(key($0.index) + ".enabled") != 0 })
+                }
+            }
+        }.disabled(busy)
+    }
+
+    private func batchAction(_ title: String, command: String, enabled: Bool) -> some View {
+        SVWorkbenchButton(model: model, title: title, height: 34) {
+            batchOpen = false
+            model.action(command)
+        }.disabled(!enabled)
     }
 
     private func row(_ index: Int, width: CGFloat) -> some View {
@@ -113,7 +230,7 @@ private struct SVModLibraryPage: View {
         let deleted = model.number(prefix + ".deleted") != 0
         let token = model.number(prefix + ".token")
         let toggleSelection = {
-            model.action(model.number(prefix + ".enabled") != 0 ? "mod.disable" : "mod.enable", token)
+            model.action(enabled ? "mod.disable" : "mod.enable", token)
         }
         return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 5) {
@@ -140,7 +257,7 @@ private struct SVModLibraryPage: View {
                               pcRemoteTestEnvironment["STARDUO_UI_TEST_MOD_DETAIL"] == id,
                               let requested = pcRemoteTestEnvironment["STARDUO_UI_TEST_MOD_SELECTION"],
                               ["on", "off"].contains(requested),
-                              indices.contains(where: { model.text(key($0) + ".id") == "StarDuo.PortraitVerification" })
+                              (0..<count).contains(where: { model.text(key($0) + ".id") == "StarDuo.PortraitVerification" })
                         else { return }
                         try? await Task.sleep(nanoseconds: 700_000_000)
                         guard !Task.isCancelled, !checkedPairedSelection, !busy, !deleted,
@@ -148,51 +265,93 @@ private struct SVModLibraryPage: View {
                         checkedPairedSelection = true
                         if (model.number(prefix + ".enabled") != 0) != (requested == "on") { toggleSelection() }
                     }
-                Button { detail = detail == token ? nil : token } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        text(model.text(prefix + ".name"), 22, width: max(1, width - 93))
-                        text("v" + model.text(prefix + ".version"), 15)
-                    }.frame(maxWidth: .infinity, alignment: .leading)
+                Button { editingSearch = false; detail = detail == token ? nil : token } label: {
+                    HStack(spacing: 6) {
+                        let nameWidth = max(1, width - 123)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 3) {
+                                let issue = enabled && (model.number(prefix + ".attention") != 0 || model.number(prefix + ".error") != 0)
+                                if issue {
+                                    Image(systemName: "exclamationmark.circle.fill").font(.system(size: 14))
+                                        .foregroundStyle(svRed).accessibilityLabel("有问题")
+                                }
+                                text(model.text(prefix + ".name"), 22, width: max(1, nameWidth - (issue ? 17 : 0)))
+                            }
+                            let status = deleted || model.number(prefix + ".pending") != 0 ? model.text(prefix + ".status")
+                                : enabled ? model.text(prefix + ".runtimeLabel") : "已停用"
+                            text(status, 15, width: nameWidth)
+                        }
+                        Spacer(minLength: 0)
+                        HStack(spacing: 3) {
+                            Text(detail == token ? "收起" : "详情").font(.system(size: 13, weight: .medium))
+                            Image(systemName: detail == token ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 10, weight: .semibold))
+                        }
+                        .foregroundStyle(svInk)
+                        .accessibilityHidden(true)
+                    }.frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel(model.text(prefix + ".name") + " 详情")
+                    .accessibilityValue(detail == token ? "已展开" : "已收起")
                     .accessibilityIdentifier("StarDuoModDetails." + id)
-                text(detail == token ? "−" : "+", 21)
-                    .frame(width: 17).allowsHitTesting(false).accessibilityHidden(true)
             }
             let description = model.text(prefix + ".description")
-            if !description.isEmpty && detail != token {
-                Text(verbatim: description).font(.system(size: 14)).lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 6)
-            }
             if detail == token {
                 let art = model.text(prefix + ".preview")
-                HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(verbatim: "v" + model.text(prefix + ".version")).font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                    let waiting = model.values["stardew." + prefix + ".description"] == nil
+                    Text(verbatim: waiting ? "正在读取简介…" : description.isEmpty ? "作者未提供功能简介" : description)
+                        .font(.system(size: 16))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("StarDuoModDescription")
+                    let perspective = model.text(prefix + ".perspective")
+                    if !perspective.isEmpty {
+                        let selection = Binding(get: { perspective == "on" }, set: { enabled in
+                            model.action(enabled ? "mod.perspective.on" : "mod.perspective.off", token)
+                        })
+                        HStack(spacing: 0) {
+                            Button { selection.wrappedValue.toggle() } label: {
+                                text("三维透视", 20)
+                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                    .contentShape(Rectangle())
+                            }.buttonStyle(.plain).accessibilityHidden(true)
+                            Toggle("三维透视", isOn: selection)
+                                .labelsHidden().toggleStyle(.switch).tint(svWood).fixedSize()
+                                .accessibilityIdentifier("StarDuoShaderPerspective")
+                        }.disabled(busy || deleted || perspective == "unavailable")
+                        Text(verbatim: model.text(prefix + ".perspectiveHint"))
+                            .font(.system(size: 13)).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     if !art.isEmpty {
                         Group {
-                            if let image = model.images[art], image.width > 1 {
-                                Image(decorative: image, scale: 1).resizable().interpolation(.none).scaledToFit()
-                                    .frame(maxWidth: 115, maxHeight: 74)
-                            } else { Color.clear.frame(width: 1, height: 1) }
+                            if let image = model.images[art] {
+                                if image.width > 1 {
+                                    let caption = model.text(prefix + ".caption")
+                                    Image(image, scale: 1, label: Text(verbatim: caption)).resizable()
+                                        .interpolation(.none).scaledToFit()
+                                        .frame(maxWidth: .infinity, maxHeight: 208)
+                                        .accessibilityIdentifier("StarDuoModPreview")
+                                    Text(verbatim: caption).font(.system(size: 12)).foregroundStyle(.secondary)
+                                }
+                            } else { ProgressView().frame(maxWidth: .infinity, minHeight: 64) }
                         }.task(id: art) { model.requestImage(art) }
-                    }
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(verbatim: description.isEmpty ? "作者未填写功能说明" : description).font(.system(size: 15))
-                            .fixedSize(horizontal: false, vertical: true)
-                        if !art.isEmpty { Text(verbatim: model.text(prefix + ".caption")).font(.system(size: 12)).foregroundStyle(.secondary) }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 6)
             }
-            HStack(spacing: 5) {
-                if model.number(prefix + ".error") != 0 {
-                    Rectangle().fill(svRed).frame(width: 3, height: 16).accessibilityHidden(true)
-                }
-                text(model.text(prefix + ".runtimeLabel"), 17, width: max(1, width - 24))
-                    .accessibilityIdentifier("StarDuoModRuntime." + id)
-            }.padding(.leading, 6)
-            if model.number(prefix + ".pending") != 0 {
-                text(model.text(prefix + ".status"), 16, width: max(1, width - 18)).padding(.leading, 6)
+            let warning = model.text(prefix + ".warning")
+            if !warning.isEmpty {
+                Text(verbatim: warning).font(.system(size: 13, weight: .medium)).foregroundStyle(svRed)
+                    .lineLimit(detail == token ? nil : 1).padding(.leading, 6)
             }
             if detail == token {
+                text(model.text(prefix + ".runtimeLabel"), 17, width: max(1, width - 24))
+                    .accessibilityIdentifier("StarDuoModRuntime." + id)
+                if model.number(prefix + ".pending") != 0 {
+                    text(model.text(prefix + ".status"), 16, width: max(1, width - 18)).padding(.leading, 6)
+                }
                 Text(model.text(prefix + ".reason")).font(.system(size: 14, weight: .medium))
                     .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 6)
                 let dependencies = model.text(prefix + ".dependencyReport")

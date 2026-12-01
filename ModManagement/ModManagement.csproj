@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0-ios27.2</TargetFramework>
+    <TargetFramework>net10.0-ios$(StarDuoIosSdkVersion)</TargetFramework>
     <SupportedOSPlatformVersion>18.0</SupportedOSPlatformVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>

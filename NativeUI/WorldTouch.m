@@ -14,8 +14,19 @@ static CGFloat toolbarStep;
 static int toolbarCount;
 static CGRect openMenuBounds;
 static int openMenuToken;
+static __weak UIView *worldTouchSurface;
 void starduo_menu_bounds(float left,float top,float right,float bottom,int token){
     openMenuBounds=CGRectMake(left,top,right-left,bottom-top);openMenuToken=token;
+}
+BOOL starduo_direct_menu_hit(UIView *controlSurface, CGPoint point) {
+    UIView *world = worldTouchSurface;
+    if(!openMenuToken || !world.window || world.window != controlSurface.window)return NO;
+    CGPoint local = [controlSurface convertPoint:point toView:world];
+    CGRect bounds = world.bounds;
+    if(CGRectIsEmpty(bounds) || !CGRectContainsPoint(bounds,local))return NO;
+    CGPoint unit=CGPointMake((local.x-CGRectGetMinX(bounds))/CGRectGetWidth(bounds),
+                             (local.y-CGRectGetMinY(bounds))/CGRectGetHeight(bounds));
+    return CGRectContainsPoint(openMenuBounds,unit);
 }
 void starduo_toolbar_layout(float x,float y,float w,float h,float step,int count){
     toolbarFirst=CGRectMake(x,y,w,h);toolbarStep=step;toolbarCount=count;
@@ -157,11 +168,13 @@ void starduo_toolbar_layout(float x,float y,float w,float h,float step,int count
         return;
     }
     if(_active.count>=2&&_mode==1) {
+        starduo_native_action("world.preview_cancel",0);
         [self endHold];_pinching=YES;_suppressRemaining=YES;return;
     }
     if(!started||_suppressRemaining||_active.count!=1)return;
     if(_mode==0){[self send:"native_pointer" point:_last];return;}
     if(_mode==2)return;
+    [self send:"world.preview" point:_start];
     __weak typeof(self) weak=self;
     _holdTimer=[NSTimer scheduledTimerWithTimeInterval:.45 repeats:NO block:^(NSTimer *timer){
         StarDuoWorldTouchView *owner=weak;
@@ -225,6 +238,7 @@ void starduo_toolbar_layout(float x,float y,float w,float h,float step,int count
             if(_mode==2)starduo_native_action("native_dialogue_button",0);
             else if(!_holding)[self send:"world.tap" point:_last];
         }
+        if(_mode==1)starduo_native_action("world.preview_cancel",0);
         [self endHold];_primary=nil;
     }
     [_active removeObjectsInArray:touches.allObjects];
@@ -233,6 +247,7 @@ void starduo_toolbar_layout(float x,float y,float w,float h,float step,int count
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {[self finishTouches:touches cancelled:NO];}
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {[self finishTouches:touches cancelled:YES];}
 - (void)resetInput {
+    if(_mode==1)starduo_native_action("world.preview_cancel",0);
     if(_mode==1&&_dragging&&!_suppressRemaining)starduo_native_action("world.drag_end",1);
     [self endHold];_pinch.enabled=NO;_pinch.enabled=YES;
     if(_mode==0)starduo_native_action("native_pointer_release",0);
@@ -244,4 +259,9 @@ void starduo_toolbar_layout(float x,float y,float w,float h,float step,int count
 - (void)dealloc {[_holdTimer invalidate];[[NSNotificationCenter defaultCenter]removeObserver:self];}
 @end
 
-UIView *starduo_world_touch_view(CGRect bounds) {return [[StarDuoWorldTouchView alloc]initWithFrame:bounds];}
+UIView *starduo_world_touch_view(CGRect bounds) {
+    UIView *surface=[[StarDuoWorldTouchView alloc]initWithFrame:bounds];
+    worldTouchSurface=surface;
+    openMenuToken=0;
+    return surface;
+}

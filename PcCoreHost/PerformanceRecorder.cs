@@ -10,7 +10,7 @@ internal sealed class PerformanceRecorder
     private readonly List<double> intervals = [];
     private long previous, written;
     private string? path;
-    public void Sample()
+    public void Sample(double? lastTapToMoveMilliseconds = null)
     {
         if (!enabled) return;
         long now = Stopwatch.GetTimestamp();
@@ -41,7 +41,7 @@ internal sealed class PerformanceRecorder
                 File.AppendAllText(path, JsonSerializer.Serialize(new { timestampUtc = DateTime.UtcNow,
                     elapsedSeconds = Math.Round(Stopwatch.GetElapsedTime(started, now).TotalSeconds, 2), frames = intervals.Count,
                     fps = Math.Round(1000 / intervals.Average(), 2), p50Milliseconds = Percentile(.5),
-                    p95Milliseconds = Percentile(.95), p99Milliseconds = Percentile(.99), residentBytes = resident,
+                    p95Milliseconds = Percentile(.95), p99Milliseconds = Percentile(.99), lastTapToMoveMilliseconds, residentBytes = resident,
                     managedBytes = GC.GetTotalMemory(false), thermal = NSProcessInfo.ProcessInfo.ThermalState.ToString() }) + "\n");
             }
             intervals.Clear(); written = now;

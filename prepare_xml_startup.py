@@ -8,6 +8,10 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
+
+from scripts.xml_reader_names import reuse_reader_names
+
+
 ROOT=Path(__file__).resolve().parent
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--game-inputs',type=Path,required=True)
@@ -19,6 +23,7 @@ if output.is_relative_to(ROOT) or output==inputs or inputs.is_relative_to(output
 output.mkdir(parents=True,exist_ok=True)
 subprocess.run([sys.executable,str(ROOT/'run_dotnet.py'),'run','--project',str(ROOT/'GameApiInspect'),
     '--','--generate-game-xml',str(inputs),str(output)],cwd=ROOT,check=True)
+reuse_reader_names(output/'GameXmlSerializers.cs')
 project=ET.Element('Project',Sdk='Microsoft.NET.Sdk');group=ET.SubElement(project,'PropertyGroup')
 for key,value in {'TargetFramework':'net10.0','AssemblyName':'StarDuo.GameXmlSerializers',
                   'EnableDefaultCompileItems':'false','Nullable':'disable','DebugType':'none','DebugSymbols':'false','NoWarn':'1591;0618;0219'}.items():

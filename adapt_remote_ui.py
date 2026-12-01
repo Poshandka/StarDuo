@@ -217,6 +217,31 @@ def companion(source):
         }''',
         '    @Published var mapFocus: CGPoint?':
             '    @Published var mapFocus: CGPoint?\n    fileprivate weak var remoteBoard: SVPanelBacking?',
+        '    @State private var drag: BagDrag?':
+            '    @State private var drag: BagDrag?\n    @State private var dragConnection: String?',
+        '                                itemGrid(columns: columns, edge: edge, event: event)':
+            '''                                itemGrid(columns: columns, edge: edge, event: event)
+                                    .id(dragConnection)''',
+        '                .coordinateSpace(name: "stardewBag")':
+            '''                .coordinateSpace(name: "stardewBag")
+                .onAppear(perform: syncDragConnection)
+                .onReceive(NotificationCenter.default.publisher(for: .init("StarDuoRemoteChanged"))) { _ in
+                    syncDragConnection()
+                }''',
+        '    private func handleDrag(_ source: Int, _ value: DragGesture.Value, _ ended: Bool) {':
+            '''    private func syncDragConnection() {
+        let status = DMCompanionRemote.shared().status
+        guard status["role"] as? String == "client" else { return }
+        let connection = status["fresh"] as? Bool == true ? status["session"] as? String : nil
+        if dragConnection != connection {
+            // A cancelled touch can outlive the transport that started it.
+            drag = nil
+            discard = nil
+            dragConnection = connection
+        }
+    }
+
+    private func handleDrag(_ source: Int, _ value: DragGesture.Value, _ ended: Bool) {''',
         '        view.update(sheet: model.images["menu"], controls: !model.controlsHidden && !model.physicalController)':
             '''        let controls = !model.controlsHidden && !model.physicalController
         model.remoteBoard?.update(sheet: model.images["menu"], controls: controls)

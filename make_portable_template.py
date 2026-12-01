@@ -13,6 +13,8 @@ import zipfile
 
 from package_full_ipa import digest
 
+ROOT = Path(__file__).resolve().parent
+
 
 USER_ASSEMBLIES = {'stardew valley.dll', 'stardewvalley.gamedata.dll', 'bmfont.dll', 'galaxycsharp.dll',
     'lidgren.network.dll', 'steamworks.net.dll', 'system.data.hashfunction.core.dll',
@@ -20,6 +22,12 @@ USER_ASSEMBLIES = {'stardew valley.dll', 'stardewvalley.gamedata.dll', 'bmfont.d
 FIXTURES = ('StarDuo.Validation', 'StarDuo.SettingsFixture', 'StarDuo.CompatibilityFixture',
             'StarDuo.Diagnostics.', 'StarDuo.LanValidation')
 MAGIC = {bytes.fromhex(x) for x in ['cffaedfe', 'feedfacf', 'cafebabe', 'bebafeca']}
+
+
+def player_generated(name):
+    lower = Path(name).name.casefold()
+    return (lower in {'assets.car', 'stardew-wiki.json', 'starduo.gamexmlserializers.dll'}
+            or lower.startswith('appicon') and lower.endswith('.png'))
 
 
 def main():
@@ -45,6 +53,18 @@ def main():
         stage = Path(directory)
         app = stage / 'Payload' / args.app.name
         shutil.copytree(args.app, app)
+        # Windows creates the artwork, wiki and XML readers from its own Steam input.
+        plist = app / 'Info.plist'
+        info = plistlib.loads(plist.read_bytes())
+        if (info['CFBundleShortVersionString'] != (ROOT/'VERSION').read_text().strip()
+                or str(info['CFBundleVersion']) != (ROOT/'APP_BUILD').read_text().strip()):
+            raise ValueError('The host must match this source release and build.')
+        for key in ('CFBundleIcons', 'CFBundleIcons~ipad'):
+            primary = info[key]['CFBundlePrimaryIcon']
+            primary.pop('CFBundleIconName', None)
+            if key.endswith('~ipad'):
+                primary['CFBundleIconFiles'] = ['AppIcon60x60', 'AppIcon76x76', 'AppIcon83.5x83.5']
+        plist.write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_BINARY))
         removed = []
         # Every file is classified before exporting, including duplicate root
         # copies produced by managed references. The full user seed is private.
@@ -52,7 +72,8 @@ def main():
             if not path.is_file():
                 continue
             relative = path.relative_to(app).as_posix()
-            if (path.name.casefold() in USER_ASSEMBLIES or '/Content/' in '/' + relative
+            if (player_generated(relative) or path.name.casefold() in USER_ASSEMBLIES or '/Content/' in '/' + relative
+                    or relative.startswith('GameRuntime/SourceSymbols/')
                     or path.name in ('CompiledCore.json', 'GameRuntimeManifest.json', 'StarDuoFullPackage.json', 'StarDuoResourceEdition.json', 'ModSeed.zip', 'ModSeed-GMCM.zip')
                     or any(name in relative for name in FIXTURES)):
                 removed.append(relative)
@@ -79,13 +100,10 @@ def main():
                     records.append({'path': name, 'bytes': file.stat().st_size, 'sha256': digest(file),
                                     'externalAttributes': info.external_attr if info.external_attr < 2**31 else info.external_attr - 2**32})
                     archive.write(file, name)
-            info = plistlib.loads((app / 'Info.plist').read_bytes())
-            supported = ['8937c582cad1c1127017944778c4102467bf299aea44869491f28ab0ec84cd73']
-            if (info.get('CFBundleShortVersionString') == '2.0' and info.get('CFBundleVersion') in ('140', '141', '142', '143', '144')
-                    and (app / 'GameRuntime/StarDuo.GameXmlSerializers.dll').is_file()):
-                supported.append('7f1e5b8e58d2758b78570ba771bbeb03d33522f62188bf6c32edf0cf626deaee')
-            metadata = {'format': 'starduo-portable-host-v1', 'appPrefix': 'Payload/' + app.name + '/',
-                'supportedOriginalSHA256': supported,
+            windows = json.loads((ROOT/'packaging/windows-steam.json').read_text())['assemblies']['Stardew Valley.dll']
+            metadata = {'format': 'starduo-portable-host-v2', 'appPrefix': 'Payload/' + app.name + '/',
+                'supportedOriginalSHA256': [windows],
+                'prepareTileDraw': b'OriginalBodyAttribute' in (app / 'MonoGame.Framework.dll').read_bytes(),
                 'gameAotIncluded': False, 'originalGameAssembliesIncluded': False, 'gameContentIncluded': False,
                 'nativeModules': modules, 'files': records,
                 'brandingIncluded': (app / 'Assets.car').exists()}

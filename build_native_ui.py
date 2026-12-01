@@ -2,6 +2,7 @@
 """Build the unchanged StarDuo UI sources with the PC host adapter."""
 from pathlib import Path
 import argparse
+import platform
 import subprocess
 import sys
 import adapt_remote_ui
@@ -18,7 +19,8 @@ WORK = args.dependencies.resolve()
 SOURCE = (args.ui_source or WORK/'ui').resolve()
 device = args.device
 sdk = 'iphoneos' if device else 'iphonesimulator'
-triple = 'arm64-apple-ios18.0' + ('' if device else '-simulator')
+arch = 'arm64' if device else platform.machine()
+triple = arch + '-apple-ios18.0' + ('' if device else '-simulator')
 out = (args.output_root or WORK/'NativeUI').resolve() / sdk
 out.mkdir(parents=True, exist_ok=True)
 generated = out / 'include'
@@ -52,6 +54,9 @@ pad_source = replace_once(pad_source, '_sideControls=dock;_suppressed=suppressed
     if(!g_remote_phone){_padOff=dock && _starduoPhysicalHide;_controls.hidden=_padOff;}''')
 pad_source = replace_once(pad_source, '_fade.mode=MAX(0,MIN(2,mode));','_fade.mode=0;')
 pad_source = replace_once(pad_source, 'dm_control_fade_hidden(&_fade,CACurrentMediaTime()) ? 0:0.65', '0.65')
+pad_source = replace_once(pad_source, '    if(_fade.mode==2)return NO;', '''    if(_fade.mode==2)return NO;
+    extern BOOL starduo_direct_menu_hit(UIView *, CGPoint);
+    if(!_previewMode && !_sideControls && !g_remote_phone && _nativeSurface && starduo_direct_menu_hit(self,point))return NO;''')
 pad_source = replace_once(pad_source, '- (void)updateArtwork {', '- (float)starduoControlsOpacity {return self.hidden||_controls.hidden ? 0 : _controls.opacity;}\n- (void)updateArtwork {')
 pad_source=replace_once(pad_source,'- (CGPoint)stickHome {CGRect s=self.corner;', '''- (CGPoint)stickHome {
     if(!_sideControls && !g_remote_phone && front_controls_full_canvas() && self.bounds.size.width>self.bounds.size.height){
@@ -149,20 +154,79 @@ swift = [SOURCE / 'dm/ios/Sources' / (name + '.swift') for name in
      'LauncherSettings', 'CloudSaves', 'ControllerHapticsTest']]
 launcher = (SOURCE/'dm/ios/Sources/Launcher.swift').read_text()
 changes = {
+    '''GeometryReader { geometry in
+            HStack(spacing: 0) {
+                ScrollView {
+                VStack(spacing: 16) {''':
+        '''PcLauncherLayout(settingsDisabled: startRequested) { compact in
+                VStack(spacing: compact ? 8 : 16) {''',
+    'Image(uiImage: icon).resizable().frame(width: 96, height: 96)':
+        'Image(uiImage: icon).resizable().frame(width: compact ? 64 : 96, height: compact ? 64 : 96)',
+    '''                .padding(16)
+                .frame(maxWidth: .infinity, minHeight: geometry.size.height)
+                }
+                .frame(width: geometry.size.width / 3, height: geometry.size.height)
+                List {''': '            } rows: {',
+    '''                }
+                .listStyle(.insetGrouped)
+                .contentMargins(.horizontal, 12, for: .scrollContent)
+                .frame(width: geometry.size.width * 2 / 3)
+                .disabled(startRequested)
+            }
+        }''': '            }',
+    '.fullScreenCover(isPresented:$showSecondScreen){StardewRemoteClient { showSecondScreen=false }}':
+        '''.onChange(of: showSecondScreen, initial: true) { _, shown in
+            if shown { PcRemoteDisplay.setCompanion(true) }
+        }
+        .fullScreenCover(isPresented: $showSecondScreen, onDismiss: { PcRemoteDisplay.setCompanion(false) }) {
+            StardewRemoteClient { showSecondScreen = false }
+        }''',
     '@State private var showSecondScreen=false':
         '@State private var showSecondScreen = pcUITestSavedHost != nil || pcRemoteTestEnvironment["STARDUO_UI_TEST_OPEN_COMPANION"] == "1"',
     '.font(.title.weight(.bold)).multilineTextAlignment(.center)':
         '.font(.title.weight(.bold)).multilineTextAlignment(.center).lineLimit(1).minimumScaleFactor(0.6)',
     '.font(.callout).foregroundStyle(.secondary)\n                    playButton':
         '.font(.callout).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.6)\n                    playButton',
-    'locked ? (s.note.isEmpty ? "" : s.note + " · ") + "Set by an env file" : s.note':
-        '!pcLauncherSettingAvailable(s.env) ? pcLauncherSettingNote(s.env) : (locked ? (s.note.isEmpty ? "" : s.note + " · ") + "Set by an env file" : s.note)',
-    '.disabled(locked)': '.disabled(locked || !pcLauncherSettingAvailable(s.env))',
     '@State private var showResidents = false': '@State private var showResidents = false\n    @State private var showMods = false',
     '                        if isStardewCompanion() {': '''                        PcModStartupToggle()
                         Button { showMods = true } label: { Label("Mod 管理", systemImage: "puzzlepiece.extension") }
                             .accessibilityIdentifier("launcher.mods")
                         if isStardewCompanion() {''',
+    '                    playButton\n                    startupStatus': '''                    playButton
+                    if starduo_launcher_can_resume() {
+                        Button("继续上次进度") { requestPlay(.latest) }
+                            .buttonStyle(.bordered).disabled(startRequested)
+                            .accessibilityIdentifier("launcher.resume.latest")
+                    }
+                    if starduo_launcher_can_restore_previous() {
+                        Button("恢复上一份可用进度") { requestPlay(.previous) }
+                            .buttonStyle(.bordered).disabled(startRequested)
+                            .accessibilityIdentifier("launcher.resume.previous")
+                    }
+                    startupStatus''',
+    '''    @ViewBuilder var playButton: some View {
+        let button = Button(action: {
+            guard !startRequested else { return }''': '''    private func requestPlay(_ destination: StarDuoLaunchDestination) {
+            guard !startRequested else { return }
+            starduo_launcher_play_pressed(destination)''',
+    '''        }) { Text(dm_save_sync_text("Start now")).font(.title3.weight(.semibold)).frame(maxWidth: 220) }''': '''    }
+
+    @ViewBuilder var playButton: some View {
+        let button = Button(action: { requestPlay(.title) }) {
+            Text(starduo_launcher_has_running_game() ? "返回游戏" : dm_save_sync_text("Start now"))
+                .font(.title3.weight(.semibold)).frame(maxWidth: 220)
+        }''',
+    '        cloud.cancelPlay();startupChoice=nil;startRequested=false':
+        '        starduo_launcher_play_cancelled()\n        cloud.cancelPlay();startupChoice=nil;startRequested=false',
+    '''    var host: UIViewController?
+    let view = LauncherView(m: model) {
+        guard host != nil else { return }''':
+        '''    weak var host: UIViewController?
+    let view = LauncherView(m: model) { [weak parent] in
+        guard let parent, let launchWindow = host?.viewIfLoaded?.window,
+              launchWindow.rootViewController === parent else { return }''',
+    '            done()\n        }':
+        '            if launchWindow.rootViewController === parent { done() }\n        }',
     '.sheet(isPresented:$showSecondScreenHost){StardewRemoteHost()}':
         '.sheet(isPresented:$showSecondScreenHost){StardewRemoteHost()}\n        .sheet(isPresented:$showMods){PcLauncherMods()}\n        .onReceive(NotificationCenter.default.publisher(for: .init("StarDuoLauncherCloseMods"))) { _ in showMods = false }',
 }
@@ -178,9 +242,16 @@ launcher = launcher[:begin] + launcher[end:]
 launcher_copy = out/'Launcher.swift'
 launcher_copy.write_text(launcher)
 performance = (SOURCE/'dm/ios/Sources/PerformanceSettings.swift').read_text()
-begin = performance.index('        #if targetEnvironment(simulator)')
-end = performance.index('\n    }', begin)
-performance = performance[:begin] + '        return false // The PC ANGLE renderer has no interpolation submission path.' + performance[end:]
+performance = replace_once(performance, 'import VideoToolbox\n', '')
+performance = replace_once(performance, '    @AppStorage("DmMotionSmoothing") private var smoothing=false\n', '')
+begin = performance.index('    private var smoothingSupported:')
+end = performance.index('    var body:', begin)
+performance = performance[:begin] + performance[end:]
+begin = performance.index('                Section {\n                    Toggle(dm_save_sync_text("Smooth 30 fps motion")')
+end = performance.index('                Section {\n                    Toggle(dm_save_sync_text("Record a 30-minute performance session")', begin)
+performance = performance[:begin] + performance[end:]
+performance = replace_once(performance, '            Form {', '''            Form {
+                if UIDevice.current.userInterfaceIdiom == .phone { PcPhonePerformancePreset() }''')
 performance_copy = out/'PerformanceSettings.swift'
 performance_copy.write_text(performance)
 swift += [launcher_copy, performance_copy, ROOT/'NativeUI/LauncherSupport.swift', ROOT/'NativeUI/RemoteDisplay.swift']
@@ -423,7 +494,7 @@ original=original.replace(anchor,replacement)
 for before,after in {
     '@State private var extrasOpen = false':'@State private var extrasOpen = false\n    @State private var modsOpen = false',
     '                    } else if sessionOpen {':'''                    } else if modsOpen {
-                        SVModLibraryPage(model: model) { modsOpen = false; extrasOpen = true }
+                        SVModLibraryPage(model: model, surface: remoteMenu == nil ? 1 : 2) { modsOpen = false; extrasOpen = true }
                     } else if sessionOpen {''',
     'let selectedPage = sessionOpen || extrasOpen || wikiRequest != nil ? -1 : model.page':
         'let selectedPage = sessionOpen || extrasOpen || modsOpen || wikiRequest != nil ? -1 : model.page',

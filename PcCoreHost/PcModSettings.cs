@@ -26,7 +26,7 @@ internal sealed class PcModSettings
         var instance = instanceField?.GetValue(null);
         return instance is null ? null : managerField?.GetValue(instance);
     }
-    public void RefreshAvailability()
+    public void RefreshAvailability(bool includeRegisteredSettings)
     {
         int generation = Volatile.Read(ref assemblyGeneration);
         if (generation != checkedGeneration)
@@ -46,7 +46,7 @@ internal sealed class PcModSettings
             checkedGeneration = generation;
         }
         // Registrations can change after launch, even when the set of assemblies is stable.
-        settings.ReadRegisteredIds(registeredIds);
+        if (includeRegisteredSettings) settings.ReadRegisteredIds(registeredIds);
     }
     public bool Available(string id) => registeredIds.Contains(id);
     public void Open(string id) => settings.Open(id);

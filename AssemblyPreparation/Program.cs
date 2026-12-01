@@ -1,17 +1,25 @@
+using System.Text;
 using System.Text.Json;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
+using Mono.Cecil.Rocks;
 using StarDuo.ModRuntime;
 using Attr = Mono.Cecil.MethodAttributes;
 
-if (args.Length != 3 || args[0] is not ("instrument" or "harmony" or "audit" or "dump" or "public-key" or "prepared-xml"))
+if (args.Length != 3 || args[0] is not ("instrument" or "render-hooks" or "xml-hooks" or "smapi-hooks" or "harmony" or "audit" or "dump" or "public-key" or "prepared-xml" or "source-symbols"))
 {
-    Console.Error.WriteLine("Usage: AssemblyPreparation instrument|harmony <input assembly> <output assembly> | audit <game assembly> <framework assembly>");
+    Console.Error.WriteLine("Usage: AssemblyPreparation instrument|render-hooks|xml-hooks|smapi-hooks|harmony|source-symbols <input assembly> <output file> | audit <game assembly> <framework assembly>");
     return 64;
 }
 var source = Path.GetFullPath(args[1]);
 var target = Path.GetFullPath(args[2]);
 if (source == target) throw new ArgumentException("Source assemblies must remain unchanged.");
+if (args[0] == "source-symbols")
+{
+    var bytes = SourceSymbols.WriteImage(source, target);
+    Console.WriteLine(JsonSerializer.Serialize(new { Source = source, Target = target, SourceSymbolBytes = bytes }));
+    return 0;
+}
 using var resolver = new DefaultAssemblyResolver();
 resolver.AddSearchDirectory(Path.GetDirectoryName(source)!);
 resolver.AddSearchDirectory(Path.Combine(Path.GetDirectoryName(source)!,"../GameInputs"));
@@ -93,14 +101,96 @@ if ((module.Attributes & ModuleAttributes.ILOnly) == 0)
     throw new NotSupportedException("Only fully managed IL assemblies may be prepared.");
 var prepared = 0;
 var skipped = new List<string>();
-if (args[0] == "instrument")
+if (args[0] is "instrument" or "render-hooks" or "xml-hooks" or "smapi-hooks")
 {
+    // Prepare only the specific entry points that mods need in platform
+    // assemblies. Require all of them when the input framework changes.
+    HashSet<string>? selectedHooks = args[0] == "instrument" ? null : (args[0], assembly.Name.Name) switch
+    {
+        ("render-hooks", "MonoGame.Framework") => [
+            "System.Void Microsoft.Xna.Framework.Graphics.GraphicsDevice::PlatformClear(Microsoft.Xna.Framework.Graphics.ClearOptions,Microsoft.Xna.Framework.Vector4,System.Single,System.Int32)",
+            "System.Void Microsoft.Xna.Framework.Graphics.GraphicsDevice::ApplyRenderTargets(Microsoft.Xna.Framework.Graphics.RenderTargetBinding[])",
+            "System.Void Microsoft.Xna.Framework.Graphics.GraphicsDevice::Present()",
+            "System.Void Microsoft.Xna.Framework.Graphics.Texture2D::CopyFromTexture(Microsoft.Xna.Framework.Graphics.Texture2D)",
+            "System.Void Microsoft.Xna.Framework.Graphics.TextureCollection::SetTextures(Microsoft.Xna.Framework.Graphics.GraphicsDevice)",
+            "System.Void Microsoft.Xna.Framework.Graphics.SpriteBatcher::DrawBatch(Microsoft.Xna.Framework.Graphics.SpriteSortMode,Microsoft.Xna.Framework.Graphics.Effect)",
+            "System.Void Microsoft.Xna.Framework.Graphics.SpriteBatcher::FlushVertexArray(System.Int32,System.Int32,Microsoft.Xna.Framework.Graphics.Effect,Microsoft.Xna.Framework.Graphics.Texture)"
+        ],
+        ("render-hooks", "xTile") => [
+            "System.Void xTile.Display.XnaDisplayDevice::DrawTile(xTile.Tiles.Tile,xTile.Dimensions.Location,System.Single)",
+            "System.Void xTile.Map::Update(System.Int64)",
+            "System.Void xTile.Layers.Layer::Draw(xTile.Display.IDisplayDevice,xTile.Dimensions.Rectangle,xTile.Dimensions.Location,System.Boolean,System.Int32,System.Single)",
+            "System.Void xTile.Layers.Layer::MarkRowDirty(System.Int32)",
+            "System.Void xTile.Tiles.StaticTile::set_TileIndex(System.Int32)"
+        ],
+        ("xml-hooks", "System.Private.Xml") => [
+            "System.Reflection.MemberInfo[] System.Xml.Serialization.StructModel::GetMemberInfos()",
+            "System.Xml.Serialization.FieldModel System.Xml.Serialization.StructModel::GetPropertyModel(System.Reflection.PropertyInfo)"
+        ],
+        ("smapi-hooks", "StardewModdingAPI") => [
+            "StardewModdingAPI.IRawTextureData StardewModdingAPI.Framework.ContentManagers.ModContentManager::LoadRawImageData(System.IO.FileInfo,System.Boolean)",
+            "StardewModdingAPI.Framework.Content.AssetName StardewModdingAPI.Framework.ContentCoordinator::ParseAssetName(System.String,System.Boolean)",
+            "Microsoft.Xna.Framework.Graphics.Texture2D StardewModdingAPI.Framework.InternalExtensions::SetName(Microsoft.Xna.Framework.Graphics.Texture2D,StardewModdingAPI.IAssetName)"
+        ],
+        _ => throw new NotSupportedException($"Cannot prepare {args[0]} in {assembly.Name.Name}.")
+    };
+    if (selectedHooks is not null && assembly.Name.Name == "MonoGame.Framework")
+    {
+        // PC visual and HUD mods can patch any public overload of these APIs.
+        // Do not include internal unsafe helpers or methods of unrelated types.
+        var drawingApi = new Dictionary<string, string[]>
+        {
+            ["SpriteBatch"] = ["Begin", "End", "Draw", "DrawString"],
+            ["SpriteFont"] = ["MeasureString"],
+            ["GraphicsDevice"] = ["Clear", "SetRenderTarget", "SetRenderTargets"]
+        };
+        foreach (var (name, methods) in drawingApi)
+        {
+            var type = module.GetType("Microsoft.Xna.Framework.Graphics." + name)
+                ?? throw new TypeLoadException(name);
+            foreach (string family in methods)
+            {
+                var overloads = type.Methods.Where(m => m.Name == family && m.IsPublic && m.HasBody && !m.HasGenericParameters).ToArray();
+                if (overloads.Length == 0) throw new MissingMethodException(type.FullName, family);
+                foreach (var overload in overloads) selectedHooks.Add(overload.FullName);
+            }
+        }
+    }
     if(module.GetType("StardewValley.Menus.DialogueBox") is {} dialogue)
         PrepareDialogueText(module,dialogue);
+    if (selectedHooks is null && module.GetType("StardewValley.SaveGame") is { } saveGame)
+        PrepareCheckpointSpawn(module, saveGame);
+    if (selectedHooks is null && module.GetType("StardewValley.GameLocation") is { } location)
+        OptimizeEmptyLocationQueries(module, location);
+    if (selectedHooks is null && module.GetType("StardewValley.NPC") is { } npc)
+        PrepareMovieInvitation(module, npc);
+    if (assembly.Name.Name == "xTile" && module.GetType("xTile.Format.TbinFormat") is { } binaryMap)
+    {
+        // These calls only use the encoder for one complete string at a time.
+        var utf8 = module.ImportReference(typeof(Encoding).GetProperty(nameof(Encoding.UTF8))!.GetMethod!);
+        foreach (var method in binaryMap.Methods.Where(method => method.Name is "LoadString" or "StoreString"))
+            foreach (var instruction in method.Body.Instructions)
+                if (instruction.OpCode == OpCodes.Newobj && instruction.Operand is MethodReference constructor
+                    && constructor.DeclaringType.FullName == typeof(UTF8Encoding).FullName && constructor.Parameters.Count == 0)
+                {
+                    instruction.OpCode = OpCodes.Call;
+                    instruction.Operand = utf8;
+                }
+    }
     var attributeConstructor = module.ImportReference(typeof(OriginalBodyAttribute).GetConstructor([typeof(string), typeof(string)]));
     var compilerGeneratedConstructor = module.ImportReference(typeof(System.Runtime.CompilerServices.CompilerGeneratedAttribute).GetConstructor(Type.EmptyTypes));
+    HashSet<string> constructorHooks = selectedHooks is null && assembly.Name.Name == "Stardew Valley"
+        ? [
+            "System.Void StardewValley.Menus.InventoryPage::.ctor(System.Int32,System.Int32,System.Int32,System.Int32)",
+            "System.Void StardewValley.Menus.LetterViewerMenu::.ctor(System.String,System.String,System.Boolean)",
+            "System.Void StardewValley.Menus.LoadGameMenu/SaveFileSlot::.ctor(StardewValley.Menus.LoadGameMenu,StardewValley.Farmer,System.Nullable`1<System.Int32>)",
+            "System.Void StardewValley.Friendship::.ctor()",
+            "System.Void StardewValley.FarmerTeam::.ctor()",
+            "System.Void StardewValley.Locations.Mountain::.ctor(System.String,System.String)",
+        ]
+        : [];
     var nonInstanced = module.GetType("StardewValley.NonInstancedStatic");
-    if (nonInstanced is null && module.AssemblyReferences.FirstOrDefault(reference => reference.Name == "Stardew Valley") is { } gameReference)
+    if (selectedHooks is null && nonInstanced is null && module.AssemblyReferences.FirstOrDefault(reference => reference.Name == "Stardew Valley") is { } gameReference)
         nonInstanced = resolver.Resolve(gameReference).MainModule.GetType("StardewValley.NonInstancedStatic");
     var nonInstancedConstructor = nonInstanced is null ? null : module.ImportReference(nonInstanced.Methods.Single(method => method.IsConstructor && method.Parameters.Count == 0));
     foreach (var type in AllTypes(module.Types).ToArray())
@@ -112,75 +202,21 @@ if (args[0] == "instrument")
         }
         foreach (var method in type.Methods.ToArray())
         {
-            if (!method.HasBody || method.IsConstructor || method.HasGenericParameters || method.Name.StartsWith("__StarDuo_", StringComparison.Ordinal))
+            bool constructorPostfix = method.IsConstructor && constructorHooks.Remove(method.FullName);
+            if (!method.HasBody || (method.IsConstructor && !constructorPostfix) || method.HasGenericParameters || method.Name.StartsWith("__StarDuo_", StringComparison.Ordinal))
+                continue;
+            if (selectedHooks is not null && !selectedHooks.Remove(method.FullName))
                 continue;
             if (method.CustomAttributes.Any(attribute => attribute.AttributeType.FullName == typeof(OriginalBodyAttribute).FullName))
                 throw new InvalidOperationException("Assembly is already instrumented.");
-            var suffix = method.MetadataToken.ToInt32().ToString("x8");
-            var bodyName = "__StarDuo_Original_" + suffix;
-            var slotName = "__StarDuo_Detour_" + suffix;
-            var delegateName = "__StarDuo_Delegate_" + suffix;
-            var clone = new MethodDefinition(bodyName, Attr.Private | Attr.HideBySig | (method.IsStatic ? Attr.Static : 0), method.ReturnType)
-            {
-                ImplAttributes = method.ImplAttributes,
-                CallingConvention = method.CallingConvention
-            };
-            foreach (var parameter in method.Parameters)
-            {
-                var copy = new ParameterDefinition(parameter.Name, parameter.Attributes, parameter.ParameterType);
-                if (parameter.HasConstant) copy.Constant = parameter.Constant;
-                clone.Parameters.Add(copy);
-            }
-            clone.Body = method.Body;
-            type.Methods.Add(clone);
-
-            var delegateType = new TypeDefinition("", delegateName,
-                Mono.Cecil.TypeAttributes.NestedPrivate | Mono.Cecil.TypeAttributes.Sealed | Mono.Cecil.TypeAttributes.Class,
-                module.ImportReference(typeof(MulticastDelegate)));
-            type.NestedTypes.Add(delegateType);
-            delegateType.CustomAttributes.Add(new CustomAttribute(compilerGeneratedConstructor));
-            var constructor = new MethodDefinition(".ctor", Attr.Public | Attr.HideBySig | Attr.SpecialName | Attr.RTSpecialName, module.TypeSystem.Void)
-            { ImplAttributes = MethodImplAttributes.Runtime | MethodImplAttributes.Managed };
-            constructor.Parameters.Add(new ParameterDefinition("target", ParameterAttributes.None, module.TypeSystem.Object));
-            constructor.Parameters.Add(new ParameterDefinition("method", ParameterAttributes.None, module.TypeSystem.IntPtr));
-            delegateType.Methods.Add(constructor);
-            var invoke = new MethodDefinition("Invoke", Attr.Public | Attr.HideBySig | Attr.NewSlot | Attr.Virtual, method.ReturnType)
-            { ImplAttributes = MethodImplAttributes.Runtime | MethodImplAttributes.Managed };
-            if (method.HasThis)
-                invoke.Parameters.Add(new ParameterDefinition("instance", ParameterAttributes.None,
-                    type.IsValueType ? new ByReferenceType(type) : type));
-            foreach (var parameter in method.Parameters)
-                invoke.Parameters.Add(new ParameterDefinition(parameter.Name, parameter.Attributes & ~ParameterAttributes.HasDefault, parameter.ParameterType));
-            delegateType.Methods.Add(invoke);
-            var slot = new FieldDefinition(slotName, FieldAttributes.Private | FieldAttributes.Static, delegateType);
-            // A patch entry point is process-wide, not part of a split-screen
-            // player's static state. Otherwise the game's static scanner forces
-            // resource initializers before Game1.content has been constructed.
-            if (nonInstancedConstructor is not null)
-                slot.CustomAttributes.Add(new CustomAttribute(nonInstancedConstructor));
-            type.Fields.Add(slot);
-            method.Body = new MethodBody(method);
-            var il = method.Body.GetILProcessor();
-            var patched = il.Create(OpCodes.Nop);
-            il.Emit(OpCodes.Volatile);
-            il.Emit(OpCodes.Ldsfld, slot);
-            il.Emit(OpCodes.Dup);
-            il.Emit(OpCodes.Brtrue, patched);
-            il.Emit(OpCodes.Pop);
-            EmitArguments(il, method);
-            il.Emit(OpCodes.Call, clone);
-            il.Emit(OpCodes.Ret);
-            il.Append(patched);
-            EmitArguments(il, method);
-            il.Emit(OpCodes.Callvirt, invoke);
-            il.Emit(OpCodes.Ret);
-            var attribute = new CustomAttribute(attributeConstructor);
-            attribute.ConstructorArguments.Add(new CustomAttributeArgument(module.TypeSystem.String, bodyName));
-            attribute.ConstructorArguments.Add(new CustomAttributeArgument(module.TypeSystem.String, slotName));
-            method.CustomAttributes.Add(attribute);
+            PreparedEntry.Add(method, attributeConstructor, compilerGeneratedConstructor, nonInstancedConstructor, constructorPostfix);
             prepared++;
         }
     }
+    if (selectedHooks is { Count: > 0 })
+        throw new MissingMethodException("Missing managed detour entry points: " + string.Join(", ", selectedHooks));
+    if (constructorHooks.Count > 0)
+        throw new MissingMethodException("Missing constructor hooks: " + string.Join(", ", constructorHooks));
 }
 else
 {
@@ -206,6 +242,10 @@ else
         throw new InvalidOperationException("Unexpected Harmony replacement-source IL; refusing to alter it.");
     cursor.OpCode = OpCodes.Ldarg_0;
     update.Body.GetILProcessor().InsertAfter(cursor, Instruction.Create(OpCodes.Call, originalSource));
+    HarmonyOriginalBodies.ForwardUnmodifiedBodies(module, creator);
+    HarmonyOriginalBodies.ExposeOriginalInstructions(module);
+    HarmonyOriginalBodies.UseOriginalReversePatchSource(module);
+    HarmonyOriginalBodies.GuardConstructorPatches(module, update);
     // Harmony copies HasDefault to its dynamic replacement without copying
     // the constant. Mono then aborts while reflecting that malformed parameter
     // (e.g. GetToolLocation(bool = false)). Replacement delegates always receive
@@ -223,14 +263,115 @@ else
     identifiable.Body = new MethodBody(identifiable);
     var identityIl = identifiable.Body.GetILProcessor();
     identityIl.Emit(OpCodes.Ldarg_0);identityIl.Emit(OpCodes.Ret);
-    prepared = 4;
+    prepared = 7;
 }
 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
 var temporary = target + ".preparing";
-assembly.Write(temporary);
+if (args[0] == "render-hooks")
+    assembly.Write(temporary, new WriterParameters { DeterministicMvid = true, Timestamp = 0 });
+else
+    assembly.Write(temporary);
 File.Move(temporary, target, overwrite: true);
 Console.WriteLine(JsonSerializer.Serialize(new { Source = source, Target = target, Prepared = prepared, Skipped = skipped }, new JsonSerializerOptions { WriteIndented = true }));
 return 0;
+
+static void PrepareMovieInvitation(ModuleDefinition module, TypeDefinition npc)
+{
+    var receive = npc.Methods.Single(method => method.Name == "tryToReceiveActiveObject" && method.Parameters.Count == 2);
+    var instructions = receive.Body.Instructions;
+    var checkTheater = instructions.Single(instruction => instruction.OpCode == OpCodes.Ldstr
+        && (string)instruction.Operand == "ccMovieTheater"
+        && instruction.Next.Operand is MethodReference called
+        && called.Name == "doesMasterPlayerHaveMailReceivedButNotMailForTomorrow");
+    var hook = new MethodDefinition("StarDuo_HandleMovieInvitation", Attr.Private | Attr.HideBySig, module.TypeSystem.Boolean);
+    hook.Parameters.Add(new ParameterDefinition("probe", ParameterAttributes.None, module.TypeSystem.Boolean));
+    hook.Body.GetILProcessor().Emit(OpCodes.Ldc_I4_0);
+    hook.Body.GetILProcessor().Emit(OpCodes.Ret);
+    npc.Methods.Add(hook);
+
+    // This is the entry of the movie ticket branch, with an empty stack.
+    // Keep the incoming branches pointing at the check after inserting the hook.
+    receive.Body.SimplifyMacros();
+    var original = Instruction.Create(OpCodes.Ldstr, (string)checkTheater.Operand);
+    checkTheater.OpCode = OpCodes.Ldarg_0;
+    checkTheater.Operand = null;
+    var il = receive.Body.GetILProcessor();
+    var next = checkTheater.Next;
+    il.InsertBefore(next, Instruction.Create(OpCodes.Ldarg, receive.Parameters[1]));
+    il.InsertBefore(next, Instruction.Create(OpCodes.Call, hook));
+    il.InsertBefore(next, Instruction.Create(OpCodes.Brfalse, original));
+    il.InsertBefore(next, Instruction.Create(OpCodes.Ldc_I4_1));
+    il.InsertBefore(next, Instruction.Create(OpCodes.Ret));
+    il.InsertBefore(next, original);
+    receive.Body.OptimizeMacros();
+}
+
+static void OptimizeEmptyLocationQueries(ModuleDefinition module, TypeDefinition location)
+{
+    var largeTerrain = location.Methods.SingleOrDefault(method => method.Name == "getLargeTerrainFeatureAt" && method.Parameters.Count == 2);
+    var tileProperties = location.Methods.SingleOrDefault(method => method.Name == "doesTileHaveProperty" && method.Parameters.Count == 5);
+    var terrainEmpty = largeTerrain?.Body.ExceptionHandlers.SingleOrDefault()?.HandlerEnd;
+    var propertiesFromMap = tileProperties?.Body.ExceptionHandlers.LastOrDefault()?.HandlerEnd;
+    if (largeTerrain is null || terrainEmpty?.OpCode != OpCodes.Ldnull || terrainEmpty.Next?.OpCode != OpCodes.Ret
+        || tileProperties is null || !tileProperties.Body.InitLocals || propertiesFromMap?.OpCode != OpCodes.Ldloc_1)
+        return;
+
+    // Empty collections contribute no collision or property overrides. The
+    // original search and its public hook remain available for every tile.
+    var terrainIL = largeTerrain.Body.GetILProcessor();
+    var terrainEntry = largeTerrain.Body.Instructions[0];
+    InsertCount(terrainIL, terrainEntry, "largeTerrainFeatures");
+    terrainIL.InsertBefore(terrainEntry, terrainIL.Create(OpCodes.Brfalse, terrainEmpty));
+
+    // The bypassed setup only constructs a tile coordinate and sets the
+    // blocked flag to false. The flag is already zero in an initialized local.
+    var propertyIL = tileProperties.Body.GetILProcessor();
+    var propertyEntry = tileProperties.Body.Instructions[0];
+    InsertCount(propertyIL, propertyEntry, "buildings");
+    propertyIL.InsertBefore(propertyEntry, propertyIL.Create(OpCodes.Brtrue, propertyEntry));
+    InsertCount(propertyIL, propertyEntry, "furniture");
+    propertyIL.InsertBefore(propertyEntry, propertyIL.Create(OpCodes.Brfalse, propertiesFromMap));
+
+    void InsertCount(ILProcessor il, Instruction anchor, string name)
+    {
+        var field = location.Fields.Single(value => value.Name == name);
+        var count = new MethodReference("get_Count", module.TypeSystem.Int32, field.FieldType) { HasThis = true };
+        il.InsertBefore(anchor, il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(anchor, il.Create(OpCodes.Ldfld, field));
+        il.InsertBefore(anchor, il.Create(OpCodes.Callvirt, count));
+    }
+}
+
+static void PrepareCheckpointSpawn(ModuleDefinition module, TypeDefinition saveGame)
+{
+    var loader = saveGame.NestedTypes.FirstOrDefault(type => type.Name.StartsWith("<getLoadEnumerator>d__", StringComparison.Ordinal))
+        ?.Methods.SingleOrDefault(method => method.Name == "MoveNext" && method.HasBody);
+    if (loader is null) return;
+    var instructions = loader.Body.Instructions;
+    var prepare = instructions.FirstOrDefault(value => value.Operand is MethodReference
+        { Name: "addNewFarmBuildingMaps", DeclaringType.FullName: "StardewValley.Game1" });
+    var sheets = instructions.FirstOrDefault(value => value.Operand is MethodReference
+        { Name: "LoadTileSheets", DeclaringType.FullName: "xTile.Map" });
+    var entry = sheets?.Previous?.Previous?.Previous;
+    var fallback = entry?.Previous?.Previous?.Previous?.Previous?.Previous;
+    if (prepare?.Next is not { } original ||
+        entry?.Operand is not MethodReference { Name: "get_currentLocation", DeclaringType.FullName: "StardewValley.Game1" } ||
+        fallback?.Operand != entry || fallback.Previous?.Operand is not VariableDefinition defaultBed)
+        return;
+
+    // Join the normal loader just before it loads the selected map's tiles.
+    // Keep the overnight bed, the save metadata and the rest of world setup.
+    var il = loader.Body.GetILProcessor();
+    var place = il.Create(OpCodes.Call, module.ImportReference(typeof(CheckpointSpawn).GetMethod(nameof(CheckpointSpawn.TryPlaceFarmer))!));
+    var useBed = il.Create(OpCodes.Brfalse, original);
+    var clearBedFlag = il.Create(OpCodes.Ldc_I4_0);
+    var storeBedFlag = il.Create(OpCodes.Stloc, defaultBed);
+    il.InsertAfter(prepare, place);
+    il.InsertAfter(place, useBed);
+    il.InsertAfter(useBed, clearBedFlag);
+    il.InsertAfter(clearBedFlag, storeBedFlag);
+    il.InsertAfter(storeBedFlag, il.Create(OpCodes.Br, entry));
+}
 
 static IEnumerable<TypeDefinition> AllTypes(IEnumerable<TypeDefinition> types)
 {
@@ -268,7 +409,7 @@ static void PrepareDialogueText(ModuleDefinition module,TypeDefinition dialogue)
             var il=wrapper.Body.GetILProcessor();
             il.Emit(OpCodes.Call,enter);
             var start=Instruction.Create(OpCodes.Nop);il.Append(start);
-            EmitArguments(il,wrapper);il.Emit(OpCodes.Call,target);
+            PreparedEntry.EmitArguments(il,wrapper);il.Emit(OpCodes.Call,target);
             VariableDefinition? result=null;
             if(target.ReturnType.MetadataType!=MetadataType.Void){
                 result=new VariableDefinition(target.ReturnType);wrapper.Body.Variables.Add(result);il.Emit(OpCodes.Stloc,result);
@@ -283,12 +424,6 @@ static void PrepareDialogueText(ModuleDefinition module,TypeDefinition dialogue)
         }
         ins.Operand=wrapper;
     }
-}
-
-static void EmitArguments(ILProcessor il, MethodDefinition method)
-{
-    if (method.HasThis) il.Emit(OpCodes.Ldarg_0);
-    foreach (var parameter in method.Parameters) il.Emit(OpCodes.Ldarg, parameter);
 }
 
 static string Signature(TypeReference type) => type switch

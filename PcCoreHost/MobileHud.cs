@@ -373,7 +373,7 @@ internal static class MobileHud
     internal static void SyncMenuBounds()
     {
         var menu=Game1.activeClickableMenu;
-        if(menu is not (GameMenu or QuestLog))menu=null;
+        if(menu is not (GameMenu or QuestLog or ShopMenu))menu=null;
         var target=menu;
         while(target?.GetChildMenu() is {} child)target=child;
         var viewport=new Rectangle(0,0,Game1.uiViewport.Width,Game1.uiViewport.Height);
@@ -395,6 +395,11 @@ internal static class MobileHud
                 foreach(var component in controls)
                     if(component!=null && component.bounds.Intersects(new Rectangle(0,0,Game1.uiViewport.Width,Game1.uiViewport.Height)))Include(component);
         }
+        if(menu is ShopMenu shop){
+            Include(shop.upArrow);Include(shop.downArrow);Include(shop.scrollBar);
+            foreach(var row in shop.forSaleButtons)Include(row);
+            foreach(var slot in shop.inventory.inventory)Include(slot);
+        }
         if(target!=menu)box=viewport;
         if(viewport.Width<=0||viewport.Height<=0||(!changed&&box==backdropBounds))return;
         backdropBounds=box;
@@ -405,7 +410,7 @@ internal static class MobileHud
     internal static IClickableMenu? TouchMenu;
     private static Point origin,finger;
     private static int scrollY;
-    private static bool dragging,scrolling;
+    private static bool dragging,scrolling,holdingControl;
     internal static int DirectTaps {get;private set;}
     internal static int DirectScrolls {get;private set;}
     public static void MenuHover(ref int x,ref int y)
@@ -421,10 +426,13 @@ internal static class MobileHud
         if(phase=="menu.touch.begin"){
             TouchMenu=backdrop;gestureMenu=leaf;gesturePage=Page(leaf);finger=origin=p;scrollY=p.Y;
             Game1.setMousePosition(p.X,p.Y,true);
-            dragging=scrolling=false;return;
+            dragging=scrolling=holdingControl=false;return;
         }
         if(gestureMenu!=leaf||gesturePage!=Page(leaf)){gestureMenu=null;return;}
-        if(phase=="menu.touch.cancel"){gestureMenu=null;return;}
+        if(phase=="menu.touch.cancel"){
+            if(holdingControl)leaf.releaseLeftClick(finger.X,finger.Y);
+            holdingControl=false;gestureMenu=null;return;
+        }
         finger=p;
         Game1.setMousePosition(p.X,p.Y,true);
         if(phase=="menu.touch.move")return;
@@ -433,16 +441,24 @@ internal static class MobileHud
                 dragging=true;
                 int dx=Math.Abs(p.X-origin.X),dy=Math.Abs(p.Y-origin.Y);
                 // Keep the scroll thumb and horizontal sliders directly draggable.
-                scrolling=dy>dx && gesturePage is (OptionsPage or SocialPage or CraftingPage or QuestLog)
-                    && origin.X<gesturePage.xPositionOnScreen+gesturePage.width-52;
-                if(!scrolling)leaf.receiveLeftClick(origin.X,origin.Y,true);
+                if(gesturePage is ShopMenu shop){
+                    scrolling=dy>dx&&shop.forSaleButtons.Any(row=>row.bounds.Contains(origin));
+                    // Keep purchases and sales on the tap path. A drag can
+                    // take hold of the native scrollbar without buying stock.
+                    holdingControl=!scrolling&&shop.scrollBar.bounds.Contains(origin);
+                }else{
+                    scrolling=dy>dx&&gesturePage is (OptionsPage or SocialPage or CraftingPage or QuestLog)
+                        &&origin.X<gesturePage.xPositionOnScreen+gesturePage.width-52;
+                    holdingControl=!scrolling;
+                }
+                if(holdingControl)leaf.receiveLeftClick(origin.X,origin.Y,true);
             }
             if(backdrop!=Game1.activeClickableMenu||gesturePage!=Page(leaf))return;
             if(scrolling){
                 int steps=(p.Y-scrollY)/48;
                 scrollY+=steps*48;
                 for(int i=0;i<Math.Abs(steps);i++){leaf.receiveScrollWheelAction(Math.Sign(steps)*120);DirectScrolls++;}
-            }else leaf.leftClickHeld(p.X,p.Y);
+            }else if(holdingControl)leaf.leftClickHeld(p.X,p.Y);
             return;
         }
         gestureMenu=null;
@@ -455,7 +471,8 @@ internal static class MobileHud
             Mouse.QueuePointerInput(position.X,position.Y,ButtonState.Released,false);
             return;
         }
-        if(!scrolling&&backdrop==Game1.activeClickableMenu&&leaf.GetChildMenu()==null&&gesturePage==Page(leaf))leaf.releaseLeftClick(p.X,p.Y);
+        if(holdingControl&&backdrop==Game1.activeClickableMenu&&leaf.GetChildMenu()==null&&gesturePage==Page(leaf))leaf.releaseLeftClick(p.X,p.Y);
+        holdingControl=false;
     }
     internal static void Dismiss(long token)
     {

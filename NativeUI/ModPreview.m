@@ -16,7 +16,7 @@ CGImageRef starduo_create_mod_preview(const char *path,int crop){
     double w=[properties[(__bridge id)kCGImagePropertyPixelWidth] doubleValue],h=[properties[(__bridge id)kCGImagePropertyPixelHeight] doubleValue];
     if(w<1||h<1||w*h>16000000){CFRelease(source);return NULL;}
     CGSize rect=crop==1?CGSizeMake(64,64):crop==2?CGSizeMake(48,96):CGSizeZero;
-    double multiple=crop?MIN(1,768/MAX(w,h)):MIN(1,MIN(192/w,112/h));
+    double multiple=crop?MIN(1,768/MAX(w,h)):MIN(1,MIN(480/w,320/h));
     NSDictionary *options=@{(__bridge id)kCGImageSourceCreateThumbnailFromImageAlways:@YES,
         (__bridge id)kCGImageSourceCreateThumbnailWithTransform:@YES,
         (__bridge id)kCGImageSourceThumbnailMaxPixelSize:@(MAX(1,ceil(MAX(w,h)*multiple)))};

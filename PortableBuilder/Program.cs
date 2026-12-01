@@ -6,7 +6,7 @@ using System.Text.Json;
 using AppleZip = ICSharpCode.SharpZipLib.Zip;
 
 // This executable only reads local inputs and writes local output. It does not
-// invoke Xcode, codesign, a compiler, a remote service, or any game methods.
+// call Xcode, a signing service, or a remote build server.
 return Run(args);
 
 static int Run(string[] arguments)
@@ -14,6 +14,11 @@ static int Run(string[] arguments)
     string? work = null;
     try
     {
+        if (arguments is ["--local-save-serializers", var inputs, var generatorWork, var serializerFile])
+        {
+            LocalGameAssets.GenerateSaveSerializers(inputs, generatorWork, serializerFile);
+            return 0;
+        }
         const string usage = "Usage: starduo.cmd \"<Steam Stardew Valley folder>\" [--output \"<new .ipa file>\"]";
         if (arguments is ["--help"] or ["-h"]) { Console.WriteLine(usage); return 0; }
         if (arguments.Length == 0) throw new ArgumentException(usage);
@@ -31,14 +36,15 @@ static int Run(string[] arguments)
         string requested = Required("--game");
         string template = fromKit ? Path.Combine(kit, "ios-host.zip") : Required("--template");
         bool defaultOutput = fromKit && !options.ContainsKey("--output");
-        string output = defaultOutput ? Path.Combine(kit, "output", "Stardew-2.0.ipa") : Required("--output");
+        var assembly = Assembly.GetExecutingAssembly();
+        var version = assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(x => x.Key == "StarDuoRelease").Value!;
+        string output = defaultOutput ? Path.Combine(kit, "output", $"Stardew-{version}.ipa") : Required("--output");
         if ((!defaultOutput && File.Exists(output)) || !output.EndsWith(".ipa", StringComparison.OrdinalIgnoreCase))
             throw new IOException("Choose a new .ipa output path.");
         var (game, content) = FindGame(requested);
         if (Inside(output, game) || Inside(output, content)) throw new IOException("Write the output outside the Steam game directory.");
         using var templateFile = File.OpenRead(template);
         string templateHash = Convert.ToHexStringLower(SHA256.HashData(templateFile));
-        var assembly = Assembly.GetExecutingAssembly();
         var pinned = assembly.GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(x => x.Key == "StarDuoHostSHA256")?.Value;
         if ((fromKit || pinned != null) && templateHash != pinned)
             throw new InvalidDataException("The iOS template does not match this builder. Extract the complete Windows kit again.");
@@ -49,7 +55,9 @@ static int Run(string[] arguments)
         using var manifestStream = metadata.Open();
         using var manifest = JsonDocument.Parse(manifestStream);
         var root = manifest.RootElement;
-        if (root.GetProperty("format").GetString() != "starduo-portable-host-v1"
+        string? format = root.GetProperty("format").GetString();
+        bool buildLocalAssets = format == "starduo-portable-host-v2";
+        if ((!buildLocalAssets && format != "starduo-portable-host-v1")
             || root.GetProperty("gameAotIncluded").GetBoolean() || root.GetProperty("originalGameAssembliesIncluded").GetBoolean()
             || root.GetProperty("gameContentIncluded").GetBoolean()) throw new InvalidDataException("Invalid portable iOS template.");
         string prefix = root.GetProperty("appPrefix").GetString()!;
@@ -102,8 +110,10 @@ static int Run(string[] arguments)
         string app = Path.Combine(unpacked, prefix.Replace('/', Path.DirectorySeparatorChar));
         string runtime = Path.Combine(app, "GameRuntime"); Directory.CreateDirectory(runtime);
         string prepared = Path.Combine(work, "Stardew Valley.dll");
-        bool prepareXml = File.Exists(Path.Combine(runtime, "StarDuo.GameXmlSerializers.dll"));
+        bool prepareXml = buildLocalAssets || File.Exists(Path.Combine(runtime, "StarDuo.GameXmlSerializers.dll"));
         string instrumented = prepareXml ? Path.Combine(input, "instrumented.dll") : prepared;
+        Tool(["source-symbols", Path.Combine(input, "Stardew Valley.dll"), Path.Combine(runtime, "SourceSymbols", "Stardew Valley.pe")],
+            Path.Combine(work, "source-symbols.log"));
         Tool(["instrument", Path.Combine(input, "Stardew Valley.dll"), instrumented], Path.Combine(work, "preparation.log"));
         if (prepareXml)
             Tool(["prepared-xml", instrumented, prepared], Path.Combine(work, "xml-preparation.log"));
@@ -113,8 +123,12 @@ static int Run(string[] arguments)
         string preparedHash = Hash(prepared);
         foreach (string name in dependencies)
         {
-            File.Copy(Path.Combine(input, name), Path.Combine(app, name));
-            File.Copy(Path.Combine(input, name), Path.Combine(runtime, name));
+            string installed = Path.Combine(app, name);
+            if (name == "xTile.dll" && root.TryGetProperty("prepareTileDraw", out var tileDraw) && tileDraw.GetBoolean())
+                Tool(["render-hooks", Path.Combine(input, name), installed], Path.Combine(work, "tile-rendering.log"));
+            else
+                File.Copy(Path.Combine(input, name), installed);
+            File.Copy(installed, Path.Combine(runtime, name));
         }
         File.Copy(prepared, Path.Combine(app, "Stardew Valley.dll"));
         File.Copy(prepared, Path.Combine(runtime, "Stardew Valley.dll"));
@@ -142,6 +156,8 @@ static int Run(string[] arguments)
                 || Convert.ToHexStringLower(treeHash.GetHashAndReset()) != catalog.RootElement.GetProperty("contentSHA256").GetString())
                 throw new InvalidDataException("Steam Content is incomplete or modified. Verify the installed game files in Steam and try again.");
         }
+        if (buildLocalAssets)
+            LocalGameAssets.Prepare(kit, game, input, Path.Combine(runtime, "Content"), app, work);
         if (options.TryGetValue("--mods", out string? mods))
         {
             string folder = Path.GetFullPath(mods);

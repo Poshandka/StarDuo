@@ -16,6 +16,7 @@ import sys
 import time
 
 from package_full_ipa import digest, package
+from scripts.local_toolchain import mac_toolchain
 
 
 ROOT = Path(__file__).resolve().parent
@@ -69,7 +70,8 @@ def main():
     original_hash = digest(game / 'Stardew Valley.dll')
     if original_hash != SUPPORTED_SHA256:
         raise ValueError('Unsupported game core. This build currently validates macOS Steam 1.6.15.24356 only')
-    dotnet = (args.dotnet or deps / 'toolchain/dotnet-10.0.404/dotnet').resolve()
+    host = mac_toolchain()
+    dotnet = (args.dotnet or deps / 'toolchain' / ('dotnet-' + host.dotnet) / 'dotnet').resolve()
     launcher_assets = (args.launcher_assets or deps / 'RuntimeBundle/LauncherAssets').resolve()
     framework = (args.monogame_assembly or deps / 'ConcernedApe-MonoGame-88e9a3dfbf24/Artifacts/MonoGame.Framework/iOS/Release/MonoGame.Framework.dll').resolve()
     required = [dotnet, ui / 'dm/ios/Sources/zh-Hans.lproj/Companion.strings',
@@ -90,7 +92,8 @@ def main():
     work.mkdir(parents=True)
     logs = work / 'Logs'
     logs.mkdir()
-    env = {**os.environ, 'DOTNET_ROOT': str(dotnet.parent), 'STARDUO_DOTNET_ROOT': str(dotnet.parent),
+    env = {**os.environ, 'StarDuoIosSdkVersion': host.ios,
+           'DOTNET_ROOT': str(dotnet.parent), 'STARDUO_DOTNET_ROOT': str(dotnet.parent),
            'DOTNET_CLI_TELEMETRY_OPTOUT': '1', 'DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE': 'true'}
     report = {'startedUtc': datetime.now(timezone.utc).isoformat(), 'gameDirectory': str(game),
               'steamOriginalSHA256': original_hash, 'preparedDependencies': str(deps),
@@ -126,7 +129,14 @@ def main():
         run('prepare-original-game', [dotnet, preparation, 'instrument', inputs / 'Stardew Valley.dll', instrumented])
         serializers = work / 'Serializers'
         run('generate-save-serializers', [sys.executable, ROOT / 'prepare_xml_startup.py', '--game-inputs', inputs, '--output', serializers])
+        xml_serializers = serializers / 'bin/Release/net10.0/StarDuo.GameXmlSerializers.dll'
+        if not args.windows_kit:
+            shutil.copy2(xml_serializers, prepared)
         run('wire-save-serializers', [dotnet, preparation, 'prepared-xml', instrumented, prepared / 'Stardew Valley.dll'])
+        prepared_framework = prepared / 'MonoGame.Framework.dll'
+        run('prepare-rendering-framework', [dotnet, preparation, 'render-hooks', framework, prepared_framework])
+        # Both host references and the installed runtime use this private staging copy.
+        run('prepare-tile-rendering', [dotnet, preparation, 'render-hooks', game / 'xTile.dll', inputs / 'xTile.dll'])
         run('extract-public-signing-identity', [dotnet, preparation, 'public-key', inputs / 'TextCopy.dll', inputs / 'TextCopy.publickey'])
         prepared_hash = digest(prepared / 'Stardew Valley.dll')
         (prepared / 'CompiledCore.json').write_text(json.dumps({'preparedSHA256': prepared_hash}, indent=2))
@@ -135,8 +145,11 @@ def main():
         game_runtime = runtime / 'GameRuntime'
         game_runtime.mkdir(parents=True)
         shutil.copytree(runtime_source/'GameRuntime/smapi-internal', game_runtime/'smapi-internal')
-        shutil.copy2(runtime_source/'GameRuntime/StardewModdingAPI.dll', game_runtime)
-        shutil.copy2(serializers/'bin/Release/net10.0/StarDuo.GameXmlSerializers.dll', game_runtime)
+        smapi_input = inputs/'StardewModdingAPI.dll'
+        shutil.copy2(runtime_source/'GameRuntime/StardewModdingAPI.dll', smapi_input)
+        run('prepare-smapi-content-hooks', [dotnet, preparation, 'smapi-hooks', smapi_input,
+            game_runtime/'StardewModdingAPI.dll'])
+        shutil.copy2(xml_serializers, game_runtime)
         shutil.copy2(runtime_source/'stardew-wiki.json', runtime)
         for name in ('ModSeed.zip', 'ModSeed-GMCM.zip'):
             if (runtime_source/name).is_file():
@@ -147,6 +160,8 @@ def main():
             for name in RUNTIME_NAMES:
                 shutil.copy2(inputs / name, runtime / 'GameRuntime' / name)
             shutil.copy2(prepared / 'Stardew Valley.dll', runtime / 'GameRuntime/Stardew Valley.dll')
+            run('extract-source-symbols', [dotnet, preparation, 'source-symbols', inputs / 'Stardew Valley.dll',
+                game_runtime / 'SourceSymbols/Stardew Valley.pe'])
         if not args.windows_kit and not args.update_only:
             for source in sorted(content.rglob('*')):
                 relative = source.relative_to(content)
@@ -173,7 +188,7 @@ def main():
         # Existing AOT cache validation invokes this metadata-only tool with --no-build.
         run('build-metadata-tool', [dotnet, 'build', ROOT / 'GameApiInspect/GameApiInspect.csproj', '--nologo'])
         apps = {}
-        rids = ['ios-arm64'] + (['iossimulator-arm64'] if args.build_simulator else [])
+        rids = ['ios-arm64'] + (['iossimulator-' + host.arch] if args.build_simulator else [])
         for rid in rids:
             native_command = [sys.executable, ROOT / 'build_native_ui.py', '--dependencies', deps,
                 '--ui-source', ui, '--output-root', work / 'NativeUI']
@@ -188,15 +203,20 @@ def main():
                 '-p:ApplicationDisplayVersion=' + args.version,
                 '-p:ApplicationVersion=' + str(args.build_number),
                 '-p:StarDuoPrivateBuildRoot=' + str(build_root), '-p:PcPrivateInputs=' + str(work),
+                '-p:StarDuoAssemblyPreparation=' + str(preparation),
                 '-p:StarDuoDependencyRoot=' + str(deps), '-p:StarDuoUISourceRoot=' + str(ui),
-                '-p:StarDuoMonoGameAssembly=' + str(framework),
+                '-p:StarDuoMonoGameAssembly=' + str(prepared_framework),
                 '-p:StarDuoNativeUIRoot=' + str(work / 'NativeUI'),
                 '-p:AssemblyOriginatorKeyFile=' + str(inputs / 'TextCopy.publickey'),
                 '-p:EnableCodeSigning=false', '-p:CodesignKey=', '-p:CodesignProvision=',
                 '-p:TrimmerRemoveSymbols=true', '-p:DebugType=none', '-p:DebugSymbols=false',
                 '-p:MtouchUseLlvm=false', '-p:BuildIpa=false', '-p:ArchiveOnBuild=false']
             run('compile-' + rid, command)
-            app = build_root / 'bin/PcCoreHost/Release/net10.0-ios27.2' / rid / 'PcCoreHost.app'
+            target_framework = 'net10.0-ios' + host.ios
+            app = build_root / 'bin/PcCoreHost/Release' / target_framework / rid / 'PcCoreHost.app'
+            aot_arch = 'x86_64' if rid == 'iossimulator-x64' else 'arm64'
+            if not args.windows_kit and not (app / ('StarDuo.GameXmlSerializers.aotdata.' + aot_arch)).is_file():
+                raise RuntimeError('The generated save serializers were not included in the iOS AOT build.')
             run('remove-local-symbol-paths-' + rid, [dotnet, ROOT / 'GameApiInspect/bin/Debug/net10.0/GameApiInspect.dll',
                 '--relative-debug-paths', app, build_root])
             run('verify-aot-' + rid, [sys.executable, ROOT / 'verify_aot_dependencies.py', app,

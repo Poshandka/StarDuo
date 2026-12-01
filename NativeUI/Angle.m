@@ -4,6 +4,7 @@
 #include <EGL/eglext_angle.h>
 #include <GLES3/gl3.h>
 #include <dlfcn.h>
+#include <string.h>
 
 // EGL owns the default framebuffer and its Metal drawable. A pbuffer keeps
 // shared resource contexts independent of the UIKit view's lifetime.
@@ -59,5 +60,31 @@ void starduo_gl_destroy(void *raw){
     if(eglGetCurrentContext()==value->context)eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
     eglDestroySurface(display,value->surface);eglDestroyContext(display,value->context);free(value);
 }
-void *starduo_gl_proc(const char *name){return (void *)eglGetProcAddress(name);}
+// Some PC effects configure a renderable R8 texture using desktop GL's
+// combined swizzle. ES3 exposes the four parameters separately.
+static void shadowTextureParameters(GLenum target, GLenum name, const GLint *values) {
+    const GLenum desktopSwizzleRGBA = 0x8E46;
+    if (name == desktopSwizzleRGBA) {
+        glTexParameteri(target, GL_TEXTURE_SWIZZLE_R, values[0]);
+        glTexParameteri(target, GL_TEXTURE_SWIZZLE_G, values[1]);
+        glTexParameteri(target, GL_TEXTURE_SWIZZLE_B, values[2]);
+        glTexParameteri(target, GL_TEXTURE_SWIZZLE_A, values[3]);
+    } else {
+        glTexParameteriv(target, name, values);
+    }
+}
+
+// The effect saves the draw framebuffer binding when it tests its texture.
+// Limit those binds to the draw target so the read binding is preserved.
+static void bindShadowFramebuffer(GLenum target, GLuint framebuffer) {
+    glBindFramebuffer(target == GL_FRAMEBUFFER ? GL_DRAW_FRAMEBUFFER : target, framebuffer);
+}
+
+void *starduo_gl_proc(const char *name) {
+    if (strcmp(name, "StardewShadowTexParameteriv") == 0)
+        return (void *)shadowTextureParameters;
+    if (strcmp(name, "StardewShadowBindFramebuffer") == 0)
+        return (void *)bindShadowFramebuffer;
+    return (void *)eglGetProcAddress(name);
+}
 const char *starduo_gl_renderer(void){return (const char *)glGetString(GL_RENDERER);}

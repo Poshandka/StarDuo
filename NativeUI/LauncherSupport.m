@@ -1,7 +1,13 @@
 #import "Bridge.h"
+#import <QuartzCore/QuartzCore.h>
 
 static StarDuoLauncherStart startCallback;
 static StarDuoLauncherMods modsCallback;
+static bool canResume;
+static bool canRestorePrevious;
+static bool hasRunningGame;
+static int resumeSelection=-1;
+static CFTimeInterval playPressedAt;
 
 // .NET keeps its own environment table. Foundation/C startup code needs the
 // paths published through libc before the shared Swift launcher is created.
@@ -22,6 +28,27 @@ void starduo_launcher_callbacks(StarDuoLauncherStart start, StarDuoLauncherMods 
     modsCallback = mods;
 }
 void starduo_launcher_start(void) { if (startCallback) startCallback(); }
+void starduo_launcher_resume_available(int latest, int previous, int running) {
+    canResume=latest!=0;
+    canRestorePrevious=previous!=0;
+    hasRunningGame=running!=0;
+    starduo_launcher_play_cancelled();
+}
+bool starduo_launcher_can_resume(void) { return canResume; }
+bool starduo_launcher_can_restore_previous(void) { return canRestorePrevious; }
+bool starduo_launcher_has_running_game(void) { return hasRunningGame; }
+void starduo_launcher_play_pressed(StarDuoLaunchDestination destination) {
+    playPressedAt=CACurrentMediaTime();
+    resumeSelection=(int)destination;
+}
+void starduo_launcher_play_cancelled(void) {
+    playPressedAt=0;
+    resumeSelection=-1;
+}
+int starduo_launcher_resume_selection(void) { return resumeSelection; }
+double starduo_launcher_play_elapsed_ms(void) {
+    return playPressedAt>0?(CACurrentMediaTime()-playPressedAt)*1000:-1;
+}
 void *starduo_launcher_mods(void) { return modsCallback ? modsCallback() : NULL; }
 void starduo_launcher_close_mods(void) {
     [NSNotificationCenter.defaultCenter postNotificationName:@"StarDuoLauncherCloseMods" object:nil];

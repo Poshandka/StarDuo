@@ -24,7 +24,8 @@ def main():
     game=args.game.resolve()
     if not (game/'Stardew Valley.dll').is_file():parser.error('Choose the Windows Steam game directory.')
     cache=Path(os.environ['LOCALAPPDATA'])/'StarDuo/Builder'
-    output=(args.output or ROOT/'output/Stardew-2.0-Windows-x64.zip').resolve()
+    version = (ROOT/'VERSION').read_text().strip()
+    output=(args.output or ROOT/'output'/f'Stardew-{version}-Windows-x64.zip').resolve()
     if output.exists() or output.suffix.lower()!='.zip' or output.is_relative_to(game) or output.is_relative_to(cache):
         parser.error('Choose a new ZIP output path outside Steam and the builder cache.')
     cache.mkdir(parents=True,exist_ok=True)

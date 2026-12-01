@@ -10,6 +10,7 @@
   <ItemGroup>
     <ProjectReference Include="../../StarDuo.ModLibrary/StarDuo.ModLibrary.csproj" />
     <Compile Include="../../PcCoreHost/PcCompanion.cs;../../PcCoreHost/MobileWorld.cs;../../PcCoreHost/MobileCheckpoint.cs;../../PcCoreHost/CheckpointMapCodec.cs;../../PcCoreHost/GameBitmapFont.cs;../../PcCoreHost/PcModSettings.cs;../../PcCoreHost/CompanionMapMarkers.cs;../../PcCoreHost/FarmHelpers.cs;../../PcCoreHost/FurnitureEditor.cs;../../PcCoreHost/CompanionMenus.cs;../../ModManagement/CompanionModLibrary.cs" />
+    <Compile Include="../../ModManagement/ShaderPerspectiveControl.cs" />
     <Compile Include="../../PcCoreHost/GpuFrameReader.cs" Condition="'$(DesktopPlatform)' != 'windows'" />
     <Compile Include="../Windows/*.cs" Condition="'$(DesktopPlatform)' == 'windows'" />
     <Reference Include="Stardew Valley"><HintPath>$(GameReferences)/Stardew Valley.dll</HintPath><Private>false</Private></Reference>

@@ -1649,3 +1649,22 @@ index 99ff89a29f06fe00dfaa8c7bc621be9a64ab0299..882c2843d5ef34ba5589fdeb08f25160
  "Keep the complete version installed and try again." = "请保留完整资源版，然后重试。";
 +
 +"Use iPhone as second screen" = "\U7528 iPhone \U4f5c\U4e3a\U526f\U5c4f";
+diff --git a/scripts/build_stardew_wiki.mjs b/scripts/build_stardew_wiki.mjs
+--- a/scripts/build_stardew_wiki.mjs
++++ b/scripts/build_stardew_wiki.mjs
+@@ -1,5 +1,5 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+-// Generate the offline catalog from an owned Switch game's extracted Content.
++// Generate the offline catalog from the owner's local Steam Content.
+ // The development-only XNB reader is lybell-art/xnb-js (2e533ab).
+ import { readFile, writeFile } from "node:fs/promises";
+ import { join, resolve } from "node:path";
+@@ -249,7 +249,7 @@
+ }
+ await writeFile(output, JSON.stringify({
+     format: "stardew-duo-wiki", schema: 2, revision: 2, gameVersion: "1.6.15",
+-    source: "Stardew Valley Switch 1.6.15.13, original game data",
++    source: "Stardew Valley Steam 1.6.15.24356, local game data",
+     entries: catalog,
+     recipes,
+ }) + "\n");

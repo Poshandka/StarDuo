@@ -72,6 +72,11 @@ static BOOL allowedAction(NSString *name) {
     if(![name isKindOfClass:NSString.class]||!name.length||[name hasPrefix:@"test."])return NO;
     // These two bounded payloads are text fields, rather than command names.
     if([name hasPrefix:@"native_text/"]||[name hasPrefix:@"config.text/"])return name.length<=4096;
+    if([name hasPrefix:@"mod.bulk.enable/"]||[name hasPrefix:@"mod.bulk.disable/"]){
+        NSString *tokens=[name substringFromIndex:NSMaxRange([name rangeOfString:@"/"])];
+        return tokens.length>0&&tokens.length<=20000&&[tokens rangeOfCharacterFromSet:
+            [[NSCharacterSet characterSetWithCharactersInString:@"0123456789,"] invertedSet]].location==NSNotFound;
+    }
     if(name.length>128)return NO;
     if([name hasPrefix:@"config.choice/"]||[name hasPrefix:@"config.number/"]){
         NSString *token=[name substringFromIndex:NSMaxRange([name rangeOfString:@"/"])];
@@ -331,6 +336,7 @@ static NSString *localAddress(uint16_t port){
     _active=active;
     if(!active){
         [self resetRumble];
+        if(self.clientMode)_fresh=NO;
 #if TARGET_OS_IPHONE
         [_codeBanner removeFromSuperview];_codeBanner=nil;
 #endif
@@ -590,10 +596,15 @@ static NSString *localAddress(uint16_t port){
         _awaitingFrame=NO;uint64_t sequence=[packet[@"sequence"]unsignedLongLongValue];
         if(sequence<=_received||![packet[@"session"]isEqual:_sessionID]||![packet[@"snapshot"]isKindOfClass:NSDictionary.class])return;
         NSDictionary *state=packet[@"snapshot"];if(state.count>20000)return;
+        ++_statePackets;_received=sequence;_lastFrame=CACurrentMediaTime();
+        // A reconnect can get a frame before the game has processed the
+        // presentation change. Keep the page and dialogue from the last
+        // visible snapshot until the new presentation has been published.
+        NSNumber *presented=state[@"stardew.host.remotePresented"];
+        if(!_active||([presented isKindOfClass:NSNumber.class]&&!presented.boolValue))return;
         CGImageRef image=fromPNG(packet[@"png"]);int64_t revision=[packet[@"revision"]longLongValue];
         BOOL padChanged=[_snapshot[@"stardew.host.controller"] boolValue]!=[state[@"stardew.host.controller"] boolValue];
         @synchronized(self){if(image){if(_frame)CGImageRelease(_frame);_frame=image;_frameRevision=revision;}_snapshot=state;}
-        ++_statePackets;_received=sequence;_lastFrame=CACurrentMediaTime();
         if(!_fresh||padChanged){_fresh=YES;[self notify];}return;
     }else if([type isEqual:@"image"]){
         NSString *key=packet[@"key"];if(![key isKindOfClass:NSString.class])return;NSArray *callbacks=[_imageRequests[key]copy];if(!callbacks)return;[_imageRequests removeObjectForKey:key];

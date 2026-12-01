@@ -17,9 +17,10 @@ internal static class NativeLauncher
     public static void ConfigurePaths(string documents, string saves) => SetPaths(documents, Path.GetFullPath(saves));
     public static string Language => Marshal.PtrToStringUTF8(GetLanguage()) ?? "zh-Hans";
 
-    public static bool Show(UIViewController owner, Action start, Func<UIViewController> factory)
+    public static bool Show(UIViewController owner, Action start, Func<UIViewController> factory, (bool Latest,bool Earlier) checkpoints, bool hasRunningGame)
     {
         play = start; mods = factory; requested = false;
+        SetResumeAvailable(checkpoints.Latest?1:0,checkpoints.Earlier?1:0,hasRunningGame?1:0);
         Register(OnStart, OnMods);
         return ShowNative(owner.Handle) != 0;
     }
@@ -28,7 +29,11 @@ internal static class NativeLauncher
     {
         if (requested) return;
         requested = true;
-        UIApplication.SharedApplication.BeginInvokeOnMainThread(() => play?.Invoke());
+        var start = play;
+        UIApplication.SharedApplication.BeginInvokeOnMainThread(() =>
+        {
+            if (ReferenceEquals(play, start)) start?.Invoke();
+        });
     }
     [MonoPInvokeCallback(typeof(ModsCallback))]
     private static IntPtr CreateMods()
@@ -40,6 +45,12 @@ internal static class NativeLauncher
     private static extern void Register(StartCallback start, ModsCallback factory);
     [DllImport("__Internal", EntryPoint = "starduo_launcher_show")]
     private static extern int ShowNative(IntPtr owner);
+    [DllImport("__Internal", EntryPoint = "starduo_launcher_resume_available")]
+    private static extern void SetResumeAvailable(int latest,int earlier,int running);
+    [DllImport("__Internal", EntryPoint = "starduo_launcher_resume_selection")]
+    public static extern int ResumeSelection();
+    [DllImport("__Internal", EntryPoint = "starduo_launcher_play_elapsed_ms")]
+    public static extern double PlayElapsedMilliseconds();
     [DllImport("__Internal", EntryPoint = "starduo_launcher_close_mods")]
     public static extern void CloseMods();
     [DllImport("__Internal", EntryPoint = "starduo_launcher_paths")]

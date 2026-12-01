@@ -1,6 +1,61 @@
 import SwiftUI
 import UIKit
 
+struct PcLauncherLayout<Header: View, Rows: View>: View {
+    let settingsDisabled: Bool
+    @ViewBuilder let header: (Bool) -> Header
+    @ViewBuilder let rows: () -> Rows
+
+    var body: some View {
+        GeometryReader { geometry in
+            if geometry.size.height > geometry.size.width && geometry.size.width < 700 {
+                List {
+                    Section {
+                        header(true)
+                            .frame(maxWidth: .infinity)
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 4, trailing: 12))
+                    }
+                    Group { rows() }.disabled(settingsDisabled)
+                }
+                .listStyle(.insetGrouped)
+                .contentMargins(.horizontal, 12, for: .scrollContent)
+            } else {
+                HStack(spacing: 0) {
+                    ScrollView {
+                        header(false).padding(16)
+                            .frame(maxWidth: .infinity, minHeight: geometry.size.height)
+                    }
+                    .frame(width: geometry.size.width / 3)
+                    List { rows() }
+                        .listStyle(.insetGrouped)
+                        .contentMargins(.horizontal, 12, for: .scrollContent)
+                        .disabled(settingsDisabled)
+                }
+            }
+        }
+    }
+}
+
+struct PcPhonePerformancePreset: View {
+    @AppStorage("Stardew.Phone1080p") private var enabled = false
+
+    var body: some View {
+        Section {
+            Picker("游戏渲染", selection: $enabled) {
+                Text("原分辨率").tag(false).accessibilityIdentifier("performance.native")
+                Text("流畅").tag(true).accessibilityIdentifier("performance.smooth")
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("performance.phoneResolution")
+        } header: {
+            Text("游戏渲染")
+        } footer: {
+            Text("流畅档按屏幕比例渲染，最高 1920 × 1080。选择会保存在本机，下次进入游戏时生效。")
+        }
+    }
+}
+
 struct PcModStartupToggle: View {
     @AppStorage("StarDuo.LoadMods") private var enabled = false
     var body: some View {
@@ -22,16 +77,6 @@ struct PcModStartupToggle: View {
     }
 }
 
-// These rows belong to Switch-specific graphics/network backends. Preserve
-// their position in the shared launcher while accurately marking availability.
-func pcLauncherSettingAvailable(_ env: String) -> Bool {
-    !["DM_OPMODE", "DM_PRESENT_UPSCALE", "DM_LDN", "DM_PRESENT_SNAP",
-      "DM_PSO_MTL4", "DM_PSO_PREBUILD", "DM_NVN_ENC_THREAD"].contains(env)
-}
-func pcLauncherSettingNote(_ env: String) -> String {
-    if env == "DM_LDN" { return "PC 联机请使用游戏标题页的“合作”。" }
-    return "此选项仅适用于 Switch 运行方式。"
-}
 func residentText(_ key: String) -> String {
     var bundle = Bundle.main
     if (ProcessInfo.processInfo.environment["DM_LANG"] ?? "zh-Hans").hasPrefix("zh"),

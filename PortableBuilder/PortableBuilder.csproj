@@ -5,10 +5,14 @@
     <AssemblyName>StarDuo.Builder</AssemblyName>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="SharpZipLib" Version="1.4.2" />
     <ProjectReference Include="../AssemblyPreparation/AssemblyPreparation.csproj" />
+    <Compile Include="../GameApiInspect/GameXmlSource.cs" Link="GameXmlSource.cs" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" />
+    <AssemblyMetadata Include="StarDuoRelease" Value="$(StarDuoVersion)" />
     <EmbeddedResource Include="../packaging/windows-steam.json" LogicalName="WindowsSteam.json" />
     <AssemblyMetadata Include="StarDuoHostSHA256" Value="$(StarDuoHostSHA256)" Condition="'$(StarDuoHostSHA256)' != ''" />
   </ItemGroup>

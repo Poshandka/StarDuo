@@ -36,7 +36,13 @@ public sealed class CoreAppDelegate : UIApplicationDelegate
 [Register("StarDuoPcCoreSceneDelegate")]
 public sealed class CoreSceneDelegate : UIWindowSceneDelegate
 {
+    private enum LauncherState { Other, Settings, Loading, Returning }
+
     public override UIWindow? Window { get; set; }
+    private UIWindow? launcherWindow, gameWindow;
+    private LauncherState launcherState;
+    private int launchGeneration;
+    private bool queuedPlay;
     private Game? game;
     private Assembly? gameAssembly;
     private object? smapiCore;
@@ -45,6 +51,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
     private string? embeddedGame;
     private UITextView? statusView;
     private ModLibrary? modLibrary;
+    private readonly object modLibraryGate = new();
     private ModDiagnostics? diagnostics;
     private StartupLoadingController? loading;
     private bool startupAttempted, startupFailed, recoveryVisible, preparing;
@@ -57,21 +64,51 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
     };
     private static bool Maintenance => Environment.GetEnvironmentVariable("STARDUO_TEST_RESTORE_PREFERENCES") == "1"
         || Environment.GetEnvironmentVariable("STARDUO_INTEGRATION_TEST") == "1";
+    public override void DidEnterBackground(UIScene scene)
+    {
+        UIApplication.SharedApplication.IgnoreSnapshotOnNextApplicationLaunch();
+        if (launcherState == LauncherState.Loading ||
+            (launcherState == LauncherState.Settings && NativeLauncher.ResumeSelection() >= 0))
+            InterruptLaunch();
 #if PRECOMPILED_PC_CORE
-    public override void DidEnterBackground(UIScene scene){if(!recoveryVisible)PcCompanion.Suspend();}
+        if (!recoveryVisible) PcCompanion.Suspend();
+#endif
+    }
+
+#if PRECOMPILED_PC_CORE
     public override void WillResignActive(UIScene scene){if(!recoveryVisible)PcCompanion.Suspend();}
 #endif
 #if STARDUO_NATIVE_UI
     [DllImport("__Internal", EntryPoint="starduo_apply_orientation")]
     private static extern void ApplyOrientation(IntPtr window);
+    [DllImport("__Internal", EntryPoint="starduo_set_playing_orientation")]
+    private static extern void SetPlayingOrientation(int active,IntPtr window);
 #endif
     public override void DidBecomeActive(UIScene scene)
     {
+        if (launcherState == LauncherState.Returning && scene is UIWindowScene windowScene)
+        {
+            var previousWindow = Window;
+            Window = launcherWindow!;
+            loading = new StartupLoadingController();
+            Window.RootViewController = loading;
+            Window.WindowLevel = UIWindowLevel.Normal;
+            Window.MakeKeyAndVisible();
+            if (previousWindow != null && previousWindow != Window) previousWindow.Hidden = true;
+            recoveryVisible = false;
+            UIApplication.SharedApplication.IdleTimerDisabled = false;
+#if STARDUO_NATIVE_UI
+            SetPlayingOrientation(0, Window.Handle);
+#endif
+            try { ShowLauncher(windowScene); }
+            catch (InvalidDataException error) { ShowRecovery(windowScene, error: error.Message); }
+            return;
+        }
 #if STARDUO_NATIVE_UI
         ApplyOrientation(Window?.Handle??IntPtr.Zero);
 #endif
 #if PRECOMPILED_PC_CORE
-        if(!recoveryVisible)PcCompanion.Resume();
+        if (!recoveryVisible && launcherState != LauncherState.Settings) PcCompanion.Resume();
 #endif
     }
 
@@ -125,7 +162,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
         Window = new UIWindow(windowScene) { RootViewController = loading };
         Window.MakeKeyAndVisible();
 #if STARDUO_NATIVE_UI
-        ApplyOrientation(Window.Handle);
+        SetPlayingOrientation(0,Window.Handle);
 #endif
         AppDomain.CurrentDomain.UnhandledException += (_, arguments) =>
         {
@@ -135,27 +172,109 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
         UIApplication.SharedApplication.BeginInvokeOnMainThread(() => Prepare(windowScene));
     }
 
+    private void ShowLauncher(UIWindowScene scene)
+    {
+        launcherWindow = Window!;
+        bool hasRunningGame = gameWindow is not null;
+        var checkpoints = hasRunningGame ? (false, false) : CheckpointLaunchOptions();
+        if (!NativeLauncher.Show(Window!.RootViewController!, () => RequestGame(scene),
+            () => LauncherModManager(scene), checkpoints, hasRunningGame))
+            throw new InvalidDataException("The bundled Stardew launcher is missing or invalid.");
+        launcherState = LauncherState.Settings;
+        Save("launcher-ready");
+    }
+
+    private void InterruptLaunch()
+    {
+        launcherState = LauncherState.Returning;
+        launchGeneration++;
+        queuedPlay = false;
+        if (gameWindow is not null)
+        {
+            HideLoadingWindow();
+            gameWindow.Hidden = true;
+        }
+        if (startupAttempted) diagnostics?.SetLaunchSuspended(true);
+    }
+
+    private void RequestGame(UIWindowScene scene)
+    {
+        if (launcherState != LauncherState.Settings) return;
+        if (scene.ActivationState == UISceneActivationState.Background)
+        {
+            InterruptLaunch();
+            return;
+        }
+
+        launcherState = LauncherState.Loading;
+        playRequested = Stopwatch.GetTimestamp();
+        if (startupFailed)
+        {
+            ShowRecovery(scene);
+            return;
+        }
+        if (gameWindow is not null)
+        {
+            // MonoGame and SMAPI already own this game instance.
+            diagnostics?.SetLaunchSuspended(false);
+#if PRECOMPILED_PC_CORE
+            PcCompanion.Resume();
+#endif
+            KeepLoadingVisible();
+            game!.ResetElapsedTime();
+            Window = gameWindow;
+#if STARDUO_NATIVE_UI
+            SetPlayingOrientation(1, gameWindow.Handle);
+#endif
+            gameWindow.MakeKeyAndVisible();
+            return;
+        }
+
+        loading?.Show("正在准备游戏资源…");
+        Window!.RootViewController = loading;
+        // Let the earlier resource copy finish before starting a new preparation.
+        if (preparing) queuedPlay = true;
+        else Prepare(scene, startGame: true);
+    }
+
+    private void KeepLoadingVisible()
+    {
+        if (launcherState != LauncherState.Loading || launcherWindow is null) return;
+        // MonoGame's window becomes key while the native progress page stays above it.
+        launcherWindow.WindowLevel = UIWindowLevel.Normal + 1;
+#if PRECOMPILED_PC_CORE
+        if (PcCompanion.IsRestoringCheckpoint)
+        {
+            loading?.Show("正在恢复上次进度…");
+            return;
+        }
+#endif
+        loading?.Show("正在启动游戏…");
+    }
+
+    private void HideLoadingWindow()
+    {
+        if (launcherWindow is null) return;
+        launcherWindow.Hidden = true;
+        launcherWindow.WindowLevel = UIWindowLevel.Normal;
+    }
+
     private async void Prepare(UIWindowScene scene,bool startGame=false)
     {
         if (preparing) return;
         preparing = true;
+        int generation = launchGeneration;
         try
         {
             var mode = Environment.GetEnvironmentVariable("STARDUO_LIBRARY_MODE")??"launcher";
-            if(mode=="launcher"&&!startGame&&(!LoadMods||(!diagnostics!.RecoveryRequested&&!diagnostics.PreviousIncomplete&&diagnostics.ReadError is null)))
+            if (mode == "launcher" && !startGame)
             {
-                // A companion phone needs neither a game installation nor a
-                // running core. Show the shared launcher before staging either.
-                if(!NativeLauncher.Show(Window!.RootViewController!,()=>Prepare(scene,startGame:true),()=>
-                {
-                    modLibrary??=PrepareModLibrary(NSBundle.MainBundle.BundlePath);
-                    return new UINavigationController(new ModLibraryController(modLibrary,NativeLauncher.CloseMods,gameRunning:true,
-                        diagnostics:diagnostics,diagnose:()=>ShowRecovery(scene)));
-                }))throw new InvalidDataException("The bundled Stardew launcher is missing or invalid.");
-                Save("launcher-ready");return;
+                // A fresh session opens the launcher even when a checkpoint or
+                // a recovery request is present. Resolve those after a tap.
+                ShowLauncher(scene);
+                return;
             }
-            playRequested = Stopwatch.GetTimestamp();
-            if(startGame){loading?.Show("正在准备游戏资源…");Window!.RootViewController=loading;}
+            if (!startGame) playRequested = Stopwatch.GetTimestamp();
             var gameRoot=Path.Combine(documentRoot,"Game");
             var bundledRuntime=Path.Combine(NSBundle.MainBundle.BundlePath,"GameRuntime");
             string bundleRoot = NSBundle.MainBundle.BundlePath;
@@ -165,7 +284,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
             Task<(ModLibrary Library, double Milliseconds)>? prepareMods = needsLibrary && modLibrary is null && (Maintenance || !diagnostics!.RecoveryRequested)
                 ? Task.Run(() => {
                     var clock = Stopwatch.StartNew();
-                    return (PrepareModLibrary(bundleRoot), clock.Elapsed.TotalMilliseconds);
+                    return (GetModLibrary(bundleRoot), clock.Elapsed.TotalMilliseconds);
                 }) : null;
             // A complete IPA can run vanilla directly from its signed resources.
             // An existing imported Content directory keeps its own installation.
@@ -177,20 +296,29 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
             {
                 string index = Path.Combine(NSBundle.MainBundle.BundlePath, "GameRuntimeManifest.json");
                 var updates = new ResourceProgress(value => UIApplication.SharedApplication.BeginInvokeOnMainThread(() =>
-                    loading?.Show("正在准备游戏资源…", (double)value.CompletedFiles / Math.Max(1, value.TotalFiles))));
+                {
+                    if (generation == launchGeneration)
+                        loading?.Show("正在准备游戏资源…", (double)value.CompletedFiles / Math.Max(1, value.TotalFiles));
+                }));
                 var install = Task.Run(() => BundledRuntimeInstaller.Install(bundledRuntime,
                     index, gameRoot, Path.Combine(documentRoot, "RuntimeCache", "installed.json"), updates));
                 if (prepareMods is not null)
                 {
-                    if (await Task.WhenAny(install, prepareMods) == install && install.IsCompletedSuccessfully && !prepareMods.IsCompleted)
+                    if (await Task.WhenAny(install, prepareMods) == install && generation == launchGeneration
+                        && install.IsCompletedSuccessfully && !prepareMods.IsCompleted)
                         loading?.Show("正在准备 Mod…");
                     await Task.WhenAll(install, prepareMods);
                 }
-                report["resourcePreparation"] = await install;
+                var resources = await install;
+                if (generation != launchGeneration) return;
+                report["resourcePreparation"] = resources;
                 Save("resources-ready");
                 if(!GameResourceInstaller.IsInstalled(gameRoot))
                 {
-                    Window!.RootViewController=new GameSetupController(gameRoot,()=>Prepare(scene));
+                    Window!.RootViewController = new GameSetupController(gameRoot, () =>
+                    {
+                        if (generation == launchGeneration) Prepare(scene);
+                    });
                     Save("resource-import-required");return;
                 }
             }
@@ -201,10 +329,12 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
                 {
                     if (!prepareMods.IsCompleted) loading?.Show("正在准备 Mod…");
                     var prepared = await prepareMods;
+                    if (generation != launchGeneration) return;
                     modLibrary = prepared.Library;
                     report["modPreparationMilliseconds"] = Math.Round(prepared.Milliseconds, 2);
                 }
-                modLibrary ??= await Task.Run(() => PrepareModLibrary(bundleRoot));
+                modLibrary ??= await Task.Run(() => GetModLibrary(bundleRoot));
+                if (generation != launchGeneration) return;
                 Save("mod-library-ready");
                 if (!Maintenance && (diagnostics!.PreviousIncomplete || diagnostics.ReadError is not null))
                 { ShowRecovery(scene); return; }
@@ -215,30 +345,50 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
                     Save("mod-manager-ready");
                     return;
                 }
-                if (mode == "launcher"&&!startGame)
-                {
-                    if (!NativeLauncher.Show(Window!.RootViewController!, () => Start(scene), () =>
-                    {
-                        var controller = new ModLibraryController(modLibrary!, NativeLauncher.CloseMods, gameRunning: true,
-                            diagnostics: diagnostics, diagnose: () => ShowRecovery(scene));
-                        return new UINavigationController(controller);
-                    })) throw new InvalidDataException("The bundled Stardew launcher is missing or invalid.");
-                    Save("launcher-ready");
-                    return;
-                }
             }
             Start(scene);
         }
         catch (Exception error)
         {
+            if (generation != launchGeneration) return;
             if (!Maintenance)
             {
                 if (diagnostics!.Current is null) diagnostics.Begin([], false);
                 diagnostics.Fail(error);
             }
-            Save("failed", error.ToString()); ShowRecovery(scene, error: error.Message);
+            Save("failed", error.ToString()); ShowStartupRecovery(scene, error: error.Message);
         }
-        finally { preparing = false; }
+        finally
+        {
+            preparing = false;
+            if (queuedPlay)
+            {
+                queuedPlay = false;
+                Prepare(scene, startGame: true);
+            }
+        }
+    }
+
+    private (bool Latest,bool Earlier) CheckpointLaunchOptions()
+    {
+#if PRECOMPILED_PC_CORE
+        return MobileCheckpoint.LaunchOptions(documentRoot);
+#else
+        return (false,false);
+#endif
+    }
+    private UIViewController LauncherModManager(UIWindowScene scene)
+    {
+        string bundleRoot = NSBundle.MainBundle.BundlePath;
+        return new UINavigationController(new ModLibraryController(() => GetModLibrary(bundleRoot),
+            NativeLauncher.CloseMods, gameRunning: true, diagnostics: diagnostics, diagnose: () => ShowRecovery(scene)));
+    }
+
+    private ModLibrary GetModLibrary(string bundleRoot)
+    {
+        // An opening sheet and game startup can request the same first-time ZIP imports.
+        lock (modLibraryGate)
+            return modLibrary ??= PrepareModLibrary(bundleRoot);
     }
 
     private ModLibrary PrepareModLibrary(string bundleRoot)
@@ -264,12 +414,22 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
         return library;
     }
 
-    private void Start(UIWindowScene scene, bool safeMode = false)
+    private void Start(UIWindowScene scene, bool safeMode = false, int? resumeSelection = null)
     {
+        if (launcherState == LauncherState.Loading && scene.ActivationState == UISceneActivationState.Background)
+        {
+            InterruptLaunch();
+            return;
+        }
         if (startupAttempted) { ShowRecovery(scene); return; }
+        if (recoveryVisible || safeMode) launcherState = LauncherState.Other;
         startupAttempted = true; recoveryVisible = false;
+#if STARDUO_NATIVE_UI
+        SetPlayingOrientation(1,Window?.Handle??IntPtr.Zero);
+#endif
         gameStarted = Stopwatch.GetTimestamp();
-        loading?.Show("正在启动游戏…");
+        if (launcherState == LauncherState.Loading) KeepLoadingVisible();
+        else loading?.Show("正在启动游戏…");
         Save("game-starting");
         try
         {
@@ -281,6 +441,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
             bool usesSmapi=LoadMods;
 #if PRECOMPILED_PC_CORE
             MobileCheckpoint.StockFarmRestore=!usesSmapi;
+            MobileCheckpoint.ResumeSelection=resumeSelection??NativeLauncher.ResumeSelection();
 #endif
             report["mode"]=usesSmapi?"smapi-pc-core":"vanilla-pc-core";
             if(!usesSmapi)report["modPreparationMilliseconds"]=0;
@@ -324,6 +485,10 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
             typeof(TitleContainer).GetProperty("Location", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)!.SetValue(null, gameRoot);
             gameAssembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(gameDll);
             Step("assemblyLoad");
+#if PRECOMPILED_CHECKPOINT_XML
+            StarDuo.ModRuntime.PreparedXmlSerializers.RegisterCompiledContract(
+                static () => new Microsoft.Xml.Serialization.GeneratedAssembly.XmlSerializerContract());
+#endif
 #if PRECOMPILED_PC_CORE
             if (Environment.GetEnvironmentVariable("STARDUO_NATIVE_UI") != "0")
             {
@@ -382,13 +547,25 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
                 var core = smapi.GetType("StardewModdingAPI.Framework.SCore", throwOnError: true)!;
                 smapiCore = Activator.CreateInstance(core, [modsPath, false, (bool?)false])!;
                 core.GetProperty("HostOwnsLifetime")!.SetValue(smapiCore, true);
+#if PRECOMPILED_PC_CORE
+                var constants = smapi.GetType("StardewModdingAPI.Constants", throwOnError: true)!;
+                constants.GetProperty("HostSaveRoot")?.SetValue(null,
+                    (Func<string?>)(() => MobileCheckpoint.SaveRootOverride ?? MobileCheckpoint.TestSaveRoot));
+                constants.GetProperty("HostCurrentSaveFolder")?.SetValue(null,
+                    (Func<string?>)(() => MobileCheckpoint.CurrentModSaveFolder));
+                core.GetProperty("HostCheckpointLoading")?.SetValue(smapiCore,
+                    new Func<bool>(() => launcherState == LauncherState.Loading && PcCompanion.IsRestoringCheckpoint));
+                MobileCheckpoint.ModStartupReady = core.GetMethod("CanStartHostCheckpoint")?.CreateDelegate<Func<bool>>(smapiCore);
+                MobileCheckpoint.NotifyModSaving = core.GetMethod("OnHostCheckpointSaving")?.CreateDelegate<Action>(smapiCore);
+                MobileCheckpoint.NotifyModSaved = core.GetMethod("OnHostCheckpointSaved")?.CreateDelegate<Action>(smapiCore);
+#endif
                 core.GetProperty("HostExitRequested")!.SetValue(smapiCore, new Action<int>(code =>
                 {
                     if (code != 0 && !Maintenance)
                     {
                         startupFailed = true;
                         if (diagnostics!.Current?.Phase != "failed") diagnostics.Fail(new Exception("SMAPI exited with code " + code));
-                        UIApplication.SharedApplication.BeginInvokeOnMainThread(() => ShowRecovery(scene));
+                        UIApplication.SharedApplication.BeginInvokeOnMainThread(() => ShowStartupRecovery(scene));
                     }
                 }));
                 if (!Maintenance)
@@ -417,22 +594,31 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
                 game.Content.RootDirectory = "Content";
                 if (!Maintenance) diagnostics!.Notify("", "ready", "", "");
             }
-            var gameWindow = game.Services.GetService(typeof(UIWindow)) as UIWindow
+            gameWindow = game.Services.GetService(typeof(UIWindow)) as UIWindow
                 ?? throw new InvalidOperationException("The iOS graphics platform did not provide its window.");
             gameWindow.WindowScene = scene;
             Window = gameWindow;
+#if STARDUO_NATIVE_UI
+            ApplyOrientation(gameWindow.Handle);
+#endif
             game.Components.Add(new FrameMonitor(game, this));
 #if PRECOMPILED_PC_CORE
             if (Environment.GetEnvironmentVariable("STARDUO_NATIVE_UI") != "0")
             {
                 ModLibrary OpenLibrary()=>modLibrary??=safeMode
                     ? new ModLibrary(Path.Combine(documentRoot,"ModDiagnostics","SafeLibrary"),Path.Combine(documentRoot,"ModDiagnostics","SafeLibraryMods"))
-                    : PrepareModLibrary(NSBundle.MainBundle.BundlePath);
-                game.Components.Add(new PcCompanion(game, new CompanionModLibrary(OpenLibrary, () => Window?.RootViewController, diagnostics!,usesSmapi)));
+                    : GetModLibrary(NSBundle.MainBundle.BundlePath);
+                game.Components.Add(new PcCompanion(game, new CompanionModLibrary(OpenLibrary, () => Window?.RootViewController, diagnostics!,usesSmapi),
+                    () => launcherState == LauncherState.Loading,
+                    worldDialogueBubbles: !safeMode && selected.Contains("ACharles.DialogueUnboxed",StringComparer.OrdinalIgnoreCase)));
             }
+            if (launcherState == LauncherState.Loading && MobileCheckpoint.ResumeSelection > 0)
+                loading?.Show("正在恢复上次进度…");
 #endif
+            Step("hostPresentation");
             Save("game-constructed");
             if (!usesSmapi) game.Run();
+            if (launcherState != LauncherState.Loading) HideLoadingWindow();
             Save("async-game-started");
         }
         catch (Exception ex)
@@ -440,21 +626,41 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
             startupFailed = true;
             if (!Maintenance) diagnostics!.Fail(ex);
             Save("failed", ex.ToString());
-            ShowRecovery(scene, error: ex.GetBaseException().Message);
+            ShowStartupRecovery(scene, error: ex.GetBaseException().Message);
         }
+    }
+
+    private void ShowStartupRecovery(UIWindowScene scene, string? error = null)
+    {
+        if (launcherState is LauncherState.Returning or LauncherState.Settings) return;
+        if (launcherState == LauncherState.Loading && scene.ActivationState == UISceneActivationState.Background)
+        {
+            InterruptLaunch();
+            return;
+        }
+        ShowRecovery(scene, error);
     }
 
     private void ShowRecovery(UIWindowScene scene, string? error = null)
     {
         recoveryVisible = true;
         var oldWindow = Window;
+        Action? earlier = null;
+#if PRECOMPILED_PC_CORE
+        if(!startupAttempted&&CheckpointLaunchOptions().Earlier)
+            earlier=()=>Start(scene,resumeSelection:MobileCheckpoint.PreviousSelection);
+#endif
         Window = new UIWindow(scene)
         {
             RootViewController = new UINavigationController(new ModRecoveryController(modLibrary, diagnostics!,
-                safeMode => Start(scene, safeMode), startupAttempted, error))
+                safeMode => Start(scene, safeMode), startupAttempted, error, earlier))
         };
         Window.MakeKeyAndVisible();
         if (oldWindow is not null) oldWindow.Hidden = true;
+        HideLoadingWindow();
+#if STARDUO_NATIVE_UI
+        SetPlayingOrientation(0,Window.Handle);
+#endif
     }
 
 #if PRECOMPILED_PC_CORE
@@ -500,18 +706,42 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
         public override void Draw(GameTime gameTime)
         {
             draws++;
+            if (owner.launcherState == LauncherState.Loading)
+            {
+#if PRECOMPILED_PC_CORE
+                if (PcCompanion.WaitingForStartupResume)
+                {
+                    if (draws == 1) owner.loading?.Show("正在恢复上次进度…");
+                }
+                else
+#endif
+                {
+                    owner.launcherState = LauncherState.Other;
+                    owner.HideLoadingWindow();
+                }
+            }
             if (draws == 1)
             {
                 owner.report["firstFrameMilliseconds"] = Math.Round(owner.startupClock.Elapsed.TotalMilliseconds, 2);
                 owner.report["gameStartToFirstFrameMilliseconds"] = Math.Round(Stopwatch.GetElapsedTime(owner.gameStarted).TotalMilliseconds, 2);
             }
+#if PRECOMPILED_PC_CORE
+            performance.Sample(PcCompanion.LastTapToMoveMilliseconds);
+#else
             performance.Sample();
+#endif
             bool justPlayable = false;
 #if PRECOMPILED_PC_CORE
             if (!recordedPlayable && PcCompanion.FarmerCanMove)
             {
                 justPlayable = recordedPlayable = true;
-                owner.report["playToControlMilliseconds"] = Math.Round(Stopwatch.GetElapsedTime(owner.playRequested).TotalMilliseconds, 2);
+                double elapsed = NativeLauncher.PlayElapsedMilliseconds();
+                if(elapsed<0)elapsed=Stopwatch.GetElapsedTime(owner.playRequested).TotalMilliseconds;
+                owner.report["playToControlMilliseconds"] = Math.Round(elapsed, 2);
+                if(PcCompanion.ResumeLoadSteps is { Count:>0 } resume)
+                    owner.report["resumeLoadSteps"] = resume;
+                if(PcCompanion.ResumeOutcome is { } outcome)
+                    owner.report["resume"] = outcome;
             }
 #endif
             if (draws == 1 || justPlayable || draws % 120 == 0)

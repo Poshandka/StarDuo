@@ -1,4 +1,4 @@
-"""Build the privately distributed Windows x64 tools and their matching device template."""
+"""Build the redistributable Windows x64 tools and their matching device template."""
 
 import argparse
 import json
@@ -12,7 +12,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from make_portable_template import USER_ASSEMBLIES
+from make_portable_template import USER_ASSEMBLIES, player_generated
 from package_full_ipa import checked_member, digest, local_prefixes
 from starduo import deliver
 
@@ -28,7 +28,8 @@ def verify_template(template, paths):
                 or info['CFBundleVersion'] != (ROOT/'APP_BUILD').read_text().strip()):
             raise ValueError('A matching universal iPhoneOS device template is required.')
         catalog = json.loads((ROOT/'packaging/windows-steam.json').read_text())
-        if (catalog['assemblies']['Stardew Valley.dll'] not in meta['supportedOriginalSHA256']
+        if (meta.get('format') != 'starduo-portable-host-v2' or meta['brandingIncluded']
+                or catalog['assemblies']['Stardew Valley.dll'] not in meta['supportedOriginalSHA256']
                 or any(meta[k] for k in ('gameAotIncluded', 'originalGameAssembliesIncluded', 'gameContentIncluded'))):
             raise ValueError('The template must support the verified Windows Steam game.')
         blocked = {'content', 'saves', 'mods', 'modlibrary', 'cosmeticmods', 'xcuserdata', '_codesignature'}
@@ -38,7 +39,7 @@ def verify_template(template, paths):
             raise ValueError('Incomplete template manifest.')
         for name, entry in expected.items():
             path = Path(name.lower())
-            if (path.name in USER_ASSEMBLIES or blocked.intersection(path.parts) or path.suffix in {
+            if (player_generated(name) or path.name in USER_ASSEMBLIES or blocked.intersection(path.parts) or path.suffix in {
                     '.ipa', '.mobileprovision', '.p12', '.pfx', '.pdb', '.xnb', '.zip'}):
                 raise ValueError('Unexpected file in the template: ' + name)
             with archive.open(name) as stream:
@@ -75,6 +76,7 @@ def build_kit(template, output, work, dotnet, local_paths=()):
         archive.write(template, 'ios-host.zip', zipfile.ZIP_STORED)
         archive.writestr('starduo.cmd', (ROOT/'starduo.cmd').read_text().replace('\n', '\r\n').encode('ascii'))
         archive.write(ROOT/'docs/WINDOWS.zh-CN.md', 'README.md')
+        archive.write(ROOT/'VERSION', 'VERSION')
         for name in ['LICENSE', 'LICENSES.txt', 'Vendor/lz4/LICENSE', 'TextCopy.Ios/Upstream/LICENSE']:
             archive.write(ROOT/name, name)
         for file in sorted((ROOT/'licenses').glob('*.txt')):

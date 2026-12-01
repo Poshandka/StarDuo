@@ -1,4 +1,6 @@
 using System.IO.Compression;
+using System.Collections.Concurrent;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -8,9 +10,18 @@ namespace StarDuo.ModLibrary;
 public sealed record ModDependency(string UniqueID, bool IsRequired = true, string? MinimumVersion = null);
 public sealed record ModPackage(string Key, string UniqueID, string Name, string Version,
     string? EntryDll, string? ContentPackFor, ModDependency[] Dependencies,
-    bool Enabled = true, bool PendingDelete = false);
+    bool Enabled = true, bool PendingDelete = false)
+{
+    // Older catalogs omit this field. An empty value means the manifest was
+    // read successfully and does not advertise a Nexus page.
+    public string? NexusId { get; init; }
+    public string TitleWithNexusId(string name) => NexusId is { Length: > 0 } id ? name + " #" + id : name;
+}
 public sealed record ImportLimits(int Entries = 30000, long TotalBytes = 2L * 1024 * 1024 * 1024, long FileBytes = 128L * 1024 * 1024);
-public sealed record ModState(ModPackage Package, bool Activated, bool RequiresRestart);
+public sealed record ModState(ModPackage Package, bool Activated, bool RequiresRestart)
+{
+    public ShaderPerspective? Perspective { get; init; }
+}
 
 /// <summary>
 /// Stores original mod packages outside SMAPI's scan root. A launch-time directory
@@ -19,10 +30,14 @@ public sealed record ModState(ModPackage Package, bool Activated, bool RequiresR
 /// </summary>
 public sealed partial class ModLibrary
 {
+    private const string DynamicShaderId = "Nook.DynamicShader";
+    private const string RadianceId = "phuicmt.SDVRadiance";
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
     private static readonly Regex IdPattern = new("^[A-Za-z0-9_.-]{1,200}$", RegexOptions.CultureInvariant);
     private readonly string root, packages, activeRoot, catalog;
     private readonly ImportLimits limits;
+    private readonly object transaction = new();
+    private readonly ConcurrentDictionary<string, string> legacyNexusIds = new(StringComparer.Ordinal);
     private List<ModPackage> entries;
 
     public ModLibrary(string libraryRoot, string smapiModsRoot, ImportLimits? limits = null)
@@ -42,10 +57,39 @@ public sealed partial class ModLibrary
 
     public IReadOnlyList<ModState> GetStates()
     {
-        var activated = ReadActivated();
-        return entries.Select(entry => new ModState(entry, activated.Contains(entry.Key),
-            entry.PendingDelete || entry.Enabled != activated.Contains(entry.Key))).ToArray();
+        lock (transaction)
+        {
+            var activated = ReadActivated();
+            return entries.Select(entry =>
+            {
+                bool active = activated.Contains(entry.Key);
+                return new ModState(entry, active, entry.PendingDelete || entry.Enabled != active);
+            }).ToArray();
+        }
     }
+
+    public IReadOnlyList<ModState> GetManagementStates() => GetStates().Select(state =>
+    {
+        var package = state.Package;
+        if (!package.PendingDelete && IsDynamicShader(package))
+            state = state with { Perspective = ReadPerspective(package) };
+        if (package.NexusId is not null) return state;
+        if (!legacyNexusIds.TryGetValue(package.Key, out var id))
+        {
+            // Backfill only when the manager is opened, off the game thread.
+            try
+            {
+                using var doc = ReadManifest(FindManifest(Path.Combine(packages, package.Key)));
+                if (!string.Equals(String(doc.RootElement, "UniqueID"), package.UniqueID, StringComparison.OrdinalIgnoreCase)) return state;
+                legacyNexusIds[package.Key] = id = NexusIdFrom(doc.RootElement);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
+            {
+                return state;
+            }
+        }
+        return state with { Package = package with { NexusId = id } };
+    }).ToArray();
 
     public void InstallBundledCosmetics(string bundle)
     {
@@ -108,19 +152,36 @@ public sealed partial class ModLibrary
                 string modRoot = Path.GetDirectoryName(manifest)!;
                 if (roots.Any(parent => IsWithin(modRoot, parent))) continue;
                 var entry = ParseManifest(manifest) with { Enabled=enabled };
-                if (entries.Concat(imported).Any(previous => previous.UniqueID.Equals(entry.UniqueID, StringComparison.OrdinalIgnoreCase)))
-                    throw new InvalidDataException("A mod with this UniqueID is already installed: " + entry.UniqueID);
                 roots.Add(modRoot);
                 imported.Add(entry);
             }
             if (imported.Count == 0) throw new InvalidDataException("This archive has no SMAPI manifest.json. Import the mod release ZIP, not its source code.");
-            for (int index = 0; index < imported.Count; index++)
+            lock (transaction)
             {
-                var destination = Path.Combine(packages, imported[index].Key);
-                Directory.Move(roots[index], destination);
-                moved.Add(destination);
+                var ids = entries.Select(entry => entry.UniqueID).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                foreach (var entry in imported)
+                    if (!ids.Add(entry.UniqueID))
+                        throw new InvalidDataException("A mod with this UniqueID is already installed: " + entry.UniqueID);
+                if (OperatingSystem.IsIOS())
+                {
+                    bool activeShader = entries.Any(entry => entry.Enabled && !entry.PendingDelete && IsLightingMod(entry));
+                    string preferred = imported.Any(entry => entry.Enabled && StringComparer.OrdinalIgnoreCase.Equals(entry.UniqueID, RadianceId))
+                        ? RadianceId : DynamicShaderId;
+                    for (int index = 0; index < imported.Count; index++)
+                    {
+                        var package = imported[index];
+                        if (IsLightingMod(package) && (activeShader || !StringComparer.OrdinalIgnoreCase.Equals(package.UniqueID, preferred)))
+                            imported[index] = package with { Enabled = false };
+                    }
+                }
+                for (int index = 0; index < imported.Count; index++)
+                {
+                    var destination = Path.Combine(packages, imported[index].Key);
+                    Directory.Move(roots[index], destination);
+                    moved.Add(destination);
+                }
+                Save(entries.Concat(imported).ToList());
             }
-            Save(entries.Concat(imported).ToList());
             return imported;
         }
         catch
@@ -135,48 +196,99 @@ public sealed partial class ModLibrary
     }
 
     /// <summary>Updates the next-launch selection. Required installed dependencies follow it.</summary>
-    public void SetEnabled(string uniqueID, bool enabled)
+    public void SetEnabled(string uniqueID, bool enabled) => SetSelection(enabled, new[] { uniqueID });
+
+    /// <summary>Applies one next-launch selection transaction. A null scope includes all installed packages.</summary>
+    public int SetSelection(bool enabled, IReadOnlyCollection<string>? scope = null)
+    {
+        lock (transaction)
+        {
+            var next = BuildSelection(enabled, scope);
+            int changed = next.Where((entry, index) => entry.Enabled != entries[index].Enabled).Count();
+            if (changed != 0) Save(next);
+            return changed;
+        }
+    }
+
+    private List<ModPackage> BuildSelection(bool enabled, IReadOnlyCollection<string>? scope)
     {
         var next = entries.ToList();
-        var visiting = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        void Change(string id, bool value)
+        var installed = next.Select((entry, index) => (entry, index)).Where(pair => !pair.entry.PendingDelete)
+            .ToDictionary(pair => pair.entry.UniqueID, pair => pair.index, StringComparer.OrdinalIgnoreCase);
+        var targets = scope is null ? installed.Values.ToArray() : scope.Select(id =>
+            installed.TryGetValue(id, out int index) ? index
+                : throw new InvalidOperationException("The selected mod is not installed: " + id)).ToArray();
+
+        void Change(IEnumerable<int> roots, bool value)
         {
-            int index = next.FindIndex(entry => entry.UniqueID.Equals(id, StringComparison.OrdinalIgnoreCase));
-            if (index < 0 || next[index].PendingDelete)
+            var pending = new Stack<int>(roots);
+            var visited = new HashSet<int>();
+            var dependents = value ? null : installed.Values
+                .Where(index => next[index].Enabled)
+                .SelectMany(index => RequiredDependencies(next[index]).Select(id => (id, index)))
+                .ToLookup(edge => edge.id, edge => edge.index, StringComparer.OrdinalIgnoreCase);
+            while (pending.TryPop(out int index))
             {
-                if (id.Equals(uniqueID, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("The selected mod is not installed: " + id);
-                // Preserve the requested selection. SMAPI reports a missing
-                // dependency for this Mod without blocking the entire game.
-                return;
+                if (!visited.Add(index)) continue;
+                ModPackage entry = next[index];
+                if (entry.Enabled != value) next[index] = entry with { Enabled = value };
+                if (dependents is not null)
+                {
+                    foreach (int dependent in dependents[entry.UniqueID]) pending.Push(dependent);
+                }
+                else
+                {
+                    foreach (string dependency in RequiredDependencies(entry))
+                        if (installed.TryGetValue(dependency, out int required)) pending.Push(required);
+                }
             }
-            if (!visiting.Add(id)) return;
-            var entry = next[index];
-            next[index] = entry with { Enabled = value };
-            if (value)
-                foreach (var dependency in RequiredDependencies(entry)) Change(dependency, true);
-            else
-                foreach (var dependent in next.Where(candidate => candidate.Enabled && !candidate.PendingDelete &&
-                    RequiredDependencies(candidate).Contains(id, StringComparer.OrdinalIgnoreCase)).ToArray())
-                    Change(dependent.UniqueID, false);
         }
-        Change(uniqueID, enabled);
-        Save(next);
+
+        Change(targets, enabled);
+        // These two effects compete for the same world render on iOS. Respect an
+        // explicit switch, otherwise keep the previous choice during a bulk edit.
+        if (enabled && OperatingSystem.IsIOS()
+            && installed.TryGetValue(DynamicShaderId, out int dynamicShader)
+            && installed.TryGetValue(RadianceId, out int radiance)
+            && next[dynamicShader].Enabled && next[radiance].Enabled)
+        {
+            bool requestsDynamic = targets.Contains(dynamicShader), requestsRadiance = targets.Contains(radiance);
+            if (requestsDynamic || requestsRadiance || !entries[dynamicShader].Enabled || !entries[radiance].Enabled)
+            {
+                bool keepDynamic = requestsDynamic != requestsRadiance ? requestsDynamic
+                    : entries[dynamicShader].Enabled && !entries[radiance].Enabled;
+                Change(new[] { keepDynamic ? radiance : dynamicShader }, false);
+            }
+        }
+        return next;
     }
 
     /// <summary>Queues removal; running mods retain their files until the next process launch.</summary>
     public void Remove(string uniqueID)
     {
-        SetEnabled(uniqueID, false);
-        Save(entries.Select(entry => entry.UniqueID.Equals(uniqueID, StringComparison.OrdinalIgnoreCase)
-            ? entry with { PendingDelete = true } : entry).ToList());
+        lock (transaction)
+        {
+            var next = BuildSelection(false, new[] { uniqueID });
+            int index = next.FindIndex(entry => entry.UniqueID.Equals(uniqueID, StringComparison.OrdinalIgnoreCase));
+            next[index] = next[index] with { PendingDelete = true };
+            Save(next);
+        }
     }
 
-    public void UndoRemove(string uniqueID) => Save(entries.Select(entry => entry.UniqueID.Equals(uniqueID, StringComparison.OrdinalIgnoreCase)
-        ? entry with { PendingDelete = false } : entry).ToList());
+    public void UndoRemove(string uniqueID)
+    {
+        lock (transaction)
+            Save(entries.Select(entry => entry.UniqueID.Equals(uniqueID, StringComparison.OrdinalIgnoreCase)
+                ? entry with { PendingDelete = false } : entry).ToList());
+    }
 
     /// <summary>Must run only before constructing SMAPI, when no game session owns the files.</summary>
     public void ApplyBeforeGameStart()
+    {
+        lock (transaction) PublishSelection();
+    }
+
+    private void PublishSelection()
     {
         var selected = entries.Where(entry => entry.Enabled && !entry.PendingDelete).ToArray();
         foreach (var entry in selected)
@@ -270,9 +382,36 @@ public sealed partial class ModLibrary
         return entries;
     }
 
+    private static string FindManifest(string directory)
+    {
+        string path = Path.Combine(directory, "manifest.json");
+        return File.Exists(path) ? path : Directory.EnumerateFiles(directory)
+            .FirstOrDefault(file => Path.GetFileName(file).Equals("manifest.json", StringComparison.OrdinalIgnoreCase)) ?? path;
+    }
+
+    private static JsonDocument ReadManifest(string path) => JsonDocument.Parse(File.ReadAllText(path),
+        new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+
+    private static string NexusIdFrom(JsonElement manifest)
+    {
+        if (!Property(manifest, "UpdateKeys", out var keys) || keys.ValueKind != JsonValueKind.Array) return "";
+        foreach (var key in keys.EnumerateArray())
+        {
+            if (key.ValueKind != JsonValueKind.String || key.GetString() is not { } raw) continue;
+            int colon = raw.IndexOf(':');
+            if (colon < 0 || !raw.AsSpan(0, colon).Trim().Equals("Nexus", StringComparison.OrdinalIgnoreCase)) continue;
+            var value = raw.AsSpan(colon + 1);
+            int subkey = value.IndexOf('@');
+            if (subkey >= 0) value = value[..subkey];
+            if (uint.TryParse(value.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var id) && id > 0)
+                return id.ToString(CultureInfo.InvariantCulture);
+        }
+        return "";
+    }
+
     private static ModPackage ParseManifest(string path)
     {
-        using var manifest = JsonDocument.Parse(File.ReadAllText(path), new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
+        using var manifest = ReadManifest(path);
         var data = manifest.RootElement;
         string id = String(data, "UniqueID") ?? throw new InvalidDataException("A manifest has no UniqueID.");
         if (!IdPattern.IsMatch(id)) throw new InvalidDataException("Invalid SMAPI UniqueID: " + id);
@@ -297,11 +436,15 @@ public sealed partial class ModLibrary
                 dependencies.Add(new ModDependency(String(dependency, "UniqueID") ?? throw new InvalidDataException("A dependency has no UniqueID."),
                     !Property(dependency, "IsRequired", out var required) || required.GetBoolean(), String(dependency, "MinimumVersion")));
         }
-        return new ModPackage(Guid.NewGuid().ToString("N"), id, name, version, entryDll, contentPack, dependencies.ToArray());
+        return new ModPackage(Guid.NewGuid().ToString("N"), id, name, version, entryDll, contentPack, dependencies.ToArray())
+            { NexusId = NexusIdFrom(data) };
     }
 
     private void Save(List<ModPackage> next)
     {
+        for (int i = 0; i < next.Count; i++)
+            if (next[i].NexusId is null && legacyNexusIds.TryGetValue(next[i].Key, out var id))
+                next[i] = next[i] with { NexusId = id };
         string temporary = catalog + ".writing";
         File.WriteAllText(temporary, JsonSerializer.Serialize(next, Json));
         File.Move(temporary, catalog, overwrite: true);
@@ -326,6 +469,9 @@ public sealed partial class ModLibrary
     private static IEnumerable<string> RequiredDependencies(ModPackage entry) =>
         entry.Dependencies.Where(dependency => dependency.IsRequired).Select(dependency => dependency.UniqueID)
             .Concat(entry.ContentPackFor is null ? Array.Empty<string>() : new[] { entry.ContentPackFor });
+
+    private static bool IsLightingMod(ModPackage entry) => StringComparer.OrdinalIgnoreCase.Equals(entry.UniqueID, DynamicShaderId)
+        || StringComparer.OrdinalIgnoreCase.Equals(entry.UniqueID, RadianceId);
 
     private static bool IsWithin(string path, string parent) => path == parent || path.StartsWith(parent + Path.DirectorySeparatorChar, StringComparison.Ordinal);
     private static bool Property(JsonElement value, string key, out JsonElement result)

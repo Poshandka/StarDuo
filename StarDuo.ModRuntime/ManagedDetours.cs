@@ -2,7 +2,7 @@ using System.Reflection;
 
 namespace StarDuo.ModRuntime;
 
-[AttributeUsage(AttributeTargets.Method)]
+[AttributeUsage(AttributeTargets.Method | AttributeTargets.Constructor, Inherited = false)]
 public sealed class OriginalBodyAttribute : Attribute
 {
     public OriginalBodyAttribute(string methodName, string slotName)
@@ -25,9 +25,15 @@ public static class ManagedDetours
     {
         var mapping = method.GetCustomAttribute<OriginalBodyAttribute>()
             ?? throw new PlatformNotSupportedException($"Method has no prepared managed entry point: {method.DeclaringType?.FullName}.{method.Name}");
-        return method.DeclaringType!.GetMethod(mapping.MethodName, Members)
-            ?? throw new MissingMethodException(method.DeclaringType.FullName, mapping.MethodName);
+        return FindOriginalBody(method, mapping);
     }
+
+    public static MethodBase OriginalSourceForInspection(MethodBase method)
+        => !method.IsConstructor && method.GetCustomAttribute<OriginalBodyAttribute>() is { } mapping ? FindOriginalBody(method, mapping) : method;
+
+    private static MethodInfo FindOriginalBody(MethodBase method, OriginalBodyAttribute mapping)
+        => method.DeclaringType!.GetMethod(mapping.MethodName, Members)
+            ?? throw new MissingMethodException(method.DeclaringType.FullName, mapping.MethodName);
 
     public static void Install(MethodBase method, MethodBase replacement)
     {

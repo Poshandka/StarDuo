@@ -26,10 +26,34 @@ index dc9205508ec42adbac12c96f995d18e1704a54dd..9ecd267094ff50a791193c0ae2bdd2c8
  
          switch (platform)
 diff --git a/src/SMAPI/Constants.cs b/src/SMAPI/Constants.cs
-index 89012a1964382bcfd569f0d1bb37ff87cdabb2a6..f46972cc00f567f09d356e94d35f40d9eaea07b5 100644
 --- a/src/SMAPI/Constants.cs
 +++ b/src/SMAPI/Constants.cs
-@@ -342,6 +342,10 @@ public static class Constants
+@@ -92,13 +92,21 @@
+     public static string LogDir { get; } = Path.Combine(Constants.DataPath, "ErrorLogs");
+ 
+     /// <summary>The directory path where all saves are stored.</summary>
+-    public static string SavesPath { get; } = Path.Combine(Constants.DataPath, "Saves");
++    public static string SavesPath => Constants.HostSaveRoot?.Invoke() ?? Constants.StandardSavesPath;
++
++    private static string StandardSavesPath { get; } = Path.Combine(Constants.DataPath, "Saves");
++
++    /// <summary>Provides the native host's checkpoint root while the game reads or writes a checkpoint.</summary>
++    public static Func<string?>? HostSaveRoot { get; set; }
++
++    /// <summary>Provides the exact farm directory when the host loads or writes a checkpoint.</summary>
++    public static Func<string?>? HostCurrentSaveFolder { get; set; }
+ 
+     /// <summary>The name of the current save folder (if save info is available, regardless of whether the save file exists yet).</summary>
+-    public static string? SaveFolderName => Constants.GetSaveFolderName();
++    public static string? SaveFolderName => Constants.HostCurrentSaveFolder?.Invoke() is { } checkpoint ? Path.GetFileName(checkpoint) : Constants.GetSaveFolderName();
+ 
+     /// <summary>The absolute path to the current save folder (if save info is available and the save file exists).</summary>
+-    public static string? CurrentSavePath => Constants.GetSaveFolderPathIfExists();
++    public static string? CurrentSavePath => Constants.HostCurrentSaveFolder?.Invoke() ?? Constants.GetSaveFolderPathIfExists();
+ 
+     /****
+     ** Internal
+@@ -342,6 +350,10 @@
  
          string gamePath = EarlyConstants.GamePath;
  
@@ -40,6 +64,15 @@ index 89012a1964382bcfd569f0d1bb37ff87cdabb2a6..f46972cc00f567f09d356e94d35f40d9
          // most platforms
          if (EarlyConstants.Platform != GamePlatform.Mac)
              return Path.Combine(gamePath, "Content");
+@@ -405,7 +417,7 @@
+         {
+             try
+             {
+-                folder = new DirectoryInfo(Path.Combine(Constants.SavesPath, $"{saveName}_{saveId}"));
++                folder = new DirectoryInfo(Path.Combine(Constants.StandardSavesPath, $"{saveName}_{saveId}"));
+                 if (folder.Exists)
+                     return folder;
+             }
 diff --git a/src/SMAPI/Framework/ContentManagers/ModContentManager.cs b/src/SMAPI/Framework/ContentManagers/ModContentManager.cs
 index 503fd9845cfab89221eb5e629f07b4b9adb2c2b3..0313dcc15c574af126531bd55ff40d8ca4f03b22 100644
 --- a/src/SMAPI/Framework/ContentManagers/ModContentManager.cs
@@ -74,11 +107,10 @@ index 503fd9845cfab89221eb5e629f07b4b9adb2c2b3..0313dcc15c574af126531bd55ff40d8c
              width = bitmap.Width;
              height = bitmap.Height;
 diff --git a/src/SMAPI/Framework/Logging/LogManager.cs b/src/SMAPI/Framework/Logging/LogManager.cs
-index 59edad261ab710c953dbebd6c49fe8b33dfcdb14..a8d99834c8574129bb3a728712cd7a7efdccad54 100644
+index 59edad2..48a2369 100644
 --- a/src/SMAPI/Framework/Logging/LogManager.cs
 +++ b/src/SMAPI/Framework/Logging/LogManager.cs
-@@ -41,6 +41,9 @@ internal class LogManager : IDisposable
-     /// <summary>The core logger and monitor for SMAPI.</summary>
+@@ -42,4 +42,7 @@ internal class LogManager : IDisposable
      public Monitor Monitor { get; }
  
 +    /// <summary>Optional native-host error observer; never changes log handling.</summary>
@@ -86,9 +118,7 @@ index 59edad261ab710c953dbebd6c49fe8b33dfcdb14..a8d99834c8574129bb3a728712cd7a7e
 +
      /// <summary>The core logger and monitor on behalf of the game.</summary>
      public Monitor MonitorForGame { get; }
- 
-@@ -91,6 +94,9 @@ internal class LogManager : IDisposable
-     /// <param name="title">The new window title.</param>
+@@ -92,4 +95,7 @@ internal class LogManager : IDisposable
      public void SetConsoleTitle(string title)
      {
 +        // The native host has a game window and file log, but no terminal title.
@@ -96,15 +126,13 @@ index 59edad261ab710c953dbebd6c49fe8b33dfcdb14..a8d99834c8574129bb3a728712cd7a7e
 +            return;
          Console.Title = title;
      }
- 
-@@ -115,12 +121,17 @@ internal class LogManager : IDisposable
-     public void RunConsoleInputLoop(CommandManager commandManager, Action reloadTranslations, Action<string> handleInput, Func<bool> continueWhile)
+@@ -116,5 +122,4 @@ internal class LogManager : IDisposable
      {
          // prepare console
 -        this.Monitor.Log("Type 'help' for help, or 'help <cmd>' for a command's usage", LogLevel.Info);
          commandManager
              .Add(new HelpCommand(commandManager), this.Monitor)
-             .Add(new HarmonySummaryCommand(), this.Monitor)
+@@ -122,4 +127,10 @@ internal class LogManager : IDisposable
              .Add(new ReloadI18nCommand(reloadTranslations), this.Monitor);
  
 +        // Native UI commands remain registered. A host with no terminal cannot
@@ -115,9 +143,7 @@ index 59edad261ab710c953dbebd6c49fe8b33dfcdb14..a8d99834c8574129bb3a728712cd7a7e
 +
          // start handling command line input
          Thread inputThread = new(() =>
-         {
-@@ -154,6 +165,10 @@ internal class LogManager : IDisposable
-     /// <param name="showMessage">Whether to print a 'press any key to exit' message to the console.</param>
+@@ -155,4 +166,8 @@ internal class LogManager : IDisposable
      public void PressAnyKeyToExit(bool showMessage)
      {
 +        // Return failures to the native host instead of blocking on console input
@@ -126,15 +152,25 @@ index 59edad261ab710c953dbebd6c49fe8b33dfcdb14..a8d99834c8574129bb3a728712cd7a7e
 +            throw new OperationCanceledException("SMAPI requested session shutdown. See the SMAPI log for the original failure.");
          if (showMessage)
              this.Monitor.Log("Game has ended. Press any key to exit.");
-         Thread.Sleep(100);
-@@ -363,6 +378,7 @@ internal class LogManager : IDisposable
-             WriteToConsole = writeToConsole
+@@ -216,4 +231,12 @@ internal class LogManager : IDisposable
+             this.Monitor.Log("The game crashed last time you played. If it happens repeatedly, see 'get help' on https://smapi.io.", LogLevel.Error);
+             this.Monitor.Log("If you ask for help, make sure to share your SMAPI log: https://smapi.io/log.", LogLevel.Error);
++            // The mobile host presents recovery in its own UI and has no
++            // terminal to acknowledge this marker. Retain the crash report.
++            if (OperatingSystem.IsIOS())
++            {
++                File.Delete(Constants.FatalCrashMarker);
++                return;
++            }
++
+             this.Monitor.Log("Press any key to delete the crash data and continue playing.", LogLevel.Info);
+             Console.ReadKey();
+@@ -364,4 +387,5 @@ internal class LogManager : IDisposable
          };
  
 +        monitor.HostMessage = (id, level, message) => this.HostMessage?.Invoke(id, level, message);
          this.ApplySettings(monitor, verboseLogging, isDeveloperMode);
  
-         this.Monitors.Add(monitor);
 diff --git a/src/SMAPI/Framework/Models/SConfig.cs b/src/SMAPI/Framework/Models/SConfig.cs
 index febb71f50b0bcf5011c9e2cb5ac018aeff4d0b52..16c5a87ec8acb8cc565c19a703b9fdb1da979480 100644
 --- a/src/SMAPI/Framework/Models/SConfig.cs
@@ -178,7 +214,7 @@ diff --git a/src/SMAPI/Framework/SCore.cs b/src/SMAPI/Framework/SCore.cs
 index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9b580d4af 100644
 --- a/src/SMAPI/Framework/SCore.cs
 +++ b/src/SMAPI/Framework/SCore.cs
-@@ -62,6 +62,24 @@ namespace StardewModdingAPI.Framework;
+@@ -62,6 +62,40 @@
  /// <summary>The core class which initializes and manages SMAPI.</summary>
  internal class SCore : IDisposable
  {
@@ -194,6 +230,22 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
 +    /// <summary>Reports Mod errors with the original monitor's unique ID.</summary>
 +    public Action<string, string, string>? HostModLog { get; set; }
 +
++    /// <summary>Whether this checkpoint is loading behind the native startup page.</summary>
++    public Func<bool>? HostCheckpointLoading { get; set; }
++
++    /// <summary>Dispatch save events for a same-day checkpoint written by the native host.</summary>
++    public void OnHostCheckpointSaving() => this.EventManager.Saving.RaiseEmpty();
++
++    /// <summary>Dispatch after the native host has committed the checkpoint.</summary>
++    public void OnHostCheckpointSaved() => this.EventManager.Saved.RaiseEmpty();
++
++    // Mods can schedule initialization on the first update pairs and the
++    // following UpdateTicked callback. Loading a save suppresses these events.
++    public bool CanStartHostCheckpoint() => Context.IsGameLaunched && SCore.TicksElapsed >= 5;
++
++    private IEnumerator<int>? HostedCheckpointLoader;
++    private bool HostedCheckpointParsed;
++
 +    private void NotifyHostMod(string id, string state, string reason = "", string details = "")
 +    {
 +        try { this.HostModDiagnostic?.Invoke(id, state, reason, details); }
@@ -203,7 +255,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
      /*********
      ** Fields
      *********/
-@@ -202,6 +220,7 @@ internal class SCore : IDisposable
+@@ -202,6 +226,7 @@
          // init basics
          this.LogManager = new LogManager(logPath: logPath, colorSchemeId: this.Settings.ConsoleColorScheme, colorConfig: this.Settings.ConsoleColorSchemes, writeToConsole: writeToConsole, verboseLogging: this.Settings.VerboseLogging, isDeveloperMode: this.Settings.DeveloperMode, getScreenIdForLog: this.GetScreenIdForLog);
          this.CommandManager = new CommandManager(this.Monitor);
@@ -211,7 +263,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
          this.EventManager = new EventManager(this.ModRegistry);
          SCore.DeprecationManager = new DeprecationManager(this.Monitor, this.ModRegistry);
          SDate.Translations = this.Translator;
-@@ -311,7 +330,10 @@ internal class SCore : IDisposable
+@@ -311,7 +336,10 @@
              this.IsGameRunning = true;
              StardewValley.Program.releaseBuild = true; // game's debug logic interferes with SMAPI opening the game window
              this.Game.Run();
@@ -223,7 +275,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
          }
          catch (NoSuitableGraphicsDeviceException ex)
          {
-@@ -394,7 +416,11 @@ internal class SCore : IDisposable
+@@ -394,7 +422,11 @@
  
          // end game with error code
          // This helps the OS decide whether to keep the window open (e.g. Windows may keep it open on error).
@@ -236,30 +288,78 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
      }
  
  
-@@ -484,6 +510,10 @@ internal class SCore : IDisposable
+@@ -483,6 +515,10 @@
+             foreach (IModMetadata mod in mods.Where(p => p.IsIgnored))
                  this.Monitor.Log($"  Skipped {mod.GetRelativePathWithRoot()} (folder name starts with a dot).");
              mods = mods.Where(p => !p.IsIgnored).ToArray();
- 
++
 +            foreach (IModMetadata mod in mods)
 +                this.NotifyHostMod(mod.Manifest?.UniqueID ?? "path:" + Path.GetFileName(mod.DirectoryPath),
 +                    "found", mod.Manifest?.Version?.ToString() ?? "", mod.DisplayName);
-+
+ 
              // validate manifests
              resolver.ValidateManifests(mods, Constants.ApiVersion, Constants.GameVersion, toolkit.GetUpdateUrl, getFileLookup: this.GetFileLookup);
+@@ -715,11 +751,15 @@
+             *********/
+             // Run async tasks synchronously to avoid issues due to mod events triggering
+             // concurrently with game code.
+-            bool saveParsed = false;
+-            if (Game1.currentLoader != null)
+-            {
+-                this.Monitor.Log("Game loader synchronizing...", Monitor.ContextLogLevel);
+-
++            if (Game1.currentLoader is { } loader)
++            {
++                bool hostedCheckpoint = this.HostCheckpointLoading?.Invoke() == true;
++                bool continuing = hostedCheckpoint && ReferenceEquals(this.HostedCheckpointLoader, loader);
++                bool saveParsed = continuing && this.HostedCheckpointParsed;
++                if (!continuing)
++                    this.Monitor.Log("Game loader synchronizing...", Monitor.ContextLogLevel);
++
++                long batchStart = hostedCheckpoint ? Stopwatch.GetTimestamp() : 0;
+                 while (true)
+                 {
+                     Game1.game1.UpdateTitleScreenDuringLoadingMode();
+@@ -749,7 +789,24 @@
+                     }
  
-@@ -1967,7 +1997,11 @@ internal class SCore : IDisposable
+                     if (step is null)
+-                        break; // done
++                    {
++                        this.HostedCheckpointLoader = null;
++                        break;
++                    }
++
++                    if (hostedCheckpoint && Game1.gameMode == Game1.loadingMode
++                        && Stopwatch.GetTimestamp() - batchStart >= Stopwatch.Frequency * 8 / 1000)
++                    {
++                        if (!continuing)
++                            this.Monitor.Log("The mobile checkpoint loader yields between stages.", Monitor.ContextLogLevel);
++                        this.HostedCheckpointLoader = loader;
++                        this.HostedCheckpointParsed = saveParsed;
++                        // Preserve the ordered, synchronous tasks and their load events. The
++                        // native page covers the game until it can draw a complete frame.
++                        this.Game.SuppressDraw();
++                        this.Game.ResetElapsedTime();
++                        return;
++                    }
+                 }
+ 
+                 this.Monitor.Log("Game loader done.", Monitor.ContextLogLevel);
+@@ -1967,7 +2023,11 @@
                  {
                      mod.SetStatus(ModMetadataStatus.Failed, failReason.Value, errorPhrase, errorDetails);
                      skippedMods.Add(mod);
+-                }
 +                    this.NotifyHostMod(mod.Manifest?.UniqueID ?? "path:" + Path.GetFileName(mod.DirectoryPath),
 +                        "failed", failReason.Value.ToString(), errorPhrase + "\n" + errorDetails);
-                 }
++                }
 +                else
 +                    this.NotifyHostMod(mod.Manifest.UniqueID, mod.IsContentPack ? "content-pack" : "assembly-loaded");
              }
          }
  
-@@ -1998,10 +2032,13 @@ internal class SCore : IDisposable
+@@ -1998,10 +2058,13 @@
                  // call entry method
                  try
                  {
@@ -273,7 +373,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
                      metadata.LogAsMod($"Mod crashed on entry and might not work correctly. Technical details:\n{ex.GetLogSummary()}", LogLevel.Error);
                  }
  
-@@ -2021,6 +2058,7 @@ internal class SCore : IDisposable
+@@ -2021,6 +2084,7 @@
                  }
                  catch (Exception ex)
                  {
@@ -281,7 +381,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
                      this.Monitor.Log($"Failed loading mod-provided API for {metadata.DisplayName}. Integrations with other mods may not work. Error: {ex.GetLogSummary()}", LogLevel.Error);
                  }
  
-@@ -2033,6 +2071,7 @@ internal class SCore : IDisposable
+@@ -2033,6 +2097,7 @@
  
          // unlock mod integrations
          this.ModRegistry.AreAllModsInitialized = true;
@@ -304,3 +404,56 @@ index e89eb3d7d57013e35117d617b10306021aa16524..eb084a8246449a6f825af1ddb6bafef7
          var harmony = new Harmony("MiniMonoModHotfix");
  
          harmony.Patch(
+diff --git a/src/SMAPI/Framework/ModLoading/AssemblyLoader.cs b/src/SMAPI/Framework/ModLoading/AssemblyLoader.cs
+index ff2b08db52b789d204b076abd9642a2cb0fc242f..76f3d03eae5cb314a9baa169d133344df5225b5b 100644
+--- a/src/SMAPI/Framework/ModLoading/AssemblyLoader.cs
++++ b/src/SMAPI/Framework/ModLoading/AssemblyLoader.cs
+@@ -143,7 +143,22 @@ internal class AssemblyLoader : IDisposable
+                 continue;
+ 
+             // rewrite assembly
+-            bool changed = this.RewriteAssembly(mod, assembly.Definition, loggedMessages, logPrefix: "      ");
++            bool changed = PhoneDynamicShader.TryApply(mod.Manifest.UniqueID, assembly.Definition.MainModule);
++            if (changed)
++                this.Monitor.Log("      Using iOS render optimizations for DynamicShader 1.1.0.", LogLevel.Trace);
++            bool usingSourceSymbols = SpaceCoreCompatibility.UseSourceSymbols(mod.Manifest.UniqueID, assembly.Definition.MainModule);
++            if (usingSourceSymbols)
++                this.Monitor.Log("      Using original Steam method symbols for SpaceCore.", LogLevel.Trace);
++            changed |= usingSourceSymbols;
++            bool usingHostedPatches = HostedPatchCompatibility.Prepare(mod.Manifest.UniqueID, assembly.Definition.MainModule);
++            if (usingHostedPatches)
++                this.Monitor.Log("      Using iOS-compatible patch entry points.", LogLevel.Trace);
++            changed |= usingHostedPatches;
++            bool usingWeatherOptimization = RadianceWeatherCompatibility.TryApply(mod.Manifest.UniqueID, assembly.Definition.MainModule);
++            if (usingWeatherOptimization)
++                this.Monitor.Log("      Using iOS weather draw limits for SDV-Radiance 2.5.1.", LogLevel.Trace);
++            changed |= usingWeatherOptimization;
++            changed |= this.RewriteAssembly(mod, assembly.Definition, loggedMessages, logPrefix: "      ");
+ 
+             // detect broken assembly reference
+             foreach (AssemblyNameReference reference in assembly.Definition.MainModule.AssemblyReferences)
+diff --git a/src/SMAPI/Framework/SModHooks.cs b/src/SMAPI/Framework/SModHooks.cs
+--- a/src/SMAPI/Framework/SModHooks.cs
++++ b/src/SMAPI/Framework/SModHooks.cs
+@@ -66,8 +66,9 @@
+     public override Task StartTask(Task task, string id)
+     {
+         this.Monitor.Log($"Synchronizing '{id}' task...");
++        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+         task.RunSynchronously();
+-        this.Monitor.Log("   task complete.");
++        this.Monitor.Log($"   task complete ({id}, {elapsed.ElapsedMilliseconds} ms).");
+         return task;
+     }
+ 
+@@ -75,8 +76,9 @@
+     public override Task<T> StartTask<T>(Task<T> task, string id)
+     {
+         this.Monitor.Log($"Synchronizing '{id}' task...");
++        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+         task.RunSynchronously();
+-        this.Monitor.Log("   task complete.");
++        this.Monitor.Log($"   task complete ({id}, {elapsed.ElapsedMilliseconds} ms).");
+         return task;
+     }
+ 

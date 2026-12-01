@@ -2,6 +2,7 @@
   <PropertyGroup>
     <StarDuoVersion>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)VERSION').Trim())</StarDuoVersion>
     <StarDuoBuildNumber>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)APP_BUILD').Trim())</StarDuoBuildNumber>
+    <StarDuoIosSdkVersion Condition="'$(StarDuoIosSdkVersion)' == ''">27.2</StarDuoIosSdkVersion>
     <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">

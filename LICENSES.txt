@@ -1,4 +1,4 @@
-StarDuo 2.0 — component notices
+StarDuo 2.1 — component notices
 
 StarDuo's companion and integration code continue under GPL-3.0-or-later.
 See LICENSE. The Apple host and shared UI portions from nxnative retain their
@@ -41,3 +41,13 @@ PSF License, python-zeroconf under LGPL-2.1-or-later and ifaddr under MIT.
 The personal Windows game and offline kit retain the Python license and the
 wheel license files. The source URLs and verification hashes are pinned in
 packaging/dependencies.json.
+
+The public Windows x64 kit includes the Node.js Windows runtime under its
+upstream license and third-party notices (local/Node-LICENSE.txt), the
+xnb-js reader under LGPL-3.0 (local/xnb/LICENSE), and the Roslyn compiler
+from Microsoft.CodeAnalysis.CSharp 4.14.0 under MIT. Their sources are available at
+https://nodejs.org/dist/v22.16.0/, https://github.com/lybell-art/xnb-js
+and https://github.com/dotnet/roslyn. ANGLE at a92df08 retains its BSD
+notice in licenses/ANGLE.txt (https://github.com/google/angle). See also
+local/notices for bundled dependency notices. The player builds the game artwork,
+offline catalog and save reader locally from the matching Steam installation.

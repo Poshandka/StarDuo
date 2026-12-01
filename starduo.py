@@ -5,7 +5,6 @@ import argparse
 import errno
 import os
 from pathlib import Path
-import platform
 import shutil
 import subprocess
 import sys
@@ -15,8 +14,8 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT/'scripts'))
 
 from build_full_ipa import RUNTIME_NAMES, SUPPORTED_SHA256, find_game
-from local_toolchain import setup
-from public_inputs import fetch_all, sha256, unzip
+from scripts.local_toolchain import check_xcode, mac_toolchain, setup
+from scripts.public_inputs import fetch_all, sha256, unzip
 
 
 def run(command, *, cwd, env):
@@ -47,9 +46,15 @@ def prepare_sources(downloads, deps, env):
     for name, directory in [('stb-read', 'StbImageSharp'), ('stb-write','StbImageWriteSharp'), ('nvorbis','NVorbis')]:
         unzip(downloads[name],framework/'ThirdParty'/directory)
     apply_patch(framework, 'monogame-ios.patch', env)
+    shutil.copyfile(ROOT/'packaging/monogame/HostedDynamicShader.cs', framework/'MonoGame.Framework/Graphics/HostedDynamicShader.cs')
     smapi = deps/'SMAPI-source-4.5.2'
     unzip(downloads['smapi'],smapi)
     apply_patch(smapi, 'smapi-ios.patch', env)
+    shutil.copyfile(ROOT/'packaging/smapi/PhoneDynamicShader.cs', smapi/'src/SMAPI/Framework/ModLoading/PhoneDynamicShader.cs')
+    shutil.copyfile(ROOT/'packaging/smapi/SpaceCoreCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/SpaceCoreCompatibility.cs')
+    shutil.copyfile(ROOT/'packaging/smapi/HostedPatchCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/HostedPatchCompatibility.cs')
+    shutil.copyfile(ROOT/'packaging/smapi/RadianceWeatherCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/RadianceWeatherCompatibility.cs')
+    shutil.copyfile(ROOT/'AssemblyPreparation/PreparedEntry.cs', smapi/'src/SMAPI/Framework/ModLoading/PreparedEntry.cs')
     unzip(downloads['harmony'],deps/'harmony',prefix=False,keep=['lib/net6.0/0Harmony.dll'])
     unzip(downloads['angle'],deps/'ANGLE-a92df08',prefix=False)
     xnb = deps/'xnb'
@@ -134,9 +139,10 @@ def main():
     parser.add_argument('--icon', type=Path, help='Use this artwork for the current build')
     parser.add_argument('--cache',type=Path,default=Path.home()/'Library/Caches/StarDuoBuilder')
     args = parser.parse_args()
-    if sys.platform != 'darwin' or platform.machine() != 'arm64':
-        parser.error('Use starduo.cmd from the Windows x64 kit, or run this source build on an Apple silicon Mac with Xcode.')
+    if sys.version_info < (3, 12):
+        parser.error('Install Python 3.12 or later for macOS, then run this command with that Python.')
     try:
+        host = mac_toolchain()
         game, content = find_game(args.game.expanduser())
     except ValueError as error:
         parser.error(str(error))
@@ -150,9 +156,15 @@ def main():
         parser.error('The local app icon is missing. Select a valid Steam installation or supply --icon.')
     if sha256(game/'Stardew Valley.dll') != SUPPORTED_SHA256:
         parser.error('This recipe supports macOS Steam 1.6.15.24356.')
-    name = 'StarDuo-2.0-Windows-x64.zip' if args.windows_kit else 'Stardew-2.0-Mac.zip' if args.desktop else 'Stardew-2.0.ipa'
-    if args.update_only:
-        name='Stardew-2.0-Update.ipa'
+    version = (ROOT/'VERSION').read_text().strip()
+    if args.windows_kit:
+        name = f'StarDuo-{version}-Windows-x64.zip'
+    elif args.desktop:
+        name = f'Stardew-{version}-Mac.zip'
+    elif args.update_only:
+        name = f'Stardew-{version}-Update.ipa'
+    else:
+        name = f'Stardew-{version}.ipa'
     cache = args.cache.expanduser().resolve()
     output = (args.output or Path.home()/'Downloads'/name).expanduser().resolve()
     if output.suffix.lower() != Path(name).suffix or output.exists():
@@ -160,11 +172,9 @@ def main():
     if any(path.is_relative_to(folder) for path in (cache,output) for folder in (ROOT,game.parent)):
         parser.error('Keep the build cache and output outside the source and Steam folders')
     if not args.desktop:
-        sdk_version = subprocess.check_output(['xcrun','--sdk','iphoneos','--show-sdk-version'],text=True).strip()
-        if tuple(map(int,sdk_version.split('.')[:2])) != (27,2):
-            parser.error('Select Xcode with the iPhoneOS 27.2 SDK.')
+        check_xcode(host)
     cache.mkdir(mode=0o700,parents=True,exist_ok=True)
-    dotnet, node, env = setup(cache,desktop=args.desktop)
+    dotnet, node, env = setup(cache, desktop=args.desktop, host=host)
     names = ['ui','monogame','stb-read','stb-write','nvorbis','smapi','harmony','angle','xnb','lz4-lz4.c','lz4-lz4.h','lz4-LICENSE']
     runs = cache/'runs'
     runs.mkdir(exist_ok=True)

@@ -1,13 +1,17 @@
 # 用自己的 Steam 游戏制作 IPA
 
-准备一台 Apple 芯片 Mac，安装并打开一次 Xcode 27.2，完成 Xcode 的首次设置，确认已安装 iOS 27.2 平台。终端里的 `python3 --version` 需要是 3.12 或更新版本。为第一次下载工具和编译游戏留出约 15 GB 临时空间。准备一份未修改的 macOS Steam 游戏，支持版本为 1.6.15.24356。
+准备 macOS Steam 版《星露谷物语》1.6.15.24356、原生架构的 Python 3.12 或更高版本，以及约 15 GB 构建空间。两种 Mac 使用同一条命令，生成面向 iPhone、iPad 和 Duo 的 arm64 未签名 IPA。游戏文件全程留在本机。
 
-在 GitHub 下载源码 ZIP 并解压，或在 2.0 发布后用下面的命令只克隆当前版本。
+| 构建机 | 安装的 Xcode | iPhoneOS SDK | 自动准备的 .NET SDK |
+| --- | --- | --- | --- |
+| Intel Mac，macOS Sequoia 15.6 至 15.x 或 Tahoe 26.x | Xcode 26.3 Universal | 26.2 | 10.0.202 x64 |
+| Apple 芯片 Mac，能运行 Xcode 27.2 的系统 | Xcode 27.2 | 27.2 | 10.0.404 arm64 |
 
-```sh
-git clone --depth 1 --branch v2.0 https://github.com/Poshandka/StarDuo.git
-cd StarDuo
-```
+构建 178 已在 Apple 芯片 Mac 的 Rosetta 环境中用 x64 工具编译游戏核心，配合本机的 Xcode 27.2 链接并校验了含 3,561 项游戏资源的完整 IPA。同一套 .NET 运行时在 iPhone 17 模拟器中加载了 SMAPI 和五个 Mod，角色能在雨天小镇行走。Intel 实体 Mac 配 Xcode 26.3 Universal 的完整构建仍待实机验证。
+
+打开一次 Xcode，完成首次设置并安装 iOS 平台。Apple 的开发者下载页面提供 Xcode 26.3 的 Universal 安装包。官方下载旧版 Xcode 需要登录 Apple 账户。[Apple 开发工具下载](https://developer.apple.com/download/all/) · [Xcode 系统要求](https://developer.apple.com/xcode/system-requirements/) · [.NET 与 Xcode 26.3 的对应版本](https://github.com/dotnet/macios/releases/tag/dotnet-10.0.1xx-xcode26.2-10233)
+
+下载 2.1 项目源码 ZIP，解压后在项目目录打开终端。[下载源码](https://github.com/Poshandka/StarDuo/releases/download/v2.1/StarDuo-2.1-source.zip)
 
 从 Steam 的游戏属性中选择「已安装文件 → 浏览」，即能找到游戏目录。把这个目录拖进终端也能输入完整路径。
 
@@ -15,9 +19,15 @@ cd StarDuo
 python3 starduo.py "/自己的 Steam 游戏库/steamapps/common/Stardew Valley"
 ```
 
-通常输出是 `~/Downloads/Stardew-2.0.ipa`。想指定文件名时，使用 `-o` 和一个尚不存在的路径。用自己的签名工具安装。iPhone 和 iPad 共用这个文件。
+Mac 上同时装有多个 Xcode 时，可以只为这次构建指定安装位置。例如 Xcode 26.3 放在 `/Applications/Xcode-26.3.app` 时运行以下命令。
 
-要沿用旧 Switch 转译版的桌面图标，在 Mac 上把自己旧工程里的 `dm/ios/Gen/Assets.xcassets/AppIcon.appiconset/icon.png` 存为 `~/Library/Application Support/StarDuoBuilder/AppIcon.png`。以后生成 IPA 或制作 Windows 离线工具包都会使用这张图。也可以用 `--icon "/自己的图标.png"` 为单次构建指定图片。未设置时使用 Steam 自带的图标。
+```sh
+DEVELOPER_DIR="/Applications/Xcode-26.3.app/Contents/Developer" python3 starduo.py "/自己的 Steam 游戏库/steamapps/common/Stardew Valley"
+```
+
+通常输出是 `~/Downloads/Stardew-2.1.ipa`。想指定文件名时，使用 `-o` 和一个尚不存在的路径。用自己的签名工具安装。iPhone 和 iPad 共用这个文件。
+
+要沿用旧 Switch 转译版的桌面图标，在 Mac 上把自己旧工程里的 `dm/ios/Gen/Assets.xcassets/AppIcon.appiconset/icon.png` 存为 `~/Library/Application Support/StarDuoBuilder/AppIcon.png`。以后在 Mac 上生成 IPA 都会使用这张图。Windows 离线工具包从玩家自己的 Windows Steam 游戏生成图标。也可以用 `--icon "/自己的图标.png"` 为单次构建指定图片。未设置时使用 Steam 自带的图标。
 
 ### 命令会做什么
 
@@ -30,7 +40,7 @@ python3 starduo.py "/自己的 Steam 游戏库/steamapps/common/Stardew Valley"
 
 ### 为什么没有现成的 IPA
 
-每个用户用自己有权使用的 Steam 文件生成安装包。GitHub 只保存必要的适配源码、版本锁定信息和构建步骤。构建工具通过固定的网址下载公开依赖，不接收游戏文件。新应用从默认设置开始，玩家可以在 App 中导入自己的 Mod。
+每个用户用自己有权使用的 Steam 文件生成安装包。GitHub 发布适配源码、版本锁定信息、构建步骤与 Windows 离线工具包。构建工具通过固定的网址下载公开依赖，不接收游戏文件。新应用从默认设置开始，玩家可以在 App 中导入自己的 Mod。
 
 ### Windows x64 离线工具包
 
@@ -42,4 +52,4 @@ Windows 玩家在解压后的离线工具包里运行 `.\starduo.cmd "自己的 
 python3 starduo.py --windows-kit "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"
 ```
 
-成品在下载文件夹，文件名为 `StarDuo-2.0-Windows-x64.zip`。这一步生成可复用的 iOS 模板并导出 Windows x64 程序，按 SHA-256 将两者配对。玩家使用工具包时只读取自己 Windows Steam 安装里的游戏程序和资源。源码、版本记录和这套构建方法进入 GitHub，工具包与个人生成的 IPA 留在本地。
+成品在下载文件夹，文件名为 `StarDuo-2.1-Windows-x64.zip`。这一步生成可复用的 iOS 模板并导出 Windows x64 程序，按 SHA-256 将两者配对。玩家使用工具包时只读取自己 Windows Steam 安装里的游戏程序和资源。发布页提供对应版本的 Windows 工具包。图标、副屏百科和存档读写组件在玩家自己的 Windows 电脑上生成，完整 IPA 留在本地。

@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0-ios27.2</TargetFramework>
+    <TargetFramework>net10.0-ios$(StarDuoIosSdkVersion)</TargetFramework>
     <OutputType>Exe</OutputType>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -33,6 +33,14 @@
     <DefineConstants>$(DefineConstants);PORTABLE_PC_HOST</DefineConstants>
     <MtouchInterpreter>all,-MonoGame.Framework,-StarDuo.ModRuntime,-Microsoft.iOS</MtouchInterpreter>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(PrecompilePcCore)' == 'true' and '$(PortablePcHost)' != 'true'">
+    <DefineConstants>$(DefineConstants);PRECOMPILED_CHECKPOINT_XML</DefineConstants>
+    <MtouchInterpreter>$(MtouchInterpreter),-StarDuo.GameXmlSerializers</MtouchInterpreter>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(PrecompilePcCore)' == 'true' and '$(PortablePcHost)' != 'true'">
+    <!-- Referencing the bundle resource itself leaves the generated reader out of the AOT inputs. -->
+    <Reference Include="StarDuo.GameXmlSerializers" HintPath="$(PcPrivateInputs)/PreparedGame/StarDuo.GameXmlSerializers.dll" />
+  </ItemGroup>
   <PropertyGroup Condition="'$(BundlePrivateRuntime)' == 'true'">
     <PreparedModSeeds>$(BaseIntermediateOutputPath)PreparedModSeeds/$(RuntimeIdentifier)</PreparedModSeeds>
   </PropertyGroup>
@@ -68,6 +76,21 @@
   </PropertyGroup>
   <Target Name="RequirePrivateGameBuildRoot" BeforeTargets="PrepareForBuild" Condition="'$(PrecompilePcCore)' == 'true'">
     <Error Condition="'$(StarDuoPrivateBuildRoot)' == ''" Text="Precompiled game experiments must use an external StarDuoPrivateBuildRoot; proprietary game outputs must stay outside the source workspace." />
+  </Target>
+  <!-- Patch the resolved runtime assembly in the private build before linking or AOT. -->
+  <Target Name="PrepareSpaceCoreXmlHooks" AfterTargets="_ComputeAssembliesToPostprocessOnPublish" Condition="'$(StarDuoAssemblyPreparation)' != ''">
+    <ItemGroup>
+      <_SpaceCoreXmlRuntime Include="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'System.Private.Xml.dll' And '%(ResolvedFileToPublish.PostprocessAssembly)' == 'true'" />
+    </ItemGroup>
+    <Error Condition="'@(_SpaceCoreXmlRuntime->Count())' != '1'" Text="Expected one System.Private.Xml runtime assembly for the SpaceCore save hooks." />
+    <PropertyGroup>
+      <_PreparedSpaceCoreXmlRuntime>$(StarDuoPrivateBuildRoot)/PreparedRuntime/System.Private.Xml.dll</_PreparedSpaceCoreXmlRuntime>
+    </PropertyGroup>
+    <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; &quot;$(StarDuoAssemblyPreparation)&quot; xml-hooks &quot;@(_SpaceCoreXmlRuntime)&quot; &quot;$(_PreparedSpaceCoreXmlRuntime)&quot;" />
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(_SpaceCoreXmlRuntime)" />
+      <ResolvedFileToPublish Include="@(_SpaceCoreXmlRuntime->'$(_PreparedSpaceCoreXmlRuntime)')" />
+    </ItemGroup>
   </Target>
   <Target Name="PrepareModSeeds" BeforeTargets="PrepareForBuild" Condition="'$(BundlePrivateRuntime)' == 'true' and ('@(StarDuoModSeed)' != '' or '@(StarDuoCosmeticInput)' != '')"
           Inputs="$(MSBuildProjectDirectory)/../prepare_mod_seeds.py;@(StarDuoModSeed);@(StarDuoCosmeticInput)"

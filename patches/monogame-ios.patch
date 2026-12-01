@@ -55,8 +55,8 @@ index 4256039c899f4bb243a96e2e459c1a4693e22964..e22dc72a6845a2d521a774f87a28178c
  
    <PropertyGroup>
 -	<TargetFramework>net8.0-ios</TargetFramework>
-+	<TargetFramework>net10.0-ios27.2</TargetFramework>
-+    <SupportedOSPlatformVersion>18.0</SupportedOSPlatformVersion>
++    <StarDuoIosSdkVersion Condition="'$(StarDuoIosSdkVersion)' == ''">27.2</StarDuoIosSdkVersion>
++    <TargetFramework>net10.0-ios$(StarDuoIosSdkVersion)</TargetFramework>
      <DefineConstants>IOS;GLES;STBSHARP_INTERNAL</DefineConstants>
      <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
      <MGOpenGL>GLES</MGOpenGL>
@@ -534,10 +534,19 @@ index e05605dd903b185f53a84808c9586d012197ce81..139bdc62d5cf3b8645f05b778c70c4ce
  
  #if ANDROID
 diff --git a/MonoGame.Framework/Platform/iOS/iOSGamePlatform.cs b/MonoGame.Framework/Platform/iOS/iOSGamePlatform.cs
-index f9458de5b6d0f15b07cb2b5b39789240e035a77f..026091d1ffbf1d95cf394ff8333fa7dd8db043c9 100644
+index f9458de5b6d0f15b07cb2b5b39789240e035a77f..78d7e50a4ed4d02a5ee146c042163890d71617f8 100644
 --- a/MonoGame.Framework/Platform/iOS/iOSGamePlatform.cs
 +++ b/MonoGame.Framework/Platform/iOS/iOSGamePlatform.cs
-@@ -106,7 +106,19 @@ namespace Microsoft.Xna.Framework
+@@ -90,6 +90,8 @@
+         private UIWindow _mainWindow;
+         private List<NSObject> _applicationObservers;
+         private CADisplayLink _displayLink;
++        private bool _skippedShaderFrame;
++        private long _lastSceneTicks = -1;
+ 
+         public iOSGamePlatform(Game game) :
+             base(game)
+@@ -106,7 +108,19 @@
              #endif
  
              // Create a full-screen window
@@ -558,7 +567,46 @@ index f9458de5b6d0f15b07cb2b5b39789240e035a77f..026091d1ffbf1d95cf394ff8333fa7dd
  			//_mainWindow.AutoresizingMask = UIViewAutoresizing.FlexibleDimensions;
  			
              game.Services.AddService (typeof(UIWindow), _mainWindow);
-@@ -302,6 +314,8 @@ namespace Microsoft.Xna.Framework
+@@ -212,7 +226,7 @@
+ 
+         internal void Tick()
+         {
+-            if (!Game.IsActive)
++            if (!Game.IsActive || _mainWindow.Hidden)
+                 return;
+ 
+             if (IsPlayingVideo)
+@@ -224,10 +238,11 @@
+             //        point, it should be possible to pass Game.Tick
+             //        directly to NSTimer.CreateRepeatingTimer.
+             _viewController.View.MakeCurrent();
++            _skippedShaderFrame = false;
+             Game.Tick ();
+             Threading.Run();
+ 
+-            if (!IsPlayingVideo)
++            if (!IsPlayingVideo && !_skippedShaderFrame)
+             {
+                 if (Game.GraphicsDevice != null)
+                 {
+@@ -244,6 +259,16 @@
+             if (IsPlayingVideo)
+                 return false;
+ 
++            // Several fixed updates can share one display callback. Pace draws
++            // here so a 30 Hz callback can render every frame it actually gets.
++            long now = gameTime.TotalGameTime.Ticks;
++            long interval = HostedDynamicShader.MinimumDrawIntervalMilliseconds * TimeSpan.TicksPerMillisecond;
++            if (_lastSceneTicks >= 0 && now >= _lastSceneTicks && now - _lastSceneTicks < interval)
++            {
++                _skippedShaderFrame = true;
++                return false;
++            }
++            _lastSceneTicks = now;
+             return true;
+         }
+ 
+@@ -302,6 +327,8 @@
  
          private void Application_WillResignActive(NSNotification notification)
          {
@@ -568,7 +616,7 @@ index f9458de5b6d0f15b07cb2b5b39789240e035a77f..026091d1ffbf1d95cf394ff8333fa7dd
          }
  
 diff --git a/MonoGame.Framework/Platform/iOS/iOSGameView.cs b/MonoGame.Framework/Platform/iOS/iOSGameView.cs
-index 02288c8b20e7b5da678c67c43956bcb53aa4f1ae..8744b24773029c19e9d68ae1d97884dc3b88f1bd 100644
+index 02288c8b20e7b5da678c67c43956bcb53aa4f1ae..52e1e5bd0dbc705043fdf496cb1ba185894f29d0 100644
 --- a/MonoGame.Framework/Platform/iOS/iOSGameView.cs
 +++ b/MonoGame.Framework/Platform/iOS/iOSGameView.cs
 @@ -1,4 +1,4 @@
@@ -577,15 +625,32 @@ index 02288c8b20e7b5da678c67c43956bcb53aa4f1ae..8744b24773029c19e9d68ae1d97884dc
  /*
  Microsoft Public License (Ms-PL)
  MonoGame - Copyright © 2009-2012 The MonoGame Team
-@@ -91,6 +91,7 @@ namespace Microsoft.Xna.Framework {
+@@ -91,6 +91,24 @@ namespace Microsoft.Xna.Framework {
  		private int _colorbuffer;
  		private int _depthbuffer;
  		private int _framebuffer;
 +        private int _lastClientWidth, _lastClientHeight;
++        private readonly bool _limitPhoneResolution = UIDevice.CurrentDevice.UserInterfaceIdiom == UIUserInterfaceIdiom.Phone
++            && NSUserDefaults.StandardUserDefaults.BoolForKey("Stardew.Phone1080p");
++
++        private void UpdateDrawableScale()
++        {
++            double scale = (double)(Window?.Screen.Scale ?? TraitCollection.DisplayScale);
++            var size = Bounds.Size;
++            if (_limitPhoneResolution && size.Width > 0 && size.Height > 0)
++            {
++                double w = (double)size.Width, h = (double)size.Height;
++                scale = Math.Min(scale, Math.Min(1920 / Math.Max(w, h), 1080 / Math.Min(w, h)));
++            }
++            if (scale <= 0) return;
++            var renderScale = (System.Runtime.InteropServices.NFloat)scale;
++            if (ContentScaleFactor != renderScale) ContentScaleFactor = renderScale;
++            if (Layer.ContentsScale != renderScale) Layer.ContentsScale = renderScale;
++        }
  
  		#region Construction/Destruction
  		public iOSGameView (iOSGamePlatform platform, CGRect frame)
-@@ -136,15 +137,15 @@ namespace Microsoft.Xna.Framework {
+@@ -136,15 +154,15 @@ namespace Microsoft.Xna.Framework {
  		[Export ("layerClass")]
  		public static Class GetLayerClass ()
  		{
@@ -604,7 +669,7 @@ index 02288c8b20e7b5da678c67c43956bcb53aa4f1ae..8744b24773029c19e9d68ae1d97884dc
  		}
  
  		// FIXME: Someday, hopefully it will be possible to move
-@@ -157,24 +158,10 @@ namespace Microsoft.Xna.Framework {
+@@ -157,24 +175,9 @@ namespace Microsoft.Xna.Framework {
  		{
  			AssertNotDisposed ();
  
@@ -626,14 +691,13 @@ index 02288c8b20e7b5da678c67c43956bcb53aa4f1ae..8744b24773029c19e9d68ae1d97884dc
 -			//var strVersion = OpenTK.Graphics.ES11.GL.GetString (OpenTK.Graphics.ES11.All.Version);
 -			//strVersion = OpenTK.Graphics.ES20.GL.GetString (OpenTK.Graphics.ES20.All.Version);
 -			//var version = Version.Parse (strVersion);
-+            ContentScaleFactor = Window.Screen.Scale;
-+            Layer.ContentsScale = ContentScaleFactor;
++            UpdateDrawableScale();
 +            Layer.Opaque = true;
 +            Layer.FramebufferOnly = false;
  
  			try {
                  __renderbuffergraphicsContext = GL.CreateContext (null);
-@@ -183,7 +170,10 @@ namespace Microsoft.Xna.Framework {
+@@ -183,7 +186,10 @@ namespace Microsoft.Xna.Framework {
                  throw new Exception ("Device not Supported. GLES 2.0 or above is required!");
  			}
  
@@ -645,7 +709,11 @@ index 02288c8b20e7b5da678c67c43956bcb53aa4f1ae..8744b24773029c19e9d68ae1d97884dc
              _glapi = new Gles20Api();
  		}
  
-@@ -215,48 +205,10 @@ namespace Microsoft.Xna.Framework {
+@@ -212,51 +218,14 @@ namespace Microsoft.Xna.Framework {
+ 			//        here and then force the state into
+ 			//        GraphicsDevice.  However, that change is a
+ 			//        ways off, yet.
++            UpdateDrawableScale();
              int viewportHeight = (int)Math.Round(Layer.Bounds.Size.Height * Layer.ContentsScale);
              int viewportWidth = (int)Math.Round(Layer.Bounds.Size.Width * Layer.ContentsScale);
  
@@ -698,7 +766,7 @@ index 02288c8b20e7b5da678c67c43956bcb53aa4f1ae..8744b24773029c19e9d68ae1d97884dc
  
  			_glapi.Viewport(0, 0, viewportWidth, viewportHeight);
              _glapi.Scissor(0, 0, viewportWidth, viewportHeight);
-@@ -270,20 +222,6 @@ namespace Microsoft.Xna.Framework {
+@@ -270,20 +239,6 @@ namespace Microsoft.Xna.Framework {
                  int height = viewportHeight;
                  int width = viewportWidth;
  
@@ -719,7 +787,7 @@ index 02288c8b20e7b5da678c67c43956bcb53aa4f1ae..8744b24773029c19e9d68ae1d97884dc
  
                  pp.BackBufferHeight = height;
                  pp.BackBufferWidth = width;
-@@ -296,10 +234,20 @@ namespace Microsoft.Xna.Framework {
+@@ -296,10 +251,20 @@ namespace Microsoft.Xna.Framework {
  				// FIXME: These static methods on GraphicsDevice need
  				//        to go away someday.
  				gds.GraphicsDevice.glFramebuffer = _framebuffer;
@@ -741,7 +809,7 @@ index 02288c8b20e7b5da678c67c43956bcb53aa4f1ae..8744b24773029c19e9d68ae1d97884dc
  		}
  
  		private void DestroyFramebuffer ()
-@@ -309,17 +257,8 @@ namespace Microsoft.Xna.Framework {
+@@ -309,17 +274,8 @@ namespace Microsoft.Xna.Framework {
  
  			__renderbuffergraphicsContext.MakeCurrent (null);
  
@@ -760,7 +828,7 @@ index 02288c8b20e7b5da678c67c43956bcb53aa4f1ae..8744b24773029c19e9d68ae1d97884dc
  		}
  
          private static readonly FramebufferAttachment[] attachements = new FramebufferAttachment[] { FramebufferAttachment.DepthAttachment, FramebufferAttachment.StencilAttachment };
-@@ -335,8 +274,7 @@ namespace Microsoft.Xna.Framework {
+@@ -335,8 +291,7 @@ namespace Microsoft.Xna.Framework {
              AssertValidContext ();
  
              this.MakeCurrent();
@@ -801,7 +869,7 @@ index 9343d9cc4d231db5f2895c65aea98c48dadc0850..f78070f5d5465a4476d23abe4d737ebd
                  {
  				//case UITouchPhase.Stationary:
 diff --git a/MonoGame.Framework/Platform/iOS/iOSGameWindow.cs b/MonoGame.Framework/Platform/iOS/iOSGameWindow.cs
-index 57a26e20ca89b7a12f253fd8d5f806e3438c2e93..024041d8dd0035e8676aad69b5002a86cf35240c 100644
+index 57a26e20ca89b7a12f253fd8d5f806e3438c2e93..65455c9abf5175db16868ca7d3d779fe9fbbf35e 100644
 --- a/MonoGame.Framework/Platform/iOS/iOSGameWindow.cs
 +++ b/MonoGame.Framework/Platform/iOS/iOSGameWindow.cs
 @@ -87,6 +87,8 @@ namespace Microsoft.Xna.Framework {
@@ -813,7 +881,7 @@ index 57a26e20ca89b7a12f253fd8d5f806e3438c2e93..024041d8dd0035e8676aad69b5002a86
  		#region GameWindow Members
  
  		public override bool AllowUserResizing {
-@@ -99,33 +101,8 @@ namespace Microsoft.Xna.Framework {
+@@ -99,37 +101,12 @@ namespace Microsoft.Xna.Framework {
  				var bounds = _viewController.View.Bounds;
                  var scale = _viewController.View.ContentScaleFactor;
  
@@ -849,10 +917,15 @@ index 57a26e20ca89b7a12f253fd8d5f806e3438c2e93..024041d8dd0035e8676aad69b5002a86
  
  				return new Rectangle(
                      (int)(bounds.X * scale), (int)(bounds.Y * scale),
+-                    (int)(bounds.Width * scale), (int)(bounds.Height * scale));
++                    (int)Math.Round(bounds.Width * scale), (int)Math.Round(bounds.Height * scale));
+ 			}
+ 		}
+ 
 diff --git a/MonoGame.Framework/Graphics/SpriteBatch.cs b/MonoGame.Framework/Graphics/SpriteBatch.cs
 --- a/MonoGame.Framework/Graphics/SpriteBatch.cs
 +++ b/MonoGame.Framework/Graphics/SpriteBatch.cs
-@@ -40,3 +40,22 @@
+@@ -40,3 +40,37 @@
          public static Matrix? globalMatrix;
 +
 +#if IOS
@@ -872,7 +945,387 @@ diff --git a/MonoGame.Framework/Graphics/SpriteBatch.cs b/MonoGame.Framework/Gra
 +                    Setup();
 +            }
 +        }
++
++        internal void QueueHostedEffectStrip(Texture2D texture, int width, int height, int top, int bottom)
++        {
++            CheckValid(texture);
++            var item = _batcher.CreateBatchItem();
++            item.Texture = texture;
++            item.SortKey = 0;
++            // Keep the source UVs of the original full-target sprite even
++            // when the source and destination have different resolutions.
++            float uMax = texture.width * texture.TexelWidth;
++            float vMax = texture.height * texture.TexelHeight;
++            item.Set(0, top, width, bottom - top, Color.White,
++                new Vector2(0, vMax * ((float)top / height)),
++                new Vector2(uMax, vMax * ((float)bottom / height)), 0);
++        }
 +#endif
 -
 +
          private void _TuckTextureCoordinates(Texture2D texture, ref Vector2 tl, ref Vector2 br)
+diff --git a/MonoGame.Framework/Platform/Graphics/GraphicsDevice.OpenGL.cs b/MonoGame.Framework/Platform/Graphics/GraphicsDevice.OpenGL.cs
+--- a/MonoGame.Framework/Platform/Graphics/GraphicsDevice.OpenGL.cs
++++ b/MonoGame.Framework/Platform/Graphics/GraphicsDevice.OpenGL.cs
+@@ -23,3 +23,3 @@
+
+-#if !GLES
++#if !GLES || IOS
+         private DrawBuffersEnum[] _drawBuffers;
+@@ -322,5 +322,5 @@
+
+-#if !GLES
+-			// Initialize draw buffer attachment array
+-			int maxDrawBuffers;
++#if !GLES || IOS
++            // Initialize draw buffer attachment array
++            int maxDrawBuffers;
+             GL.GetInteger(GetPName.MaxDrawBuffers, out maxDrawBuffers);
+@@ -856,3 +856,8 @@
+             }
+-#if !GLES
++#if IOS
++            // Each ES3 framebuffer defaults to COLOR_ATTACHMENT0. Select all
++            // attachments for MRT effects; a single-target FBO needs no change.
++            if (_currentRenderTargetCount > 1)
++                GL.DrawBuffers(_currentRenderTargetCount, _drawBuffers);
++#elif !GLES
+             GL.DrawBuffers(this._currentRenderTargetCount, this._drawBuffers);
+diff --git a/MonoGame.Framework/Platform/Graphics/Shader/Shader.OpenGL.cs b/MonoGame.Framework/Platform/Graphics/Shader/Shader.OpenGL.cs
+--- a/MonoGame.Framework/Platform/Graphics/Shader/Shader.OpenGL.cs
++++ b/MonoGame.Framework/Platform/Graphics/Shader/Shader.OpenGL.cs
+@@ -18,2 +18,22 @@
+         private string _glslCode;
++#if IOS
++        private string _sourceCompileFailure;
++
++        // MGFX can contain GLSL ES 1.00 that writes multiple color attachments.
++        // ANGLE exposes those outputs to legacy shaders through EXT_draw_buffers.
++        private static string EnableLegacyDrawBuffers(string source)
++        {
++            if (source.IndexOf("gl_FragData", StringComparison.Ordinal) < 0)
++                return source;
++
++            const string extension = "#ifdef GL_EXT_draw_buffers\n#extension GL_EXT_draw_buffers : enable\n#endif\n";
++            var version = System.Text.RegularExpressions.Regex.Match(source,
++                @"\A\s*(?:(?://[^\r\n]*|/\*[\s\S]*?\*/)\s*)*#[ \t]*version[ \t]+([0-9]+)\b[^\r\n]*");
++            if (!version.Success)
++                return extension + source;
++            if (version.Groups[1].Value != "100")
++                return source;
++            return source.Insert(version.Length, "\n" + extension);
++        }
++#endif
+
+@@ -27,2 +47,6 @@
+             _glslCode = System.Text.Encoding.ASCII.GetString(shaderBytecode);
++#if IOS
++            if (stage == ShaderStage.Pixel)
++                _glslCode = EnableLegacyDrawBuffers(_glslCode);
++#endif
+
+@@ -34,2 +58,6 @@
+             // If the shader has already been created then return it.
++#if IOS
++            if (_sourceCompileFailure != null)
++                throw new InvalidOperationException(_sourceCompileFailure);
++#endif
+             if (_shaderHandle != -1)
+@@ -55,3 +83,17 @@
+
++#if IOS
++                string message = Stage + " shader compilation failed";
++                if (!String.IsNullOrWhiteSpace(log))
++                {
++                    string detail = log.Trim();
++                    message += ": " + (detail.Length <= 1024 ? detail : detail.Substring(0, 1024));
++                    // A source-line diagnostic is deterministic for this shader and
++                    // context. Let transient driver failures be retried normally.
++                    if (log.IndexOf("ERROR: 0:", StringComparison.Ordinal) >= 0)
++                        _sourceCompileFailure = message;
++                }
++                throw new InvalidOperationException(message);
++#else
+                 throw new InvalidOperationException("Shader Compilation Failed");
++#endif
+             }
+@@ -97,2 +139,5 @@
+         {
++#if IOS
++            _sourceCompileFailure = null;
++#endif
+             if (_shaderHandle != -1)
+diff --git a/MonoGame.Framework/Platform/Graphics/Shader/ShaderProgramCache.cs b/MonoGame.Framework/Platform/Graphics/Shader/ShaderProgramCache.cs
+--- a/MonoGame.Framework/Platform/Graphics/Shader/ShaderProgramCache.cs
++++ b/MonoGame.Framework/Platform/Graphics/Shader/ShaderProgramCache.cs
+@@ -86,2 +86,6 @@
+             // main drawing thread.
++            // Shader compilation may throw. Allocate the program only once both
++            // stages exist so retrying a failed effect cannot leak GL programs.
++            var vertexHandle = vertexShader.GetShaderHandle();
++            var pixelHandle = pixelShader.GetShaderHandle();
+             var program = GL.CreateProgram();
+@@ -89,6 +93,6 @@
+
+-            GL.AttachShader(program, vertexShader.GetShaderHandle());
++            GL.AttachShader(program, vertexHandle);
+             GraphicsExtensions.CheckGLError();
+
+-            GL.AttachShader(program, pixelShader.GetShaderHandle());
++            GL.AttachShader(program, pixelHandle);
+             GraphicsExtensions.CheckGLError();
+@@ -115,4 +119,4 @@
+                 Console.WriteLine(log);
+-                GL.DetachShader(program, vertexShader.GetShaderHandle());
+-                GL.DetachShader(program, pixelShader.GetShaderHandle());
++                GL.DetachShader(program, vertexHandle);
++                GL.DetachShader(program, pixelHandle);
+                 _graphicsDevice.DisposeProgram(program);
+diff --git a/MonoGame.Framework/Graphics/DxtUtil.cs b/MonoGame.Framework/Graphics/DxtUtil.cs
+index 0db0c30..e6830de 100644
+--- a/MonoGame.Framework/Graphics/DxtUtil.cs
++++ b/MonoGame.Framework/Graphics/DxtUtil.cs
+@@ -40,6 +40,7 @@
+ // 
+ using System;
+ using System.IO;
++using System.Runtime.InteropServices;
+ 
+ namespace Microsoft.Xna.Framework.Graphics
+ {
+@@ -168,6 +169,7 @@ namespace Microsoft.Xna.Framework.Graphics
+         internal static byte[] DecompressDxt3(Stream imageStream, int width, int height)
+         {
+             byte[] imageData = new byte[width * height * 4];
++            var pixels = MemoryMarshal.Cast<byte, uint>(imageData.AsSpan());
+ 
+             using (BinaryReader imageReader = new BinaryReader(imageStream))
+             {
+@@ -178,7 +180,7 @@ namespace Microsoft.Xna.Framework.Graphics
+                 {
+                     for (int x = 0; x < blockCountX; x++)
+                     {
+-                        DecompressDxt3Block(imageReader, x, y, blockCountX, width, height, imageData);
++                        DecompressDxt3Block(imageReader, x * 4, y * 4, width, height, pixels);
+ 					}
+                 }
+             }
+@@ -186,127 +188,44 @@ namespace Microsoft.Xna.Framework.Graphics
+             return imageData;
+         }
+ 
+-        private static void DecompressDxt3Block(BinaryReader imageReader, int x, int y, int blockCountX, int width, int height, byte[] imageData)
++        private static void DecompressDxt3Block(BinaryReader imageReader, int x, int y, int width, int height, Span<uint> pixels)
+         {
+-            byte a0 = imageReader.ReadByte();
+-			byte a1 = imageReader.ReadByte();
+-			byte a2 = imageReader.ReadByte();
+-			byte a3 = imageReader.ReadByte();
+-			byte a4 = imageReader.ReadByte();
+-			byte a5 = imageReader.ReadByte();
+-			byte a6 = imageReader.ReadByte();
+-			byte a7 = imageReader.ReadByte();
+-            
+-            ushort c0 = imageReader.ReadUInt16();
+-            ushort c1 = imageReader.ReadUInt16();
++            // Alpha uses four bits per pixel. The four RGB colors are shared by the entire block.
++            ulong alpha = imageReader.ReadUInt64();
++            ConvertRgb565ToRgb888(imageReader.ReadUInt16(), out byte r0, out byte g0, out byte b0);
++            ConvertRgb565ToRgb888(imageReader.ReadUInt16(), out byte r1, out byte g1, out byte b1);
++            uint indices = imageReader.ReadUInt32();
+ 
+-			byte r0, g0, b0;
+-			byte r1, g1, b1;
+-			ConvertRgb565ToRgb888(c0, out r0, out g0, out b0);
+-			ConvertRgb565ToRgb888(c1, out r1, out g1, out b1);
+-
+-            uint lookupTable = imageReader.ReadUInt32();
+-
+-			int alphaIndex = 0;
+-            for (int blockY = 0; blockY < 4; blockY++)
++            Span<uint> colors = stackalloc uint[4]
+             {
+-                for (int blockX = 0; blockX < 4; blockX++)
++                PackRgb(r0, g0, b0),
++                PackRgb(r1, g1, b1),
++                PackRgb((2 * r0 + r1) / 3, (2 * g0 + g1) / 3, (2 * b0 + b1) / 3),
++                PackRgb((r0 + 2 * r1) / 3, (g0 + 2 * g1) / 3, (b0 + 2 * b1) / 3),
++            };
++
++            int columns = Math.Min(4, width - x);
++            int rows = Math.Min(4, height - y);
++            for (int row = 0; row < rows; row++)
++            {
++                uint rowColors = indices >> (row * 8);
++                uint rowAlpha = (uint)(alpha >> (row * 16));
++                int offset = (y + row) * width + x;
++                for (int col = 0; col < columns; col++)
+                 {
+-					byte r = 0, g = 0, b = 0, a = 0;
+-
+-                    uint index = (lookupTable >> 2 * (4 * blockY + blockX)) & 0x03;
+-					
+-					switch (alphaIndex)
+-					{
+-						case 0:
+-							a = (byte)((a0 & 0x0F) | ((a0 & 0x0F) << 4));
+-							break;
+-						case 1:
+-							a = (byte)((a0 & 0xF0) | ((a0 & 0xF0) >> 4));
+-							break;
+-						case 2:
+-							a = (byte)((a1 & 0x0F) | ((a1 & 0x0F) << 4));
+-							break;
+-						case 3:
+-							a = (byte)((a1 & 0xF0) | ((a1 & 0xF0) >> 4));
+-							break;
+-						case 4:
+-							a = (byte)((a2 & 0x0F) | ((a2 & 0x0F) << 4));
+-							break;
+-						case 5:
+-							a = (byte)((a2 & 0xF0) | ((a2 & 0xF0) >> 4));
+-							break;
+-						case 6:
+-							a = (byte)((a3 & 0x0F) | ((a3 & 0x0F) << 4));
+-							break;
+-						case 7:
+-							a = (byte)((a3 & 0xF0) | ((a3 & 0xF0) >> 4));
+-							break;
+-						case 8:
+-							a = (byte)((a4 & 0x0F) | ((a4 & 0x0F) << 4));
+-							break;
+-						case 9:
+-							a = (byte)((a4 & 0xF0) | ((a4 & 0xF0) >> 4));
+-							break;
+-						case 10:
+-							a = (byte)((a5 & 0x0F) | ((a5 & 0x0F) << 4));
+-							break;
+-						case 11:
+-							a = (byte)((a5 & 0xF0) | ((a5 & 0xF0) >> 4));
+-							break;
+-						case 12:
+-							a = (byte)((a6 & 0x0F) | ((a6 & 0x0F) << 4));
+-							break;
+-						case 13:
+-							a = (byte)((a6 & 0xF0) | ((a6 & 0xF0) >> 4));
+-							break;
+-						case 14:
+-							a = (byte)((a7 & 0x0F) | ((a7 & 0x0F) << 4));
+-							break;
+-						case 15:
+-							a = (byte)((a7 & 0xF0) | ((a7 & 0xF0) >> 4));
+-							break;
+-					}
+-					++alphaIndex;
+-
+-                    switch (index)
+-                    {
+-						case 0:
+-							r = r0;
+-							g = g0;
+-							b = b0;
+-							break;
+-						case 1:
+-							r = r1;
+-							g = g1;
+-							b = b1;
+-							break;
+-						case 2:
+-							r = (byte)((2 * r0 + r1) / 3);
+-							g = (byte)((2 * g0 + g1) / 3);
+-							b = (byte)((2 * b0 + b1) / 3);
+-							break;
+-						case 3:
+-							r = (byte)((r0 + 2 * r1) / 3);
+-							g = (byte)((g0 + 2 * g1) / 3);
+-							b = (byte)((b0 + 2 * b1) / 3);
+-							break;
+-					}
+-
+-					int px = (x << 2) + blockX;
+-					int py = (y << 2) + blockY;
+-					if ((px < width) && (py < height))
+-					{
+-						int offset = ((py * width) + px) << 2;
+-						imageData[offset] = r;
+-						imageData[offset + 1] = g;
+-						imageData[offset + 2] = b;
+-						imageData[offset + 3] = a;
+-					}
+-				}
++                    uint pixel = colors[(int)(rowColors & 3)] | (((rowAlpha & 15) * 17) << 24);
++                    pixels[offset + col] = BitConverter.IsLittleEndian ? pixel : System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(pixel);
++                    rowColors >>= 2;
++                    rowAlpha >>= 4;
++                }
+             }
+         }
+-		
++
++        private static uint PackRgb(int r, int g, int b)
++        {
++            return (uint)(r | (g << 8) | (b << 16));
++        }
++
+         internal static byte[] DecompressDxt5(byte[] imageData, int width, int height)
+         {
+             using (MemoryStream imageStream = new MemoryStream(imageData))
+diff --git a/MonoGame.Framework/Utilities/LzxStream/LzxDecoderStream.cs b/MonoGame.Framework/Utilities/LzxStream/LzxDecoderStream.cs
+index 10f9c91..2d11cd5 100644
+--- a/MonoGame.Framework/Utilities/LzxStream/LzxDecoderStream.cs
++++ b/MonoGame.Framework/Utilities/LzxStream/LzxDecoderStream.cs
+@@ -3,6 +3,7 @@
+ // file 'LICENSE.txt', which is part of this source code package.
+ 
+ using System;
++using System.Buffers;
+ using System.IO;
+ using Microsoft.Xna.Framework.Content;
+ 
+@@ -18,7 +19,27 @@ namespace MonoGame.Framework.Utilities
+             dec = new LzxDecoder(16);
+ 
+             // TODO: Rewrite using block decompression like Lz4DecoderStream
+-            Decompress(input, decompressedSize, compressedSize);
++            // The LZX bit reader consumes individual bytes. Keep normal-sized
++            // file payloads in memory while leaving large assets on the streaming path.
++            if (input is FileStream && compressedSize > 0 && compressedSize <= 4 * 1024 * 1024
++                && compressedSize <= input.Length - input.Position)
++            {
++                byte[] buffer = ArrayPool<byte>.Shared.Rent(compressedSize);
++                try
++                {
++                    input.ReadExactly(buffer.AsSpan(0, compressedSize));
++                    using (var compressed = new MemoryStream(buffer, 0, compressedSize, writable: false))
++                        Decompress(compressed, decompressedSize, compressedSize);
++                }
++                finally
++                {
++                    ArrayPool<byte>.Shared.Return(buffer);
++                }
++            }
++            else
++            {
++                Decompress(input, decompressedSize, compressedSize);
++            }
+         }
+ 
+         // Decompress into MemoryStream
+@@ -91,6 +112,10 @@ namespace MonoGame.Framework.Utilities
+ 
+         #region Stream internals
+ 
++        public override int ReadByte() => decompressedStream.ReadByte();
++
++        public override int Read(Span<byte> buffer) => decompressedStream.Read(buffer);
++
+         public override int Read(byte[] buffer, int offset, int count)
+         {
+             return decompressedStream.Read(buffer, offset, count);
+diff --git a/MonoGame.Framework/Content/ContentManager.cs b/MonoGame.Framework/Content/ContentManager.cs
+--- a/MonoGame.Framework/Content/ContentManager.cs
++++ b/MonoGame.Framework/Content/ContentManager.cs
+@@ -271,2 +271,2 @@
+-#if DESKTOPGL || WINDOWS
++#if DESKTOPGL || WINDOWS || IOS
+                 if (Path.IsPathRooted(assetPath))                

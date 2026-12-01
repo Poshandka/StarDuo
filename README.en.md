@@ -1,10 +1,10 @@
-# StarDuo 2.0
+# StarDuo 2.1
 
-[简体中文](README.md) · [2.0 release notes](RELEASES/2.0.md) · [Mac build guide (Chinese)](docs/BUILD.zh-CN.md) · [Windows guide (Chinese)](docs/WINDOWS.zh-CN.md) · [Version 1.0](https://github.com/Poshandka/StarDuo/releases/tag/v1.0)
+[Project source ZIP](https://github.com/Poshandka/StarDuo/releases/download/v2.1/StarDuo-2.1-source.zip) · [Windows x64 offline kit](https://github.com/Poshandka/StarDuo/releases/download/v2.1/StarDuo-2.1-Windows-x64.zip) · [简体中文](README.md) · [2.1 release notes](RELEASES/2.1.md) · [Mac build guide (Chinese)](docs/BUILD.zh-CN.md) · [Windows guide (Chinese)](docs/WINDOWS.zh-CN.md) · [Version 1.0](https://github.com/Poshandka/StarDuo/releases/tag/v1.0)
 
 Play Stardew Valley on an iPad or unfolded Duo in portrait with the farm on top, a touch screen below and controls on either side of it. A standard iPhone can play the game in landscape or serve as a second screen for an iPad, Mac or Windows PC on the same local network.
 
-StarDuo 2.0 uses the **Steam 1.6.15.24356** PC game core. Build a complete unsigned IPA or a desktop game on your own computer using your copy of the game. The mobile app appears as **Stardew, build 144**.
+StarDuo 2.1 uses the **Steam 1.6.15.24356** PC game core. Build a complete unsigned IPA or a desktop game on your own computer using your copy of the game. The mobile app appears as **Stardew**. [Current source build number](APP_BUILD)
 
 ## Playing with two screens
 
@@ -21,7 +21,7 @@ StarDuo 2.0 uses the **Steam 1.6.15.24356** PC game core. Build a complete unsig
 
 **Use an iPhone as a second screen.** Connect both devices to the same local network. Enter the game on the iPad, or press **F8** in the Mac or Windows game to display the pairing code. On the iPhone, open Stardew, choose **Second screen**, select the host and enter the six-digit code when prompted. Choose the saved host on later visits. Both screens control the same farmer.
 
-**Play on a farm together.** Each player launches the game. One hosts a farm through the game’s co-op menu and the other joins with a separate farmer. An earlier PC-core build was checked with a Mac host app and a Duo simulator taking turns hosting. Both ends saw two players. Farm co-op between the build 144 Mac app and a physical iOS device, including rejoining after locking the device, still awaits verification.
+**Play on a farm together.** Each player launches the game. One hosts a farm through the game’s co-op menu and the other joins with a separate farmer. An earlier PC-core build was checked with a Mac host app and a Duo simulator taking turns hosting. Both ends saw two players. Farm co-op between the 2.1 Mac app and a physical iOS device, including rejoining after locking the device, still awaits verification.
 
 ## Devices and verification
 
@@ -30,28 +30,28 @@ StarDuo 2.0 uses the **Steam 1.6.15.24356** PC game core. Build a complete unsig
 | iPhone | The app targets iOS 18.0 or later. Standard iPhones use landscape for both the game and second-screen mode. |
 | iPad | The app targets iPadOS 18.0 or later. Landscape uses the whole screen. Portrait divides it equally between the game and the touch panel. An iPad can also host an iPhone second screen. |
 | iPhone Duo | Uses the same IPA. The unfolded device supports the half-and-half portrait layout and landscape. The unfolded layout has been checked in a Duo simulator. |
-| Mac | Build on an Apple silicon Mac. The desktop app declares macOS 12.0 as its minimum. Rosetta is required to run the Steam x64 game on Apple silicon. Building an IPA also requires a system that can run Xcode 27.2. |
+| Mac | Intel Macs build the IPA with Xcode 26.3 Universal on Sequoia 15.6 or later in the 15.x series, or on Tahoe 26.x. Apple silicon Macs use Xcode 27.2. The desktop app targets macOS 12.0 or later. Running the Steam x64 game on Apple silicon requires Rosetta. |
 | Windows | Windows 11 x64 on Intel or AMD. Build the Windows game from source or generate an IPA using the matching offline kit. |
 
 The iPhone 12 and iPad (10th generation) are examples that meet the OS requirement. Apple lists other compatible models in its support guides. [iOS 18 models](https://support.apple.com/en-us/104985) · [iPadOS 18 models](https://support.apple.com/en-us/104986)
 
-Earlier builds were paired using a physical iPad as the host and an iPhone 17 as its second screen. The build 144 iOS device update was compiled and its package checked. The latest landscape toolbar and status display positions still await a device check. Windows IPA packaging was previously run under x64 emulation on Windows 11 ARM64. Testing on physical Intel and AMD PCs is pending.
+Earlier builds were paired using a physical iPad as the host and an iPhone 17 as its second screen. Windows IPA packaging was previously run under x64 emulation on Windows 11 ARM64. Testing on physical Intel and AMD PCs is pending. The build 178 Mac x64 tools were exercised under Rosetta with Xcode 27.2 linking the IPA. An end-to-end build on a physical Intel Mac with Xcode 26.3 is still unverified.
 
 ## Build a complete IPA
 
-### Apple silicon Mac
+### Intel and Apple silicon Macs
 
-Install Xcode 27.2 with the iPhoneOS 27.2 SDK and Python 3.12 or later. Download and extract the source. Open Terminal in the project directory and replace the quoted path with your macOS Steam game folder.
+Install a native Python 3.12 or later. On Intel, install **Xcode 26.3 Universal** with the iPhoneOS 26.2 SDK. On Apple silicon, use **Xcode 27.2** with the iPhoneOS 27.2 SDK. Open Xcode once to finish setup. Download the source revision that supports your Mac, open Terminal in the project directory, and replace the quoted path with your macOS Steam game folder. Both architectures compile the game core and second-screen interface locally. [Apple developer downloads](https://developer.apple.com/download/all/)
 
 ```sh
 python3 starduo.py "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"
 ```
 
-The result is `~/Downloads/Stardew-2.0.ipa`, including the game assets. Sign it before installing. The first build downloads public dependencies and later builds reuse the cache. If the device already has separately imported game assets, add `--update-only` on the Mac to build a smaller update and install it with the same signing identity and app identifier. Devices using assets bundled inside the app can be updated with another complete IPA. [Mac build and icon instructions (Chinese)](docs/BUILD.zh-CN.md)
+The result is `~/Downloads/Stardew-2.1.ipa`, including the game assets. Sign it before installing. The first build downloads public dependencies and later builds reuse the cache. If the device already has separately imported game assets, add `--update-only` on the Mac to build a smaller update and install it with the same signing identity and app identifier. Devices using assets bundled inside the app can be updated with another complete IPA. [Mac build and icon instructions (Chinese)](docs/BUILD.zh-CN.md)
 
 ### Windows 11 x64
 
-**Building an IPA on Windows requires the build 144 Windows x64 offline kit.** GitHub provides the source and build instructions. A maintainer can create the kit on a configured Apple silicon Mac with the matching macOS Steam game using `python3 starduo.py --windows-kit "/path/to/Stardew Valley"`. [Offline kit build instructions (Chinese)](docs/BUILD.zh-CN.md)
+Download the **Windows x64 offline kit** from this release. It includes the tools to build an IPA from your own supported Windows Steam installation. [Download the kit](https://github.com/Poshandka/StarDuo/releases/download/v2.1/StarDuo-2.1-Windows-x64.zip) · [Rebuild the kit from source](docs/BUILD.zh-CN.md)
 
 Extract the complete kit, open PowerShell in its directory and replace the path with your Windows Steam game folder.
 
@@ -59,7 +59,7 @@ Extract the complete kit, open PowerShell in its directory and replace the path 
 .\starduo.cmd "D:\SteamLibrary\steamapps\common\Stardew Valley"
 ```
 
-The result is `output\Stardew-2.0.ipa`. The kit includes the x64 runtime and matching iOS template. It checks 11 game program files and 3,561 assets and can run entirely offline. Repeated runs keep earlier outputs. Sign the IPA before installing it on a device. [Windows instructions (Chinese)](docs/WINDOWS.zh-CN.md)
+The result is `output\Stardew-2.1.ipa`. The kit includes the x64 runtime and matching iOS template. It checks 11 game program files and 3,561 assets and can run entirely offline. Repeated runs keep earlier outputs. Sign the IPA before installing it on a device. [Windows instructions (Chinese)](docs/WINDOWS.zh-CN.md)
 
 ## Build the desktop game
 
@@ -67,8 +67,8 @@ Both desktop games can be built directly from source. Replace the example path w
 
 | Platform | Run in the project directory | Extract and open |
 | --- | --- | --- |
-| Apple silicon Mac | `python3 starduo.py --desktop "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"` | `Stardew-2.0-Mac.zip` in Downloads → `Stardew.app` |
-| Windows 11 x64 | `.\starduo.cmd --desktop "D:\SteamLibrary\steamapps\common\Stardew Valley"` | `output\Stardew-2.0-Windows-x64.zip` → `Stardew\Stardew.exe` |
+| Intel or Apple silicon Mac | `python3 starduo.py --desktop "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"` | `Stardew-2.1-Mac.zip` in Downloads → `Stardew.app` |
+| Windows 11 x64 | `.\starduo.cmd --desktop "D:\SteamLibrary\steamapps\common\Stardew Valley"` | `output\Stardew-2.1-Windows-x64.zip` → `Stardew\Stardew.exe` |
 
 The desktop game uses SMAPI to load the iPhone companion. Keep the extracted game folder together.
 
@@ -78,6 +78,6 @@ StarDuo’s Apple host and parts of its touch interface use code from nxnative. 
 
 StarDuo is an independent fan project with no official affiliation with ConcernedApe, Nintendo or Valve. The game, its assets and trademarks belong to their respective owners. The open-source licenses cover the corresponding project code and components. Redistributing game assets or modified game binaries requires separate rights to do so. [Component licenses and notices](LICENSES.txt)
 
-GitHub hosts the adaptation source, build instructions and checksums. Use Steam game files you have the right to use and build your packages locally. Keep game files, extracted assets, the generated guide, saves, pairing data and signing certificates on your computer. Please do not share or request game files, keys or unauthorized download links in this repository.
+GitHub hosts the adaptation source, build instructions, checksums and Windows offline kit. Use Steam game files you have the right to use and build your packages locally. Keep game files, extracted assets, the generated guide, saves, pairing data and signing certificates on your computer. Please do not share or request game files, keys or unauthorized download links in this repository.
 
 If a file or release page appears to infringe your copyright or trademark, identify the content and include the page link in a report to GitHub. [GitHub copyright and trademark reporting](https://docs.github.com/en/site-policy/content-removal-policies/submitting-content-removal-requests)

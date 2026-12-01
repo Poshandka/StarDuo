@@ -18,6 +18,7 @@ public sealed class ModDiagnostics
     private ModLaunchRecord? lastFailure;
     private int writeQueued;
     private bool recoveryRequested;
+    private bool launchSuspended;
     public ModLaunchRecord? Previous { get; }
     public bool PreviousIncomplete { get; }
     public string? ReadError { get; }
@@ -56,11 +57,26 @@ public sealed class ModDiagnostics
     public void Begin(IEnumerable<string> selectedIDs, bool safeMode)
     {
         if (PreviousIncomplete && Previous is { } previous) ArchiveFailure(previous);
-        lock (gate)
-            Volatile.Write(ref current, new(1, Guid.NewGuid().ToString("N"), DateTime.UtcNow, safeMode,
-                false, false, "preparing", "", "", selectedIDs.ToArray(), Array.Empty<ModLoadResult>()));
-        Persist();
+        lock (ioGate)
+        {
+            launchSuspended = false;
+            lock (gate)
+                Volatile.Write(ref current, new(1, Guid.NewGuid().ToString("N"), DateTime.UtcNow, safeMode,
+                    false, false, "preparing", "", "", selectedIDs.ToArray(), Array.Empty<ModLoadResult>()));
+            Persist();
+        }
         CancelRecoveryRequest(); // Consume the user's one-launch request only after recording this attempt.
+    }
+
+    public void SetLaunchSuspended(bool suspended)
+    {
+        // Keep queued Mod writes from restoring the unfinished-launch marker.
+        lock (ioGate)
+        {
+            if (launchSuspended == suspended) return;
+            launchSuspended = suspended;
+            Persist();
+        }
     }
 
     public void Notify(string id, string state, string reason, string details)
@@ -188,7 +204,7 @@ public sealed class ModDiagnostics
             {
                 string json = JsonSerializer.Serialize(record, Json);
                 AtomicWrite(lastFile, json);
-                if (!record.Healthy) AtomicWrite(pendingFile, json);
+                if (!record.Healthy && !launchSuspended) AtomicWrite(pendingFile, json);
                 else if (File.Exists(pendingFile)) File.Delete(pendingFile);
                 PersistenceError = null;
             }

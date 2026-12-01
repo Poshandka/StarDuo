@@ -1,4 +1,5 @@
 #if PRECOMPILED_PC_CORE
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -11,16 +12,26 @@ using StardewValley.Monsters;
 using Microsoft.Xna.Framework;
 
 /// <summary>Transactional midday saves using the original game serializer.</summary>
-internal sealed class MobileCheckpoint(MobileWorld world)
+internal sealed class MobileCheckpoint(MobileWorld world, Func<bool>? coveredStartup = null)
 {
     internal sealed record Actor(string Name,string Location,float X,float Y,int Facing);
     internal sealed record StoredFile(string Path,long Bytes,string Sha256);
     internal sealed record Record(int Format,ulong FarmId,int Year,string Season,int Day,int Time,int Interval,
         string Location,bool Structure,float X,float Y,int Facing,int Tool,int Health,float Energy,
         string SaveKey,Actor[] Actors,StoredFile[] Files,DateTime SavedUtc);
+    private sealed record Pointer(string Generation,string? SaveKey);
+    private sealed record Candidate(Record Record,string Folder);
+    internal const int PreviousSelection=2;
     public static string? SaveRootOverride {get;private set;}
+    private static string? ModCheckpointWriteFolder {get;set;}
+    internal static string? CurrentModSaveFolder => ModCheckpointWriteFolder ??
+        (instance?.restoring is { } record && SaveRootOverride is { } saves ? Path.Combine(saves, record.SaveKey) : null);
     internal static string? TestSaveRoot {get;set;}
     internal static bool StockFarmRestore {get;set;}
+    internal static int ResumeSelection {get;set;}=-1;
+    internal static Func<bool>? ModStartupReady {get;set;}
+    internal static Action? NotifyModSaving {get;set;}
+    internal static Action? NotifyModSaved {get;set;}
     public static bool Saving {get;private set;}
     private static MobileCheckpoint? instance;
     private readonly string root=Path.Combine(
@@ -36,12 +47,20 @@ internal sealed class MobileCheckpoint(MobileWorld world)
     private Action? advanceLoad;
     private FieldInfo? hooksField;
     private StardewValley.Mods.ModHooks? originalHooks;
-    private bool attempted,warpStarted;
+    private bool attempted,warpStarted,previousQueued,usingPrevious,directSpawn,blockSaving;
+    private bool acceleratedWarp;
+    private long gameLoadStarted, warpRequested;
+    private readonly ConcurrentDictionary<string,double> loadTimings=new();
     private string? lastState;
     public int Status {get;private set;}
     internal bool IsRestoring => restoring != null;
+    internal bool WaitingForStartupResume => IsRestoring || (!attempted && ResumeSelection > 0 && !MobileWorld.Ready);
+    internal bool CanStartBeforeFirstDraw => ResumeSelection > 0 && coveredStartup?.Invoke() == true;
     public string? Error {get;private set;}
     public double LastMilliseconds {get;private set;}
+    internal IReadOnlyDictionary<string,double> LoadTimings=>loadTimings;
+    internal object? ResumeOutcome {get;private set;}
+    internal Action<bool,bool>? OfferRecovery {get;set;}
     public object Diagnostic=>new {status=Status,error=Error,saveMilliseconds=LastMilliseconds,restoring=restoring!=null,
         root,lastSavedState=lastState};
     public void Register()=>instance=this;
@@ -59,20 +78,36 @@ internal sealed class MobileCheckpoint(MobileWorld world)
                     if(Game1.currentLoader?.Current==progress||Stopwatch.GetElapsedTime(start).TotalMilliseconds>=9)break;
                 }
             }
-            Restore();
+            // The original loader can leave IsProcessing set after an unreadable
+            // save. Its exited enumerator and the absence of a world are decisive.
+            if(Game1.currentLoader==null && !MobileWorld.Ready)
+                FailResume(new InvalidDataException("The game could not load the checkpoint."),true);
+            else Restore();
             if(restoring==null)FinishStockLoad();
             return;
         }
-        if(!attempted&&presentationReady&&Game1.activeClickableMenu is TitleMenu&&!SaveGame.IsProcessing)
+        if(presentationReady&&Game1.activeClickableMenu is TitleMenu&&!SaveGame.IsProcessing)
         {
+            blockSaving=false;
+            if((attempted&&!previousQueued)||ModStartupReady?.Invoke()==false)return;
             attempted=true;
-            if(Environment.GetEnvironmentVariable("STARDUO_INTEGRATION_TEST")!="1"||Environment.GetEnvironmentVariable("STARDUO_MOBILE_RESUME_TEST")=="1")TryResume();
+            bool retry=previousQueued;previousQueued=false;
+#if MACOS_PC_CORE
+            bool resume = ResumeSelection != 0;
+#else
+            // The mobile launcher uses -1 until the player chooses an action.
+            bool resume = ResumeSelection > 0;
+#endif
+            if (Environment.GetEnvironmentVariable("STARDUO_INTEGRATION_TEST") == "1")
+                resume = ResumeSelection != 0 && Environment.GetEnvironmentVariable("STARDUO_MOBILE_RESUME_TEST") == "1";
+            if (retry || resume) TryResume(retry || ResumeSelection == PreviousSelection);
         }
     }
+    internal void QueuePrevious()=>previousQueued=true;
     public bool Save(string reason)
     {
         if(Environment.GetEnvironmentVariable("STARDUO_RECOVERY_MODE")=="1")return false;
-        if(Saving)return false;
+        if(Saving||blockSaving||IsRestoring)return false;
         if(!MobileWorld.Ready||Game1.IsMultiplayer||Game1.eventUp||Game1.currentMinigame!=null||Game1.player.health<=0||SaveGame.IsProcessing)
         {Status=-1;return false;}
         string state=$"{Game1.uniqueIDForThisGame}:{Game1.year}:{Game1.dayOfMonth}:{Game1.timeOfDay}:{Game1.currentLocation.NameOrUniqueName}:{Game1.player.Position}";
@@ -94,7 +129,13 @@ internal sealed class MobileCheckpoint(MobileWorld world)
             player.FacingDirection,player.CurrentToolIndex,player.health,player.Stamina,key,actors,[],DateTime.UtcNow);
         try
         {
-            Directory.CreateDirectory(saves);Status=1;Error=null;Saving=true;
+            string saveFolder=Path.Combine(saves,key);
+            Directory.CreateDirectory(saveFolder);Status=1;Error=null;Saving=true;
+            SaveRootOverride=saves+Path.DirectorySeparatorChar;
+            ModCheckpointWriteFolder=saveFolder;
+            // Let SMAPI mods write their current state before the game copies
+            // the farmer and location data into the checkpoint.
+            NotifyModSaving?.Invoke();
             // The normal PC save omits temporary mine instances. Keep the
             // current location with the game's own polymorphic XML serializer.
             using(var stream=File.Create(Path.Combine(pending,"location.xml")))
@@ -104,7 +145,6 @@ internal sealed class MobileCheckpoint(MobileWorld world)
             using(var stream=File.Create(Path.Combine(pending,"map.tbin")))
                 xTile.Format.FormatManager.Instance.BinaryFormat.Store(location.Map,stream);
             if(location is MineShaft mine)AtomicJson(Path.Combine(pending,"mine.json"),CaptureMineFields(mine));
-            SaveRootOverride=saves+Path.DirectorySeparatorChar;
             using(var iterator=SaveGame.Save())
                 while(iterator.MoveNext())Thread.Sleep(1);
             if(!File.Exists(Path.Combine(saves,key,key)))throw new IOException("The game did not finish its checkpoint file.");
@@ -113,47 +153,126 @@ internal sealed class MobileCheckpoint(MobileWorld world)
             record=record with{Files=files};
             AtomicJson(Path.Combine(pending,"resume.json"),record);
             Directory.CreateDirectory(Path.GetDirectoryName(saved)!);Directory.Move(pending,saved);
-            AtomicJson(Path.Combine(root,"latest.json"),new Dictionary<string,string>{{"generation",generation}});
+            AtomicJson(Path.Combine(root,"latest.json"),new Dictionary<string,string>{{"generation",generation},{"saveKey",key}});
             lastState=state;Status=2;
             Console.WriteLine($"[StarDuo checkpoint] committed reason={reason} farm={record.FarmId} location={record.Location} time={record.Time}");
-            return true;
         }
         catch(Exception error)
         {Status=-2;Error=error.ToString();Console.WriteLine("[StarDuo checkpoint] failed: "+error);return false;}
         finally
         {
-            SaveRootOverride=null;Saving=false;LastMilliseconds=elapsed.Elapsed.TotalMilliseconds;
+            ModCheckpointWriteFolder=null;SaveRootOverride=null;Saving=false;LastMilliseconds=elapsed.Elapsed.TotalMilliseconds;
             Console.WriteLine($"[StarDuo checkpoint] duration={LastMilliseconds:F1}ms status={Status}");
         }
+        NotifyModSaved?.Invoke();
+        return true;
     }
-    public bool TryResume()
+    private static bool CheckpointError(Exception error)=>error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException;
+    private static bool IsName(string? value)=>!string.IsNullOrEmpty(value)&&value is not ("." or "..")&&Path.GetFileName(value)==value;
+    private static Pointer? ReadPointer(string root)
     {
-        if(Environment.GetEnvironmentVariable("STARDUO_RECOVERY_MODE")=="1")return false;
         try
         {
-            string pointer=Path.Combine(root,"latest.json");if(!File.Exists(pointer))return false;
-            var data=JsonSerializer.Deserialize<Dictionary<string,string>>(File.ReadAllText(pointer))!;
-            string generation=data["generation"];
-            if(generation.Length>80||Path.GetFileName(generation)!=generation||generation.Contains(".."))throw new InvalidDataException("Invalid checkpoint generation.");
-            string directory=Path.Combine(root,"Complete",generation);
-            var record=JsonSerializer.Deserialize<Record>(File.ReadAllText(Path.Combine(directory,"resume.json")))!;
-            if(record.Format!=1||record.Health<=0||!float.IsFinite(record.X)||!float.IsFinite(record.Y)||!float.IsFinite(record.Energy)||
-                record.Time<600||record.Time>2600||Path.GetFileName(record.SaveKey)!=record.SaveKey||record.Files.Length>20000)
-                throw new InvalidDataException("Invalid checkpoint metadata.");
-            foreach(var file in record.Files)
+            var data=JsonSerializer.Deserialize<Dictionary<string,string>>(File.ReadAllText(Path.Combine(root,"latest.json")));
+            if(data==null||!data.TryGetValue("generation",out var id)||!IsName(id)||id.Length>80||id.Contains(".."))return null;
+            data.TryGetValue("saveKey",out var key);
+            return new(id,IsName(key)?key:null);
+        }
+        catch(Exception error)when(CheckpointError(error)){return null;}
+    }
+    private static Candidate? ReadCandidate(string folder)
+    {
+        try
+        {
+            var record=JsonSerializer.Deserialize<Record>(File.ReadAllText(Path.Combine(folder,"resume.json")));
+            if(record==null||record.Format!=1||record.Health<=0||!float.IsFinite(record.X)||!float.IsFinite(record.Y)||!float.IsFinite(record.Energy)||
+                record.Time<600||record.Time>2600||!IsName(record.SaveKey)||string.IsNullOrEmpty(record.Location)||
+                record.Actors==null||record.Files==null||record.Files.Length>20000)return null;
+            string save=Path.Combine("Saves",record.SaveKey,record.SaveKey);
+            if(!record.Files.Any(file=>file?.Path==save)||!record.Files.Any(file=>file?.Path=="location.xml")||
+                !File.Exists(Path.Combine(folder,save))||!File.Exists(Path.Combine(folder,"location.xml")))return null;
+            return new(record,folder);
+        }
+        catch(Exception error)when(CheckpointError(error)){return null;}
+    }
+    private static Candidate? Latest(string root,Pointer? pointer)
+        =>pointer==null?null:ReadCandidate(Path.Combine(root,"Complete",pointer.Generation));
+    private static IEnumerable<Candidate> Earlier(string root,Pointer? pointer,Candidate? latest)
+    {
+        string[] folders;
+        try { folders=Directory.GetDirectories(Path.Combine(root,"Complete")); }
+        catch(Exception error)when(CheckpointError(error)){yield break;}
+        string? key=latest?.Record.SaveKey??pointer?.SaveKey;
+        var older=folders.OrderByDescending(folder=>folder,StringComparer.Ordinal)
+            .Where(folder=>pointer==null||string.CompareOrdinal(Path.GetFileName(folder),pointer.Generation)<0)
+            .Select(ReadCandidate).OfType<Candidate>();
+        if(key==null)
+        {
+            // A damaged old pointer need not identify the farm. Only offer
+            // recovery here when the surviving history is unambiguous.
+            var candidates=older.ToArray();
+            if(candidates.Select(value=>value.Record.SaveKey).Distinct(StringComparer.Ordinal).Take(2).Count()==1)
+                foreach(var candidate in candidates)yield return candidate;
+            yield break;
+        }
+        foreach(var candidate in older)
+            if(candidate.Record.SaveKey==key)yield return candidate;
+    }
+    internal static (bool Latest,bool Earlier) LaunchOptions(string documents)
+    {
+        var root=Path.Combine(documents,"Checkpoints");
+        var pointer=ReadPointer(root);
+        var latest=Latest(root,pointer);
+        return (latest!=null,Earlier(root,pointer,latest).Any());
+    }
+    private static bool Verify(Candidate candidate)
+    {
+        try
+        {
+            foreach(var file in candidate.Record.Files)
             {
-                string path=Path.GetFullPath(Path.Combine(directory,file.Path));
-                if(!path.StartsWith(directory+Path.DirectorySeparatorChar,StringComparison.Ordinal)||new FileInfo(path).Length!=file.Bytes||Hash(path)!=file.Sha256)
-                    throw new InvalidDataException("The checkpoint is incomplete or has changed.");
+                if(file is null||string.IsNullOrEmpty(file.Path))return false;
+                string path=Path.GetFullPath(Path.Combine(candidate.Folder,file.Path));
+                if(!path.StartsWith(candidate.Folder+Path.DirectorySeparatorChar,StringComparison.Ordinal)||
+                    new FileInfo(path).Length!=file.Bytes||Hash(path)!=file.Sha256)return false;
             }
-            restoring=record;restoringRoot=directory;warpStarted=false;
+            return true;
+        }
+        catch(Exception error)when(CheckpointError(error)||error is ArgumentException){return false;}
+    }
+    public bool TryResume(bool earlier=false)
+    {
+        if(Environment.GetEnvironmentVariable("STARDUO_RECOVERY_MODE")=="1")return false;
+        usingPrevious=earlier;
+        bool loadStarted=false;
+        try
+        {
+            long checking=Stopwatch.GetTimestamp();
+            var pointer=ReadPointer(root);var latest=Latest(root,pointer);
+            if(!earlier&&pointer==null&&!File.Exists(Path.Combine(root,"latest.json")))return false;
+            var candidate=earlier?Earlier(root,pointer,latest).FirstOrDefault(Verify):latest;
+            if(candidate==null||!earlier&&!Verify(candidate))throw new InvalidDataException("The checkpoint is incomplete or has changed.");
+            var (record,directory)=candidate;
+            Error=null;ResumeOutcome=null;
+            Timed("checkpointVerification",checking);
+            restoring=record;restoringRoot=directory;warpStarted=directSpawn=acceleratedWarp=false;
+            warpRequested=0;
             SaveRootOverride=Path.Combine(directory,"Saves")+Path.DirectorySeparatorChar;
             if(StockFarmRestore)PrepareStockLoad();
-            Game1.exitActiveMenu();SaveGame.Load(record.SaveKey);
+            gameLoadStarted=Stopwatch.GetTimestamp();
+            Game1.exitActiveMenu();loadStarted=true;SaveGame.Load(record.SaveKey);
             Console.WriteLine("[StarDuo checkpoint] loading "+record.SaveKey);return true;
         }
         catch(Exception error)
-        {FinishStockLoad();SaveRootOverride=null;restoring=null;Error=error.ToString();Status=-2;Console.WriteLine("[StarDuo checkpoint] resume failed: "+error);return false;}
+        {FailResume(error,loadStarted);return false;}
+    }
+    private void FailResume(Exception error,bool loadStarted)
+    {
+        FinishStockLoad();SaveRootOverride=null;restoring=null;restoringLocation=null;blockSaving=loadStarted;
+        Error=error.ToString();Status=-2;
+        Console.WriteLine("[StarDuo checkpoint] resume failed: "+error);
+        var pointer=ReadPointer(root);
+        OfferRecovery?.Invoke(loadStarted,!loadStarted&&!usingPrevious&&Earlier(root,pointer,Latest(root,pointer)).Any());
     }
     private void PrepareStockLoad()
     {
@@ -165,34 +284,63 @@ internal sealed class MobileCheckpoint(MobileWorld world)
         advanceLoad=method.IsStatic?method.CreateDelegate<Action>():method.CreateDelegate<Action>(Game1.game1);
         originalHooks=hooks;
         hooksField.SetValue(null,new StockLoadHooks());
+#if !MACOS_PC_CORE
+        StarDuo.ModRuntime.CheckpointSpawn.PlaceFarmer=PlaceFarmerAtCheckpoint;
+#endif
     }
     private void FinishStockLoad()
     {
         if(originalHooks!=null && hooksField?.GetValue(null) is StockLoadHooks)
             hooksField.SetValue(null,originalHooks);
         advanceLoad=null;originalHooks=null;hooksField=null;
+#if !MACOS_PC_CORE
+        StarDuo.ModRuntime.CheckpointSpawn.PlaceFarmer=null;
+#endif
+    }
+    private bool PlaceFarmerAtCheckpoint()
+    {
+        if(restoring is not {Location:"Farm" or "FarmHouse"} record || Game1.uniqueIDForThisGame!=record.FarmId)
+            return false;
+        var destination=Game1.getLocationFromName(record.Location,record.Structure);
+        if(destination==null||destination.GetType()!=typeof(Farm)&&destination.GetType()!=typeof(FarmHouse)||
+            !destination.isTileOnMap(new Vector2(MathF.Floor(record.X/64),MathF.Floor(record.Y/64))))return false;
+        Game1.currentLocation=destination;Game1.player.currentLocation=destination;
+        Game1.player.Position=new Vector2(record.X,record.Y);
+        directSpawn=true;
+        return true;
     }
     private sealed class StockLoadHooks:StardewValley.Mods.ModHooks
     {
         public override Task StartTask(Task task,string id)
         {
+            if(instance is not { IsRestoring:true } checkpoint)return base.StartTask(task,id);
+            long started=Stopwatch.GetTimestamp();
             // These ordered stages create graphics-backed game objects. On iOS
             // running them on the game thread avoids round trips for GPU uploads.
-            if(instance?.IsRestoring==true && id is ("Load_LoadForNewGame" or "Load_Farmer" or "Load_Locations")){
-                task.RunSynchronously(TaskScheduler.Default);return task;
+            if(id is "Load_LoadForNewGame" or "Load_Farmer" or "Load_Locations")
+            {
+                task.RunSynchronously(TaskScheduler.Default);
+                checkpoint.Timed(id,started);
+                return task;
             }
-            return base.StartTask(task,id);
+            var running=base.StartTask(task,id);
+            _=running.ContinueWith(_=>checkpoint.Timed(id,started),CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,TaskScheduler.Default);
+            return running;
         }
     }
+    private void Timed(string key,long started)=>loadTimings[key]=Math.Round(Stopwatch.GetElapsedTime(started).TotalMilliseconds,2);
     private void Restore()
     {
         if(!MobileWorld.Ready||Game1.activeClickableMenu!=null||restoring is not Record record)return;
         if(Game1.uniqueIDForThisGame!=record.FarmId||Game1.year!=record.Year||Game1.dayOfMonth!=record.Day||Game1.currentSeason!=record.Season)
-        {restoring=null;SaveRootOverride=null;Status=-2;Error="The checkpoint loaded a different farm or day.";return;}
+        {FailResume(new InvalidDataException("The checkpoint loaded a different farm or day."),true);return;}
         try
         {
             if(!warpStarted)
             {
+                Timed("gameLoad",gameLoadStarted);
+                long started=Stopwatch.GetTimestamp();
                 var destination=Game1.getLocationFromName(record.Location,record.Structure);
                 if(destination==null&&record.Location.StartsWith("UndergroundMine",StringComparison.Ordinal))destination=MineShaft.GetMine(record.Location);
                 if(destination==null)throw new InvalidDataException("The saved location is unavailable: "+record.Location);
@@ -206,11 +354,30 @@ internal sealed class MobileCheckpoint(MobileWorld world)
                         Game1.warpCharacter(npc,actor.Location,new Vector2(actor.X/64,actor.Y/64));
                         npc.Position=new Vector2(actor.X,actor.Y);npc.faceDirection(actor.Facing);
                     }
+                Timed("locationSnapshot",started);
                 warpStarted=true;
                 if(Game1.currentLocation!=destination)
-                {Game1.warpFarmer(new LocationRequest(record.Location,record.Structure,destination),(int)record.X/64,(int)record.Y/64,record.Facing);return;}
+                {
+                    var request = new LocationRequest(record.Location, record.Structure, destination);
+                    warpRequested = Stopwatch.GetTimestamp();
+                    Game1.warpFarmer(request, (int)record.X / 64, (int)record.Y / 64, record.Facing);
+                    // Advance only the fade from this restore. The next game update still
+                    // executes the original warp and its location-change callbacks.
+                    acceleratedWarp = Game1.fadeToBlack && Game1.fadeIn
+                        && ReferenceEquals(Game1.locationRequest, request) && CanShortenRestoreFade();
+                    if (acceleratedWarp) Game1.fadeToBlackAlpha = 1.2f;
+                    return;
+                }
             }
-            if(Game1.currentLocation.NameOrUniqueName!=record.Location||Game1.fadeToBlack)return;
+            if (Game1.currentLocation.NameOrUniqueName != record.Location) return;
+            if (Game1.fadeToBlack)
+            {
+                if (acceleratedWarp && !Game1.fadeIn && Game1.locationRequest is null && CanShortenRestoreFade())
+                    Game1.fadeToBlackAlpha = -.2f;
+                return;
+            }
+            if (warpRequested != 0) Timed("resumeWarp", warpRequested);
+            long mapStarted=Stopwatch.GetTimestamp();
             string mapPath=Path.Combine(restoringRoot!,"map.tbin");
             if(File.Exists(mapPath))
             {
@@ -246,12 +413,18 @@ internal sealed class MobileCheckpoint(MobileWorld world)
             player.health=Math.Min(record.Health,player.maxHealth);player.Stamina=Math.Min(record.Energy,player.MaxStamina);
             if(record.Tool>=0&&record.Tool<player.Items.Count)player.CurrentToolIndex=record.Tool;
             Game1.timeOfDay=record.Time;Game1.gameTimeInterval=record.Interval;Game1.forceSnapOnNextViewportUpdate=true;
+            if(directSpawn&&Game1.fadeIn&&Game1.fadeToBlackAlpha>.20f)Game1.fadeToBlackAlpha=.20f;
             world.Cancel();restoring=null;restoringLocation=null;SaveRootOverride=null;Status=2;
+            ResumeOutcome=new {location=record.Location,previous=usingPrevious,directSpawn,time=record.Time};
+            Timed("mapAndPlayer",mapStarted);
             Console.WriteLine($"[StarDuo checkpoint] restored location={record.Location} position={record.X},{record.Y} time={record.Time} energy={record.Energy}");
         }
         catch(Exception error)
-        {restoring=null;SaveRootOverride=null;Status=-2;Error=error.ToString();Console.WriteLine("[StarDuo checkpoint] restore failed: "+error);}
+        {FailResume(error,true);}
     }
+    private bool CanShortenRestoreFade() => coveredStartup?.Invoke() == true && !Game1.eventUp
+        && Game1.farmEvent is null && !Game1.globalFade && !Game1.nonWarpFade
+        && !Game1.messagePause && !Game1.dialogueUp && Game1.pauseTime == 0;
     private static GameLocation ReadSnapshot(string path,GameLocation destination)
     {
         using var file=File.OpenRead(path);

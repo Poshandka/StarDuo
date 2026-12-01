@@ -11,6 +11,8 @@ internal static class CompanionMenus
     private static readonly FieldInfo Active=typeof(Game1).GetField("_activeClickableMenu",BindingFlags.Static|BindingFlags.NonPublic|BindingFlags.Public)!;
     private static readonly List<Frame> frames=[];
     public static Func<IClickableMenu,bool>? Presented;
+    public static bool RenderWorldDialogue {get;set;}
+    public static bool ShowsWorldDialogue=>RenderWorldDialogue && Game1.activeClickableMenu is DialogueBox;
     public static IClickableMenu? Current=>Game1.activeClickableMenu??frames.LastOrDefault(frame=>!frame.Closed)?.Menu;
     public static bool Owns(IClickableMenu? menu)=>menu!=null&&Presented?.Invoke(menu)==true&&
         Game1.gameMode==3&&Game1.player!=null&&!Game1.eventUp&&Game1.currentMinigame==null&&
@@ -60,7 +62,8 @@ internal static class CompanionMenus
         finally { SetRaw(replacement); }
     }
     public static void UpdatePrefix(GameTime __0,out Frame? __state)=>__state=Begin(true,__0);
-    public static void DrawPrefix(out Frame? __state)=>__state=Begin(false);
+    public static void DrawPrefix(out Frame? __state)=>__state=ShowsWorldDialogue?null:Begin(false);
+    public static void TimePrefix(out Frame? __state)=>__state=Begin(false);
     public static Exception? FinishFrame(Exception? __exception,Frame? __state)
     {Finish(__state);return __exception;}
 
