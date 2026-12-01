@@ -254,7 +254,24 @@ performance = replace_once(performance, '            Form {', '''            For
                 if UIDevice.current.userInterfaceIdiom == .phone { PcPhonePerformancePreset() }''')
 performance_copy = out/'PerformanceSettings.swift'
 performance_copy.write_text(performance)
-swift += [launcher_copy, performance_copy, ROOT/'NativeUI/LauncherSupport.swift', ROOT/'NativeUI/RemoteDisplay.swift']
+save_center = SOURCE/'dm/ios/Sources/CloudSaves.swift'
+save_text = save_center.read_text()
+for before, after in {
+    '@Published var choosingFolder = false': '''@Published var choosingFolder = false
+    var selectingFarm = false
+    @Published var farmImportNotice: String?''',
+    '                LocalSaveCenterSections(model:model)': '''                FarmImportSection(model: model)
+                LocalSaveCenterSections(model:model)''',
+    '{ model.choosingFolder = true }': '{ model.selectingFarm = false; model.choosingFolder = true }',
+    'Text(cloudText("Choose iCloud folder")).font(.headline)':
+        'Text(model.selectingFarm ? "选择角色存档文件夹" : cloudText("Choose iCloud folder")).font(.headline)',
+    '        chooseFolder(url)': '        if selectingFarm { importOriginalFarm(url) } else { chooseFolder(url) }',
+}.items():
+    save_text = replace_once(save_text, before, after)
+save_center_copy = out/'CloudSaves.swift'
+save_center_copy.write_text(save_text)
+swift = [save_center_copy if source == save_center else source for source in swift]
+swift += [launcher_copy, performance_copy, ROOT/'NativeUI/LauncherSupport.swift', ROOT/'NativeUI/FarmImport.swift', ROOT/'NativeUI/RemoteDisplay.swift']
 remote_source=SOURCE/'dm/ios/Sources/StardewRemoteScreen.swift'
 remote_text=adapt_remote_ui.remote_controller(remote_source.read_text())
 remote_text=replace_once(remote_text, 'if status.text("role") != "client" { status.remote.browse(); status.refresh() }',

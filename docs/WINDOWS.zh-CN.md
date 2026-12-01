@@ -1,17 +1,17 @@
-# 在 Windows 上制作 Stardew 2.1
+# 在 Windows 上制作 Stardew 2.1.1
 
 适用于 Windows 11 x64 的 Intel 和 AMD 电脑。准备好 Steam 安装的《星露谷物语》1.6.15.24356（Steam 构建 16826371）。可以在 Steam 的游戏属性里点「已安装文件 → 浏览」复制游戏目录。
 
-在 Windows 上制作 IPA 时，下载 **2.1（构建 178）的 Windows x64 离线工具包**，里面已备齐所需工具。[下载 Windows 离线工具包](https://github.com/Poshandka/StarDuo/releases/download/v2.1/StarDuo-2.1-Windows-x64.zip)
+在 Windows 上制作 IPA 时，下载 **2.1.1（构建 179）的 Windows x64 离线工具包**，里面已备齐所需工具。[下载 Windows 离线工具包](https://github.com/Poshandka/StarDuo/releases/download/v2.1.1/StarDuo-2.1.1-Windows-x64.zip)
 
-1. 将 **StarDuo-2.1-Windows-x64.zip** 完整解压到一个可以写入的文件夹，保留里面的 `starduo.cmd`、`tools`、`desktop` 和 `ios-host.zip`。
+1. 将 **StarDuo-2.1.1-Windows-x64.zip** 完整解压到一个可以写入的文件夹，保留里面的 `starduo.cmd`、`tools`、`desktop` 和 `ios-host.zip`。
 2. 在这个文件夹打开 PowerShell，把下面引号里的路径换成自己的 Steam 游戏目录并运行。
 
 ```powershell
 .\starduo.cmd "D:\SteamLibrary\steamapps\common\Stardew Valley"
 ```
 
-成品在工具包旁的 **output\Stardew-2.1.ipa**。重复运行会保留上次的文件，依次生成 `Stardew-2.1 (2).ipa`、`Stardew-2.1 (3).ipa`。可以在命令末尾加 `--output "D:\Output\Farm.ipa"` 指定一个新的文件名。
+成品在工具包旁的 **output\Stardew-2.1.1.ipa**。重复运行会保留上次的文件，依次生成 `Stardew-2.1.1 (2).ipa`、`Stardew-2.1.1 (3).ipa`。可以在命令末尾加 `--output "D:\Output\Farm.ipa"` 指定一个新的文件名。
 
 工具包自带 x64 运行环境和对应的 iOS 模板。这个步骤可以断网完成，无需安装 .NET、Xcode 或连接 Mac。工具核对游戏程序、素材和成品，成功后显示完整路径和 SHA-256。用自己的签名方式安装到 iPhone 或 iPad，最低系统版本为 18.0。
 
@@ -22,7 +22,7 @@
 
 ## 生成能在 Windows 直接玩的版本
 
-在源码目录或离线工具包内运行以下命令。源码会从固定来源获取构建工具，离线工具包已备好这些组件。完成后解压整个 `output\Stardew-2.1-Windows-x64.zip`，双击 `Stardew\Stardew.exe`。
+在源码目录或离线工具包内运行以下命令。源码会从固定来源获取构建工具，离线工具包已备好这些组件。完成后解压整个 `output\Stardew-2.1.1-Windows-x64.zip`，双击 `Stardew\Stardew.exe`。
 
 ```powershell
 .\starduo.cmd --desktop "D:\SteamLibrary\steamapps\common\Stardew Valley"

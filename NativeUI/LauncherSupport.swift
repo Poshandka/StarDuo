@@ -94,6 +94,57 @@ struct PcLauncherMods: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: UIViewController, context: Context) { }
 }
 
+struct FarmImportSection: View {
+    @ObservedObject var model: CloudSaveModel
+
+    var body: some View {
+        Section {
+            Button {
+                model.selectingFarm = true
+                model.choosingFolder = true
+            } label: {
+                Label("导入原版存档", systemImage: "folder.badge.plus")
+            }
+            .accessibilityIdentifier("save-center.import-farm")
+            .disabled(model.busy || model.waitingForPlay)
+            if let notice = model.farmImportNotice {
+                Text(notice).font(.callout).accessibilityIdentifier("save-center.import-result")
+            }
+        } footer: {
+            Text("在原版游戏里睡一晚，再从「我的 iPhone」或「我的 iPad」的 Stardew Valley 文件夹中选择要转移的角色文件夹。")
+        }
+    }
+}
+
+extension CloudSaveModel {
+    func importOriginalFarm(_ folder: URL) {
+        guard !busy, !waitingForPlay else { return }
+        guard let path = getenv("DM_SAVE"),
+              let version = Bundle.main.object(forInfoDictionaryKey: "DMGameVersion") as? String else {
+            farmImportNotice = "当前无法打开本机存档目录。"
+            return
+        }
+        let saves = URL(fileURLWithPath: String(cString: path), isDirectory: true)
+        let granted = folder.startAccessingSecurityScopedResource()
+        busy = true
+        message = "正在导入农场…"
+        farmImportNotice = message
+        Task {
+            do {
+                let slot = try await Task.detached(priority: .userInitiated) {
+                    defer { if granted { folder.stopAccessingSecurityScopedResource() } }
+                    return try FarmSaveImport.copy(from: folder, to: saves, gameVersion: version)
+                }.value
+                farmImportNotice = "已导入「\(slot)」。请到游戏标题页点「加载」选择这个农场。"
+            } catch {
+                farmImportNotice = error.localizedDescription
+            }
+            busy = false
+            refreshCenter()
+        }
+    }
+}
+
 @MainActor @_cdecl("starduo_launcher_show")
 public func starDuoLauncherShow(_ owner: UnsafeMutableRawPointer) -> Int32 {
     dmShowLauncher(owner, starduo_launcher_start) ? 1 : 0
