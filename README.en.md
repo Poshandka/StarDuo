@@ -1,20 +1,21 @@
-# StarDuo 2.1.1
+# StarDuo 2.1.2
 
-[Project source ZIP](https://github.com/Poshandka/StarDuo/releases/download/v2.1.1/StarDuo-2.1.1-source.zip) · [Windows x64 offline kit](https://github.com/Poshandka/StarDuo/releases/download/v2.1.1/StarDuo-2.1.1-Windows-x64.zip) · [简体中文](README.md) · [2.1.1 release notes](RELEASES/2.1.1.md) · [Mac build guide (Chinese)](docs/BUILD.zh-CN.md) · [Windows guide (Chinese)](docs/WINDOWS.zh-CN.md) · [Version 1.0](https://github.com/Poshandka/StarDuo/releases/tag/v1.0)
+[Project source ZIP](https://github.com/Poshandka/StarDuo/releases/download/v2.1.2/StarDuo-2.1.2-source.zip) · [Windows x64 offline kit](https://github.com/Poshandka/StarDuo/releases/download/v2.1.2/StarDuo-2.1.2-Windows-x64.zip) · [简体中文](README.md) · [2.1.2 release notes](RELEASES/2.1.2.md) · [Mac build guide (Chinese)](docs/BUILD.zh-CN.md) · [Windows guide (Chinese)](docs/WINDOWS.zh-CN.md) · [Version 1.0](https://github.com/Poshandka/StarDuo/releases/tag/v1.0)
 
 Play Stardew Valley on an iPad or unfolded Duo in portrait with the farm on top, a touch screen below and controls on either side of it. A standard iPhone can play the game in landscape or serve as a second screen for an iPad, Mac or Windows PC on the same local network.
 
-StarDuo 2.1.1 uses the **Steam 1.6.15.24356** PC game core. Build a complete unsigned IPA or a desktop game on your own computer using your copy of the game. The mobile app appears as **Stardew**. [Current source build number](APP_BUILD)
+StarDuo 2.1.2 uses the **Steam 1.6.15.24356** PC game core. Build a complete unsigned IPA or a desktop game on your own computer using your copy of the game. The mobile app appears as **Stardew**. [Current source build number](APP_BUILD)
 
 ## Playing with two screens
 
 | Feature | How it works |
 | --- | --- |
 | Touch controls | Tap the ground to run there, tap a villager to talk, or tap a tree or rock to use an appropriate tool from your inventory. Pinch to zoom. The control settings let you resize the left stick’s inner walking zone. |
+| Physical controllers | Open **手柄按键映射** (controller button mapping) in app settings or the in-game controls menu. Select a physical button and the game button it should trigger. Choosing an assigned button swaps the two bindings. You can unbind a button or restore the defaults. Changes take effect immediately and persist after a restart. If the controller is paired to an iPhone acting as the second screen, open its connection menu in the lower left. |
 | Backpack and chests | Keep the backpack open while moving your farmer with the stick. Drag items to swap slots, split a stack in half, merge matching stacks or organize the inventory. Open a chest to transfer items, fill existing stacks or sort its contents on the second screen. |
 | Map, calendar and dialogue | Look up the map, calendar, social page, quest journal and skills. Tap empty space during a conversation to advance one line. Tap a specific answer when choices appear. After checking the map, return to the same line of dialogue. |
 | Crafting and offline guide | Open crafting from the backpack to see learned recipes, check ingredients and craft an item. Look up a selected item’s sources, uses, recipes and related quests, or open a villager’s entry from the social page. The builder generates the guide from your local game data and bundles it with the app for offline use. |
-| Landscape toolbar | The game fills the landscape view. On-screen controls can be hidden manually. On a standard iPhone, the toolbar stays in its original position at 1.2× size. Tap to select a slot, drag to reorder, or drag an item out to drop it. The date, money, health and energy displays sit near the right edge. |
+| Landscape toolbar | The game fills the landscape view. On-screen controls can be hidden manually. On a standard iPhone, the toolbar stays in its original position at 1.2× size. Tap to select a slot, drag to reorder, or drag an item out to drop it. On iPad, the toolbar scales up to 1.5× and its bottom edge lines up with the energy bar when docked below the game. The date, money, health and energy displays sit near the right edge. |
 | Mobile mods | SMAPI 4.5.2 is off by default. Turn it on in the app settings to use compatible mod ZIPs. Open Mods under More on the second screen to enable, disable or remove a mod and see missing dependencies. Restart the game to check which mods actually loaded. |
 
 ## Import a farm from the App Store version
@@ -29,7 +30,7 @@ The import copies your last overnight save. The original stays in place. If the 
 
 **Use an iPhone as a second screen.** Connect both devices to the same local network. Enter the game on the iPad, or press **F8** in the Mac or Windows game to display the pairing code. On the iPhone, open Stardew, choose **Second screen**, select the host and enter the six-digit code when prompted. Choose the saved host on later visits. Both screens control the same farmer.
 
-**Play on a farm together.** Each player launches the game. One hosts a farm through the game’s co-op menu and the other joins with a separate farmer. An earlier PC-core build was checked with a Mac host app and a Duo simulator taking turns hosting. Both ends saw two players. Farm co-op between the 2.1.1 Mac app and a physical iOS device, including rejoining after locking the device, still awaits verification.
+**Play on a farm together.** Each player launches the game. One hosts a farm through the game’s co-op menu and the other joins with a separate farmer. An earlier PC-core build was checked with a Mac host app and a Duo simulator taking turns hosting. Both ends saw two players. Farm co-op between the 2.1.2 Mac app and a physical iOS device, including rejoining after locking the device, still awaits verification.
 
 ## Devices and verification
 
@@ -55,11 +56,11 @@ Install a native Python 3.12 or later. On Intel, install **Xcode 26.3 Universal*
 python3 starduo.py "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"
 ```
 
-The result is `~/Downloads/Stardew-2.1.1.ipa`, including the game assets. Sign it before installing. The first build downloads public dependencies and later builds reuse the cache. If the device already has separately imported game assets, add `--update-only` on the Mac to build a smaller update and install it with the same signing identity and app identifier. Devices using assets bundled inside the app can be updated with another complete IPA. [Mac build and icon instructions (Chinese)](docs/BUILD.zh-CN.md)
+The result is `~/Downloads/Stardew-2.1.2.ipa`, including the game assets. Sign it before installing. The first build downloads public dependencies and later builds reuse the cache. If the device already has separately imported game assets, add `--update-only` on the Mac to build a smaller update and install it with the same signing identity and app identifier. Devices using assets bundled inside the app can be updated with another complete IPA. [Mac build and icon instructions (Chinese)](docs/BUILD.zh-CN.md)
 
 ### Windows 11 x64
 
-Download the **Windows x64 offline kit** from this release. It includes the tools to build an IPA from your own supported Windows Steam installation. [Download the kit](https://github.com/Poshandka/StarDuo/releases/download/v2.1.1/StarDuo-2.1.1-Windows-x64.zip) · [Rebuild the kit from source](docs/BUILD.zh-CN.md)
+Download the **Windows x64 offline kit** from this release. It includes the tools to build an IPA from your own supported Windows Steam installation. [Download the kit](https://github.com/Poshandka/StarDuo/releases/download/v2.1.2/StarDuo-2.1.2-Windows-x64.zip) · [Rebuild the kit from source](docs/BUILD.zh-CN.md)
 
 Extract the complete kit, open PowerShell in its directory and replace the path with your Windows Steam game folder.
 
@@ -67,7 +68,7 @@ Extract the complete kit, open PowerShell in its directory and replace the path 
 .\starduo.cmd "D:\SteamLibrary\steamapps\common\Stardew Valley"
 ```
 
-The result is `output\Stardew-2.1.1.ipa`. The kit includes the x64 runtime and matching iOS template. It checks 11 game program files and 3,561 assets and can run entirely offline. Repeated runs keep earlier outputs. Sign the IPA before installing it on a device. [Windows instructions (Chinese)](docs/WINDOWS.zh-CN.md)
+The result is `output\Stardew-2.1.2.ipa`. The kit includes the x64 runtime and matching iOS template. It checks 11 game program files and 3,561 assets and can run entirely offline. Repeated runs keep earlier outputs. Sign the IPA before installing it on a device. [Windows instructions (Chinese)](docs/WINDOWS.zh-CN.md)
 
 ## Build the desktop game
 
@@ -75,8 +76,8 @@ Both desktop games can be built directly from source. Replace the example path w
 
 | Platform | Run in the project directory | Extract and open |
 | --- | --- | --- |
-| Intel or Apple silicon Mac | `python3 starduo.py --desktop "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"` | `Stardew-2.1.1-Mac.zip` in Downloads → `Stardew.app` |
-| Windows 11 x64 | `.\starduo.cmd --desktop "D:\SteamLibrary\steamapps\common\Stardew Valley"` | `output\Stardew-2.1.1-Windows-x64.zip` → `Stardew\Stardew.exe` |
+| Intel or Apple silicon Mac | `python3 starduo.py --desktop "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"` | `Stardew-2.1.2-Mac.zip` in Downloads → `Stardew.app` |
+| Windows 11 x64 | `.\starduo.cmd --desktop "D:\SteamLibrary\steamapps\common\Stardew Valley"` | `output\Stardew-2.1.2-Windows-x64.zip` → `Stardew\Stardew.exe` |
 
 The desktop game uses SMAPI to load the iPhone companion. Keep the extracted game folder together.
 

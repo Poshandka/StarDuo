@@ -64,8 +64,17 @@ internal sealed class MobileWorld
     public static bool Ready=>Game1.gameMode==3&&Game1.player!=null&&Game1.currentLocation?.Map!=null;
     public static bool WorldInput=>Ready&&CompanionMenus.AllowsWorld&&!Game1.eventUp&&Game1.currentMinigame==null&&!Game1.fadeToBlack;
     public MobileWorld(){current=this;}
-    public int PointerMode=>Ready&&Game1.activeClickableMenu is DialogueBox dialogue &&
-        !(ReadField<Response[]>(dialogue,"responses") is {Length:>0})?2:WorldInput?1:0;
+    public int PointerMode
+    {
+        get
+        {
+            if(Ready && Game1.activeClickableMenu is DialogueBox dialogue){
+                if(ReadField<Response[]>(dialogue,"responses") is not {Length:>0})return 2;
+                if(CompanionMenus.ShowsWorldDialogue)return 6;
+            }
+            return WorldInput?1:0;
+        }
+    }
     public object Diagnostic=>new {walking=Walking,action=target?.Action.ToString(),tile=target?.Tile.ToString(),
         routeNodes=route.Count,routeIndex=next,marker=markerState,quiet=target?.Quiet??false,
         planning=tapDestination!=null,lastTapToMoveMilliseconds,

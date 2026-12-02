@@ -1,4 +1,4 @@
-StarDuo 2.1.1 — component notices
+StarDuo 2.1.2 — component notices
 
 StarDuo's companion and integration code continue under GPL-3.0-or-later.
 See LICENSE. The Apple host and shared UI portions from nxnative retain their

@@ -23,6 +23,8 @@ internal static class MobileHud
     private static extern float NativeClockTop();
     [DllImport("__Internal",EntryPoint="starduo_hud_safe_bounds")]
     private static extern void NativeSafeBounds(out float left,out float top,out float right,out float bottom);
+    [DllImport("__Internal",EntryPoint="starduo_fit_tablet_toolbar")]
+    private static extern void FitTabletToolbar(ref float x,ref float width,float bottom,float height,float left,float right);
     [DllImport("__Internal",EntryPoint="starduo_pad_health_left")]
     private static extern void NativeHealthLeft(float fraction);
     [DllImport("__Internal",EntryPoint="starduo_menu_bounds")]
@@ -56,12 +58,16 @@ internal static class MobileHud
 
     internal static float ToolbarScale {get;private set;}=1;
     internal static Vector2 ToolbarOffset {get;private set;}
+    private static readonly bool Tablet = UIKit.UIDevice.CurrentDevice.UserInterfaceIdiom == UIKit.UIUserInterfaceIdiom.Pad;
+    private const int GaugeBottomInset=16; // Game1.drawHUD ends the energy frame this far above its safe-area anchor.
+    private static int toolbarCanvasHeight;
     private static SpriteBatch? toolbarBatch;
     private static Matrix? toolbarMatrix;
 
     internal static void BeginToolbar()
     {
         ToolbarScale=1;ToolbarOffset=Vector2.Zero;
+        toolbarCanvasHeight=Game1.uiViewport.Height;
     }
     public static IEnumerable<T> ToolbarFrame<T>(IEnumerable<T> instructions) where T:class
     {
@@ -76,13 +82,41 @@ internal static class MobileHud
     public static void DrawToolbarFrame(SpriteBatch b,Texture2D texture,Rectangle source,int x,int y,int width,int height,
         Color color,float pixelScale,bool shadow,float depth)
     {
-        if(PhoneLandscape()!=0 && width>0 && Game1.uiViewport.Width>0 && toolbarBatch==null){
-            float factor=Math.Min(1.2f,Game1.uiViewport.Width/(float)width);
-            // Vanilla chooses top or bottom. Scale inwards around the original
-            // outer edge, after the toolbar's Home indicator inset is applied.
-            int edge=y+height/2>=Game1.uiViewport.Height/2?y+height:y;
+        var viewport=Game1.uiViewport;
+        if((Tablet || PhoneLandscape()!=0) && width>0 && height>0 && viewport.Width>0 && viewport.Height>0 && toolbarBatch==null){
+            bool bottom=y+height/2>=viewport.Height/2;
+            float factor,dx,dy;
+            if(Tablet){
+                // The stock toolbar temporarily shortens uiViewport to clear the Home indicator.
+                // The gauge is drawn in the full game canvas, including the upper pane in portrait.
+                var bounds=SafeBounds(viewport.Width,toolbarCanvasHeight);
+                if(bounds.Width<=0 || bounds.Height<=0)bounds=new Rectangle(0,0,viewport.Width,toolbarCanvasHeight);
+                int baseline=bounds.Bottom;
+                if(bottom){
+                    var gauges=gaugeBounds.IsEmpty?ResolveGaugeArea(Game1.graphics.GraphicsDevice.Viewport,bounds):gaugeBounds;
+                    baseline=Math.Clamp(gauges.Bottom-GaugeBottomInset,bounds.Top+1,bounds.Bottom);
+                    int gauge=GaugeLeft(gauges.Right)+(Game1.showingHealth?0:56)-6;
+                    if(gauge>bounds.Center.X)bounds.Width=Math.Min(bounds.Width,gauge-bounds.Left);
+                }
+                factor=Math.Min(1.5f,Math.Min(bounds.Width/(float)width,(baseline-bounds.Top)/(float)height));
+                float left=Math.Clamp(x+width*(1-factor)*.5f,bounds.Left,Math.Max(bounds.Left,bounds.Right-width*factor));
+                if(bottom && IsLandscape()!=0){
+                    float leftUnit=left/viewport.Width,widthUnit=width*factor/viewport.Width;
+                    FitTabletToolbar(ref leftUnit,ref widthUnit,baseline/(float)toolbarCanvasHeight,height*factor/toolbarCanvasHeight,
+                        bounds.Left/(float)viewport.Width,bounds.Right/(float)viewport.Width);
+                    left=leftUnit*viewport.Width;
+                    factor=Math.Min(factor,widthUnit*viewport.Width/width);
+                }
+                float top=bottom?baseline-height*factor:Math.Clamp(y,bounds.Top,Math.Max(bounds.Top,bounds.Bottom-height*factor));
+                dx=left-x*factor;
+                dy=top-y*factor;
+            }else{
+                factor=Math.Min(1.2f,viewport.Width/(float)width);
+                dx=(x+width*.5f)*(1-factor);
+                dy=(bottom?y+height:y)*(1-factor);
+            }
             ToolbarScale=factor;
-            ToolbarOffset=new Vector2(MathF.Round((x+width*.5f)*(1-factor)),MathF.Round(edge*(1-factor)));
+            ToolbarOffset=new Vector2(MathF.Round(dx),MathF.Round(dy));
             toolbarMatrix=b.HostedHudTransform;
             b.HostedHudTransform=Matrix.CreateScale(factor,factor,1)*Matrix.CreateTranslation(ToolbarOffset.X,ToolbarOffset.Y,0)
                 *(toolbarMatrix??Matrix.Identity);
@@ -183,7 +217,7 @@ internal static class MobileHud
         var bounds=Rectangle.Intersect(stock,safe);
         if(PhoneLandscape()!=0 && !bounds.IsEmpty && Game1.player is {} player){
             // The bars end 16 game pixels above the lower anchor and can shake by three.
-            int right=PhoneRight(bounds.Bottom-GaugeHeight(player)-3,bounds.Bottom-16+3);
+            int right=PhoneRight(bounds.Bottom-GaugeHeight(player)-3,bounds.Bottom-GaugeBottomInset+3);
             bounds.Width=Math.Max(0,right-bounds.Left);
         }
         return bounds;
@@ -373,13 +407,18 @@ internal static class MobileHud
     internal static void SyncMenuBounds()
     {
         var menu=Game1.activeClickableMenu;
-        if(menu is not (GameMenu or QuestLog or ShopMenu))menu=null;
+        bool tuner=PcModSettings.IsTuner(menu);
+        if(!tuner && menu is not (GameMenu or QuestLog or ShopMenu))menu=null;
         var target=menu;
         while(target?.GetChildMenu() is {} child)target=child;
         var viewport=new Rectangle(0,0,Game1.uiViewport.Width,Game1.uiViewport.Height);
         float scale=MenuScale();
         bool changed=!ReferenceEquals(menu,backdrop)||target!=leaf||viewport!=backdropViewport||scale!=backdropScale;
-        if(changed){backdrop=menu;leaf=target;backdropViewport=viewport;backdropScale=scale;
+        if(tuner && menu!=backdrop)
+            menu!.GetType().GetProperty("FingerGestures",BindingFlags.Static|BindingFlags.NonPublic)?.SetValue(null,true);
+        if(changed){
+            if(tunerPressed){TunerPointer(finger,ButtonState.Released);tunerPressed=false;}
+            backdrop=menu;leaf=target;backdropViewport=viewport;backdropScale=scale;
             generation=generation==int.MaxValue?1:generation+1;gestureMenu=null;
             if(TouchMenu!=menu)TouchMenu=null;}
         if(menu==null){if(changed)NativeMenuBounds(0,0,0,0,0);return;}
@@ -400,7 +439,7 @@ internal static class MobileHud
             foreach(var row in shop.forSaleButtons)Include(row);
             foreach(var slot in shop.inventory.inventory)Include(slot);
         }
-        if(target!=menu)box=viewport;
+        if(target!=menu || tuner)box=viewport;
         if(viewport.Width<=0||viewport.Height<=0||(!changed&&box==backdropBounds))return;
         backdropBounds=box;
         NativeMenuBounds(Project(box.Left,viewport.Width,scale)/viewport.Width,Project(box.Top,viewport.Height,scale)/viewport.Height,
@@ -411,6 +450,33 @@ internal static class MobileHud
     private static Point origin,finger;
     private static int scrollY;
     private static bool dragging,scrolling,holdingControl;
+    private static bool tunerPressed;
+    private static void TunerPointer(Point position,ButtonState button,bool movement=false)
+    {
+        float scale=Game1.options.uiScale;
+        Mouse.QueuePointerInput((int)(position.X*scale),(int)(position.Y*scale),button,movement);
+    }
+    private static void TouchTuner(string phase,Point point)
+    {
+        if(phase=="menu.touch.begin"){
+            TouchMenu=backdrop;gestureMenu=leaf;origin=finger=point;return;
+        }
+        if(gestureMenu!=leaf)return;
+        finger=point;
+        // The tuner polls the physical button between events. Feed one held stream
+        // through Stardew's input loop so scrolling and sliders see the same press.
+        if(phase=="menu.touch.drag"){
+            if(!tunerPressed){TunerPointer(origin,ButtonState.Pressed);tunerPressed=true;}
+            TunerPointer(point,ButtonState.Pressed,true);
+        }else if(phase=="menu.touch.end" || phase=="menu.touch.cancel"){
+            if(phase=="menu.touch.end"){
+                TunerPointer(point,ButtonState.Pressed,tunerPressed);
+                if(!tunerPressed)DirectTaps++;
+            }
+            if(tunerPressed || phase=="menu.touch.end")TunerPointer(point,ButtonState.Released);
+            tunerPressed=false;gestureMenu=null;
+        }
+    }
     internal static int DirectTaps {get;private set;}
     internal static int DirectScrolls {get;private set;}
     public static void MenuHover(ref int x,ref int y)
@@ -423,6 +489,7 @@ internal static class MobileHud
         if((int)((ulong)data>>32)!=generation||backdrop==null||backdrop!=Game1.activeClickableMenu||leaf==null)return;
         var p=new Point((int)MathF.Round(Project(((data>>16)&65535)*backdropViewport.Width/65535f,backdropViewport.Width,1/backdropScale)),
             (int)MathF.Round(Project((data&65535)*backdropViewport.Height/65535f,backdropViewport.Height,1/backdropScale)));
+        if(PcModSettings.IsTuner(leaf)){TouchTuner(phase,p);return;}
         if(phase=="menu.touch.begin"){
             TouchMenu=backdrop;gestureMenu=leaf;gesturePage=Page(leaf);finger=origin=p;scrollY=p.Y;
             Game1.setMousePosition(p.X,p.Y,true);

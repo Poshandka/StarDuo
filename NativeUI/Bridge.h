@@ -6,6 +6,10 @@
 #import "save_sync_apple.h"
 void dm_gamepad_pixel_theme(int enabled);
 int starduo_physical_pad(void);
+int starduo_controller_target(int source);
+void starduo_controller_bind(int source,int target);
+void starduo_controller_restore(void);
+void starduo_controller_editor_visible(bool visible);
 void starduo_request_pairing_display(NSString *hostID);
 void starduo_begin_companion_client(void);
 void starduo_start_tablet_host(void);

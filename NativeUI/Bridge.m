@@ -139,6 +139,7 @@ static uint64_t inputEventCount;
 @interface UIView (StarDuoPadTestGeometry)
 - (CGPoint)stickHome;
 - (CGFloat)stickR:(int)index;
+- (CGFloat)stickGrab;
 - (CGPoint)dropCenter:(int)button;
 - (CGFloat)dropR:(int)button;
 - (CGPoint)facePos:(int)button;
@@ -149,6 +150,64 @@ static uint64_t inputEventCount;
 - (float)starduoControlsOpacity;
 - (int)btnAt:(CGPoint)point;
 @end
+
+// Use the gamepad's actual touch radii in window points. The table is refreshed
+// during layout so the game draw can position its toolbar without querying UIKit.
+static struct { CGPoint center; CGFloat radius; } toolbarControls[5];
+static int toolbarControlCount;
+static CGSize toolbarCanvas;
+typedef struct { CGFloat min,max; } ToolbarSpan;
+static CGRect previousToolbar;
+static ToolbarSpan previousLimits,previousFit;
+static BOOL toolbarPositionCached;
+
+static void updateTabletToolbarControls(UIView *pad,UIView *game,BOOL landscape){
+    toolbarControlCount=0;toolbarPositionCached=NO;toolbarCanvas=game.bounds.size;
+    if(!landscape||pad.hidden||!game.window||UIDevice.currentDevice.userInterfaceIdiom!=UIUserInterfaceIdiomPad)return;
+    for(int i=0;i<5;i++){
+        CGPoint point=i==0?[pad stickHome]:[pad facePos:i-1];
+        if(![pad pointInside:point withEvent:nil])continue;
+        toolbarControls[toolbarControlCount].center=[pad convertPoint:point toView:game];
+        toolbarControls[toolbarControlCount++].radius=(i==0?[pad stickR:0]*[pad stickGrab]:[pad faceR]*1.25)+2;
+    }
+}
+void starduo_fit_tablet_toolbar(float *x,float *width,float bottom,float height,float left,float right){
+    if(!toolbarControlCount||toolbarCanvas.width<=0||toolbarCanvas.height<=0)return;
+    CGSize s=toolbarCanvas;
+    CGRect row=CGRectMake(*x*s.width,(bottom-height)*s.height,*width*s.width,height*s.height);
+    ToolbarSpan limits={left*s.width,right*s.width};
+    if(!toolbarPositionCached||!CGRectEqualToRect(row,previousToolbar)||limits.min!=previousLimits.min||limits.max!=previousLimits.max){
+        previousToolbar=row;previousLimits=limits;toolbarPositionCached=YES;
+        previousFit=(ToolbarSpan){CGRectGetMinX(row),CGRectGetMaxX(row)};
+        // Project each button's touch circle onto the toolbar's fixed vertical band.
+        ToolbarSpan blocked[5];int count=0;
+        for(int i=0;i<toolbarControlCount;i++){
+            CGPoint c=toolbarControls[i].center;CGFloat r=toolbarControls[i].radius;
+            CGFloat dy=MAX(0,MAX(CGRectGetMinY(row)-c.y,c.y-CGRectGetMaxY(row)));
+            if(dy>=r)continue;
+            CGFloat reach=sqrt(r*r-dy*dy)+.5;
+            ToolbarSpan span={MAX(limits.min,c.x-reach),MIN(limits.max,c.x+reach)};
+            if(span.max<=span.min)continue;
+            int j=count++;
+            while(j>0 && blocked[j-1].min>span.min){blocked[j]=blocked[j-1];j--;}
+            blocked[j]=span;
+        }
+        CGFloat start=limits.min,bestWidth=0,bestShift=CGFLOAT_MAX,center=CGRectGetMidX(row);
+        for(int i=0;i<=count;i++){
+            CGFloat end=i<count?blocked[i].min:limits.max;
+            CGFloat fit=MIN(row.size.width,end-start);
+            if(fit>0){
+                CGFloat origin=MAX(start,MIN(end-fit,center-fit*.5));
+                CGFloat shift=fabs(origin+fit*.5-center);
+                if(fit>bestWidth || (fit==bestWidth && shift<bestShift)){
+                    bestWidth=fit;bestShift=shift;previousFit=(ToolbarSpan){origin,origin+fit};
+                }
+            }
+            if(i<count)start=MAX(start,blocked[i].max);
+        }
+    }
+    *x=previousFit.min/s.width;*width=(previousFit.max-previousFit.min)/s.width;
+}
 
 NSDictionary *starduo_native_pad_geometry(UIView *pad,UIView *owner){
     if(![pad respondsToSelector:@selector(stickHome)]||owner.bounds.size.width<=0||owner.bounds.size.height<=0)return @{};
@@ -202,6 +261,7 @@ static NSTimer *remoteInputTimer;
 extern void *starduo_companion_controller(void);
 extern void starduo_companion_presentation(int visible);
 extern void starduo_controls_editor(void *owner,int portrait);
+extern void starduo_controller_mapping_editor(void *owner);
 extern void dm_show_stardew_remote_host(void *owner);
 extern void starduo_remote_test_start(void);
 extern void dm_gamepad_pixel_theme(int enabled);
@@ -455,6 +515,8 @@ CGFloat dm_canvas_rotation(UIViewController *owner){return 0; /* Embedded views 
     NSInteger flags=([currentSnapshot[@"stardew.mods.chests"] boolValue]?1:0)|([currentSnapshot[@"stardew.mods.info"] boolValue]?2:0)|([currentSnapshot[@"stardew.ready"] boolValue]?4:0);
     BOOL hideLandscape=[NSUserDefaults.standardUserDefaults boolForKey:@"StarDuo.HideLandscapePad"];
     if(!self.portrait)flags|=8;if(hideLandscape)flags|=16;
+    NSInteger radiance=[currentSnapshot[@"stardew.mods.radiance"] integerValue];
+    flags|=radiance<<5;
     if(flags==self.menuState)return;self.menuState=flags;__weak typeof(self) weak=self;
     NSMutableArray *entries=[NSMutableArray new];
     if(!self.portrait){
@@ -464,6 +526,9 @@ CGFloat dm_canvas_rotation(UIViewController *owner){return 0; /* Embedded views 
         [entries addObject:toggle];
     }
     [entries addObject:[UIAction actionWithTitle:@"按键布局与慢走区域" image:[UIImage systemImageNamed:@"gamecontroller"] identifier:nil handler:^(UIAction *a){[weak editControls];}]];
+    [entries addObject:[UIAction actionWithTitle:@"手柄按键映射" image:[UIImage systemImageNamed:@"arrow.left.arrow.right"] identifier:nil handler:^(UIAction *a){
+        if(weak)starduo_controller_mapping_editor((__bridge void *)weak);
+    }]];
     [entries addObject:[UIAction actionWithTitle:@"iPhone 副屏" image:[UIImage systemImageNamed:@"iphone"] identifier:nil handler:^(UIAction *a){dm_show_stardew_remote_host((__bridge void *)weak);}]];
     if(flags&1){
         UIAction *item=[UIAction actionWithTitle:@"随处开箱" image:[UIImage systemImageNamed:@"shippingbox"] identifier:nil handler:^(UIAction *a){dm_gamepad_reset();action(@"host.key.B",0);}];
@@ -472,6 +537,12 @@ CGFloat dm_canvas_rotation(UIViewController *owner){return 0; /* Embedded views 
     if(flags&2){
         UIAction *item=[UIAction actionWithTitle:@"UI Info Suite 2 设置" image:[UIImage systemImageNamed:@"info.circle"] identifier:nil handler:^(UIAction *a){dm_gamepad_reset();action(@"mod.info_suite",0);}];
         if(!(flags&4))item.attributes=UIMenuElementAttributesDisabled;[entries addObject:item];
+    }
+    if(radiance){
+        UIAction *item=[UIAction actionWithTitle:@"SDV 调色盘" image:[UIImage systemImageNamed:@"paintpalette"] identifier:nil
+            handler:^(UIAction *a){dm_gamepad_reset();action(@"hud.radiance",0);}];
+        if(radiance!=2)item.attributes=UIMenuElementAttributesDisabled;
+        [entries addObject:item];
     }
     self.settings.menu=[UIMenu menuWithTitle:@"Stardew" children:entries];
 }
@@ -515,6 +586,7 @@ CGFloat dm_canvas_rotation(UIViewController *owner){return 0; /* Embedded views 
     self.companion.view.frame=CGRectMake(0,split,size.width,size.height-split);self.companion.view.hidden=!portrait;
     self.pad.frame=self.view.bounds;dm_gamepad_presentation(portrait,NO);
     dm_gamepad_companion_frame(self.view,portrait?self.companion.view.frame:CGRectZero);
+    updateTabletToolbarControls(self.pad,self.game.view,hudLandscape);
     [self layoutHudActions];
     self.settings.frame=dm_gamepad_settings_rect(self.view);
     self.settings.layer.cornerRadius=self.settings.bounds.size.height/2;
@@ -579,7 +651,10 @@ void starduo_hud_layout(const HudActions *layout){
 void starduo_pad_health_left(float fraction){
     if(fraction<=0 || fraction>1 || fabs(hudHealthFraction-fraction)<.0002)return;
     hudHealthFraction=fraction;
-    [((StarDuoCanvasController *)rootController).pad setNeedsLayout];
+    StarDuoCanvasController *canvas=(StarDuoCanvasController *)rootController;
+    [canvas.pad setNeedsLayout];
+    if(canvas && UIDevice.currentDevice.userInterfaceIdiom==UIUserInterfaceIdiomPad)
+        updateTabletToolbarControls(canvas.pad,canvas.game.view,hudLandscape);
 }
 CGFloat starduo_hud_health_edge(UIView *pad){
     if(hudHealthFraction>0)return pad.bounds.size.width*hudHealthFraction;

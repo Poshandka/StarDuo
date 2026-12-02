@@ -31,7 +31,7 @@ public sealed record ModState(ModPackage Package, bool Activated, bool RequiresR
 public sealed partial class ModLibrary
 {
     private const string DynamicShaderId = "Nook.DynamicShader";
-    private const string RadianceId = "phuicmt.SDVRadiance";
+    public const string RadianceId = "phuicmt.SDVRadiance";
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
     private static readonly Regex IdPattern = new("^[A-Za-z0-9_.-]{1,200}$", RegexOptions.CultureInvariant);
     private readonly string root, packages, activeRoot, catalog;

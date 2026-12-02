@@ -1,0 +1,147 @@
+import SwiftUI
+
+// Order matches the controller bits passed to Stardew by the input adapter.
+private let controllerKeys: [(game: String, source: String, legends: String)] = [
+    ("A", "右面键", "Xbox B · PS ○ · Switch A"),
+    ("B", "下面键", "Xbox A · PS × · Switch B"),
+    ("X", "上面键", "Xbox Y · PS △ · Switch X"),
+    ("Y", "左面键", "Xbox X · PS □ · Switch Y"),
+    ("L3", "左摇杆按下", "LS · L3"),
+    ("R3", "右摇杆按下", "RS · R3"),
+    ("L", "左肩键", "LB · L1 · L"),
+    ("R", "右肩键", "RB · R1 · R"),
+    ("ZL", "左扳机", "LT · L2 · ZL"),
+    ("ZR", "右扳机", "RT · R2 · ZR"),
+    ("＋", "菜单键", "Menu · Options · ＋"),
+    ("−", "辅助菜单键", "View · Create · −"),
+    ("方向左", "方向左", ""),
+    ("方向上", "方向上", ""),
+    ("方向右", "方向右", ""),
+    ("方向下", "方向下", "")
+]
+private let controllerGroups = [
+    ("面键", [0, 1, 2, 3]), ("肩键与扳机", [6, 7, 8, 9]),
+    ("摇杆按压与菜单", [4, 5, 10, 11]), ("方向键", [12, 13, 14, 15])
+]
+
+struct ControllerMappingEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var targets = Array(controllerKeys.indices)
+    @State private var path: [Int] = []
+    @State private var confirmingReset = false
+    @State private var visible = false
+
+    private func refresh() {
+        targets = controllerKeys.indices.map { Int(starduo_controller_target(Int32($0))) }
+    }
+
+    private func targetName(_ index: Int) -> String {
+        controllerKeys.indices.contains(index) ? controllerKeys[index].game : "不绑定"
+    }
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            List {
+                ForEach(controllerGroups.indices, id: \.self) { group in
+                    Section {
+                        ForEach(controllerGroups[group].1, id: \.self) { source in
+                            let key = controllerKeys[source]
+                            NavigationLink(value: source) {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(key.source)
+                                        if !key.legends.isEmpty {
+                                            Text(key.legends).font(.caption).foregroundStyle(Color(uiColor: .secondaryLabel))
+                                        }
+                                    }
+                                    Spacer()
+                                    Text(targetName(targets[source])).foregroundStyle(Color(uiColor: .secondaryLabel))
+                                }
+                            }
+                            .accessibilityLabel(key.source)
+                            .accessibilityValue(targetName(targets[source]))
+                            .accessibilityIdentifier("controller.mapping.source.\(source)")
+                        }
+                    } header: {
+                        Text(controllerGroups[group].0)
+                    } footer: {
+                        if group == 0 { Text("点选手柄上的键，再选择要触发的游戏按键。设置保存在连接手柄的这台设备上。") }
+                    }
+                }
+                Section {
+                    Button("恢复默认映射", role: .destructive) { confirmingReset = true }
+                        .disabled(targets.elementsEqual(controllerKeys.indices))
+                        .accessibilityIdentifier("controller.mapping.reset")
+                }
+            }
+            .navigationTitle("手柄按键映射")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }.accessibilityIdentifier("controller.mapping.done")
+                }
+            }
+            .navigationDestination(for: Int.self) { source in targetList(for: source) }
+            .confirmationDialog("恢复所有手柄按键的默认映射？", isPresented: $confirmingReset, titleVisibility: .visible) {
+                Button("恢复默认", role: .destructive) { starduo_controller_restore(); refresh() }
+                Button("取消", role: .cancel) {}
+            }
+        }
+        .foregroundStyle(Color(uiColor: .label))
+        .tint(Color(uiColor: .systemBlue))
+        .onAppear {
+            refresh()
+            if !visible { visible = true; starduo_controller_editor_visible(true) }
+        }
+        .onDisappear {
+            if visible { visible = false; starduo_controller_editor_visible(false) }
+        }
+    }
+
+    private func targetList(for source: Int) -> some View {
+        List {
+            ForEach(controllerGroups.indices, id: \.self) { group in
+                Section(controllerGroups[group].0) {
+                    ForEach(controllerGroups[group].1, id: \.self) { target in
+                        targetButton(target, for: source)
+                    }
+                }
+            }
+            Section {
+                targetButton(controllerKeys.count, for: source)
+            } footer: {
+                Text("选择已分配的游戏按键会交换两项映射。")
+            }
+        }
+        .navigationTitle("\(controllerKeys[source].source)的游戏按键")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func targetButton(_ target: Int, for source: Int) -> some View {
+        Button {
+            guard path.last == source else { return }
+            starduo_controller_bind(Int32(source), Int32(target))
+            refresh()
+            path.removeLast()
+        } label: {
+            HStack {
+                Text(targetName(target)).foregroundStyle(Color(uiColor: .label))
+                Spacer()
+                if targets[source] == target {
+                    Image(systemName: "checkmark").accessibilityLabel("已选")
+                } else if target < controllerKeys.count, let other = targets.firstIndex(of: target) {
+                    Text("与\(controllerKeys[other].source)互换").font(.caption).foregroundStyle(Color(uiColor: .secondaryLabel))
+                }
+            }
+        }
+        .accessibilityIdentifier("controller.mapping.target.\(target)")
+    }
+}
+
+@MainActor @_cdecl("starduo_controller_mapping_editor")
+public func starDuoControllerMappingEditor(_ owner: UnsafeMutableRawPointer) {
+    let parent = Unmanaged<UIViewController>.fromOpaque(owner).takeUnretainedValue()
+    let sheet = GameHostingController(rootView: ControllerMappingEditor())
+    sheet.orientationOwner = parent
+    parent.present(sheet, animated: true)
+}

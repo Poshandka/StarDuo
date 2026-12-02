@@ -50,7 +50,10 @@ public static class HostedPatchCompatibility
         if (modId == "PeacefulEnd.FashionSense" && module.Mvid == FashionSense)
             reversePatches = FashionReversePatches;
         else if (modId == "ACharles.DialogueUnboxed" && module.Mvid == DialogueUnboxed)
+        {
+            SizeUnboxedDialogue(module);
             reversePatches = [("DialogueUnboxed.Runtime.DialoguePatches", ["NativeDraw"])];
+        }
         else
             return false;
         var mapping = Type.GetType("StarDuo.ModRuntime.OriginalBodyAttribute, StarDuo.ModRuntime", throwOnError: true)!;
@@ -64,6 +67,50 @@ public static class HostedPatchCompatibility
         }
         return true;
     }
+
+    private static void SizeUnboxedDialogue(ModuleDefinition module)
+    {
+        var controller = module.GetType("DialogueUnboxed.Runtime.PresentationController");
+        var pixels = module.ImportReference(typeof(HostedPatchCompatibility).GetMethod(nameof(UnboxedPixels))!);
+        var font = module.ImportReference(typeof(HostedPatchCompatibility).GetMethod(nameof(UnboxedFontPercent))!);
+        var configure = module.GetType("DialogueUnboxed.Presentation.GameText").Methods.Single(m => m.Name == "Configure");
+        var il = configure.Body.GetILProcessor();
+        var first = configure.Body.Instructions[0];
+        il.InsertBefore(first, il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(first, il.Create(OpCodes.Call, font));
+        il.InsertBefore(first, il.Create(OpCodes.Starg_S, configure.Parameters[0]));
+
+        // Change the authored dimensions before the mod wraps text, places bubbles,
+        // and publishes response hit boxes. Its edge and collision checks run normally.
+        var measure = controller.Methods.Single(m => m.Name == "Measure" && m.Parameters.Count == 6);
+        il = measure.Body.GetILProcessor();
+        foreach (var ins in measure.Body.Instructions.Where(i => i.OpCode == OpCodes.Ldc_I4 && i.Operand is 128 or 240 or 336 or 536).ToArray())
+            il.InsertAfter(ins, il.Create(OpCodes.Call, pixels));
+        var portrait = controller.Methods.Single(m => m.Name == "PortraitSelection");
+        il = portrait.Body.GetILProcessor();
+        var done = portrait.Body.Instructions.Single(i => i.OpCode == OpCodes.Ret);
+        var bubble = portrait.ReturnType.Resolve();
+        var size = bubble.Fields.Single(f => f.Name == "PortraitSize");
+        // The portrait provider can replace the stock size while resolving an expression.
+        // HDSize already applies the scale, including when a portrait changes mid-page.
+        il.InsertBefore(done, il.Create(OpCodes.Dup));
+        il.InsertBefore(done, il.Create(OpCodes.Ldfld, bubble.Fields.Single(f => f.Name == "IsHD")));
+        il.InsertBefore(done, il.Create(OpCodes.Brtrue_S, done));
+        il.InsertBefore(done, il.Create(OpCodes.Dup));
+        il.InsertBefore(done, il.Create(OpCodes.Dup));
+        il.InsertBefore(done, il.Create(OpCodes.Ldfld, size));
+        il.InsertBefore(done, il.Create(OpCodes.Call, pixels));
+        il.InsertBefore(done, il.Create(OpCodes.Stfld, size));
+        var hd = controller.Methods.Single(m => m.Name == "HDSize");
+        il = hd.Body.GetILProcessor();
+        il.InsertBefore(hd.Body.Instructions.Single(i => i.OpCode == OpCodes.Ret), il.Create(OpCodes.Call, pixels));
+    }
+
+    private static float UnboxedScale => Math.Clamp(Math.Min((Game1.uiViewport.Width - 48) / 1120f,
+        (Game1.uiViewport.Height - 112) / 640f), 1f, 1.25f);
+
+    public static int UnboxedPixels(int pixels) => (int)MathF.Round(pixels * UnboxedScale / 4f) * 4;
+    public static int UnboxedFontPercent(int percent) => Math.Min(150, (int)MathF.Round(percent * UnboxedScale / 5f) * 5);
 
     public static void RegisterMovieInvitation(Harmony harmony, Func<NPC, bool, bool> predicate)
     {

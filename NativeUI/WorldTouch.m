@@ -134,6 +134,10 @@ void starduo_toolbar_layout(float x,float y,float w,float h,float step,int count
     int index=(int)floor(dx/_toolbarPitch);
     return index<_toolbarSlots&&dx-index*_toolbarPitch<_toolbarWidth?index:-1;
 }
+- (BOOL)allowsToolbarTouches {
+    CGSize windowSize=self.window.bounds.size;
+    return windowSize.width>windowSize.height || UIDevice.currentDevice.userInterfaceIdiom==UIUserInterfaceIdiomPad;
+}
 - (void)endHold {
     [_holdTimer invalidate];_holdTimer=nil;
     if(_holding)starduo_native_action("world.hold_end",0);
@@ -148,7 +152,7 @@ void starduo_toolbar_layout(float x,float y,float w,float h,float step,int count
         _dragHistory=(SDDragHistory){0};
         sd_drag_sample(&_dragHistory,_start,_primary.timestamp);
     }
-    if(started&&_mode==1&&self.window.bounds.size.width>self.window.bounds.size.height&&toolbarCount>0){
+    if(started&&_mode==1&&[self allowsToolbarTouches]&&toolbarCount>0){
         CGSize size=self.bounds.size;
         _toolbarPitch=toolbarStep*size.width;_toolbarWidth=toolbarFirst.size.width*size.width;_toolbarSlots=toolbarCount;
         _toolbarRow=CGRectMake(toolbarFirst.origin.x*size.width,toolbarFirst.origin.y*size.height,
@@ -171,6 +175,11 @@ void starduo_toolbar_layout(float x,float y,float w,float h,float step,int count
         starduo_native_action("world.preview_cancel",0);
         [self endHold];_pinching=YES;_suppressRemaining=YES;return;
     }
+    if(_mode==6){
+        if(_active.count>1)_suppressRemaining=YES;
+        if(started)starduo_native_action("native_question_begin",0);
+        return;
+    }
     if(!started||_suppressRemaining||_active.count!=1)return;
     if(_mode==0){[self send:"native_pointer" point:_last];return;}
     if(_mode==2)return;
@@ -187,6 +196,10 @@ void starduo_toolbar_layout(float x,float y,float w,float h,float step,int count
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     if(_pinching||!_primary||_suppressRemaining)return;
     _last=[_primary locationInView:self];
+    if(_mode==6){
+        if(hypot(_last.x-_start.x,_last.y-_start.y)>8)_dragging=YES;
+        return;
+    }
     if(_mode==5){
         if(hypot(_last.x-_start.x,_last.y-_start.y)>=6)_dragging=YES;
         [self menuTouch:_dragging?"menu.touch.drag":"menu.touch.move"];
@@ -213,7 +226,7 @@ void starduo_toolbar_layout(float x,float y,float w,float h,float step,int count
     if(primaryEnded) {
         if(_mode==3){
             int hit=[self toolbarSlot:_last];
-            BOOL safe=self.window.bounds.size.width>self.window.bounds.size.height&&CGRectContainsPoint(self.bounds,_last)
+            BOOL safe=[self allowsToolbarTouches]&&CGRectContainsPoint(self.bounds,_last)
                 &&toolbarCount==_toolbarSlots&&fabs(toolbarFirst.origin.y*self.bounds.size.height-_toolbarRow.origin.y)<2
                 &&fabs(toolbarFirst.origin.x*self.bounds.size.width-_toolbarRow.origin.x)<2
                 &&fabs(toolbarStep*self.bounds.size.width-_toolbarPitch)<.5;
@@ -227,6 +240,10 @@ void starduo_toolbar_layout(float x,float y,float w,float h,float step,int count
                 starduo_native_action("hud.dismiss",_menuToken);
         }else if(_mode==5){
             if(!_suppressRemaining)[self menuTouch:cancelled?"menu.touch.cancel":"menu.touch.end"];
+        }else if(_mode==6){
+            if(!cancelled&&!_suppressRemaining&&!_dragging&&hypot(_last.x-_start.x,_last.y-_start.y)<=8)
+                [self send:"native_question_choose" point:_last];
+            else starduo_native_action("native_question_cancel",0);
         }else if(_mode==0)starduo_native_action("native_pointer_release",0);
         else if(_mode==1&&_dragging&&!_suppressRemaining) {
             // The lift can occur after the camera moves. Keep the last live
@@ -252,6 +269,7 @@ void starduo_toolbar_layout(float x,float y,float w,float h,float step,int count
     [self endHold];_pinch.enabled=NO;_pinch.enabled=YES;
     if(_mode==0)starduo_native_action("native_pointer_release",0);
     if(_mode==3)starduo_native_action("toolbar.cancel",0);
+    if(_mode==6)starduo_native_action("native_question_cancel",0);
     if(_mode==5)[self menuTouch:"menu.touch.cancel"];
     [_active removeAllObjects];_primary=nil;_mode=0;
     _pinching=_dragging=_suppressRemaining=NO;

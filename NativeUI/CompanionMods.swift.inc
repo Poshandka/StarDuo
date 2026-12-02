@@ -307,6 +307,21 @@ private struct SVModLibraryPage: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("StarDuoModDescription")
                     let perspective = model.text(prefix + ".perspective")
+                    if id.lowercased() == "phuicmt.sdvradiance" {
+                        let tunerState = model.number("mods.radiance")
+                        SVWorkbenchButton(model: model, title: "打开 SDV 调色盘", height: 40) {
+                            model.action("mod.radiance", token)
+                        }.disabled(busy || deleted || tunerState != 2)
+                            .accessibilityIdentifier("stardew.mods.radiance")
+                        let hint = switch tunerState {
+                        case 3: "调色盘已在游戏主屏打开。"
+                        case 2: "在游戏主屏调整颜色和预设。"
+                        case 1: "回到可自由走动的游戏画面后可打开。"
+                        default: "进入农场并加载支持调色盘的 SDV-Radiance 后可打开。"
+                        }
+                        Text(hint)
+                            .font(.system(size: 13)).foregroundStyle(.secondary)
+                    }
                     if !perspective.isEmpty {
                         let selection = Binding(get: { perspective == "on" }, set: { enabled in
                             model.action(enabled ? "mod.perspective.on" : "mod.perspective.off", token)

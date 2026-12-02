@@ -16,6 +16,7 @@ public sealed class ModLibraryController : UITableViewController
     private readonly bool gameRunning;
     private readonly ModDiagnostics? diagnostics;
     private readonly Action? diagnose;
+    private readonly Source source;
     private ModCatalogEntry[] rows = [];
     private ModCatalogEntry[] visibleRows = [];
     private int expandedIndex = -1, detailRequest;
@@ -46,13 +47,14 @@ public sealed class ModLibraryController : UITableViewController
         this.start = start;
         this.gameRunning = gameRunning;
         this.diagnostics = diagnostics; this.diagnose = diagnose;
+        source = new Source(this);
         Title = "Mod 管理";
     }
 
     public override void ViewDidLoad()
     {
         base.ViewDidLoad();
-        TableView.Source = new Source(this);
+        TableView.Source = source;
         TableView.AccessibilityIdentifier = "StarDuoModLibrary";
         TableView.RowHeight = UITableView.AutomaticDimension;
         TableView.EstimatedRowHeight = 76;
@@ -354,13 +356,27 @@ public sealed class ModLibraryController : UITableViewController
     {
         internal const string Reuse = "StarDuoModRow";
         private readonly ModLibraryController owner;
+        private readonly UILabel title = new() { Font = UIFont.PreferredBody, Lines = 0, AdjustsFontForContentSizeCategory = true };
+        private readonly UILabel status = new() { Font = UIFont.PreferredSubheadline, Lines = 0, TextColor = UIColor.SecondaryLabel, AdjustsFontForContentSizeCategory = true };
         private readonly UISwitch toggle = new();
         private readonly UIButton details = UIButton.FromType(UIButtonType.System);
         private ModCatalogEntry? entry;
 
-        public ModCell(ModLibraryController owner) : base(UITableViewCellStyle.Subtitle, Reuse)
+        public ModCell(ModLibraryController owner) : base(UITableViewCellStyle.Default, Reuse)
         {
             this.owner = owner;
+            var labels = new UIStackView([title, status])
+            {
+                Axis = UILayoutConstraintAxis.Vertical, Spacing = 2, TranslatesAutoresizingMaskIntoConstraints = false
+            };
+            ContentView.AddSubview(labels);
+            var margins = ContentView.LayoutMarginsGuide;
+            NSLayoutConstraint.ActivateConstraints([
+                labels.LeadingAnchor.ConstraintEqualTo(margins.LeadingAnchor),
+                labels.TrailingAnchor.ConstraintEqualTo(margins.TrailingAnchor),
+                labels.TopAnchor.ConstraintEqualTo(margins.TopAnchor),
+                labels.BottomAnchor.ConstraintEqualTo(margins.BottomAnchor)
+            ]);
             details.SetTitle("详情", UIControlState.Normal);
             details.TouchUpInside += (_, _) =>
             {
@@ -385,6 +401,14 @@ public sealed class ModLibraryController : UITableViewController
         {
             entry = nextEntry;
             var next = nextEntry.Package;
+            title.Text = entry.Title + "  " + next.Version;
+            string detail = next.PendingDelete ? "待删除 · 重启后移除，点按可撤销"
+                : owner.gameRunning && entry.State.RequiresRestart ? next.Enabled ? "待启用 · 重启游戏后生效" : "待停用 · 重启游戏后生效"
+                : next.Enabled ? owner.gameRunning ? "本次启动已选用" : "已勾选 · 启动游戏时加载" : "已停用";
+            if (entry.Runtime.Code != "not-started" && (entry.Selected || entry.State.Activated))
+                detail += " · " + (owner.diagnostics?.Current is null ? "上次：" : "本次：") + entry.Runtime.Label;
+            if (entry.Selected && entry.DependencyWarning.Length > 0) detail += "\n" + entry.DependencyWarning;
+            status.Text = detail;
             toggle.On = next.Enabled && !next.PendingDelete;
             toggle.AccessibilityLabel = next.Name + " 启用";
             toggle.AccessibilityIdentifier = "StarDuoModToggle." + next.UniqueID;
@@ -437,20 +461,8 @@ public sealed class ModLibraryController : UITableViewController
                 return row;
             }
             var entry = owner.visibleRows[owner.ListIndex(indexPath.Row)];
-            var state = entry.State;
             var package = entry.Package;
             var cell = tableView.DequeueReusableCell(ModCell.Reuse) as ModCell ?? new ModCell(owner);
-            var content = UIListContentConfiguration.SubtitleCellConfiguration;
-            content.Text = entry.Title + "  " + package.Version;
-            content.TextProperties.NumberOfLines = 0;
-            content.SecondaryText = package.PendingDelete ? "待删除 · 重启后移除，点按可撤销"
-                : owner.gameRunning && state.RequiresRestart ? package.Enabled ? "待启用 · 重启游戏后生效" : "待停用 · 重启游戏后生效"
-                : package.Enabled ? owner.gameRunning ? "本次启动已选用" : "已勾选 · 启动游戏时加载" : "已停用";
-            if (entry.Runtime.Code != "not-started" && (entry.Selected || state.Activated))
-                content.SecondaryText += " · " + (owner.diagnostics?.Current is null ? "上次：" : "本次：") + entry.Runtime.Label;
-            if (entry.Selected && entry.DependencyWarning.Length > 0) content.SecondaryText += "\n" + entry.DependencyWarning;
-            content.SecondaryTextProperties.NumberOfLines = 0;
-            cell.ContentConfiguration = content;
             cell.SelectionStyle = UITableViewCellSelectionStyle.Default;
             cell.AccessibilityHint = package.PendingDelete ? "点按撤销删除" : "点按查看详情";
             cell.SetEntry(entry);

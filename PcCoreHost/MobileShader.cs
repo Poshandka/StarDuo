@@ -24,6 +24,10 @@ internal sealed class MobileShader
     private Texture2D? groundPixel;
     private long nextTemperatureCheck;
     private readonly ShaderFrameBudget budget=new();
+    private Func<bool>? useRoofModels;
+    private Action<bool>? setRoofModels;
+    private GameLocation? lastRoofLocation;
+    private bool restoreRoofModels;
 
     private MobileShader(object renderer)
     {
@@ -50,10 +54,46 @@ internal sealed class MobileShader
         {
             var runtime=type.GetField("_current",BindingFlags.Static|BindingFlags.NonPublic)?.GetValue(null);
             if(runtime!=null && type.GetProperty("PerspectiveRenderer")?.GetValue(runtime) is {} renderer)
+            {
                 Current=new MobileShader(renderer);
+                var info=PcSmapi.RegisteredMod("Latteholn.RuralsOfItaly");
+                if(info?.GetType().GetProperty("ContentPack")?.GetValue(info)!=null)Current.BindReplacementRoofs();
+            }
         }
         catch(Exception e) when(e is ArgumentException or MissingMemberException or NullReferenceException or TargetInvocationException)
         { Console.WriteLine("[Stardew] DynamicShader mobile controls unavailable: "+e.GetBaseException().Message); }
+    }
+
+    private void BindReplacementRoofs()
+    {
+        var type=renderer.GetType();
+        var heights=type.GetField("_tileHeights",BindingFlags.Instance|BindingFlags.NonPublic)?.GetValue(renderer);
+        var catalog=heights?.GetType().GetProperty("Buildings")?.GetValue(heights);
+        var read=catalog?.GetType().GetProperty("RoofsEnabled")?.GetMethod;
+        var write=type.GetMethod("SetRoofsEnabled",[typeof(bool)]);
+        if(read?.ReturnType!=typeof(bool) || write?.ReturnType!=typeof(void))return;
+        useRoofModels=read.CreateDelegate<Func<bool>>(catalog);
+        setRoofModels=write.CreateDelegate<Action<bool>>(renderer);
+    }
+
+    private void UpdateReplacementRoofs()
+    {
+        var location=Game1.currentLocation;
+        if(setRoofModels==null || ReferenceEquals(location,lastRoofLocation))return;
+        lastRoofLocation=location;
+        // These sheets are repainted in place. The tile IDs still match the
+        // shader's vanilla roof silhouettes and strips for extruded side walls.
+        bool replaced=location?.NameOrUniqueName is "Town" or "Mountain" or "Forest" or "Railroad" or "Beach" or "BeachNightMarket";
+        if(replaced && useRoofModels!())
+        {
+            setRoofModels(false);
+            restoreRoofModels=true;
+        }
+        else if(!replaced && restoreRoofModels)
+        {
+            setRoofModels(true);
+            restoreRoofModels=false;
+        }
     }
 
     internal void WorldDrawn()
@@ -99,7 +139,7 @@ internal sealed class MobileShader
             rewrite.Invoke(renderer,[batch,0,groundRule]);
     }
 
-    internal void UpdateThermalState(Game game,bool suspended)
+    internal void Update(Game game,bool suspended)
     {
         if(suspended || !game.IsActive || !MobileWorld.Ready)
         {
@@ -108,6 +148,7 @@ internal sealed class MobileShader
             HostedDynamicShader.MinimumDrawIntervalMilliseconds=0;
             return;
         }
+        UpdateReplacementRoofs();
         long now=Environment.TickCount64;
         if(now>=nextTemperatureCheck)
         {

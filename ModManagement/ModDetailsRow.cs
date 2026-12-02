@@ -88,6 +88,8 @@ internal sealed class ModDetailsRow : UITableViewCell
         caption.Text = presentation?.Preview?.Caption;
         caption.Hidden = preview.Hidden;
         var lines = new List<string> { entry.Package.UniqueID };
+        if (string.Equals(entry.Package.UniqueID, Library.RadianceId, StringComparison.OrdinalIgnoreCase))
+            lines.Add("进入农场后，点顶部「按键设置」中的「SDV 调色盘」，可直接触控调整颜色和预设。");
         if (entry.Runtime.Code != "not-started")
             lines.Add((currentLaunch ? "本次启动 · " : "上次启动 · ") + entry.Runtime.Label);
         if (entry.DependencyReport.Length > 0) lines.Add(entry.DependencyReport);

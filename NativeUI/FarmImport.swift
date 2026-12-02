@@ -23,6 +23,8 @@ enum FarmSaveImport {
 
     // Only the two standard overnight files are shared by the mobile and PC games.
     static func copy(from folder: URL, to saves: URL, gameVersion: String) throws -> String {
+        let granted = folder.startAccessingSecurityScopedResource()
+        defer { if granted { folder.stopAccessingSecurityScopedResource() } }
         let files = FileManager.default
         let names = try coordinatedRead(folder) { directory in
             let entries = try files.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey],

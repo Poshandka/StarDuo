@@ -40,6 +40,18 @@ save_copy = out/'SaveSync.m'
 save_copy.write_text(save_sync.replace(anchor, '[NSBundle.mainBundle objectForInfoDictionaryKey:@"DMGameVersion"] ?: @"unknown"'))
 pad_copy = out / 'DmGamepad.m'
 pad_source = (SOURCE / 'dm/ios/Sources/DmGamepad.m').read_text()
+pad_source = replace_once(pad_source, 'static void publish(void) {', '#include "ControllerMapping.inc"\nstatic void publish(void) {')
+pad_source = replace_once(pad_source,
+    '''    if (tilted(g_pad_lx, g_pad_ly)) { lx = g_pad_lx; ly = g_pad_ly; }   // a tilted physical stick wins
+    if (tilted(g_pad_rx, g_pad_ry)) { rx = g_pad_rx; ry = g_pad_ry; }
+    const uint64_t manual=g_touch_btn|g_pad_btn;''',
+    '''    int32_t plx=g_pad_lx,ply=g_pad_ly,prx=g_pad_rx,pry=g_pad_ry;
+    uint64_t physical=mappedControllerLocked(&plx,&ply,&prx,&pry);
+    if (tilted(plx,ply)) { lx=plx; ly=ply; }
+    if (tilted(prx,pry)) { rx=prx; ry=pry; }
+    const uint64_t manual=g_touch_btn|physical;''')
+pad_source = replace_once(pad_source,'dm_companion_remote_input(g_touch_btn | g_pad_btn,','dm_companion_remote_input(manual,')
+pad_source = replace_once(pad_source,'dm_input_set(g_touch_btn | g_pad_btn | g_shake_btn,','dm_input_set(manual | g_shake_btn,')
 pad_source = replace_once(pad_source, '#include "haptics_apple.h"', 'extern void starduo_select_controller(GCController *);')
 pad_source = replace_once(pad_source, 'dm_haptics_apple_controller(0, g.controller)', 'starduo_select_controller(g.controller)')
 pad_source = replace_once(pad_source, 'dm_haptics_apple_controller(0, nil)', 'starduo_select_controller(nil)')
@@ -183,6 +195,15 @@ changes = {
         }''',
     '@State private var showSecondScreen=false':
         '@State private var showSecondScreen = pcUITestSavedHost != nil || pcRemoteTestEnvironment["STARDUO_UI_TEST_OPEN_COMPANION"] == "1"',
+    '@State private var showTouchControls=false':
+        '@State private var showTouchControls=false\n    @State private var showControllerMapping=false',
+    'Button{showTouchControls=true}label:{Label(companionText("Touch controls"),systemImage:"gamecontroller")}':
+        '''Button{showTouchControls=true}label:{Label(companionText("Touch controls"),systemImage:"gamecontroller")}
+                        Button { showControllerMapping = true } label: {
+                            Label("手柄按键映射", systemImage: "arrow.left.arrow.right")
+                        }.accessibilityIdentifier("launcher.controllerMapping")''',
+    '.sheet(isPresented:$showTouchControls){TouchControlsEditor()}':
+        '.sheet(isPresented:$showTouchControls){TouchControlsEditor()}\n        .sheet(isPresented: $showControllerMapping) { ControllerMappingEditor() }',
     '.font(.title.weight(.bold)).multilineTextAlignment(.center)':
         '.font(.title.weight(.bold)).multilineTextAlignment(.center).lineLimit(1).minimumScaleFactor(0.6)',
     '.font(.callout).foregroundStyle(.secondary)\n                    playButton':
@@ -258,20 +279,19 @@ save_center = SOURCE/'dm/ios/Sources/CloudSaves.swift'
 save_text = save_center.read_text()
 for before, after in {
     '@Published var choosingFolder = false': '''@Published var choosingFolder = false
-    var selectingFarm = false
-    @Published var farmImportNotice: String?''',
+    @Published var choosingFarm = false
+    @Published var farmImportStatus = FarmImportStatus.idle''',
     '                LocalSaveCenterSections(model:model)': '''                FarmImportSection(model: model)
                 LocalSaveCenterSections(model:model)''',
-    '{ model.choosingFolder = true }': '{ model.selectingFarm = false; model.choosingFolder = true }',
-    'Text(cloudText("Choose iCloud folder")).font(.headline)':
-        'Text(model.selectingFarm ? "选择角色存档文件夹" : cloudText("Choose iCloud folder")).font(.headline)',
-    '        chooseFolder(url)': '        if selectingFarm { importOriginalFarm(url) } else { chooseFolder(url) }',
+    '        .onAppear{model.refreshCenter()}': '''        .fileImporter(isPresented: $model.choosingFarm, allowedContentTypes: [.folder],
+                      onCompletion: model.handleFarmSelection)
+        .onAppear{model.refreshCenter()}''',
 }.items():
     save_text = replace_once(save_text, before, after)
 save_center_copy = out/'CloudSaves.swift'
 save_center_copy.write_text(save_text)
 swift = [save_center_copy if source == save_center else source for source in swift]
-swift += [launcher_copy, performance_copy, ROOT/'NativeUI/LauncherSupport.swift', ROOT/'NativeUI/FarmImport.swift', ROOT/'NativeUI/RemoteDisplay.swift']
+swift += [launcher_copy, performance_copy, ROOT/'NativeUI/LauncherSupport.swift', ROOT/'NativeUI/FarmImport.swift', ROOT/'NativeUI/RemoteDisplay.swift', ROOT/'NativeUI/ControllerMapping.swift']
 remote_source=SOURCE/'dm/ios/Sources/StardewRemoteScreen.swift'
 remote_text=adapt_remote_ui.remote_controller(remote_source.read_text())
 remote_text=replace_once(remote_text, 'if status.text("role") != "client" { status.remote.browse(); status.refresh() }',
@@ -441,14 +461,16 @@ after='''        let glyphHeight = height * scale
         let metrics = controlWidth > 0 && controlHeight > 0 ? CGSize(width: controlWidth, height: controlHeight) : measured
         let aspect = metrics.width / metrics.height
         let fittedHeight = min(glyphHeight, (fitWidth ?? .infinity) / aspect)
-        let ready = model.images["text/" + value] != nil
+        let bitmap = model.images["text/" + value].flatMap { $0.width > 1 && $0.height > 1 ? $0 : nil }
+        let ready = bitmap != nil
         Group {
-            if let image = model.images["text/" + value] {
+            if let image = bitmap {
                 Image(decorative: image, scale: 1).resizable().interpolation(.none)
             } else {
-                Color.clear
+                Text(verbatim: value).font(.system(size: fittedHeight * 0.72, weight: .medium))
+                    .foregroundStyle(svInk).lineLimit(1).minimumScaleFactor(0.5)
             }
-        }.frame(width: aspect * fittedHeight, height: fittedHeight)
+        }.frame(width: aspect * fittedHeight, height: fittedHeight).clipped()
             .frame(height: glyphHeight).accessibilityElement(children: .ignore).accessibilityLabel(value).accessibilityHidden(false)
             .accessibilityValue(SVBitmapTextMetrics.diagnostics ? "bitmap:\\(fittedHeight):\\(metrics.width)x\\(metrics.height):\\(ready ? 1 : 0)" : "")
             .transaction { $0.animation = nil }
@@ -468,15 +490,17 @@ before='''        Group {
             .accessibilityElement(children: .ignore).accessibilityLabel(text)
             .task(id: key) { model.requestBlockText(key) }'''
 after='''        let metrics = SVBitmapTextMetrics.shared.measure(text, wrap: wrap)
-        let ready = model.images[key] != nil
+        let bitmap = model.images[key].flatMap { $0.width > 1 && $0.height > 1 ? $0 : nil }
+        let ready = bitmap != nil
         Group {
-            if let image = model.images[key] {
+            if let image = bitmap {
                 Image(decorative: image, scale: 1).renderingMode(tint == nil ? .original : .template)
                     .resizable().interpolation(.none)
             } else {
-                Color.clear
+                Text(verbatim: text).font(.system(size: size * 0.72, weight: .medium))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-        }.frame(width: min(width, metrics.width * scale), height: metrics.height * scale)
+        }.frame(width: min(width, metrics.width * scale), height: metrics.height * scale).clipped()
             .foregroundStyle(tint ?? svInk).frame(width: width, alignment: .leading)
             .accessibilityElement(children: .ignore).accessibilityLabel(text)
             .accessibilityValue(SVBitmapTextMetrics.diagnostics ? "bitmap:\\(metrics.height * scale):\\(metrics.width)x\\(metrics.height):\\(ready ? 1 : 0)" : "")

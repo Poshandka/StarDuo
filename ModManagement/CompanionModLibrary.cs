@@ -41,6 +41,7 @@ public sealed class CompanionModLibrary
 #endif
     public Func<string,bool>? SettingsAvailable { get; set; }
     public Action<string>? OpenSettings { get; set; }
+    public Func<bool>? OpenRadianceTuner { get; set; }
     public bool IsOpen => openSurfaces != 0 || legacyOpen;
 
 #if MACOS_PC_CORE
@@ -206,7 +207,7 @@ public sealed class CompanionModLibrary
             if (!busy) ApplyBatch(action);
             return true;
         }
-        if (action is not ("mod.safe-next" or "mod.safe-cancel" or "mod.import" or "mod.settings"
+        if (action is not ("mod.safe-next" or "mod.safe-cancel" or "mod.import" or "mod.settings" or "mod.radiance"
             or "mod.enable" or "mod.disable" or "mod.remove" or "mod.undo" or "mod.perspective.on" or "mod.perspective.off")) return false;
         if (busy) return true;
         if (action == "mod.safe-next")
@@ -223,6 +224,16 @@ public sealed class CompanionModLibrary
         var row = rows.FirstOrDefault(value => value.Token == token);
         if (row is null) return true; // A stale touch must never target another package.
         string id = row.Entry.Package.UniqueID;
+        if (action == "mod.radiance")
+        {
+            if (!row.Entry.Package.PendingDelete && string.Equals(id, Library.RadianceId, StringComparison.OrdinalIgnoreCase))
+            {
+                bool opened = OpenRadianceTuner?.Invoke() == true;
+                error = !opened;
+                message = opened ? "调色盘已在游戏主屏打开" : "请加载 SDV-Radiance，回到可自由走动的农场后再打开调色盘";
+            }
+            return true;
+        }
         if (action == "mod.settings") { OpenSettings?.Invoke(id); return true; }
         if (action is "mod.perspective.on" or "mod.perspective.off")
         {

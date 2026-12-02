@@ -4,6 +4,23 @@ using System.Globalization;
 using StarDuo.ModLibrary;
 using StardewValley;
 
+internal static class PcSmapi
+{
+    public static object? Service(string name)
+    {
+        var core = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "StardewModdingAPI")
+            ?.GetType("StardewModdingAPI.Framework.SCore");
+        var owner = core?.GetProperty("Instance", BindingFlags.Static | BindingFlags.NonPublic)?.GetValue(null);
+        return owner == null ? null : core!.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(owner);
+    }
+
+    public static object? RegisteredMod(string id)
+    {
+        var registry = Service("ModRegistry");
+        return registry?.GetType().GetMethod("Get", [typeof(string)])?.Invoke(registry, [id]);
+    }
+}
+
 internal sealed class PcModSettings
 {
     private readonly GmcmSettings settings;
@@ -13,6 +30,21 @@ internal sealed class PcModSettings
     private readonly HashSet<string> registeredIds = new(StringComparer.OrdinalIgnoreCase);
     public bool ChestsAvailable { get; private set; }
     public bool InfoAvailable { get; private set; }
+    private const string TunerType = "SDVRadiance.RadianceTunerMenu";
+    private Action<string,string[]>? openTuner;
+    private bool checkedTuner;
+    private bool CanOpenTuner => openTuner != null && Game1.gameMode == 3 && Game1.currentLocation != null &&
+        !Game1.dialogueUp && !Game1.eventUp && Game1.player is { UsingTool: false } && CompanionMenus.Current == null;
+    public int TunerState
+    {
+        get
+        {
+            if (openTuner == null) return 0;
+            if (IsTuner(Game1.activeClickableMenu)) return 3;
+            return CanOpenTuner ? 2 : 1;
+        }
+    }
+    internal static bool IsTuner(object? menu) => menu?.GetType().FullName == TunerType;
 
     static PcModSettings() =>
         AppDomain.CurrentDomain.AssemblyLoad += (_, _) => Interlocked.Increment(ref assemblyGeneration);
@@ -47,6 +79,21 @@ internal sealed class PcModSettings
         }
         // Registrations can change after launch, even when the set of assemblies is stable.
         if (includeRegisteredSettings) settings.ReadRegisteredIds(registeredIds);
+        if (!checkedTuner && Game1.gameMode == 3 && Game1.currentLocation != null)
+        {
+            // SMAPI has finished registering commands by the time a farm is open.
+            checkedTuner = true;
+            var commands = PcSmapi.Service("CommandManager");
+            var command = commands?.GetType().GetMethod("Get", [typeof(string)])?.Invoke(commands, ["radiance_tuner"]);
+            if (command?.GetType().GetProperty("Callback")?.GetValue(command) is Action<string,string[]> callback &&
+                callback.Method.Module.Assembly.GetType(TunerType) != null) openTuner = callback;
+        }
+    }
+    internal bool OpenTuner()
+    {
+        if (!CanOpenTuner) return false;
+        openTuner!("radiance_tuner", []);
+        return IsTuner(Game1.activeClickableMenu);
     }
     public bool Available(string id) => registeredIds.Contains(id);
     public void Open(string id) => settings.Open(id);

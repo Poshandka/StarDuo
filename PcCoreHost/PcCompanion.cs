@@ -72,6 +72,8 @@ internal sealed partial class PcCompanion : DrawableGameComponent
     private SocialPage? socialSource;
     private int previewPage=-1;
     private DialogueBox? parkedDialogue;
+    private DialogueBox? touchedQuestion;
+    private Response[]? touchedAnswers;
     private long parkedDialogueToken;
     private IClickableMenu? detached;
     private int page,ticks,lastAtlasHash=int.MinValue;
@@ -130,6 +132,7 @@ internal sealed partial class PcCompanion : DrawableGameComponent
     {
         this.mods=mods;
         mods.SettingsAvailable=modSettings.Available;mods.OpenSettings=modSettings.Open;
+        mods.OpenRadianceTuner=modSettings.OpenTuner;
         instance=this;DrawOrder=int.MaxValue-1;
         world=new MobileWorld();checkpoint=new MobileCheckpoint(world, coveredStartup);checkpoint.Register();
 #if !MACOS_PC_CORE && !WINDOWS_DESKTOP
@@ -358,7 +361,7 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         }
 #if !MACOS_PC_CORE
         MobileShader.FindLoadedShader();
-        MobileShader.Current?.UpdateThermalState(Game,suspended);
+        MobileShader.Current?.Update(Game,suspended);
         MobileHud.Update(world);
 #endif
         if(heldFishing!=null&&(!visible||!ReferenceEquals(heldFishing,Game1.activeClickableMenu)))
@@ -400,6 +403,7 @@ internal sealed partial class PcCompanion : DrawableGameComponent
     private static ItemGrabMenu? CurrentChestMenu=>CompanionMenus.Current is ItemGrabMenu menu&&(menu.context is Chest||menu.sourceItem is Chest)?menu:null;
     private void Handle(string name,long argument,long queuedAt)
     {
+        if(name=="hud.radiance"){modSettings.OpenTuner();dirty=true;return;}
 #if !MACOS_PC_CORE
         if(name is "hud.journal" or "hud.menu"){MobileHud.Open(name,world);return;}
         if(name=="hud.dismiss"){MobileHud.Dismiss(argument);return;}
@@ -467,6 +471,23 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         if(name=="native_dialogue_button" && Game1.activeClickableMenu is DialogueBox current)
         {
             AdvanceDialogue(current,null);dirty=true;return;
+        }
+        if(name=="native_question_begin"){
+            touchedQuestion=CompanionMenus.ShowsWorldDialogue?Game1.activeClickableMenu as DialogueBox:null;
+            touchedAnswers=touchedQuestion?.responses;
+            return;
+        }
+        if(name is "native_question_choose" or "native_question_cancel"){
+            var question=touchedQuestion;var answers=touchedAnswers;
+            touchedQuestion=null;touchedAnswers=null;
+            if(name=="native_question_cancel" || question==null || Game1.activeClickableMenu!=question || !question.isQuestion ||
+                answers is not {Length:>0} || answers!=question.responses || question.responseCC==null ||
+                question.characterIndexInDialogue<question.getCurrentString().Length-1)return;
+            var point=new Point((int)(((ulong)argument>>32)*(double)Game1.uiViewport.Width/65535d),
+                (int)((argument&0xffff)*Game1.uiViewport.Height/65535d));
+            int index=question.responseCC.FindIndex(option=>option.bounds.Contains(point));
+            if(index>=0 && index<answers.Length)AdvanceDialogue(question,point,index);
+            return;
         }
         if(world.Handle(name,argument,queuedAt))return;
         if(helpers.Handle(name,argument)||furniture.Handle(name,argument,page)){dirty=true;return;}
@@ -826,6 +847,7 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         modSettings.RefreshAvailability(mods.IsOpen);
         Put("mods.chests",modSettings.ChestsAvailable?1:0);
         Put("mods.info",modSettings.InfoAvailable?1:0);
+        Put("mods.radiance",modSettings.TunerState);
         mods.Publish(Put);
         if(mods.IsOpen)modSettings.Publish(Put);
         Put("ui.viewportW",GraphicsDevice.Viewport.Width);Put("ui.viewportH",GraphicsDevice.Viewport.Height);
