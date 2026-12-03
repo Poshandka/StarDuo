@@ -158,6 +158,9 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
         Environment.SetEnvironmentVariable("DM_ROOT", documentRoot);
         Environment.SetEnvironmentVariable("DM_SAVE", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "StardewValley", "Saves"));
         Environment.SetEnvironmentVariable("DM_LANG", "zh-Hans");
+        AppContext.SetSwitch("StarDuo.VirtualKeyboard.Tablet", UIDevice.CurrentDevice.UserInterfaceIdiom == UIUserInterfaceIdiom.Pad);
+        StarDuo.ModRuntime.TabletUiScale.PixelsPerPoint = UIDevice.CurrentDevice.UserInterfaceIdiom == UIUserInterfaceIdiom.Pad
+            ? (float)windowScene.Screen.Scale : 0f;
         NativeLauncher.ConfigurePaths(documentRoot, Environment.GetEnvironmentVariable("DM_SAVE")!);
         Window = new UIWindow(windowScene) { RootViewController = loading };
         Window.MakeKeyAndVisible();

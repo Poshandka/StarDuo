@@ -25,6 +25,9 @@ public static class HostedPatchCompatibility
         if (!OperatingSystem.IsIOS())
             return false;
 
+        if (VirtualKeyboardCompatibility.Prepare(modId, module))
+            return true;
+
         // The desktop transpiler rewrites a 2,500-instruction method which
         // crashes the iOS Mono interpreter during optimization. Use the same
         // predicate at the identical point in the precompiled game method.

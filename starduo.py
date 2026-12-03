@@ -53,6 +53,7 @@ def prepare_sources(downloads, deps, env):
     shutil.copyfile(ROOT/'packaging/smapi/PhoneDynamicShader.cs', smapi/'src/SMAPI/Framework/ModLoading/PhoneDynamicShader.cs')
     shutil.copyfile(ROOT/'packaging/smapi/SpaceCoreCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/SpaceCoreCompatibility.cs')
     shutil.copyfile(ROOT/'packaging/smapi/HostedPatchCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/HostedPatchCompatibility.cs')
+    shutil.copyfile(ROOT/'packaging/smapi/VirtualKeyboardCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/VirtualKeyboardCompatibility.cs')
     shutil.copyfile(ROOT/'packaging/smapi/RadianceWeatherCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/RadianceWeatherCompatibility.cs')
     shutil.copyfile(ROOT/'AssemblyPreparation/PreparedEntry.cs', smapi/'src/SMAPI/Framework/ModLoading/PreparedEntry.cs')
     unzip(downloads['harmony'],deps/'harmony',prefix=False,keep=['lib/net6.0/0Harmony.dll'])

@@ -29,6 +29,8 @@ internal static class MobileHud
     private static extern void NativeHealthLeft(float fraction);
     [DllImport("__Internal",EntryPoint="starduo_menu_bounds")]
     private static extern void NativeMenuBounds(float left,float top,float right,float bottom,int token);
+    [DllImport("__Internal",EntryPoint="starduo_chest_regions")]
+    private static extern void NativeChestRegions(in ChestRegions regions);
     [DllImport("__Internal",EntryPoint="starduo_hud_layout")]
     private static extern void NativeLayout(in Layout layout);
     [StructLayout(LayoutKind.Sequential)]
@@ -36,6 +38,11 @@ internal static class MobileHud
     {
         public static UnitRect From(Rectangle rect,float w,float h)=>new(rect.X/w,rect.Y/h,rect.Width/w,rect.Height/h);
     }
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly record struct ChestRegions(UnitRect Top,UnitRect Bag,UnitRect Controls,int Active);
+    private static ChestRegions lastChestRegions;
+    private static Func<bool>? isChestOverlayModal,isChestOverlayActive;
+    private static bool checkedChestApi;
     [StructLayout(LayoutKind.Sequential)]
     private readonly record struct Layout(float X,float Journal,float Menu,float W,float H,int HasJournal,
         UnitRect Clock,UnitRect Buffs,uint Canvas);
@@ -58,7 +65,7 @@ internal static class MobileHud
 
     internal static float ToolbarScale {get;private set;}=1;
     internal static Vector2 ToolbarOffset {get;private set;}
-    private static readonly bool Tablet = UIKit.UIDevice.CurrentDevice.UserInterfaceIdiom == UIKit.UIUserInterfaceIdiom.Pad;
+    internal static readonly bool Tablet = UIKit.UIDevice.CurrentDevice.UserInterfaceIdiom == UIKit.UIUserInterfaceIdiom.Pad;
     private const int GaugeBottomInset=16; // Game1.drawHUD ends the energy frame this far above its safe-area anchor.
     private static int toolbarCanvasHeight;
     private static SpriteBatch? toolbarBatch;
@@ -98,7 +105,9 @@ internal static class MobileHud
                     int gauge=GaugeLeft(gauges.Right)+(Game1.showingHealth?0:56)-6;
                     if(gauge>bounds.Center.X)bounds.Width=Math.Min(bounds.Width,gauge-bounds.Left);
                 }
-                factor=Math.Min(1.5f,Math.Min(bounds.Width/(float)width,(baseline-bounds.Top)/(float)height));
+                float stockUi=Game1.options.baseUIScale*Game1.game1.zoomModifier;
+                float boost=Math.Min(1.5f,1.5f*stockUi/Game1.options.uiScale);
+                factor=Math.Min(boost,Math.Min(bounds.Width/(float)width,(baseline-bounds.Top)/(float)height));
                 float left=Math.Clamp(x+width*(1-factor)*.5f,bounds.Left,Math.Max(bounds.Left,bounds.Right-width*factor));
                 if(bottom && IsLandscape()!=0){
                     float leftUnit=left/viewport.Width,widthUnit=width*factor/viewport.Width;
@@ -135,9 +144,45 @@ internal static class MobileHud
 
     internal static float MenuScale()
     {
-        if(Game1.activeClickableMenu is not GameMenu menu || IsLandscape()==0)return 1;
+        if(Tablet || Game1.activeClickableMenu is not GameMenu menu || IsLandscape()==0)return 1;
         return Math.Clamp(Math.Min(Game1.uiViewport.Width/(float)Math.Max(1,menu.width+48),
             Game1.uiViewport.Height/(float)Math.Max(1,menu.height+112)),1,1.6f);
+    }
+
+    // SetWindowSize builds the old and new menu bounds from the world camera.
+    // Both bounds passed to menu resize callbacks need to use the UI viewport.
+    public static IEnumerable<T> TabletMenuResize<T>(IEnumerable<T> instructions) where T:class
+    {
+        var operand=typeof(T).GetField("operand")!;
+        var world=typeof(Game1).GetField(nameof(Game1.viewport))!;
+        var ui=typeof(Game1).GetField(nameof(Game1.uiViewport))!;
+        foreach(var instruction in instructions){
+            if(Equals(operand.GetValue(instruction),world))operand.SetValue(instruction,ui);
+            yield return instruction;
+        }
+    }
+
+    public readonly record struct ChestLayout(InventoryMenu Grid,Point GridOrigin,Point MenuOrigin);
+    public static void BeforeChestResize(ItemGrabMenu __instance,out ChestLayout __state)
+    {
+        var grid=__instance.ItemsToGrabMenu;
+        __state=grid?.GetType()==typeof(InventoryMenu)
+            ?new(grid,new(grid.xPositionOnScreen,grid.yPositionOnScreen),new(__instance.xPositionOnScreen,__instance.yPositionOnScreen))
+            :default;
+    }
+    public static void AfterChestResize(ItemGrabMenu __instance,ChestLayout __state)
+    {
+        var grid=__state.Grid;
+        if(grid==null||grid!=__instance.ItemsToGrabMenu)return;
+        int dx=__instance.xPositionOnScreen-__state.MenuOrigin.X;
+        int dy=__instance.yPositionOnScreen-__state.MenuOrigin.Y;
+        // The inherited resize changes the grid origin but leaves its clickable slots
+        // behind. Move the existing grid and its buttons together with the lower bag.
+        grid.xPositionOnScreen=__state.GridOrigin.X;
+        grid.yPositionOnScreen=__state.GridOrigin.Y;
+        grid.movePosition(dx,dy);
+        if(__instance.lastShippedHolder is {} holder)holder.bounds.Offset(dx,dy);
+        __instance.RepositionSideButtons();
     }
 
     internal static float Project(float coordinate,float size,float scale)=>(coordinate-size*.5f)*scale+size*.5f;
@@ -408,10 +453,13 @@ internal static class MobileHud
     {
         var menu=Game1.activeClickableMenu;
         bool tuner=PcModSettings.IsTuner(menu);
-        if(!tuner && menu is not (GameMenu or QuestLog or ShopMenu))menu=null;
+        var chest=menu as ItemGrabMenu;
+        if(chest is { essential:true } or { superEssential:true } || (chest!=null&&!chest.showReceivingMenu&&!chest.shippingBin))chest=null;
+        if(!tuner && chest==null && menu is not (GameMenu or QuestLog or ShopMenu))menu=null;
         var target=menu;
         while(target?.GetChildMenu() is {} child)target=child;
         var viewport=new Rectangle(0,0,Game1.uiViewport.Width,Game1.uiViewport.Height);
+        SyncChestRegions(chest,viewport,target!=menu);
         float scale=MenuScale();
         bool changed=!ReferenceEquals(menu,backdrop)||target!=leaf||viewport!=backdropViewport||scale!=backdropScale;
         if(tuner && menu!=backdrop)
@@ -444,6 +492,46 @@ internal static class MobileHud
         backdropBounds=box;
         NativeMenuBounds(Project(box.Left,viewport.Width,scale)/viewport.Width,Project(box.Top,viewport.Height,scale)/viewport.Height,
             Project(box.Right,viewport.Width,scale)/viewport.Width,Project(box.Bottom,viewport.Height,scale)/viewport.Height,generation);
+    }
+    private static void SyncChestRegions(ItemGrabMenu? chest,Rectangle viewport,bool hasChild)
+    {
+        ChestRegions next=default;
+        if(chest!=null && viewport.Width>0 && viewport.Height>0){
+            if(!checkedChestApi){
+                checkedChestApi=true;
+                var meta=PcSmapi.RegisteredMod("Pathoschild.ChestsAnywhere");
+                var api=meta?.GetType().GetProperty("Api")?.GetValue(meta);
+                isChestOverlayModal=api?.GetType().GetMethod("IsOverlayModal",Type.EmptyTypes)?.CreateDelegate<Func<bool>>(api);
+                isChestOverlayActive=api?.GetType().GetMethod("IsOverlayActive",Type.EmptyTypes)?.CreateDelegate<Func<bool>>(api);
+            }
+            Rectangle Panel(InventoryMenu? grid){
+                if(grid?.inventory is not { Count:>0 } slots)return Rectangle.Empty;
+                var area=Rectangle.Union(slots[0].bounds,slots[^1].bounds);
+                area.Inflate(32,32);
+                return area;
+            }
+            static void Include(ref Rectangle area,Rectangle other){
+                if(!other.IsEmpty)area=area.IsEmpty?other:Rectangle.Union(area,other);
+            }
+            static void Button(ref Rectangle area,ClickableComponent? component){
+                if(component?.visible==true)Include(ref area,component.bounds);
+            }
+            var top=Panel(chest.ItemsToGrabMenu);
+            var bag=Panel(chest.inventory);
+            var controls=Rectangle.Empty;
+            if(isChestOverlayActive?.Invoke()==true){top.Y-=64;top.Height+=64;}
+            if(chest.chestColorPicker is {visible:true} picker)
+                Include(ref top,new Rectangle(picker.xPositionOnScreen,picker.yPositionOnScreen,picker.width,picker.height));
+            Button(ref top,chest.lastShippedHolder);
+            Button(ref controls,chest.okButton);Button(ref controls,chest.trashCan);
+            Button(ref controls,chest.fillStacksButton);Button(ref controls,chest.organizeButton);
+            Button(ref controls,chest.colorPickerToggleButton);Button(ref controls,chest.specialButton);
+            Button(ref controls,chest.junimoNoteIcon);Button(ref controls,chest.upperRightCloseButton);
+            if(hasChild||isChestOverlayModal?.Invoke()==true)top=viewport;
+            UnitRect Unit(Rectangle r)=>UnitRect.From(r,viewport.Width,viewport.Height);
+            next=new ChestRegions(Unit(top),Unit(bag),Unit(controls),1);
+        }
+        if(next!=lastChestRegions){lastChestRegions=next;NativeChestRegions(in next);}
     }
     private static IClickableMenu? gestureMenu,gesturePage;
     internal static IClickableMenu? TouchMenu;
@@ -545,6 +633,7 @@ internal static class MobileHud
     {
         if(token!=generation||backdrop==null||!ReferenceEquals(Game1.activeClickableMenu,backdrop)||
             backdrop.GetChildMenu()!=null||Game1.player.CursorSlotItem!=null||
+            (backdrop is ItemGrabMenu chest && (chest.heldItem!=null||isChestOverlayModal?.Invoke()==true))||
             (backdrop is GameMenu && GameMenu.forcePreventClose)||!backdrop.readyToClose())return;
         backdrop.exitThisMenu();
         SyncMenuBounds();

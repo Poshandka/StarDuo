@@ -14,19 +14,36 @@ static CGFloat toolbarStep;
 static int toolbarCount;
 static CGRect openMenuBounds;
 static int openMenuToken;
+typedef struct { float x,y,w,h; } SDRegion;
+typedef struct { SDRegion top,bag,controls; int active; } SDChestRegions;
+static SDChestRegions chestRegions;
+void starduo_chest_regions(const SDChestRegions *regions){chestRegions=*regions;}
+static BOOL chestRegionContains(SDRegion box,CGPoint p){
+    return box.w>0&&box.h>0&&CGRectContainsPoint(CGRectMake(box.x,box.y,box.w,box.h),p);
+}
+static BOOL insideOpenMenu(CGPoint unit){
+    if(!chestRegions.active)return CGRectContainsPoint(openMenuBounds,unit);
+    return chestRegionContains(chestRegions.top,unit)||chestRegionContains(chestRegions.bag,unit)||chestRegionContains(chestRegions.controls,unit);
+}
 static __weak UIView *worldTouchSurface;
+typedef int (*VirtualKeyboardHit)(float, float);
+static VirtualKeyboardHit virtualKeyboardHit;
+void starduo_virtual_keyboard_hits(VirtualKeyboardHit callback) { virtualKeyboardHit = callback; }
+static BOOL virtualKeyAt(CGPoint unit) {
+    return virtualKeyboardHit && virtualKeyboardHit((float)unit.x, (float)unit.y);
+}
 void starduo_menu_bounds(float left,float top,float right,float bottom,int token){
     openMenuBounds=CGRectMake(left,top,right-left,bottom-top);openMenuToken=token;
 }
 BOOL starduo_direct_menu_hit(UIView *controlSurface, CGPoint point) {
     UIView *world = worldTouchSurface;
-    if(!openMenuToken || !world.window || world.window != controlSurface.window)return NO;
+    if((!openMenuToken && !virtualKeyboardHit) || !world.window || world.window != controlSurface.window)return NO;
     CGPoint local = [controlSurface convertPoint:point toView:world];
     CGRect bounds = world.bounds;
     if(CGRectIsEmpty(bounds) || !CGRectContainsPoint(bounds,local))return NO;
     CGPoint unit=CGPointMake((local.x-CGRectGetMinX(bounds))/CGRectGetWidth(bounds),
                              (local.y-CGRectGetMinY(bounds))/CGRectGetHeight(bounds));
-    return CGRectContainsPoint(openMenuBounds,unit);
+    return (openMenuToken && insideOpenMenu(unit)) || virtualKeyAt(unit);
 }
 void starduo_toolbar_layout(float x,float y,float w,float h,float step,int count){
     toolbarFirst=CGRectMake(x,y,w,h);toolbarStep=step;toolbarCount=count;
@@ -74,7 +91,7 @@ void starduo_toolbar_layout(float x,float y,float w,float h,float step,int count
     return self;
 }
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)recognizer {
-    return recognizer!=_pinch||(_mode!=3&&starduo_native_pointer_mode()==1);
+    return recognizer!=_pinch||(_mode!=3&&_mode!=7&&starduo_native_pointer_mode()==1);
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveEvent:(UIEvent *)event {
     if(recognizer==_pinch)_lastEventType=event.type;
@@ -126,7 +143,7 @@ void starduo_toolbar_layout(float x,float y,float w,float h,float step,int count
 - (BOOL)outsideMenu:(CGPoint)point {
     CGSize size=self.bounds.size;
     if(!openMenuToken||size.width<=0||size.height<=0||!CGRectContainsPoint(self.bounds,point))return NO;
-    return !CGRectContainsPoint(openMenuBounds,CGPointMake(point.x/size.width,point.y/size.height));
+    return !insideOpenMenu(CGPointMake(point.x/size.width,point.y/size.height));
 }
 - (int)toolbarSlot:(CGPoint)p {
     if(!CGRectContainsPoint(_toolbarRow,p)||_toolbarPitch<=0)return -1;
@@ -151,7 +168,11 @@ void starduo_toolbar_layout(float x,float y,float w,float h,float step,int count
         _primary=_active.firstObject;_start=_last=[_primary locationInView:self];_mode=starduo_native_pointer_mode();_dragging=_holding=NO;
         _dragHistory=(SDDragHistory){0};
         sd_drag_sample(&_dragHistory,_start,_primary.timestamp);
+        CGSize size = self.bounds.size;
+        if(size.width>0 && size.height>0 && virtualKeyAt(CGPointMake(_start.x/size.width,_start.y/size.height)))_mode=7;
     }
+    // A key owns its pointer through release, even if an Edit drag leaves the button.
+    if(_mode==7){if(started)[self send:"native_pointer" point:_start];return;}
     if(started&&_mode==1&&[self allowsToolbarTouches]&&toolbarCount>0){
         CGSize size=self.bounds.size;
         _toolbarPitch=toolbarStep*size.width;_toolbarWidth=toolbarFirst.size.width*size.width;_toolbarSlots=toolbarCount;
@@ -160,7 +181,11 @@ void starduo_toolbar_layout(float x,float y,float w,float h,float step,int count
         int slot=[self toolbarSlot:_start];
         if(slot>=0){_mode=3;starduo_native_action("toolbar.begin",slot);}
     }
-    if(started&&openMenuToken){_mode=[self outsideMenu:_start]?4:5;_menuToken=openMenuToken;}
+    if(started&&openMenuToken){
+        _menuToken=openMenuToken;
+        // The chest and its mod overlays receive the original pointer stream inside their panels.
+        _mode=[self outsideMenu:_start]?4:(chestRegions.active?0:5);
+    }
     if(_mode==5){
         if(_active.count>1&&!_suppressRemaining){[self menuTouch:"menu.touch.cancel"];_suppressRemaining=YES;}
         else if(started&&!_suppressRemaining)[self menuTouch:"menu.touch.begin"];
@@ -211,7 +236,7 @@ void starduo_toolbar_layout(float x,float y,float w,float h,float step,int count
         if(_dragging)[self send:"toolbar.drag" point:_last];
         return;
     }
-    if(_mode==0){[self send:"native_pointer" point:_last];return;}
+    if(_mode==0||_mode==7){[self send:"native_pointer" point:_last];return;}
     if(_mode!=1)return;
     for(UITouch *sample in [event coalescedTouchesForTouch:_primary])
         sd_drag_sample(&_dragHistory,[sample locationInView:self],sample.timestamp);
@@ -244,7 +269,7 @@ void starduo_toolbar_layout(float x,float y,float w,float h,float step,int count
             if(!cancelled&&!_suppressRemaining&&!_dragging&&hypot(_last.x-_start.x,_last.y-_start.y)<=8)
                 [self send:"native_question_choose" point:_last];
             else starduo_native_action("native_question_cancel",0);
-        }else if(_mode==0)starduo_native_action("native_pointer_release",0);
+        }else if(_mode==0||_mode==7)starduo_native_action("native_pointer_release",0);
         else if(_mode==1&&_dragging&&!_suppressRemaining) {
             // The lift can occur after the camera moves. Keep the last live
             // drag target, or brake a flick, without issuing another world target.
@@ -259,6 +284,7 @@ void starduo_toolbar_layout(float x,float y,float w,float h,float step,int count
         [self endHold];_primary=nil;
     }
     [_active removeObjectsInArray:touches.allObjects];
+    if(primaryEnded&&_mode==7&&_active.count>0)_suppressRemaining=YES;
     if(_active.count==0){_mode=0;_suppressRemaining=_dragging=NO;if(!_cameraActive)_pinching=NO;}
 }
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {[self finishTouches:touches cancelled:NO];}
@@ -267,7 +293,7 @@ void starduo_toolbar_layout(float x,float y,float w,float h,float step,int count
     if(_mode==1)starduo_native_action("world.preview_cancel",0);
     if(_mode==1&&_dragging&&!_suppressRemaining)starduo_native_action("world.drag_end",1);
     [self endHold];_pinch.enabled=NO;_pinch.enabled=YES;
-    if(_mode==0)starduo_native_action("native_pointer_release",0);
+    if(_mode==0||_mode==7)starduo_native_action("native_pointer_release",0);
     if(_mode==3)starduo_native_action("toolbar.cancel",0);
     if(_mode==6)starduo_native_action("native_question_cancel",0);
     if(_mode==5)[self menuTouch:"menu.touch.cancel"];

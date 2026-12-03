@@ -1,10 +1,10 @@
-# StarDuo 2.1.2
+# StarDuo 2.1.3
 
-[下载项目源码 ZIP](https://github.com/Poshandka/StarDuo/releases/download/v2.1.2/StarDuo-2.1.2-source.zip) · [Windows x64 离线工具包](https://github.com/Poshandka/StarDuo/releases/download/v2.1.2/StarDuo-2.1.2-Windows-x64.zip) · [English](README.en.md) · [2.1.2 版本说明](RELEASES/2.1.2.md) · [Mac 构建指南](docs/BUILD.zh-CN.md) · [Windows 指南](docs/WINDOWS.zh-CN.md) · [旧版 1.0](https://github.com/Poshandka/StarDuo/releases/tag/v1.0)
+[下载项目源码 ZIP](https://github.com/Poshandka/StarDuo/releases/download/v2.1.3/StarDuo-2.1.3-source.zip) · [Windows x64 离线工具包](https://github.com/Poshandka/StarDuo/releases/download/v2.1.3/StarDuo-2.1.3-Windows-x64.zip) · [English](README.en.md) · [2.1.3 版本说明](RELEASES/2.1.3.md) · [Mac 构建指南](docs/BUILD.zh-CN.md) · [Windows 指南](docs/WINDOWS.zh-CN.md) · [旧版 1.0](https://github.com/Poshandka/StarDuo/releases/tag/v1.0)
 
 在 iPad 或展开的 Duo 上竖着玩《星露谷物语》，上半屏看农场，下半屏整理背包、看地图、和村民对话，虚拟按键放在副屏两侧。普通 iPhone 可以横屏游玩，也可以给同一局域网里的 iPad、Mac 或 Windows 电脑当副屏。
 
-StarDuo 2.1.2 使用 **Steam 版 1.6.15.24356** 的 PC 游戏核心。用自己的游戏文件可以在本机生成完整的未签名 IPA，也可以生成 Mac 或 Windows 桌面版。手机端安装后显示为 **Stardew**。[当前源码的构建号](APP_BUILD)
+StarDuo 2.1.3 使用 **Steam 版 1.6.15.24356** 的 PC 游戏核心。用自己的游戏文件可以在本机生成完整的未签名 IPA，也可以生成 Mac 或 Windows 桌面版。手机端安装后显示为 **Stardew**。[当前源码的构建号](APP_BUILD)
 
 ## 游戏和副屏
 
@@ -16,7 +16,9 @@ StarDuo 2.1.2 使用 **Steam 版 1.6.15.24356** 的 PC 游戏核心。用自己�
 | 地图、日历和对话 | 在副屏查看地图、日历、社交、任务日志和技能。对话时点空白处逐句继续，出现选择题后点具体选项。切到地图后，可用「返回对话」回到原句。 |
 | 制作和离线百科 | 从背包点「制作」查看已学配方、所需材料并制作物品。「查百科」可从物品跳到来源、用途、配方和相关任务，也可从社交页打开村民条目。资料由本机游戏文件生成，随应用安装，可离线查阅。 |
 | 横屏工具栏 | 游戏画面横屏铺满，屏幕按键可以手动隐藏。普通 iPhone 的工具栏在原位放大到 1.2 倍，支持点选、拖动换位和拖出丢弃。iPad 工具栏最大放大到 1.5 倍，位于底部时与右侧精力条底边对齐。日期、金钱、生命和能量条靠近右侧边缘。 |
+| iPad 游戏界面 | 背包、商店、任务和「随处开箱」等使用游戏菜单的 Mod 会按游戏窗口大小调整。竖屏分屏时会给格子和侧边按钮留足空间。可在游戏选项中微调界面大小，农场视野可单独缩放。 |
 | 手机端 Mod | SMAPI 4.5.2 默认关闭。需要时在 App 设置里打开，导入兼容的 Mod ZIP。副屏「更多」里的 Mod 页面可勾选启用或停用、删除和查看缺失依赖。重启游戏后可以核对实际加载状态。 |
+| 触屏快捷键 | 在 App 设置里导入并启用 VirtualKeyboard 1.1.0，重启后点左上角的小键盘展开或收起快捷键。游戏会记住你的选择。iPad 默认使用大号图标和字母键。点 Add 添加按键，点 Edit 后可拖动或删除按键。使用「随处开箱」时，点箱子和背包面板外的空白可以关箱。 [作者下载页](https://github.com/SourceZh/VirtualKeyboard/releases/tag/V1.1.0) |
 
 ## 从 App Store 版导入农场
 
@@ -30,7 +32,7 @@ StarDuo 2.1.2 使用 **Steam 版 1.6.15.24356** 的 PC 游戏核心。用自己�
 
 **用 iPhone 当副屏。** 让两台设备连到同一局域网，在 iPad 上进入游戏，或在 Mac、Windows 游戏里按 **F8** 查看配对码。在 iPhone 的 Stardew 首页点「用 iPhone 作为副屏」，选择主机，首次连接按提示输入六位码。下次可直接选择已配对的主机。两块屏幕操作同一个角色。
 
-**两个人一起玩农场。** 两位玩家各自启动游戏，在游戏的合作菜单里由一方开房、另一方加入，各自控制一名农夫。早期 PC 核心适配版在 Mac 宿主和 Duo 模拟器间验证过双方轮流开房，两端都看到了两名玩家。2.1.2 版 Mac 与 iOS 真机农场联机，以及锁屏后重新加入农场，仍待实测。
+**两个人一起玩农场。** 两位玩家各自启动游戏，在游戏的合作菜单里由一方开房、另一方加入，各自控制一名农夫。早期 PC 核心适配版在 Mac 宿主和 Duo 模拟器间验证过双方轮流开房，两端都看到了两名玩家。2.1.3 版 Mac 与 iOS 真机农场联机，以及锁屏后重新加入农场，仍待实测。
 
 ## 机型、系统与验证情况
 
@@ -56,11 +58,11 @@ iPhone 12 和 iPad（第 10 代）都满足上述系统版本要求。其他机�
 python3 starduo.py "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"
 ```
 
-成品是 `~/Downloads/Stardew-2.1.2.ipa`，内含游戏资源，自行签名后安装。首次构建会下载公开依赖，以后可复用缓存。设备已单独导入游戏资源时，Mac 命令可加 `--update-only` 生成较小的更新包，沿用原签名和应用标识覆盖安装。先前一直用包内资源的设备可继续用完整 IPA 更新。[Mac 构建与图标设置](docs/BUILD.zh-CN.md)
+成品是 `~/Downloads/Stardew-2.1.3.ipa`，内含游戏资源，自行签名后安装。首次构建会下载公开依赖，以后可复用缓存。设备已单独导入游戏资源时，Mac 命令可加 `--update-only` 生成较小的更新包，沿用原签名和应用标识覆盖安装。先前一直用包内资源的设备可继续用完整 IPA 更新。[Mac 构建与图标设置](docs/BUILD.zh-CN.md)
 
 ### Windows 11 x64
 
-从本次发布下载 **Windows x64 离线工具包**。已安装对应 Steam 版本的电脑可以直接用它生成 IPA。工具包也可以从源码重建。[下载工具包](https://github.com/Poshandka/StarDuo/releases/download/v2.1.2/StarDuo-2.1.2-Windows-x64.zip) · [制作步骤](docs/BUILD.zh-CN.md)
+从本次发布下载 **Windows x64 离线工具包**。已安装对应 Steam 版本的电脑可以直接用它生成 IPA。工具包也可以从源码重建。[下载工具包](https://github.com/Poshandka/StarDuo/releases/download/v2.1.3/StarDuo-2.1.3-Windows-x64.zip) · [制作步骤](docs/BUILD.zh-CN.md)
 
 完整解压工具包，在工具包目录打开 PowerShell，将路径换成自己的 Windows Steam 游戏目录。
 
@@ -68,7 +70,7 @@ python3 starduo.py "$HOME/Library/Application Support/Steam/steamapps/common/Sta
 .\starduo.cmd "D:\SteamLibrary\steamapps\common\Stardew Valley"
 ```
 
-成品是 `output\Stardew-2.1.2.ipa`，重复运行会保留已有文件。工具包自带运行环境和匹配的 iOS 模板，会核对 11 个游戏程序文件与 3,561 个素材文件，打包过程可全程离线。安装到设备前需自行签名。[Windows 操作步骤](docs/WINDOWS.zh-CN.md)
+成品是 `output\Stardew-2.1.3.ipa`，重复运行会保留已有文件。工具包自带运行环境和匹配的 iOS 模板，会核对 11 个游戏程序文件与 3,561 个素材文件，打包过程可全程离线。安装到设备前需自行签名。[Windows 操作步骤](docs/WINDOWS.zh-CN.md)
 
 ## 制作桌面版
 
@@ -76,8 +78,8 @@ python3 starduo.py "$HOME/Library/Application Support/Steam/steamapps/common/Sta
 
 | 平台 | 在项目目录运行 | 解压成品后打开 |
 | --- | --- | --- |
-| Intel Mac 或 Apple 芯片 Mac | `python3 starduo.py --desktop "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"` | 「下载」里的 `Stardew-2.1.2-Mac.zip` → `Stardew.app` |
-| Windows 11 x64 | `.\starduo.cmd --desktop "D:\SteamLibrary\steamapps\common\Stardew Valley"` | `output\Stardew-2.1.2-Windows-x64.zip` → `Stardew\Stardew.exe` |
+| Intel Mac 或 Apple 芯片 Mac | `python3 starduo.py --desktop "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"` | 「下载」里的 `Stardew-2.1.3-Mac.zip` → `Stardew.app` |
+| Windows 11 x64 | `.\starduo.cmd --desktop "D:\SteamLibrary\steamapps\common\Stardew Valley"` | `output\Stardew-2.1.3-Windows-x64.zip` → `Stardew\Stardew.exe` |
 
 桌面版通过 SMAPI 加载 iPhone 副屏组件。解压后请保留整个游戏文件夹。
 

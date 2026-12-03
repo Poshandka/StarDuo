@@ -158,6 +158,8 @@ if (args[0] is "instrument" or "render-hooks" or "xml-hooks" or "smapi-hooks")
     }
     if(module.GetType("StardewValley.Menus.DialogueBox") is {} dialogue)
         PrepareDialogueText(module,dialogue);
+    if (selectedHooks is null && module.GetType("StardewValley.Options") is { } options)
+        PrepareTabletUiScale(module, options);
     if (selectedHooks is null && module.GetType("StardewValley.SaveGame") is { } saveGame)
         PrepareCheckpointSpawn(module, saveGame);
     if (selectedHooks is null && module.GetType("StardewValley.GameLocation") is { } location)
@@ -383,6 +385,26 @@ static IEnumerable<TypeDefinition> AllTypes(IEnumerable<TypeDefinition> types)
 }
 
 static bool HasGenericParent(TypeDefinition type) => type.DeclaringType is { } parent && (parent.HasGenericParameters || HasGenericParent(parent));
+
+static void PrepareTabletUiScale(ModuleDefinition module, TypeDefinition options)
+{
+    // Layout, UI render targets, SMAPI cursor coordinates and vanilla hit tests all
+    // read this getter. Use the actual player's drawable set by Game1.SetWindowSize.
+    var getter = options.Properties.Single(p => p.Name == "uiScale").GetMethod;
+    var game = module.GetType("StardewValley.Game1");
+    var instance = game.Fields.Single(f => f.Name == "game1");
+    var window = game.Fields.Single(f => f.Name == "localMultiplayerWindow");
+    var apply = module.ImportReference(typeof(TabletUiScale).GetMethod(nameof(TabletUiScale.Apply))!);
+    var il = getter.Body.GetILProcessor();
+    var ret = getter.Body.Instructions.Single(i => i.OpCode == OpCodes.Ret);
+    foreach (var dimension in new[] { "Width", "Height" })
+    {
+        il.InsertBefore(ret, il.Create(OpCodes.Ldsfld, instance));
+        il.InsertBefore(ret, il.Create(OpCodes.Ldflda, window));
+        il.InsertBefore(ret, il.Create(OpCodes.Ldfld, new FieldReference(dimension, module.TypeSystem.Int32, window.FieldType)));
+    }
+    il.InsertBefore(ret, il.Create(OpCodes.Call, apply));
+}
 
 // Scope the game's own font measurements and drawing at their dialogue call sites.
 // This includes the first page, which the game measures inside its constructors.

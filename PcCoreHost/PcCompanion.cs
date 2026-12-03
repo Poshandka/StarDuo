@@ -153,6 +153,9 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         game.Exiting+=(_,_)=>checkpoint.Save("game-exit");
     }
     private readonly Queue<Action> worldHooks=[];
+#if STARDUO_NATIVE_UI && !MACOS_PC_CORE
+    private bool checkedVirtualKeyboard;
+#endif
     private bool drewFirstFrame;
     private void InstallPresentationHooks()
     {
@@ -183,6 +186,12 @@ internal sealed partial class PcCompanion : DrawableGameComponent
             postfix:Activator.CreateInstance(patchType,[typeof(MobileHud).GetMethod(nameof(MobileHud.DrawActions))!]));
         object HudPatch(string name)=>Activator.CreateInstance(patchType,[typeof(MobileHud).GetMethod(name)!])!;
         var instructionType=assembly.GetType("HarmonyLib.CodeInstruction",true)!;
+        if(MobileHud.Tablet){
+            var resize=typeof(MobileHud).GetMethod(nameof(MobileHud.TabletMenuResize))!.MakeGenericMethod(instructionType);
+            Install(typeof(Game1).GetMethod(nameof(Game1.SetWindowSize))!,transpiler:Activator.CreateInstance(patchType,[resize]));
+            Install(typeof(ItemGrabMenu).GetMethod(nameof(ItemGrabMenu.gameWindowSizeChanged))!,
+                prefix:HudPatch(nameof(MobileHud.BeforeChestResize)),postfix:HudPatch(nameof(MobileHud.AfterChestResize)));
+        }
         var worldComposite=typeof(MobileCamera).GetMethod(nameof(MobileCamera.ReplaceWorldComposite))!.MakeGenericMethod(instructionType);
         Install(typeof(Game1).GetMethod("renderScreenBuffer",BindingFlags.Instance|BindingFlags.NonPublic)!,
             transpiler:Activator.CreateInstance(patchType,[worldComposite]));
@@ -359,6 +368,13 @@ internal sealed partial class PcCompanion : DrawableGameComponent
             try { Handle(action.Name,action.Argument,action.QueuedAt); }
             catch(Exception error) { Console.WriteLine("[StarDuo UI] "+action.Name+": "+error); NativeNotice(error.Message); }
         }
+#if STARDUO_NATIVE_UI && !MACOS_PC_CORE
+        if (!checkedVirtualKeyboard && Ready)
+        {
+            checkedVirtualKeyboard = true;
+            MobileVirtualKeyboard.Connect(Game);
+        }
+#endif
 #if !MACOS_PC_CORE
         MobileShader.FindLoadedShader();
         MobileShader.Current?.Update(Game,suspended);
