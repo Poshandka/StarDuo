@@ -8,6 +8,45 @@ StarDuo 2.2 使用 **Steam 版 1.6.15.24356** 的 PC 游戏核心。用自己的
 
 2.2（构建 203）修正了庆典点地走路、戒指拖拽换装和邮箱点按，支持批量导入 Mod，改善了 DynamicShader 在雨天和远景下的绘制效率。
 
+## 制作完整 IPA
+
+先在本机的 Steam 库里右键《星露谷物语》，选择「属性 → 已安装文件 → 浏览」。下面两条命令都要把引号里的示例路径换成这个游戏文件夹的路径。
+
+### Intel Mac 和 Apple 芯片 Mac
+
+安装原生架构的 Python 3.12 或更高版本。Intel Mac 选 **Xcode 26.3 Universal**（iPhoneOS 26.2 SDK），Apple 芯片 Mac 选 **Xcode 27.2**（iPhoneOS 27.2 SDK）。打开一次 Xcode 完成设置。下载并解压项目源码，在含有 `starduo.py` 的文件夹打开终端。两种 Mac 都在本机从源码编译，包括游戏核心和副屏。[Apple 开发工具下载](https://developer.apple.com/download/all/)
+
+```sh
+python3 starduo.py "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"
+```
+
+成品是 `~/Downloads/Stardew-2.2.ipa`，内含游戏资源，自行签名后安装。首次构建会下载公开依赖，以后可复用缓存。设备已单独导入游戏资源时，Mac 命令可加 `--update-only` 生成较小的更新包，沿用原签名和应用标识覆盖安装。先前一直用包内资源的设备可继续用完整 IPA 更新。[Mac 构建与图标设置](docs/BUILD.zh-CN.md)
+
+<a id="windows-11-x64"></a>
+
+### Windows x64
+
+Intel 或 AMD 的 Windows 11 电脑使用常规离线工具包。Windows 10 x64 遇到 CET 启动报错时选兼容包。工具包也可以从源码重建。[下载工具包](https://github.com/Poshandka/StarDuo/releases/download/v2.2/StarDuo-2.2-Windows-x64.zip) · [下载 Windows 10 兼容包](https://github.com/Poshandka/StarDuo/releases/download/v2.2/StarDuo-2.2-Windows10-x64.zip) · [制作步骤](docs/BUILD.zh-CN.md)
+
+完整解压工具包，在含有 `starduo.cmd` 的文件夹打开 PowerShell。
+
+```powershell
+.\starduo.cmd "D:\SteamLibrary\steamapps\common\Stardew Valley"
+```
+
+成品是 `output\Stardew-2.2.ipa`，重复运行会保留已有文件。工具包自带运行环境和匹配的 iOS 模板，会核对 11 个游戏程序文件与 3,561 个素材文件，打包过程可全程离线。安装到设备前需自行签名。[Windows 操作步骤](docs/WINDOWS.zh-CN.md)
+
+## 制作桌面版
+
+两种桌面版都可以直接从源码制作。把示例路径换成对应平台的 Steam 游戏目录。Windows 首次从源码构建时会联网下载工具，也可以使用同版本离线工具包。
+
+| 平台 | 在项目目录运行 | 解压成品后打开 |
+| --- | --- | --- |
+| Intel Mac 或 Apple 芯片 Mac | `python3 starduo.py --desktop "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"` | 「下载」里的 `Stardew-2.2-Mac.zip` → `Stardew.app` |
+| Windows 11 x64 | `.\starduo.cmd --desktop "D:\SteamLibrary\steamapps\common\Stardew Valley"` | `output\Stardew-2.2-Windows-x64.zip` → `Stardew\Stardew.exe` |
+
+桌面版通过 SMAPI 加载 iPhone 副屏组件。解压后请保留整个游戏文件夹。
+
 ## 游戏和副屏
 
 | 功能 | 玩的时候怎么用 |
@@ -50,41 +89,6 @@ StarDuo 2.2 使用 **Steam 版 1.6.15.24356** 的 PC 游戏核心。用自己的
 iPhone 12 和 iPad（第 10 代）都满足上述系统版本要求。其他机型可查 Apple 的兼容清单。[iOS 18 机型](https://support.apple.com/zh-cn/104985) · [iPadOS 18 机型](https://support.apple.com/zh-cn/104986)
 
 此前的构建已用实体 iPad 作主机、iPhone 17 作副屏完成配对。Windows 打包曾在 Windows 11 ARM64 的 x64 兼容环境跑通，Intel 和 AMD 实体电脑上的验证仍待补充。构建 178 的 Mac x64 工具已在 Rosetta 下验证，实体 Intel Mac 搭配 Xcode 26.3 的完整出包仍待复测。[Intel Mac 验证范围](docs/BUILD.zh-CN.md)
-
-## 制作完整 IPA
-
-### Intel Mac 和 Apple 芯片 Mac
-
-安装原生架构的 Python 3.12 或更高版本。Intel Mac 选 **Xcode 26.3 Universal**（iPhoneOS 26.2 SDK），Apple 芯片 Mac 选 **Xcode 27.2**（iPhoneOS 27.2 SDK）。打开一次 Xcode 完成设置。下载包含对应机型支持的源码，在项目目录打开终端，把引号里的路径换成自己的 macOS Steam 游戏目录。两种 Mac 都在本机从源码编译，包括游戏核心和副屏。[Apple 开发工具下载](https://developer.apple.com/download/all/)
-
-```sh
-python3 starduo.py "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"
-```
-
-成品是 `~/Downloads/Stardew-2.2.ipa`，内含游戏资源，自行签名后安装。首次构建会下载公开依赖，以后可复用缓存。设备已单独导入游戏资源时，Mac 命令可加 `--update-only` 生成较小的更新包，沿用原签名和应用标识覆盖安装。先前一直用包内资源的设备可继续用完整 IPA 更新。[Mac 构建与图标设置](docs/BUILD.zh-CN.md)
-
-### Windows 11 x64
-
-从本次发布下载 **Windows x64 离线工具包**。已安装对应 Steam 版本的电脑可以直接用它生成 IPA。工具包也可以从源码重建。[下载工具包](https://github.com/Poshandka/StarDuo/releases/download/v2.2/StarDuo-2.2-Windows-x64.zip) · [制作步骤](docs/BUILD.zh-CN.md)
-
-完整解压工具包，在工具包目录打开 PowerShell，将路径换成自己的 Windows Steam 游戏目录。
-
-```powershell
-.\starduo.cmd "D:\SteamLibrary\steamapps\common\Stardew Valley"
-```
-
-成品是 `output\Stardew-2.2.ipa`，重复运行会保留已有文件。工具包自带运行环境和匹配的 iOS 模板，会核对 11 个游戏程序文件与 3,561 个素材文件，打包过程可全程离线。安装到设备前需自行签名。[Windows 操作步骤](docs/WINDOWS.zh-CN.md)
-
-## 制作桌面版
-
-两种桌面版都可以直接从源码制作。把示例路径换成对应平台的 Steam 游戏目录。Windows 首次从源码构建时会联网下载工具，也可以使用同版本离线工具包。
-
-| 平台 | 在项目目录运行 | 解压成品后打开 |
-| --- | --- | --- |
-| Intel Mac 或 Apple 芯片 Mac | `python3 starduo.py --desktop "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"` | 「下载」里的 `Stardew-2.2-Mac.zip` → `Stardew.app` |
-| Windows 11 x64 | `.\starduo.cmd --desktop "D:\SteamLibrary\steamapps\common\Stardew Valley"` | `output\Stardew-2.2-Windows-x64.zip` → `Stardew\Stardew.exe` |
-
-桌面版通过 SMAPI 加载 iPhone 副屏组件。解压后请保留整个游戏文件夹。
 
 ## 项目来源与声明
 
