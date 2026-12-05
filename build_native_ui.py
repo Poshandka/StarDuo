@@ -322,11 +322,12 @@ for before, after in {
     'DateFormatter.localizedString(from:date,dateStyle:.short,timeStyle:.short)': 'settingsDate(date)',
     '@Published var choosingFolder = false': '''@Published var choosingFolder = false
     @Published var choosingFarm = false
+    @Published var selectingFarmFiles = false
     @Published var farmImportStatus = FarmImportStatus.idle''',
     '                LocalSaveCenterSections(model:model)': '''                FarmImportSection(model: model)
                 LocalSaveCenterSections(model:model)''',
-    '        .onAppear{model.refreshCenter()}': '''        .fileImporter(isPresented: $model.choosingFarm, allowedContentTypes: [.folder],
-                      onCompletion: model.handleFarmSelection)
+    '        .onAppear{model.refreshCenter()}': '''        .fileImporter(isPresented: $model.choosingFarm, allowedContentTypes: model.selectingFarmFiles ? [.data] : [.folder],
+                      allowsMultipleSelection: model.selectingFarmFiles, onCompletion: model.handleFarmSelection)
         .onAppear{model.refreshCenter()}''',
 }.items():
     save_text = replace_once(save_text, before, after)

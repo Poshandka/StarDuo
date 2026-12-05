@@ -323,19 +323,20 @@ public sealed class CompanionModLibrary
         _=Work(()=>{using var stream=File.OpenRead(path);return $"已导入 {library.ImportZip(stream).Count} 个模组，重启后生效";});
 #else
         if (presenter() is not { } owner || owner.PresentedViewController is not null) return;
-        busy = true; error = false; message = "选择 ZIP、模组文件夹或存放它们的上级文件夹";
-        picker = ModImportPicker.Create();
-        picker.WasCancelled += (_, _) =>
+        busy = true; error = false; message = "请选择 ZIP 或模组文件夹";
+        void Cancel() { picker = null; busy = false; message = "已取消导入"; }
+        ModImportPicker.ChooseSource(owner, folder =>
         {
-            picker = null; busy = false; message = "已取消导入";
-        };
-        picker.DidPickDocumentAtUrls += async (_, args) =>
-        {
-            picker = null; busy = false;
-            var urls = args.Urls;
-            await Work(() => ModImportPicker.Import(library, urls));
-        };
-        owner.PresentViewController(picker, true, null);
+            picker = ModImportPicker.Create(folder);
+            picker.WasCancelled += (_, _) => Cancel();
+            picker.DidPickDocumentAtUrls += async (_, args) =>
+            {
+                picker = null; busy = false;
+                var urls = args.Urls;
+                await Work(() => ModImportPicker.Import(library, urls, folder));
+            };
+            owner.PresentViewController(picker, true, null);
+        }, Cancel);
 #endif
     }
 

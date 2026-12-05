@@ -25,7 +25,7 @@ public sealed class ModLibraryController : UITableViewController
     private bool detailReadFailed;
     private string[] searchWords = [];
     private ModListFilter filter;
-    private string? readError;
+    private string? readError, importStatus;
     private UIBarButtonItem? importButton, startButton, diagnosisButton;
     private UILabel selectionCount = null!;
     private UIButton batchButton = null!;
@@ -160,7 +160,15 @@ public sealed class ModLibraryController : UITableViewController
     private void PickMods(bool refreshOnCancel = false)
     {
         if (picker is not null || PresentedViewController is not null) return;
-        picker = ModImportPicker.Create();
+        ModImportPicker.ChooseSource(this, folder => OpenPicker(folder, refreshOnCancel), () =>
+        {
+            if (refreshOnCancel) _ = Refresh();
+        });
+    }
+
+    private void OpenPicker(bool folder, bool refreshOnCancel)
+    {
+        picker = ModImportPicker.Create(folder);
         picker.WasCancelled += (_, _) =>
         {
             picker = null;
@@ -170,17 +178,23 @@ public sealed class ModLibraryController : UITableViewController
         {
             picker = null;
             var urls = args.Urls;
+            if (urls.Length == 0) return;
+            importStatus = "正在读取和导入模组…";
+            selectionCount.Text = importStatus;
+            TableView.SetContentOffset(new CGPoint(0, -TableView.AdjustedContentInset.Top), false);
             string? summary = null;
-            await Refresh(library => summary = ModImportPicker.Import(library, urls), "模组导入结果");
-            if (summary is not null && readError is null) selectionCount.Text = summary;
+            await Refresh(library => summary = ModImportPicker.Import(library, urls, folder), "模组导入结果", isImport: true);
+            if (summary is not null && readError is null)
+                selectionCount.Text = importStatus = summary;
         };
         PresentViewController(picker, true, null);
     }
 
-    private async Task Refresh(Action<Library>? edit = null, string errorTitle = "无法完成模组操作")
+    private async Task Refresh(Action<Library>? edit = null, string errorTitle = "无法完成模组操作", bool isImport = false)
     {
         if (busy) return;
         busy = true;
+        if (!isImport) importStatus = null;
         readError = null;
         importButton!.Enabled = false;
         startButton!.Enabled = gameRunning && edit is null;
@@ -219,6 +233,8 @@ public sealed class ModLibraryController : UITableViewController
             FilterRows();
             UpdateEditControls();
         }
+        if (isImport && (readError ?? editError) is { } errorMessage)
+            selectionCount.Text = importStatus = errorMessage.Split('\n')[0];
         if (editError is not null && ViewIfLoaded?.Window is not null)
         {
             var alert = UIAlertController.Create(errorTitle, editError, UIAlertControllerStyle.Alert);
@@ -271,7 +287,7 @@ public sealed class ModLibraryController : UITableViewController
     private void UpdateBatchMenu()
     {
         var installed = rows.Where(entry => !entry.Package.PendingDelete).ToArray();
-        selectionCount.Text = $"已勾选 {installed.Count(entry => entry.Selected)} / {installed.Length}";
+        selectionCount.Text = importStatus ?? $"已勾选 {installed.Count(entry => entry.Selected)} / {installed.Length}";
         UIAction Action(string title, bool enable, bool available, string[]? scope = null)
         {
             var item = UIAction.Create(title, null, null, action => { _ = Refresh(library => library.SetSelection(enable, scope)); });

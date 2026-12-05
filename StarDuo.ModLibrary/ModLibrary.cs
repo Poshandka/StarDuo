@@ -106,7 +106,10 @@ public sealed partial class ModLibrary
     }
 
     public IReadOnlyList<ModPackage> ImportZip(Stream stream)=>ImportZip(stream,true);
-    private IReadOnlyList<ModPackage> ImportZip(Stream stream,bool enabled)
+    public IReadOnlyList<ModPackage> ImportMissing(Stream stream, ICollection<ModPackage> alreadyInstalled) =>
+        ImportZip(stream, true, alreadyInstalled);
+
+    private IReadOnlyList<ModPackage> ImportZip(Stream stream, bool enabled, ICollection<ModPackage>? alreadyInstalled = null)
     {
         string staging = Path.Combine(root, ".import-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(staging);
@@ -164,10 +167,20 @@ public sealed partial class ModLibrary
             if (imported.Count == 0) throw new InvalidDataException("没有找到 SMAPI 的 manifest.json。请选择完整的模组包。");
             lock (transaction)
             {
-                var ids = entries.Select(entry => entry.UniqueID).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var entry in imported)
                     if (!ids.Add(entry.UniqueID))
-                        throw new InvalidDataException("这个模组标识与已安装或同一压缩包里的另一项重复：" + entry.UniqueID);
+                        throw new InvalidDataException("同一压缩包中有两个模组使用了相同的标识：" + entry.UniqueID);
+                var existing = entries.ToDictionary(entry => entry.UniqueID, StringComparer.OrdinalIgnoreCase);
+                for (int index = imported.Count - 1; index >= 0; index--)
+                {
+                    if (!existing.TryGetValue(imported[index].UniqueID, out var installed)) continue;
+                    if (alreadyInstalled is null) throw new InvalidDataException("这个模组已安装：" + installed.UniqueID);
+                    alreadyInstalled.Add(installed);
+                    roots.RemoveAt(index);
+                    imported.RemoveAt(index);
+                }
+                if (imported.Count == 0) return imported;
                 if (OperatingSystem.IsIOS())
                 {
                     bool activeShader = entries.Any(entry => entry.Enabled && !entry.PendingDelete && IsLightingMod(entry));

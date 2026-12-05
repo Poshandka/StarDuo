@@ -117,11 +117,20 @@ struct FarmImportSection: View {
     var body: some View {
         Section {
             Button {
+                model.selectingFarmFiles = false
                 model.choosingFarm = true
             } label: {
-                Label("导入原版存档", systemImage: "folder.badge.plus")
+                Label("导入农场文件夹", systemImage: "folder.badge.plus")
             }
             .accessibilityIdentifier("save-center.import-farm")
+            .disabled(model.busy || model.waitingForPlay)
+            Button {
+                model.selectingFarmFiles = true
+                model.choosingFarm = true
+            } label: {
+                Label("从存档文件导入", systemImage: "doc.on.doc")
+            }
+            .accessibilityIdentifier("save-center.import-files")
             .disabled(model.busy || model.waitingForPlay)
             switch model.farmImportStatus {
             case .idle:
@@ -133,16 +142,17 @@ struct FarmImportSection: View {
                 Text(notice).font(.callout).accessibilityIdentifier("save-center.import-result")
             }
         } footer: {
-            Text("在原版游戏里睡一晚，再从「我的 iPhone」或「我的 iPad」的 Stardew Valley 文件夹中选择要转移的角色文件夹。")
+            Text("Steam 和 App Store 版的过夜存档都可以导入。选文件夹时，进入「角色名_数字」目录后点「打开」。选文件时，同时勾选角色主存档和 SaveGameInfo，再点「打开」。压缩包请先解压。")
         }
     }
 }
 
 extension CloudSaveModel {
-    func handleFarmSelection(_ selection: Result<URL, Error>) {
-        let folder: URL
+    func handleFarmSelection(_ selection: Result<[URL], Error>) {
+        let urls: [URL]
         do {
-            folder = try selection.get()
+            urls = try selection.get()
+            guard !urls.isEmpty else { return }
         } catch {
             farmImportStatus = .finished(error.localizedDescription)
             return
@@ -160,10 +170,12 @@ extension CloudSaveModel {
         busy = true
         message = "正在导入农场…"
         farmImportStatus = .reading
+        let fromFiles = selectingFarmFiles
         Task {
             do {
                 let slot = try await Task.detached(priority: .userInitiated) {
-                    return try FarmSaveImport.copy(from: folder, to: saves, gameVersion: version)
+                    if fromFiles { return try FarmSaveImport.copy(files: urls, to: saves, gameVersion: version) }
+                    return try FarmSaveImport.copy(from: urls[0], to: saves, gameVersion: version)
                 }.value
                 farmImportStatus = .finished("已导入「\(slot)」。请到游戏标题页点「加载」选择这个农场。")
                 busy = false

@@ -11,13 +11,30 @@ internal static class ModImportPicker
 {
     internal const string Title = "导入模组";
 
-    internal static UIDocumentPickerViewController Create() =>
-        new([UTTypes.Zip, UTTypes.Folder], asCopy: false) { AllowsMultipleSelection = true };
+    internal static void ChooseSource(UIViewController owner, Action<bool> open, Action cancelled)
+    {
+        var choice = UIAlertController.Create(Title, "ZIP 可以多选。已解压的模组请选择文件夹。", UIAlertControllerStyle.Alert);
+        void Select(bool folders)
+        {
+            // The Files sheet needs the presenter back after the alert's dismissal.
+            if (choice.PresentingViewController == null) open(folders);
+            else choice.DismissViewController(true, () => open(folders));
+        }
+        choice.AddAction(UIAlertAction.Create("选择 ZIP 文件", UIAlertActionStyle.Default, _ => Select(false)));
+        choice.AddAction(UIAlertAction.Create("选择模组文件夹", UIAlertActionStyle.Default, _ => Select(true)));
+        choice.AddAction(UIAlertAction.Create("取消", UIAlertActionStyle.Cancel, _ => cancelled()));
+        owner.PresentViewController(choice, true, null);
+    }
+
+    internal static UIDocumentPickerViewController Create(bool folders) =>
+        // Some Files providers expose ZIPs as generic data. The importer checks the archive itself.
+        new([folders ? UTTypes.Folder : UTTypes.Data], asCopy: false) { AllowsMultipleSelection = !folders };
 
     // The caller runs this on its library worker. Each selection commits separately.
-    internal static string Import(Library library, NSUrl[] urls)
+    internal static string Import(Library library, NSUrl[] urls, bool folder)
     {
         int count = 0;
+        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var failures = new List<string>();
         void TryImport(string? name, Action import)
         {
@@ -40,11 +57,12 @@ internal static class ModImportPicker
             {
                 TryImport(url.LastPathComponent, () =>
                 {
-                    bool folder = url.HasDirectoryPath || !string.Equals(url.PathExtension, "zip", StringComparison.OrdinalIgnoreCase);
+                    if (!folder && string.Equals(url.LastPathComponent, "manifest.json", StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("请选择「选择模组文件夹」，导入包含 manifest.json 的整个目录。");
                     var children = folder ? Read(url, NSFileCoordinatorReadingOptions.WithoutChanges, CollectionItems) : null;
                     if (children is null)
                     {
-                        count += Install(library, url, folder);
+                        count += Install(library, url, folder, existing);
                         return;
                     }
 
@@ -57,16 +75,20 @@ internal static class ModImportPicker
                                 throw new InvalidDataException("请选择原始模组文件夹或 ZIP。");
                             bool directory = child.Attributes.HasFlag(FileAttributes.Directory);
                             using var item = url.Append(child.Name, directory) ?? throw new IOException("无法打开所选项目。");
-                            count += Install(library, item, directory);
+                            count += Install(library, item, directory, existing);
                         });
                     }
                 });
             }
             finally { if (access) url.StopAccessingSecurityScopedResource(); }
         }
+        string summary = $"已导入 {count} 个模组";
+        if (existing.Count > 0) summary += $"，{existing.Count} 个已安装，保留原版本和勾选";
         if (failures.Count > 0)
-            throw new InvalidDataException($"已导入 {count} 个模组，{failures.Count} 项未导入。\n" + string.Join("\n", failures));
-        return $"已导入 {count} 个模组，重启游戏后生效";
+            throw new InvalidDataException($"{summary}，{failures.Count} 项未导入。\n" + string.Join("\n", failures));
+        if (count == 0) return summary + "。";
+        return summary + (NSUserDefaults.StandardUserDefaults.BoolForKey("StarDuo.LoadMods")
+            ? "。下次进入游戏时加载已勾选项。" : "。请在 App 设置打开「启用模组」后再开始游戏。");
     }
 
     // A mod's own manifest takes precedence over any ZIPs it ships as assets.
@@ -86,14 +108,17 @@ internal static class ModImportPicker
         return items;
     }
 
-    private static int Install(Library library, NSUrl url, bool folder)
+    private static int Install(Library library, NSUrl url, bool folder, HashSet<string> existing)
     {
         // ForUploading gives the reader a temporary zipped snapshot of a directory on disk.
         var options = folder ? NSFileCoordinatorReadingOptions.ForUploading : NSFileCoordinatorReadingOptions.WithoutChanges;
         return Read(url, options, path =>
         {
             using var archive = File.OpenRead(path);
-            return library.ImportZip(archive).Count;
+            var skipped = new List<StarDuo.ModLibrary.ModPackage>();
+            int count = library.ImportMissing(archive, skipped).Count;
+            foreach (var package in skipped) existing.Add(package.UniqueID);
+            return count;
         });
     }
 
