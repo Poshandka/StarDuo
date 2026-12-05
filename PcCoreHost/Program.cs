@@ -51,6 +51,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
     private string? embeddedGame;
     private UITextView? statusView;
     private ModLibrary? modLibrary;
+    private SharedModFolder? sharedMods;
     private readonly object modLibraryGate = new();
     private ModDiagnostics? diagnostics;
     private StartupLoadingController? loading;
@@ -86,6 +87,11 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
 #endif
     public override void DidBecomeActive(UIScene scene)
     {
+        if (sharedMods is { } folder)
+        {
+            string bundleRoot = NSBundle.MainBundle.BundlePath;
+            _ = Task.Run(() => folder.Scan(() => GetModLibrary(bundleRoot)));
+        }
         if (launcherState == LauncherState.Returning && scene is UIWindowScene windowScene)
         {
             var previousWindow = Window;
@@ -156,7 +162,15 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
         loading = new StartupLoadingController();
         loading.Show("正在准备游戏资源…");
         Environment.SetEnvironmentVariable("DM_ROOT", documentRoot);
-        Environment.SetEnvironmentVariable("DM_SAVE", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "StardewValley", "Saves"));
+        string config = deviceProfile is null ? Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData) : Path.Combine(documentRoot, "Data");
+        string savePath = Path.Combine(config, "StardewValley", "Saves");
+        try { savePath = SharedSaveFolder.Prepare(documentRoot, savePath); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Console.WriteLine("Stardew Saves: " + error.Message);
+        }
+        Environment.SetEnvironmentVariable("DM_SAVE", savePath);
+        sharedMods = new SharedModFolder(documentRoot);
         Environment.SetEnvironmentVariable("DM_LANG", "zh-Hans");
         AppContext.SetSwitch("StarDuo.VirtualKeyboard.Tablet", UIDevice.CurrentDevice.UserInterfaceIdiom == UIUserInterfaceIdiom.Pad);
         StarDuo.ModRuntime.TabletUiScale.PixelsPerPoint = UIDevice.CurrentDevice.UserInterfaceIdiom == UIUserInterfaceIdiom.Pad
@@ -284,10 +298,10 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
             bool needsLibrary = mode=="manager" || (LoadMods && mode is ("1" or "launcher"));
             // Game resources and the writable Mod library have separate roots.
             // A companion-only launch has already returned above.
-            Task<(ModLibrary Library, double Milliseconds)>? prepareMods = needsLibrary && modLibrary is null && (Maintenance || !diagnostics!.RecoveryRequested)
+            Task<(ModLibrary Library, double Milliseconds)>? prepareMods = needsLibrary && (Maintenance || !diagnostics!.RecoveryRequested)
                 ? Task.Run(() => {
                     var clock = Stopwatch.StartNew();
-                    return (GetModLibrary(bundleRoot), clock.Elapsed.TotalMilliseconds);
+                    return (ReadSharedMods(bundleRoot), clock.Elapsed.TotalMilliseconds);
                 }) : null;
             // A complete IPA can run vanilla directly from its signed resources.
             // An existing imported Content directory keeps its own installation.
@@ -383,8 +397,14 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
     private UIViewController LauncherModManager(UIWindowScene scene, bool importOnOpen)
     {
         string bundleRoot = NSBundle.MainBundle.BundlePath;
-        return new UINavigationController(new ModLibraryController(() => GetModLibrary(bundleRoot),
+        return new UINavigationController(new ModLibraryController(() => ReadSharedMods(bundleRoot),
             NativeLauncher.CloseMods, gameRunning: true, diagnostics: diagnostics, diagnose: () => ShowRecovery(scene), importOnOpen: importOnOpen));
+    }
+
+    private ModLibrary ReadSharedMods(string bundleRoot)
+    {
+        sharedMods?.Scan(() => GetModLibrary(bundleRoot));
+        return GetModLibrary(bundleRoot);
     }
 
     private ModLibrary GetModLibrary(string bundleRoot)

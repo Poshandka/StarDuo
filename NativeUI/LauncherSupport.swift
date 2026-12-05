@@ -142,7 +142,7 @@ struct FarmImportSection: View {
                 Text(notice).font(.callout).accessibilityIdentifier("save-center.import-result")
             }
         } footer: {
-            Text("Steam 和 App Store 版的过夜存档都可以导入。选文件夹时，进入「角色名_数字」目录后点「打开」。选文件时，同时勾选角色主存档和 SaveGameInfo，再点「打开」。压缩包请先解压。")
+            Text("也可以在「文件 → Stardew → Saves」粘贴整个「角色名_数字」文件夹，再到游戏标题页点「加载」。Steam 和 App Store 版过夜存档都支持。只有单独文件时，请同时选择主存档和 SaveGameInfo。存档 ZIP 请先解压。")
         }
     }
 }

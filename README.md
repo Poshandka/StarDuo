@@ -1,12 +1,12 @@
-# StarDuo 2.2.1
+# StarDuo 2.2.2
 
-[下载项目源码 ZIP](https://github.com/Poshandka/StarDuo/releases/download/v2.2.1/StarDuo-2.2.1-source.zip) · [Windows x64 离线工具包](https://github.com/Poshandka/StarDuo/releases/download/v2.2.1/StarDuo-2.2.1-Windows-x64.zip) · [Windows 10 x64 兼容包](https://github.com/Poshandka/StarDuo/releases/download/v2.2.1/StarDuo-2.2.1-Windows10-x64.zip) · [English](README.en.md) · [2.2.1 版本说明](RELEASES/2.2.1.md) · [Mac 构建指南](docs/BUILD.zh-CN.md) · [Windows 指南](docs/WINDOWS.zh-CN.md) · [旧版 1.0](https://github.com/Poshandka/StarDuo/releases/tag/v1.0)
+[下载项目源码 ZIP](https://github.com/Poshandka/StarDuo/releases/download/v2.2.2/StarDuo-2.2.2-source.zip) · [Windows x64 离线工具包](https://github.com/Poshandka/StarDuo/releases/download/v2.2.2/StarDuo-2.2.2-Windows-x64.zip) · [Windows 10 x64 兼容包](https://github.com/Poshandka/StarDuo/releases/download/v2.2.2/StarDuo-2.2.2-Windows10-x64.zip) · [English](README.en.md) · [2.2.2 版本说明](RELEASES/2.2.2.md) · [Mac 构建指南](docs/BUILD.zh-CN.md) · [Windows 指南](docs/WINDOWS.zh-CN.md) · [旧版 1.0](https://github.com/Poshandka/StarDuo/releases/tag/v1.0)
 
 在 iPad 或展开的 Duo 上竖着玩《星露谷物语》，上半屏看农场，下半屏整理背包、看地图、和村民对话，虚拟按键放在副屏两侧。普通 iPhone 可以横屏游玩，也可以给同一局域网里的 iPad、Mac 或 Windows 电脑当副屏。
 
-StarDuo 2.2.1 使用 **Steam 版 1.6.15.24356** 的 PC 游戏核心。用自己的游戏文件可以在本机生成完整的未签名 IPA，也可以生成 Mac 或 Windows 桌面版。手机端安装后显示为 **Stardew**。[当前源码的构建号](APP_BUILD)
+StarDuo 2.2.2 使用 **Steam 版 1.6.15.24356** 的 PC 游戏核心。用自己的游戏文件可以在本机生成完整的未签名 IPA，也可以生成 Mac 或 Windows 桌面版。手机端安装后显示为 **Stardew**。[当前源码的构建号](APP_BUILD)
 
-本次更新（构建 205）修复了 iPhone 和 iPad 上部分 Mod 压缩包在「文件」中无法选中的问题。存档中心可以导入整个 Steam 农场文件夹，也可以同时选取角色主存档和 `SaveGameInfo`。
+构建 206 支持直接用 iPhone 和 iPad 的「文件」管理农场和 Mod。把现有农场文件夹放进 `Stardew/Saves`，就能在游戏标题页加载。把 Mod ZIP 或解压后的文件夹放进 `Stardew/Mods`，返回 App 即会自动导入。
 
 ## 制作完整 IPA
 
@@ -20,13 +20,13 @@ StarDuo 2.2.1 使用 **Steam 版 1.6.15.24356** 的 PC 游戏核心。用自己�
 python3 starduo.py "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"
 ```
 
-成品是 `~/Downloads/Stardew-2.2.1.ipa`，内含游戏资源，自行签名后安装。首次构建会下载公开依赖，以后可复用缓存。设备已单独导入游戏资源时，Mac 命令可加 `--update-only` 生成较小的更新包，沿用原签名和应用标识覆盖安装。先前一直用包内资源的设备可继续用完整 IPA 更新。[Mac 构建与图标设置](docs/BUILD.zh-CN.md)
+成品是 `~/Downloads/Stardew-2.2.2.ipa`，内含游戏资源，自行签名后安装。首次构建会下载公开依赖，以后可复用缓存。设备已单独导入游戏资源时，Mac 命令可加 `--update-only` 生成较小的更新包，沿用原签名和应用标识覆盖安装。先前一直用包内资源的设备可继续用完整 IPA 更新。[Mac 构建与图标设置](docs/BUILD.zh-CN.md)
 
 <a id="windows-11-x64"></a>
 
 ### Windows x64
 
-Intel 或 AMD 的 Windows 11 电脑使用常规离线工具包。Windows 10 x64 遇到 CET 启动报错时选兼容包。工具包也可以从源码重建。[下载工具包](https://github.com/Poshandka/StarDuo/releases/download/v2.2.1/StarDuo-2.2.1-Windows-x64.zip) · [下载 Windows 10 兼容包](https://github.com/Poshandka/StarDuo/releases/download/v2.2.1/StarDuo-2.2.1-Windows10-x64.zip) · [制作步骤](docs/BUILD.zh-CN.md)
+Intel 或 AMD 的 Windows 11 电脑使用常规离线工具包。Windows 10 x64 遇到 CET 启动报错时选兼容包。工具包也可以从源码重建。[下载工具包](https://github.com/Poshandka/StarDuo/releases/download/v2.2.2/StarDuo-2.2.2-Windows-x64.zip) · [下载 Windows 10 兼容包](https://github.com/Poshandka/StarDuo/releases/download/v2.2.2/StarDuo-2.2.2-Windows10-x64.zip) · [制作步骤](docs/BUILD.zh-CN.md)
 
 完整解压工具包，在含有 `starduo.cmd` 的文件夹打开 PowerShell。
 
@@ -34,7 +34,7 @@ Intel 或 AMD 的 Windows 11 电脑使用常规离线工具包。Windows 10 x64 
 .\starduo.cmd "D:\SteamLibrary\steamapps\common\Stardew Valley"
 ```
 
-成品是 `output\Stardew-2.2.1.ipa`，重复运行会保留已有文件。工具包自带运行环境和匹配的 iOS 模板，会核对 11 个游戏程序文件与 3,561 个素材文件，打包过程可全程离线。安装到设备前需自行签名。[Windows 操作步骤](docs/WINDOWS.zh-CN.md)
+成品是 `output\Stardew-2.2.2.ipa`，重复运行会保留已有文件。工具包自带运行环境和匹配的 iOS 模板，会核对 11 个游戏程序文件与 3,561 个素材文件，打包过程可全程离线。安装到设备前需自行签名。[Windows 操作步骤](docs/WINDOWS.zh-CN.md)
 
 ## 制作桌面版
 
@@ -42,8 +42,8 @@ Intel 或 AMD 的 Windows 11 电脑使用常规离线工具包。Windows 10 x64 
 
 | 平台 | 在项目目录运行 | 解压成品后打开 |
 | --- | --- | --- |
-| Intel Mac 或 Apple 芯片 Mac | `python3 starduo.py --desktop "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"` | 「下载」里的 `Stardew-2.2.1-Mac.zip` → `Stardew.app` |
-| Windows 11 x64 | `.\starduo.cmd --desktop "D:\SteamLibrary\steamapps\common\Stardew Valley"` | `output\Stardew-2.2.1-Windows-x64.zip` → `Stardew\Stardew.exe` |
+| Intel Mac 或 Apple 芯片 Mac | `python3 starduo.py --desktop "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"` | 「下载」里的 `Stardew-2.2.2-Mac.zip` → `Stardew.app` |
+| Windows 11 x64 | `.\starduo.cmd --desktop "D:\SteamLibrary\steamapps\common\Stardew Valley"` | `output\Stardew-2.2.2-Windows-x64.zip` → `Stardew\Stardew.exe` |
 
 桌面版通过 SMAPI 加载 iPhone 副屏组件。解压后请保留整个游戏文件夹。
 
@@ -62,7 +62,14 @@ Intel 或 AMD 的 Windows 11 电脑使用常规离线工具包。Windows 10 x64 
 | 手机端 Mod | 从构建 200 起，点 App 设置里的「导入模组」，可以多选 ZIP，也可以选解压后的 Mod 文件夹。构建 205 会先让你选「选择 ZIP 文件」或「选择模组文件夹」。两种混在一起时，在「文件」里进入它们的上级文件夹，再点「打开」即可整批导入。每个 Mod 需保留自己的 `manifest.json` 和配套文件。构建 204 导入合集时会跳过已安装项，保留原有版本和勾选，并显示新增数量。打开「启用模组」（默认关闭）后，SMAPI 4.5.2 会在下次启动时加载已勾选的 Mod。设置里的「管理」和副屏「更多」可调整勾选、删除，并查看加载状态或缺失依赖。 |
 | 触屏快捷键 | 在 App 设置里导入并启用 VirtualKeyboard 1.1.0，重启后点左上角的小键盘展开或收起快捷键。游戏会记住你的选择。iPad 默认使用大号图标和字母键。点 Add 添加按键，点 Edit 后可拖动或删除按键。使用「随处开箱」时，点箱子和背包面板外的空白可以关箱。 [作者下载页](https://github.com/SourceZh/VirtualKeyboard/releases/tag/V1.1.0) |
 
-## 从 Steam 或 App Store 版导入农场
+## 在「文件」里管理存档和 Mod
+
+从构建 206 起，打开一次 Stardew 后，在 **文件 → 我的 iPad（或我的 iPhone）→ Stardew** 可以直接管理游戏文件。
+
+- **Saves** 存放实际过夜存档。粘贴解压后的整个 `角色名_数字` 文件夹，再打开标题画面的「加载」。原有农场和之后过夜保存的进度也在这里。首次升级遇到同名农场时，保留原来在玩的农场，另一份在同级的「存档冲突」文件夹。
+- **Mods** 接收 Mod ZIP 和解压后的模组文件夹。回到 Stardew 或打开「模组管理」后自动导入，结果写在 `Mods/导入结果.txt`。成功处理的原件移入 `Mods/已导入`，可自行清理。勾选和删除仍在模组管理里操作，启用的模组在下次启动游戏时加载。
+
+### 通过存档中心导入 Steam 或 App Store 版农场
 
 1. 在原游戏里睡一晚。Steam 版请把「角色名_数字」文件夹复制到 iPhone 或 iPad 的「文件」里，收到 ZIP 时先解压。App Store 版的角色文件夹在「我的 iPhone」或「我的 iPad」下的 **Stardew Valley** 里。
 2. 打开 **Stardew → 存档中心**，点「导入农场文件夹」（构建 204 及以前叫「导入原版存档」），进入角色目录后点「打开」。从构建 204 起，也可以点 **从存档文件导入**，同时选择同一农场的主存档（与角色文件夹同名）和 `SaveGameInfo`。
@@ -74,7 +81,7 @@ Intel 或 AMD 的 Windows 11 电脑使用常规离线工具包。Windows 10 x64 
 
 **用 iPhone 当副屏。** 让两台设备连到同一局域网，在 iPad 上进入游戏，或在 Mac、Windows 游戏里按 **F8** 查看配对码。在 iPhone 的 Stardew 首页点「用 iPhone 作为副屏」，选择主机，首次连接按提示输入六位码。下次可直接选择已配对的主机。两块屏幕操作同一个角色。
 
-**两个人一起玩农场。** 两位玩家各自启动游戏，在游戏的合作菜单里由一方开房、另一方加入，各自控制一名农夫。早期 PC 核心适配版在 Mac 宿主和 Duo 模拟器间验证过双方轮流开房，两端都看到了两名玩家。2.2.1 版 Mac 与 iOS 真机农场联机，以及锁屏后重新加入农场，仍待实测。
+**两个人一起玩农场。** 两位玩家各自启动游戏，在游戏的合作菜单里由一方开房、另一方加入，各自控制一名农夫。早期 PC 核心适配版在 Mac 宿主和 Duo 模拟器间验证过双方轮流开房，两端都看到了两名玩家。2.2.2 版 Mac 与 iOS 真机农场联机，以及锁屏后重新加入农场，仍待实测。
 
 ## 机型、系统与验证情况
 

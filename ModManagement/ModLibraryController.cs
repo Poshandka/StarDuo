@@ -32,6 +32,7 @@ public sealed class ModLibraryController : UITableViewController
     private bool busy;
     private bool importOnOpen;
     private UIDocumentPickerViewController? picker;
+    private NSObject? activeObserver;
     private bool CanEdit => !busy && readError is null;
     private int DetailIndex => expandedIndex < 0 ? -1 : expandedIndex + 1;
     private int ListIndex(int tableIndex) => DetailIndex >= 0 && tableIndex > DetailIndex ? tableIndex - 1 : tableIndex;
@@ -144,9 +145,22 @@ public sealed class ModLibraryController : UITableViewController
     public override void ViewDidAppear(bool animated)
     {
         base.ViewDidAppear(animated);
+        activeObserver ??= NSNotificationCenter.DefaultCenter.AddObserver(UIApplication.DidBecomeActiveNotification, notification =>
+        {
+            if (PresentedViewController is null) _ = Refresh();
+        });
         if (!importOnOpen) return;
         importOnOpen = false;
         PickMods(refreshOnCancel: true);
+    }
+
+    public override void ViewDidDisappear(bool animated)
+    {
+        base.ViewDidDisappear(animated);
+        if (activeObserver is null) return;
+        NSNotificationCenter.DefaultCenter.RemoveObserver(activeObserver);
+        activeObserver.Dispose();
+        activeObserver = null;
     }
 
     public override void ViewDidLayoutSubviews()

@@ -13,7 +13,7 @@ internal static class ModImportPicker
 
     internal static void ChooseSource(UIViewController owner, Action<bool> open, Action cancelled)
     {
-        var choice = UIAlertController.Create(Title, "ZIP 可以多选。已解压的模组请选择文件夹。", UIAlertControllerStyle.Alert);
+        var choice = UIAlertController.Create(Title, "ZIP 可以多选，已解压的模组请选择文件夹。也可以直接粘贴到「文件 → Stardew → Mods」，回到 App 后自动导入。", UIAlertControllerStyle.Alert);
         void Select(bool folders)
         {
             // The Files sheet needs the presenter back after the alert's dismissal.

@@ -1,12 +1,12 @@
-# StarDuo 2.2.1
+# StarDuo 2.2.2
 
-[Project source ZIP](https://github.com/Poshandka/StarDuo/releases/download/v2.2.1/StarDuo-2.2.1-source.zip) · [Windows x64 offline kit](https://github.com/Poshandka/StarDuo/releases/download/v2.2.1/StarDuo-2.2.1-Windows-x64.zip) · [Windows 10 x64 compatibility kit](https://github.com/Poshandka/StarDuo/releases/download/v2.2.1/StarDuo-2.2.1-Windows10-x64.zip) · [简体中文](README.md) · [2.2.1 release notes](RELEASES/2.2.1.md) · [Mac build guide (Chinese)](docs/BUILD.zh-CN.md) · [Windows guide (Chinese)](docs/WINDOWS.zh-CN.md) · [Version 1.0](https://github.com/Poshandka/StarDuo/releases/tag/v1.0)
+[Project source ZIP](https://github.com/Poshandka/StarDuo/releases/download/v2.2.2/StarDuo-2.2.2-source.zip) · [Windows x64 offline kit](https://github.com/Poshandka/StarDuo/releases/download/v2.2.2/StarDuo-2.2.2-Windows-x64.zip) · [Windows 10 x64 compatibility kit](https://github.com/Poshandka/StarDuo/releases/download/v2.2.2/StarDuo-2.2.2-Windows10-x64.zip) · [简体中文](README.md) · [2.2.2 release notes](RELEASES/2.2.2.md) · [Mac build guide (Chinese)](docs/BUILD.zh-CN.md) · [Windows guide (Chinese)](docs/WINDOWS.zh-CN.md) · [Version 1.0](https://github.com/Poshandka/StarDuo/releases/tag/v1.0)
 
 Play Stardew Valley on an iPad or unfolded Duo in portrait with the farm on top, a touch screen below and controls on either side of it. A standard iPhone can play the game in landscape or serve as a second screen for an iPad, Mac or Windows PC on the same local network.
 
-StarDuo 2.2.1 uses the **Steam 1.6.15.24356** PC game core. Build a complete unsigned IPA or a desktop game on your own computer using your copy of the game. The mobile app appears as **Stardew**. [Current source build number](APP_BUILD)
+StarDuo 2.2.2 uses the **Steam 1.6.15.24356** PC game core. Build a complete unsigned IPA or a desktop game on your own computer using your copy of the game. The mobile app appears as **Stardew**. [Current source build number](APP_BUILD)
 
-Build 205 fixes an issue that prevented some mod ZIPs from being selected in Files on iPhone and iPad. The Save Center can import a Steam farm folder or the main save file and its matching `SaveGameInfo` selected together.
+Build 206 lets you manage farms and mods in Files on iPhone and iPad. Copy a farm folder into `Stardew/Saves` to load it from the game title screen. Drop mod ZIPs or unpacked folders into `Stardew/Mods` and return to the app to import them.
 
 ## Build a complete IPA
 
@@ -20,7 +20,7 @@ Install a native Python 3.12 or later. On Intel, install **Xcode 26.3 Universal*
 python3 starduo.py "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"
 ```
 
-The result is `~/Downloads/Stardew-2.2.1.ipa`, including the game assets. Sign it before installing. The first build downloads public dependencies and later builds reuse the cache. If the device already has separately imported game assets, add `--update-only` on the Mac to build a smaller update and install it with the same signing identity and app identifier. Devices using assets bundled inside the app can be updated with another complete IPA. [Mac build and icon instructions (Chinese)](docs/BUILD.zh-CN.md)
+The result is `~/Downloads/Stardew-2.2.2.ipa`, including the game assets. Sign it before installing. The first build downloads public dependencies and later builds reuse the cache. If the device already has separately imported game assets, add `--update-only` on the Mac to build a smaller update and install it with the same signing identity and app identifier. Devices using assets bundled inside the app can be updated with another complete IPA. [Mac build and icon instructions (Chinese)](docs/BUILD.zh-CN.md)
 
 <a id="windows-11-x64"></a>
 
@@ -28,7 +28,7 @@ The result is `~/Downloads/Stardew-2.2.1.ipa`, including the game assets. Sign i
 
 For a CET startup error on older Windows 10 x64, use the Windows 10 compatibility kit linked above. Verification on a Windows 10 device is pending.
 
-Download the **Windows x64 offline kit** from this release. It includes the tools to build an IPA from your own supported Windows Steam installation. [Download the kit](https://github.com/Poshandka/StarDuo/releases/download/v2.2.1/StarDuo-2.2.1-Windows-x64.zip) · [Rebuild the kit from source](docs/BUILD.zh-CN.md)
+Download the **Windows x64 offline kit** from this release. It includes the tools to build an IPA from your own supported Windows Steam installation. [Download the kit](https://github.com/Poshandka/StarDuo/releases/download/v2.2.2/StarDuo-2.2.2-Windows-x64.zip) · [Rebuild the kit from source](docs/BUILD.zh-CN.md)
 
 Extract the complete kit and open PowerShell in the folder containing `starduo.cmd`.
 
@@ -36,7 +36,7 @@ Extract the complete kit and open PowerShell in the folder containing `starduo.c
 .\starduo.cmd "D:\SteamLibrary\steamapps\common\Stardew Valley"
 ```
 
-The result is `output\Stardew-2.2.1.ipa`. The kit includes the x64 runtime and matching iOS template. It checks 11 game program files and 3,561 assets and can run entirely offline. Repeated runs keep earlier outputs. Sign the IPA before installing it on a device. [Windows instructions (Chinese)](docs/WINDOWS.zh-CN.md)
+The result is `output\Stardew-2.2.2.ipa`. The kit includes the x64 runtime and matching iOS template. It checks 11 game program files and 3,561 assets and can run entirely offline. Repeated runs keep earlier outputs. Sign the IPA before installing it on a device. [Windows instructions (Chinese)](docs/WINDOWS.zh-CN.md)
 
 ## Build the desktop game
 
@@ -44,8 +44,8 @@ Both desktop games can be built directly from source. Replace the example path w
 
 | Platform | Run in the project directory | Extract and open |
 | --- | --- | --- |
-| Intel or Apple silicon Mac | `python3 starduo.py --desktop "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"` | `Stardew-2.2.1-Mac.zip` in Downloads → `Stardew.app` |
-| Windows 11 x64 | `.\starduo.cmd --desktop "D:\SteamLibrary\steamapps\common\Stardew Valley"` | `output\Stardew-2.2.1-Windows-x64.zip` → `Stardew\Stardew.exe` |
+| Intel or Apple silicon Mac | `python3 starduo.py --desktop "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"` | `Stardew-2.2.2-Mac.zip` in Downloads → `Stardew.app` |
+| Windows 11 x64 | `.\starduo.cmd --desktop "D:\SteamLibrary\steamapps\common\Stardew Valley"` | `output\Stardew-2.2.2-Windows-x64.zip` → `Stardew\Stardew.exe` |
 
 The desktop game uses SMAPI to load the iPhone companion. Keep the extracted game folder together.
 
@@ -64,7 +64,14 @@ The desktop game uses SMAPI to load the iPhone companion. Keep the extracted gam
 | iPad game UI | Inventory, shops, quests and mods that use the game's menus, including Chests Anywhere, scale to the game window. Portrait split view leaves room for inventory slots and side buttons. You can adjust UI scale in the game options independently of world zoom. |
 | Touch shortcuts | Import and enable VirtualKeyboard 1.1.0 in the app settings. After restarting, tap the keyboard at the top left to show or hide your shortcuts. The game remembers your choice. iPad uses larger icons and letter keys. Tap Add to bind a key, or Edit to move and delete keys. With Chests Anywhere, tap the background outside the chest and inventory panels to close storage. [Author’s download page](https://github.com/SourceZh/VirtualKeyboard/releases/tag/V1.1.0) |
 
-## Import a farm from Steam or the App Store
+## Manage saves and mods in Files
+
+Starting with build 206, open Stardew once, then go to **Files → On My iPad (or On My iPhone) → Stardew**.
+
+- **Saves** contains your actual overnight saves. Paste the entire unzipped `FarmerName_number` folder, then open **Load** on the game title screen. Existing farms and future overnight saves appear here too. If names conflict on the first upgrade, the farm already in use stays active and the incoming copy is kept in the sibling `存档冲突` folder.
+- **Mods** accepts ZIPs and unpacked mod folders. Return to Stardew or open the mod manager to import them. Results appear in `Mods/导入结果.txt`. After import, the original moves into `Mods/已导入` and can be removed. Enable or remove installed mods in the manager. Enabled mods load on the next game launch.
+
+### Import a Steam or App Store farm through the Save Center
 
 1. Sleep in the original game to save overnight. For Steam, copy the farmer folder ending in an underscore and a number into Files on your iPhone or iPad. Extract it first if you received a ZIP. App Store farms are under **On My iPhone** or **On My iPad → Stardew Valley**.
 2. Open **Stardew → 存档中心 (Save Center)**, choose **导入农场文件夹** (labeled **导入原版存档** in build 204 and earlier), enter the farmer folder and tap **Open**. From build 204, you can also choose **从存档文件导入 (Import save files)** and select both the main file (named after the folder) and `SaveGameInfo` from the same save.
@@ -76,7 +83,7 @@ The import copies your last overnight save. The original stays in place. If the 
 
 **Use an iPhone as a second screen.** Connect both devices to the same local network. Enter the game on the iPad, or press **F8** in the Mac or Windows game to display the pairing code. On the iPhone, open Stardew, choose **Second screen**, select the host and enter the six-digit code when prompted. Choose the saved host on later visits. Both screens control the same farmer.
 
-**Play on a farm together.** Each player launches the game. One hosts a farm through the game’s co-op menu and the other joins with a separate farmer. An earlier PC-core build was checked with a Mac host app and a Duo simulator taking turns hosting. Both ends saw two players. Farm co-op between the 2.2.1 Mac app and a physical iOS device, including rejoining after locking the device, still awaits verification.
+**Play on a farm together.** Each player launches the game. One hosts a farm through the game’s co-op menu and the other joins with a separate farmer. An earlier PC-core build was checked with a Mac host app and a Duo simulator taking turns hosting. Both ends saw two players. Farm co-op between the 2.2.2 Mac app and a physical iOS device, including rejoining after locking the device, still awaits verification.
 
 ## Devices and verification
 
