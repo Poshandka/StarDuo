@@ -20,6 +20,8 @@
     <key>CFBundleIconName</key><string>AppIcon</string>
   </dict></dict>
   <key>DMLanguage</key><string>zh-Hans</string>
+  <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
+  <key>CFBundleLocalizations</key><array><string>zh-Hans</string></array>
   <key>NSLocalNetworkUsageDescription</key><string>用于同一局域网内的农场联机，以及将 iPhone 配对为 Mac 或 iPad 的副屏。</string>
   <key>NSBonjourServices</key><array><string>_starduo-lan._tcp</string></array>
   <key>UIApplicationSceneManifest</key><dict>

@@ -10,9 +10,9 @@ public sealed class GameSetupController(string gameRoot,Action completed) : UIVi
     private UIButton? choose;
     public override void ViewDidLoad()
     {
-        base.ViewDidLoad();Title="StarDuo";View!.BackgroundColor=UIColor.SystemBackground;
-        var title=new UILabel{Text="StarDuo · PC 核心",Font=UIFont.BoldSystemFontOfSize(28),TextAlignment=UITextAlignment.Center};
-        var explanation=new UILabel{Text="首次运行请选择 PC 1.6.15 资源包。\n资源只需安装一次，之后更新 App 可继续使用。\n安装完成后可管理 Mod 并开始游戏。",Lines=0,TextAlignment=UITextAlignment.Center};
+        base.ViewDidLoad();Title="Stardew";View!.BackgroundColor=UIColor.SystemBackground;
+        var title=new UILabel{Text="Stardew · 游戏资源",Font=UIFont.BoldSystemFontOfSize(28),TextAlignment=UITextAlignment.Center};
+        var explanation=new UILabel{Text="首次运行请选择 PC 1.6.15 资源包。\n资源只需安装一次，之后更新 App 可继续使用。\n安装完成后可管理模组并开始游戏。",Lines=0,TextAlignment=UITextAlignment.Center};
         choose=UIButton.FromType(UIButtonType.System);choose.Configuration=UIButtonConfiguration.FilledButtonConfiguration;
         choose.SetTitle("选择资源包 ZIP",UIControlState.Normal);choose.TouchUpInside+=(_,_)=>Pick();
         status=new UILabel{Lines=0,TextAlignment=UITextAlignment.Center,TextColor=UIColor.SecondaryLabel};

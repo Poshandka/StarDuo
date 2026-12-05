@@ -47,10 +47,14 @@ def prepare_sources(downloads, deps, env):
         unzip(downloads[name],framework/'ThirdParty'/directory)
     apply_patch(framework, 'monogame-ios.patch', env)
     shutil.copyfile(ROOT/'packaging/monogame/HostedDynamicShader.cs', framework/'MonoGame.Framework/Graphics/HostedDynamicShader.cs')
+    shutil.copyfile(ROOT/'packaging/monogame/HostedRoofMesh.cs', framework/'MonoGame.Framework/Graphics/HostedRoofMesh.cs')
+    shutil.copyfile(ROOT/'packaging/monogame/HostedFramePacing.cs', framework/'MonoGame.Framework/HostedFramePacing.cs')
     smapi = deps/'SMAPI-source-4.5.2'
     unzip(downloads['smapi'],smapi)
     apply_patch(smapi, 'smapi-ios.patch', env)
     shutil.copyfile(ROOT/'packaging/smapi/PhoneDynamicShader.cs', smapi/'src/SMAPI/Framework/ModLoading/PhoneDynamicShader.cs')
+    shutil.copyfile(ROOT/'packaging/smapi/PhoneBuildingRoofs.cs', smapi/'src/SMAPI/Framework/ModLoading/PhoneBuildingRoofs.cs')
+    shutil.copyfile(ROOT/'packaging/smapi/PhoneBuildingProjection.cs', smapi/'src/SMAPI/Framework/ModLoading/PhoneBuildingProjection.cs')
     shutil.copyfile(ROOT/'packaging/smapi/SpaceCoreCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/SpaceCoreCompatibility.cs')
     shutil.copyfile(ROOT/'packaging/smapi/HostedPatchCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/HostedPatchCompatibility.cs')
     shutil.copyfile(ROOT/'packaging/smapi/VirtualKeyboardCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/VirtualKeyboardCompatibility.cs')
@@ -137,9 +141,13 @@ def main():
     target.add_argument('--update-only',action='store_true',help='Build an iOS update for an existing resource installation')
     target.add_argument('--desktop',action='store_true',help='Build a directly playable Mac app')
     target.add_argument('--windows-kit', action='store_true', help='Prepare the offline Windows x64 kit on this Mac')
+    parser.add_argument('--windows10-compat', action='store_true',
+                        help='Build the Windows 10 x64 compatibility kit with --windows-kit')
     parser.add_argument('--icon', type=Path, help='Use this artwork for the current build')
     parser.add_argument('--cache',type=Path,default=Path.home()/'Library/Caches/StarDuoBuilder')
     args = parser.parse_args()
+    if args.windows10_compat and not args.windows_kit:
+        parser.error('--windows10-compat requires --windows-kit')
     if sys.version_info < (3, 12):
         parser.error('Install Python 3.12 or later for macOS, then run this command with that Python.')
     try:
@@ -159,7 +167,8 @@ def main():
         parser.error('This recipe supports macOS Steam 1.6.15.24356.')
     version = (ROOT/'VERSION').read_text().strip()
     if args.windows_kit:
-        name = f'StarDuo-{version}-Windows-x64.zip'
+        platform = 'Windows10' if args.windows10_compat else 'Windows'
+        name = f'StarDuo-{version}-{platform}-x64.zip'
     elif args.desktop:
         name = f'Stardew-{version}-Mac.zip'
     elif args.update_only:
@@ -204,11 +213,13 @@ def main():
             result = work/'Delivery'/name
             run([sys.executable,ROOT/'build_full_ipa.py','--game',game,'--dependencies',deps,'--dotnet',dotnet,
                  '--ui-source',sources[0],'--work-dir',work,'--output',result,
-                 *(['--windows-kit'] if args.windows_kit else ['--update-only'] if args.update_only else [])],cwd=ROOT,env=env)
+                 *(['--windows-kit'] if args.windows_kit else ['--update-only'] if args.update_only else []),
+                 *(['--windows10-compat'] if args.windows10_compat else [])],cwd=ROOT,env=env)
             if args.windows_kit:
                 from desktop_build import extend_windows_kit
                 complete=run_dir/'windows-complete.zip'
-                extend_windows_kit(result,complete,run_dir/'desktop',dotnet,game,cache,env)
+                extend_windows_kit(result,complete,run_dir/'desktop',dotnet,game,cache,env,
+                                   windows10_compat=args.windows10_compat)
                 result=complete
         deliver(result,output)
     except BaseException:

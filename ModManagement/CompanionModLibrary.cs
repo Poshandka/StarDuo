@@ -1,6 +1,5 @@
 #if !MACOS_PC_CORE
 using UIKit;
-using UniformTypeIdentifiers;
 #endif
 using Library = StarDuo.ModLibrary.ModLibrary;
 using StarDuo.ModLibrary;
@@ -58,7 +57,7 @@ public sealed class CompanionModLibrary
         this.presenter = presenter;
 #endif
         this.diagnostics = diagnostics;
-        if (!loadingEnabled) message = "本次为原版。可在 App 设置中启用 Mod。";
+        if (!loadingEnabled) message = "本次为原版。可在 应用设置中启用模组。";
     }
 
     private void Refresh(IReadOnlyList<ModState> states)
@@ -181,7 +180,7 @@ public sealed class CompanionModLibrary
             else legacyOpen = true;
             ShaderPerspectiveControl.BindLoadedMod();
             if (!busy && (!catalogLoaded || rows.Any(row => row.Entry.State.Perspective is not null)))
-                _ = Work(() => loadingEnabled ? "修改将在下次启动游戏时生效" : "本次为原版。可在 App 设置中启用 Mod。");
+                _ = Work(() => loadingEnabled ? "修改将在下次启动游戏时生效" : "本次为原版。可在 应用设置中启用模组。");
             return true;
         }
         if (action == "mod.close")
@@ -212,7 +211,7 @@ public sealed class CompanionModLibrary
         if (busy) return true;
         if (action == "mod.safe-next")
         {
-            _ = Work(() => { diagnostics.RequestRecovery(); return "已安排下次无 Mod 启动，请关闭并重新打开 App"; });
+            _ = Work(() => { diagnostics.RequestRecovery(); return "已安排下次无模组启动，请关闭并重新打开 App"; });
             return true;
         }
         if (action == "mod.safe-cancel")
@@ -220,7 +219,7 @@ public sealed class CompanionModLibrary
             _ = Work(() => { diagnostics.CancelRecoveryRequest(); return "已取消恢复启动，原勾选保留"; });
             return true;
         }
-        if (action == "mod.import") { PickArchives(); return true; }
+        if (action == "mod.import") { PickMods(); return true; }
         var row = rows.FirstOrDefault(value => value.Token == token);
         if (row is null) return true; // A stale touch must never target another package.
         string id = row.Entry.Package.UniqueID;
@@ -243,7 +242,7 @@ public sealed class CompanionModLibrary
                 bool enabled = action == "mod.perspective.on";
                 bool live = ShaderPerspectiveControl.Set(library, row.Entry.Package, enabled);
                 string status = enabled ? "已开启三维透视" : "已关闭三维透视";
-                _ = Work(() => status + (live ? "，本次游戏已生效" : "，下次加载此 Mod 时生效"));
+                _ = Work(() => status + (live ? "，本次游戏已生效" : "，下次加载此模组时生效"));
             }
             catch (Exception failure) { error = true; message = "无法保存三维透视设置。" + failure.GetBaseException().Message; }
             return true;
@@ -275,7 +274,7 @@ public sealed class CompanionModLibrary
                 if (!long.TryParse(part, out long token) || !byToken.TryGetValue(token, out var package) || package.PendingDelete)
                 {
                     error = true;
-                    message = "Mod 列表已变化，请重新选取批量操作";
+                    message = "模组列表已变化，请重新选取批量操作";
                     return;
                 }
                 ids.Add(package.UniqueID);
@@ -302,8 +301,7 @@ public sealed class CompanionModLibrary
                 string summary; bool failed = false;
                 try { summary = change(); }
                 catch (Exception failure) { summary = failure.Message; failed = true; }
-                // A multi-ZIP selection may contain a valid archive followed
-                // by an invalid one. Always publish the committed catalog.
+                // Publish all committed items, including the successes in a mixed batch.
                 return (Message: summary, Error: failed, States: library.GetManagementStates());
             });
             Refresh(result.States);
@@ -317,16 +315,16 @@ public sealed class CompanionModLibrary
         finally { busy = false; }
     }
 
-    private void PickArchives()
+    private void PickMods()
     {
 #if MACOS_PC_CORE
         var path=MacCompanionPlatform.ChooseArchive();
         if(path is null)return;
-        _=Work(()=>{using var stream=File.OpenRead(path);return $"已导入 {library.ImportZip(stream).Count} 个 Mod，重启后生效";});
+        _=Work(()=>{using var stream=File.OpenRead(path);return $"已导入 {library.ImportZip(stream).Count} 个模组，重启后生效";});
 #else
         if (presenter() is not { } owner || owner.PresentedViewController is not null) return;
-        busy = true; error = false; message = "请选择作者发布的 Mod ZIP";
-        picker = new UIDocumentPickerViewController([UTTypes.Zip], asCopy: true) { AllowsMultipleSelection = true };
+        busy = true; error = false; message = "选择 ZIP、模组文件夹或存放它们的上级文件夹";
+        picker = ModImportPicker.Create();
         picker.WasCancelled += (_, _) =>
         {
             picker = null; busy = false; message = "已取消导入";
@@ -334,27 +332,8 @@ public sealed class CompanionModLibrary
         picker.DidPickDocumentAtUrls += async (_, args) =>
         {
             picker = null; busy = false;
-            // Keep security-scoped access for the entire asynchronous import.
             var urls = args.Urls;
-            var access = urls.Select(url => url.StartAccessingSecurityScopedResource()).ToArray();
-            try
-            {
-                await Work(() =>
-                {
-                    int count = 0;
-                    foreach (var url in urls)
-                    {
-                        using var file = File.OpenRead(url.Path ?? throw new IOException("The selected file has no local path."));
-                        count += library.ImportZip(file).Count;
-                    }
-                    return $"已导入 {count} 个 Mod，重启后生效";
-                });
-            }
-            finally
-            {
-                for (int index = 0; index < urls.Length; index++)
-                    if (access[index]) urls[index].StopAccessingSecurityScopedResource();
-            }
+            await Work(() => ModImportPicker.Import(library, urls));
         };
         owner.PresentViewController(picker, true, null);
 #endif

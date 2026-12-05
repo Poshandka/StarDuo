@@ -79,7 +79,7 @@ internal sealed class ModDetailsRow : UITableViewCell
         perspectiveHint.Text = setting?.Error ?? ShaderPerspective.Hint;
         perspective.On = setting?.Enabled == true;
         UpdateEditability(canEdit);
-        description.Text = readFailed ? "暂时无法读取 Mod 简介"
+        description.Text = readFailed ? "暂时无法读取模组简介"
             : presentation is null ? "正在读取简介…"
             : presentation.Description.Length == 0 ? "作者未提供功能简介" : presentation.Description;
         preview.Image = thumbnail;

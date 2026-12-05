@@ -63,6 +63,10 @@ internal static class PreparedEntry
         il.Emit(OpCodes.Dup);
         il.Emit(OpCodes.Brtrue, patched);
         il.Emit(OpCodes.Pop);
+        var unpatched = il.Create(OpCodes.Nop);
+        bool tileDraw = method.FullName == "System.Void xTile.Display.XnaDisplayDevice::DrawTile(xTile.Tiles.Tile,xTile.Dimensions.Location,System.Single)"
+            && module.Assembly.Name.Name == "xTile";
+        if (tileDraw) il.Append(unpatched);
         if (!constructorPostfix)
         {
             EmitArguments(il, method);
@@ -70,6 +74,34 @@ internal static class PreparedEntry
         }
         il.Emit(OpCodes.Ret);
         il.Append(patched);
+        if (tileDraw)
+        {
+            var tile = module.GetType("xTile.Tiles.Tile");
+            var candidate = new FieldDefinition("__StarDuo_MayOcclude", FieldAttributes.Public, module.TypeSystem.Boolean);
+            var shore = new FieldDefinition("__StarDuo_ShorePass", FieldAttributes.Public | FieldAttributes.Static, module.TypeSystem.Boolean);
+            var recognized = new FieldDefinition("__StarDuo_SoleTileFilter", FieldAttributes.Private | FieldAttributes.Static, delegateType);
+            tile.Fields.Add(candidate);
+            tile.Fields.Add(shore);
+            type.Fields.Add(recognized);
+            var dispatch = il.Create(OpCodes.Nop);
+            // The delegate identity changes on every repatch. Any other Harmony
+            // patch, ocean pass or marked tile must see the full original chain.
+            il.Emit(OpCodes.Dup);
+            il.Emit(OpCodes.Volatile);
+            il.Emit(OpCodes.Ldsfld, recognized);
+            il.Emit(OpCodes.Bne_Un, dispatch);
+            il.Emit(OpCodes.Ldarg_1);
+            il.Emit(OpCodes.Brfalse, dispatch);
+            il.Emit(OpCodes.Ldarg_1);
+            il.Emit(OpCodes.Ldfld, candidate);
+            il.Emit(OpCodes.Brtrue, dispatch);
+            il.Emit(OpCodes.Volatile);
+            il.Emit(OpCodes.Ldsfld, shore);
+            il.Emit(OpCodes.Brtrue, dispatch);
+            il.Emit(OpCodes.Pop);
+            il.Emit(OpCodes.Br, unpatched);
+            il.Append(dispatch);
+        }
         EmitArguments(il, method);
         il.Emit(OpCodes.Callvirt, invoke);
         il.Emit(OpCodes.Ret);

@@ -50,7 +50,7 @@ public sealed partial class ModLibrary
         Directory.CreateDirectory(packages);
         Directory.CreateDirectory(Path.GetDirectoryName(activeRoot)!);
         entries = File.Exists(catalog)
-            ? JsonSerializer.Deserialize<List<ModPackage>>(File.ReadAllText(catalog), Json) ?? throw new InvalidDataException("The mod catalog is empty.")
+            ? JsonSerializer.Deserialize<List<ModPackage>>(File.ReadAllText(catalog), Json) ?? throw new InvalidDataException("模组清单为空。")
             : new();
         ValidateCatalog();
     }
@@ -116,7 +116,13 @@ public sealed partial class ModLibrary
             var manifests = new List<string>();
             var directories = new HashSet<string>(StringComparer.Ordinal);
             var buffer = new byte[65536];
-            using (var archive = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true))
+            ZipArchive archive;
+            try { archive = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true); }
+            catch (InvalidDataException error)
+            {
+                throw new InvalidDataException("无法打开 ZIP 压缩包，请检查文件是否完整。", error);
+            }
+            using (archive)
             {
                 var paths = ValidateArchive(archive);
                 foreach (var (entry, relative) in paths)
@@ -139,10 +145,10 @@ public sealed partial class ModLibrary
                     {
                         written += count;
                         if (written > entry.Length || written > limits.FileBytes)
-                            throw new InvalidDataException("An archive entry exceeds its declared size.");
+                            throw new InvalidDataException("压缩包中的文件超过了声明的大小。");
                         output.Write(buffer, 0, count);
                     }
-                    if (written != entry.Length) throw new InvalidDataException("An archive entry is incomplete.");
+                    if (written != entry.Length) throw new InvalidDataException("压缩包中的文件不完整。");
                 }
             }
             var roots = new List<string>();
@@ -155,13 +161,13 @@ public sealed partial class ModLibrary
                 roots.Add(modRoot);
                 imported.Add(entry);
             }
-            if (imported.Count == 0) throw new InvalidDataException("This archive has no SMAPI manifest.json. Import the mod release ZIP, not its source code.");
+            if (imported.Count == 0) throw new InvalidDataException("没有找到 SMAPI 的 manifest.json。请选择完整的模组包。");
             lock (transaction)
             {
                 var ids = entries.Select(entry => entry.UniqueID).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 foreach (var entry in imported)
                     if (!ids.Add(entry.UniqueID))
-                        throw new InvalidDataException("A mod with this UniqueID is already installed: " + entry.UniqueID);
+                        throw new InvalidDataException("这个模组标识与已安装或同一压缩包里的另一项重复：" + entry.UniqueID);
                 if (OperatingSystem.IsIOS())
                 {
                     bool activeShader = entries.Any(entry => entry.Enabled && !entry.PendingDelete && IsLightingMod(entry));
@@ -217,7 +223,7 @@ public sealed partial class ModLibrary
             .ToDictionary(pair => pair.entry.UniqueID, pair => pair.index, StringComparer.OrdinalIgnoreCase);
         var targets = scope is null ? installed.Values.ToArray() : scope.Select(id =>
             installed.TryGetValue(id, out int index) ? index
-                : throw new InvalidOperationException("The selected mod is not installed: " + id)).ToArray();
+                : throw new InvalidOperationException("所选模组尚未安装：" + id)).ToArray();
 
         void Change(IEnumerable<int> roots, bool value)
         {
@@ -294,7 +300,7 @@ public sealed partial class ModLibrary
         foreach (var entry in selected)
         {
             if (!Directory.Exists(Path.Combine(packages, entry.Key)))
-                throw new InvalidDataException("An installed mod directory is missing: " + entry.Name);
+                throw new InvalidDataException("找不到已安装模组的文件夹：" + entry.Name);
             // Dependency versions, optional dependencies and load failures are
             // resolved by SMAPI itself, which can skip one broken Mod safely.
         }
@@ -346,7 +352,7 @@ public sealed partial class ModLibrary
 
     private List<(ZipArchiveEntry Entry, string Relative)> ValidateArchive(ZipArchive archive)
     {
-        if (archive.Entries.Count > limits.Entries) throw new InvalidDataException("The archive has too many entries.");
+        if (archive.Entries.Count > limits.Entries) throw new InvalidDataException("压缩包中的文件和文件夹数量超过了导入上限。");
         long total = 0;
         var paths = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         var directories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -359,20 +365,20 @@ public sealed partial class ModLibrary
             string[] segments = normalized.Split('/');
             if (normalized.StartsWith('/') || segments.Any(segment => string.IsNullOrWhiteSpace(segment) || segment is "." or ".." ||
                 segment.Any(character => char.IsControl(character) || character == ':') || segment.EndsWith('.') || segment.EndsWith(' ')))
-                throw new InvalidDataException("Unsafe archive path: " + entry.FullName);
+                throw new InvalidDataException("压缩包中的路径不安全：" + entry.FullName);
             int mode = (entry.ExternalAttributes >> 16) & 0xF000;
-            if (mode is not (0 or 0x8000 or 0x4000)) throw new InvalidDataException("Links and special files cannot be imported.");
+            if (mode is not (0 or 0x8000 or 0x4000)) throw new InvalidDataException("无法导入链接或特殊文件。");
             if (entry.Length < 0 || entry.Length > limits.FileBytes || entry.Length > limits.TotalBytes - total)
-                throw new InvalidDataException("The archive exceeds the import size limit.");
+                throw new InvalidDataException("压缩包超过了导入大小上限。");
             total += entry.Length;
-            if (!paths.TryAdd(normalized, directory)) throw new InvalidDataException("Duplicate or case-colliding archive path: " + normalized);
+            if (!paths.TryAdd(normalized, directory)) throw new InvalidDataException("压缩包中有重复或仅大小写不同的路径：" + normalized);
             if (!directory && directories.Contains(normalized))
-                throw new InvalidDataException("An archive file collides with a directory: " + normalized);
+                throw new InvalidDataException("压缩包中的文件与文件夹同名：" + normalized);
             for (int count = 1; count < segments.Length; count++)
             {
                 string prefix = string.Join('/', segments.Take(count));
                 if (paths.TryGetValue(prefix, out bool isDirectory) && !isDirectory)
-                    throw new InvalidDataException("An archive file is also used as a directory: " + prefix);
+                    throw new InvalidDataException("压缩包中的同一路径同时用于文件和文件夹：" + prefix);
                 directories.Add(prefix);
             }
             if (directory) directories.Add(normalized);
@@ -413,27 +419,27 @@ public sealed partial class ModLibrary
     {
         using var manifest = ReadManifest(path);
         var data = manifest.RootElement;
-        string id = String(data, "UniqueID") ?? throw new InvalidDataException("A manifest has no UniqueID.");
-        if (!IdPattern.IsMatch(id)) throw new InvalidDataException("Invalid SMAPI UniqueID: " + id);
-        string name = String(data, "Name") ?? throw new InvalidDataException(id + " has no Name.");
-        string version = String(data, "Version") ?? throw new InvalidDataException(id + " has no Version.");
+        string id = String(data, "UniqueID") ?? throw new InvalidDataException("模组清单缺少 UniqueID（唯一标识）。");
+        if (!IdPattern.IsMatch(id)) throw new InvalidDataException("SMAPI 模组标识无效：" + id);
+        string name = String(data, "Name") ?? throw new InvalidDataException(id + " 的清单缺少 Name（名称）。");
+        string version = String(data, "Version") ?? throw new InvalidDataException(id + " 的清单缺少 Version（版本）。");
         string? entryDll = String(data, "EntryDll");
         string? contentPack = Property(data, "ContentPackFor", out var pack) ? String(pack, "UniqueID") : null;
         if (string.IsNullOrWhiteSpace(entryDll) == string.IsNullOrWhiteSpace(contentPack))
-            throw new InvalidDataException(id + " must define either EntryDll or ContentPackFor.");
+            throw new InvalidDataException(id + " 的清单需要指定 EntryDll（入口文件）或 ContentPackFor（内容包对应的模组），两者只能选一个。");
         if (entryDll is not null)
         {
             string entry = entryDll.Replace('\\', '/');
             if (entry.StartsWith('/') || entry.Split('/').Any(part => part is ".." or "." || part.Contains(':')) ||
                 !File.Exists(Path.Combine(Path.GetDirectoryName(path)!, entry)))
-                throw new InvalidDataException(id + " has a missing or unsafe EntryDll.");
+                throw new InvalidDataException(id + " 的入口文件不存在或路径不安全。");
         }
         var dependencies = new List<ModDependency>();
         if (Property(data, "Dependencies", out var list) && list.ValueKind != JsonValueKind.Null)
         {
-            if (list.ValueKind != JsonValueKind.Array) throw new InvalidDataException(id + " has invalid Dependencies.");
+            if (list.ValueKind != JsonValueKind.Array) throw new InvalidDataException(id + " 的清单中 Dependencies（依赖项）格式有误。");
             foreach (var dependency in list.EnumerateArray())
-                dependencies.Add(new ModDependency(String(dependency, "UniqueID") ?? throw new InvalidDataException("A dependency has no UniqueID."),
+                dependencies.Add(new ModDependency(String(dependency, "UniqueID") ?? throw new InvalidDataException("依赖项缺少 UniqueID（唯一标识）。"),
                     !Property(dependency, "IsRequired", out var required) || required.GetBoolean(), String(dependency, "MinimumVersion")));
         }
         return new ModPackage(Guid.NewGuid().ToString("N"), id, name, version, entryDll, contentPack, dependencies.ToArray())
@@ -463,7 +469,7 @@ public sealed partial class ModLibrary
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in entries)
             if (!Guid.TryParseExact(entry.Key, "N", out _) || !keys.Add(entry.Key) || !IdPattern.IsMatch(entry.UniqueID) || !ids.Add(entry.UniqueID))
-                throw new InvalidDataException("The mod catalog contains an invalid or duplicate package.");
+                throw new InvalidDataException("模组清单中有无效或重复的模组包。");
     }
 
     private static IEnumerable<string> RequiredDependencies(ModPackage entry) =>
@@ -487,7 +493,7 @@ public sealed partial class ModLibrary
     {
         foreach (var directory in new DirectoryInfo(path).EnumerateDirectories())
         {
-            if (directory.LinkTarget is null) throw new InvalidDataException("An activation directory contains unexpected non-link data.");
+            if (directory.LinkTarget is null) throw new InvalidDataException("启用目录中有预期之外的普通文件或文件夹。");
             directory.Delete();
         }
         foreach (var file in Directory.GetFiles(path)) File.Delete(file);

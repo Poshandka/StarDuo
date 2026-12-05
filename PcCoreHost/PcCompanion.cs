@@ -61,7 +61,8 @@ internal sealed partial class PcCompanion : DrawableGameComponent
     private GameBitmapFont? bitmapFont;
     private SpriteFont? controlFont;
     private readonly Dictionary<string,Point> controlTextSizes=new();
-    private static readonly string[] ControlLabels=["A","B","X","Y","L","R","ZL","ZR","L3","R3","+","−"];
+    // Older paired phones still request the Switch shoulder and menu legends.
+    private static readonly string[] ControlLabels=["A","B","X","Y","LB","RB","LT","RT","LS","RS","Menu","View","L","R","ZL","ZR","L3","R3","+","−"];
     private RenderTarget2D? atlas;
     private RenderTarget2D? calendarFrame;
     private RenderTarget2D? fishingFrame;
@@ -219,6 +220,7 @@ internal sealed partial class PcCompanion : DrawableGameComponent
             .Where(method=>method.Name=="GetState"&&method.ReturnType==typeof(GamePadState)))
             Install(original,postfix:Activator.CreateInstance(patchType,[typeof(PcCompanion).GetMethod(nameof(DialoguePadState))!]),atLaunch:true);
 #endif
+        Prefix(typeof(Game1).GetMethod(nameof(Game1.didPlayerJustRightClick),[typeof(bool)])!,typeof(MobileWorld).GetMethod(nameof(MobileWorld.TouchActionPressed))!);
         Prefix(typeof(Character).GetMethod(nameof(Character.GetToolLocation),[typeof(bool)])!,typeof(MobileWorld).GetMethod(nameof(MobileWorld.ToolLocation))!);
         Prefix(typeof(Game1).GetMethod(nameof(Game1.pressUseToolButton))!,typeof(MobileWorld).GetMethod(nameof(MobileWorld.ControllerTool))!);
         Prefix(typeof(Game1).GetMethod("UpdateControlInput",BindingFlags.Instance|BindingFlags.NonPublic)!,typeof(MobileWorld).GetMethod(nameof(MobileWorld.NativeInputMode))!,atLaunch:true);
@@ -330,6 +332,7 @@ internal sealed partial class PcCompanion : DrawableGameComponent
             mask&=~owner.consumedButtons;
         }
         Buttons buttons=0;
+        // Wire order is shared with previously released iPhone, Mac and Windows companions.
         Buttons[] mapping=[Buttons.A,Buttons.B,Buttons.Y,Buttons.X,Buttons.LeftStick,Buttons.RightStick,
             Buttons.LeftShoulder,Buttons.RightShoulder,Buttons.LeftTrigger,Buttons.RightTrigger,Buttons.Start,Buttons.Back,
             Buttons.DPadLeft,Buttons.DPadUp,Buttons.DPadRight,Buttons.DPadDown];
@@ -376,6 +379,7 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         }
 #endif
 #if !MACOS_PC_CORE
+        HostedFramePacing.GameplayActive = !suspended && Game.IsActive && MobileWorld.Ready && Game1.activeClickableMenu == null;
         MobileShader.FindLoadedShader();
         MobileShader.Current?.Update(Game,suspended);
         MobileHud.Update(world);

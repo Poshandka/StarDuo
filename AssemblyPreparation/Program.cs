@@ -168,6 +168,7 @@ if (args[0] is "instrument" or "render-hooks" or "xml-hooks" or "smapi-hooks")
         PrepareMovieInvitation(module, npc);
     if (assembly.Name.Name == "xTile" && module.GetType("xTile.Format.TbinFormat") is { } binaryMap)
     {
+        if (args[0] == "render-hooks") MapTileDrawing.Prepare(module);
         // These calls only use the encoder for one complete string at a time.
         var utf8 = module.ImportReference(typeof(Encoding).GetProperty(nameof(Encoding.UTF8))!.GetMethod!);
         foreach (var method in binaryMap.Methods.Where(method => method.Name is "LoadString" or "StoreString"))
@@ -236,6 +237,9 @@ else
 
     var update = module.GetType("HarmonyLib.PatchFunctions").Methods.Single(method => method.Name == "UpdateWrapper");
     var instructions = update.Body.Instructions;
+    var installPatch = instructions.Single(i => i.Operand is MethodReference call && call.FullName == detour.FullName);
+    update.Body.GetILProcessor().InsertBefore(installPatch, Instruction.Create(OpCodes.Ldarg_1));
+    installPatch.Operand = module.ImportReference(typeof(ManagedDetours).GetMethod(nameof(ManagedDetours.InstallPatched))!);
     var creator = instructions.Single(instruction => instruction.OpCode == OpCodes.Newobj && instruction.Operand is MethodReference reference
         && reference.DeclaringType.FullName == "HarmonyLib.MethodCreatorConfig");
     var cursor = creator.Previous;

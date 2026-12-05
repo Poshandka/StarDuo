@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Xna.Framework.Graphics;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
+using Mono.Cecil.Rocks;
 
 namespace StardewModdingAPI.Framework.ModLoading;
 
@@ -78,9 +79,101 @@ public static class PhoneDynamicShader
             drawing.InsertBefore(anchor, drawing.Create(OpCodes.Mul));
         }
         ApplyGlCompatibility(module);
+        AdaptRepaintedBuildings(module);
         ApplyPerspectiveAcceleration(module, renderer);
+        PrepareMapTileCandidates(module);
         OptimizeLargeWaterSurfaces(module);
         return true;
+    }
+
+    private static readonly System.Reflection.FieldInfo? OcclusionFlag = typeof(xTile.Tiles.Tile).GetField("__StarDuo_MayOcclude");
+
+    // Tile objects can move between maps or be shared by layers. A flag only
+    // means "ask the mod"; its current renderer remains authoritative.
+    public static void MarkTownTiles(System.Collections.Generic.IEnumerable<xTile.Tiles.Tile> tiles)
+    {
+        foreach (var tile in tiles)
+            if (tile is not null) OcclusionFlag!.SetValue(tile, true);
+    }
+
+    private static void PrepareMapTileCandidates(ModuleDefinition module)
+    {
+        var shoreFlag = typeof(xTile.Tiles.Tile).GetField("__StarDuo_ShorePass");
+        if (OcclusionFlag is null || shoreFlag is null) return;
+        var town = module.GetType("DynamicShader.Core.Rendering.Perspective.TownOcclusion");
+        var ctor = town.Methods.Single(m => m.IsConstructor && !m.IsStatic);
+        var replaced = town.Fields.Single(f => f.Name == "_replaced");
+        var mark = module.ImportReference(typeof(PhoneDynamicShader).GetMethod(nameof(MarkTownTiles))!);
+        ctor.Body.SimplifyMacros();
+        var il = ctor.Body.GetILProcessor();
+        foreach (var ret in ctor.Body.Instructions.Where(i => i.OpCode == OpCodes.Ret).ToArray())
+        {
+            ret.OpCode = OpCodes.Ldarg_0;
+            var tiles = il.Create(OpCodes.Ldfld, replaced);
+            var call = il.Create(OpCodes.Call, mark);
+            il.InsertAfter(ret, tiles);
+            il.InsertAfter(tiles, call);
+            il.InsertAfter(call, il.Create(OpCodes.Ret));
+        }
+        ctor.Body.OptimizeMacros();
+
+        var coast = module.GetType("DynamicShader.Core.Rendering.Water.Ocean.OceanShoreTileSuppression");
+        var shoreTiles = coast.Fields.Single(f => f.Name == "_tiles");
+        foreach (var method in coast.Methods.Where(m => m.HasBody))
+        {
+            var changes = method.Body.Instructions.Where(i => i.OpCode == OpCodes.Stsfld && i.Operand == shoreTiles).ToArray();
+            if (changes.Length == 0) continue;
+            method.Body.SimplifyMacros();
+            var code = method.Body.GetILProcessor();
+            foreach (var change in changes)
+            {
+                var next = change.Next;
+                code.InsertBefore(next, code.Create(OpCodes.Ldsfld, shoreTiles));
+                code.InsertBefore(next, code.Create(OpCodes.Ldnull));
+                code.InsertBefore(next, code.Create(OpCodes.Cgt_Un));
+                code.InsertBefore(next, code.Create(OpCodes.Volatile));
+                code.InsertBefore(next, code.Create(OpCodes.Stsfld, module.ImportReference(shoreFlag)));
+            }
+            method.Body.OptimizeMacros();
+        }
+        module.GetType("DynamicShader.Core.Patches.MapTileDrawPatches").Fields.Add(
+            new FieldDefinition("__StarDuo_HasTileCandidates", FieldAttributes.Private | FieldAttributes.Static | FieldAttributes.Literal,
+                module.TypeSystem.Boolean) { Constant = true });
+    }
+
+    private static void AdaptRepaintedBuildings(ModuleDefinition module)
+    {
+        var heights = module.GetType("DynamicShader.Core.Rendering.Perspective.PerspectiveTileHeights");
+        var build = heights.Methods.Single(m => m.Name == "Build" && m.Parameters.Count == 2);
+        build.Body.SimplifyMacros();
+        var find = build.Body.Instructions.Single(i => i.Operand is MethodReference
+            { Name: "Find", DeclaringType.Name: "MapBuildingCatalog" });
+        var catalog = module.GetType("DynamicShader.Core.Rendering.Perspective.MapBuildingCatalog");
+        var il = build.Body.GetILProcessor();
+        var next = find.Next;
+        // Find has already rejected incompatible map layouts. Modify only its
+        // per-map result, before the mod derives both wall meshes and roof depths.
+        il.InsertBefore(next, il.Create(OpCodes.Dup));
+        il.InsertBefore(next, il.Create(OpCodes.Isinst, module.ImportReference(typeof(System.Collections.IList))));
+        il.InsertBefore(next, il.Create(OpCodes.Ldarg_1));
+        il.InsertBefore(next, il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(next, il.Create(OpCodes.Call, heights.Properties.Single(p => p.Name == "Buildings").GetMethod));
+        il.InsertBefore(next, il.Create(OpCodes.Callvirt, catalog.Properties.Single(p => p.Name == "RoofsEnabled").GetMethod));
+        il.InsertBefore(next, il.Create(OpCodes.Call, module.ImportReference(typeof(PhoneBuildingRoofs).GetMethod(nameof(PhoneBuildingRoofs.Apply))!)));
+
+        var objects = build.Body.Instructions.Single(i => i.Operand is MethodReference m
+            && m.DeclaringType.Name == "UprightCatalog" && m.Name == "Find");
+        var found = (MethodReference)objects.Operand;
+        var asset = new VariableDefinition(module.TypeSystem.String);
+        build.Body.Variables.Add(asset);
+        il.InsertBefore(objects, il.Create(OpCodes.Dup));
+        il.InsertBefore(objects, il.Create(OpCodes.Stloc, asset));
+        var add = objects.Next;
+        il.InsertBefore(add, il.Create(OpCodes.Ldloc, asset));
+        il.InsertBefore(add, il.Create(OpCodes.Ldarg_1));
+        il.InsertBefore(add, il.Create(OpCodes.Call, module.ImportReference(typeof(PhoneBuildingRoofs).GetMethod(nameof(PhoneBuildingRoofs.FilterUprights))!)));
+        il.InsertBefore(add, il.Create(OpCodes.Castclass, found.ReturnType));
+        build.Body.OptimizeMacros();
     }
 
     private static void OptimizeLargeWaterSurfaces(ModuleDefinition module)
@@ -139,6 +232,9 @@ public static class PhoneDynamicShader
 
         // Use the same batch items and by-ref vertices directly. Avoid dispatch
         // through emitted delegates for each quad in the interpreted mod.
+        var accessType = module.GetType(modNamespace + "SpriteBatcherAccess");
+        if (native.GetMethod("WriteQuad") != null)
+            BindBatchAccess(module, accessType, native);
         var rewriter = module.GetType(modNamespace + "PerspectiveBatchRewriter");
         foreach (var method in rewriter.Methods.Concat(depthRenderer.Methods).Where(method => method.HasBody))
         foreach (var instruction in method.Body.Instructions)
@@ -154,6 +250,9 @@ public static class PhoneDynamicShader
             instruction.OpCode = OpCodes.Call;
             instruction.Operand = module.ImportReference(native.GetMethod(access.Name)!);
         }
+
+        if (native.GetMethod("GetAtlasTile") is { } atlas)
+            MoveAtlasLookup(module, rewriter, atlas);
 
         var projection = module.GetType(modNamespace + "PerspectiveProjection");
         void ReplaceProjection(string source, string target, params string[] fields)
@@ -176,9 +275,17 @@ public static class PhoneDynamicShader
         ReplaceProjection("Apply", "ApplyProjection", "CenterX", "CenterY", "Strength", "Magnify", "EncodeDepth");
         ReplaceProjection("ApplyWithScale", "ApplyScale", "CenterX", "CenterY", "Magnify", "EncodeDepth");
         MovePerspectiveGeometry(module, native, rewriter, projection);
+        if (native.Assembly.GetType("Microsoft.Xna.Framework.Graphics.HostedRoofMesh") is { } roofMesh)
+        {
+            BatchRoofTiles(module, rewriter, projection, roofMesh);
+            if (roofMesh.GetMethod("BeginFacade") != null)
+                PhoneBuildingProjection.Apply(module, rewriter, projection, roofMesh);
+        }
         MoveDepthRecording(module, native, depthRenderer, projection);
-        if (native.GetMethod("MarkDepthVisibility") is { } visibility)
+        if ((native.GetMethod("MarkProjectedDepth") ?? native.GetMethod("MarkDepthVisibility")) is { } visibility)
             DeferDepthSurfaces(module, depthRenderer, visibility);
+        if (native.GetMethod("PackDepthVertices") is { } packDepth)
+            PackDepthBatches(module, depthRenderer, packDepth);
         CacheMapRows(module, native, module.GetType(modNamespace + "TileGroundResolver"));
         BatchDepthOfFieldRegions(module, native, depthRenderer);
         if (native.GetMethod("GetWorldScale") is { } worldScale)
@@ -200,6 +307,71 @@ public static class PhoneDynamicShader
             il.Emit(OpCodes.Ret);
             BatchBackgroundTiles(module, rewriter, projection, terrain, projectTiles);
         }
+    }
+
+    private static void MoveAtlasLookup(ModuleDefinition module, TypeDefinition rewriter, System.Reflection.MethodInfo atlas)
+    {
+        var classify = rewriter.Methods.Single(m => m.Name == "TryClassifyTile");
+        classify.Body.SimplifyMacros();
+        var body = classify.Body.Instructions;
+        var first = body.Single(i => i.OpCode == OpCodes.Stfld && i.Operand is FieldReference { Name: "Cell" }).Next;
+        var columns = body.Single(i => i.Operand is FieldReference { Name: "Columns" }).Next;
+        var semantics = body.SkipWhile(i => i != first).First(i => i.Operand is FieldReference { Name: "Semantics" }).Previous;
+        var index = body.SkipWhile(i => i != columns).First(i => i.Operand is FieldReference { Name: "Emission" }).Previous.Previous;
+        if (columns.OpCode != OpCodes.Stloc || index.OpCode != OpCodes.Stloc)
+            return;
+
+        // Keep the mod's original columns selection, including its atlas-width
+        // fallback. Compute the tile index from all four live UVs on the renderer.
+        var minUv = body.SkipWhile(i => i != first).TakeWhile(i => i != semantics).ToArray();
+        var arithmetic = body.SkipWhile(i => i != columns.Next).TakeWhile(i => i != index).ToArray();
+        var il = classify.Body.GetILProcessor();
+        foreach (var i in minUv.Concat(arithmetic)) il.Remove(i);
+        void Add(Instruction i) => il.InsertBefore(index, i);
+        Add(il.Create(OpCodes.Ldarg, classify.Parameters.Single(p => p.Name == "texture")));
+        Add(il.Create(OpCodes.Ldloc, (VariableDefinition)columns.Operand));
+        foreach (string name in new[] { "tl", "tr", "bl", "br" })
+            Add(il.Create(OpCodes.Ldarg, classify.Parameters.Single(p => p.Name == name)));
+        Add(il.Create(OpCodes.Call, module.ImportReference(atlas)));
+        classify.Body.OptimizeMacros();
+    }
+
+    private static void BindBatchAccess(ModuleDefinition module, TypeDefinition access, Type native)
+    {
+        var init = access.Methods.Single(m => m.IsConstructor && m.IsStatic);
+        var il = init.Body.GetILProcessor();
+        var body = init.Body.Instructions;
+        var first = body.Single(i => i.OpCode == OpCodes.Stsfld && i.Operand is FieldReference { Name: "ItemType" }).Next;
+        var end = body.Single(i => i.OpCode == OpCodes.Stsfld && i.Operand is FieldReference { Name: "CreateItem" }).Next;
+        if (end.OpCode != OpCodes.Ldtoken || end.Operand is not TypeReference { Name: "SpriteBatch" })
+            return;
+
+        // Preserve its type and reflection metadata. Only replace the construction
+        // of its private field readers, writers and batch-item factory.
+        var old = body.SkipWhile(i => i != first).TakeWhile(i => i != end).ToArray();
+        var fields = old.Where(i => i.OpCode == OpCodes.Stsfld).Select(i => ((FieldReference)i.Operand).Resolve()).ToArray();
+        if (fields.Length != 13 || fields.Any(f => native.GetMethod(f.Name) == null))
+            return;
+        foreach (var field in fields)
+        {
+            var target = native.GetMethod(field.Name)!;
+            var create = new MethodReference(".ctor", module.TypeSystem.Void, field.FieldType) { HasThis = true };
+            create.Parameters.Add(new ParameterDefinition(module.TypeSystem.Object));
+            create.Parameters.Add(new ParameterDefinition(module.TypeSystem.IntPtr));
+            il.InsertBefore(first, il.Create(OpCodes.Ldnull));
+            il.InsertBefore(first, il.Create(OpCodes.Ldftn, module.ImportReference(target)));
+            il.InsertBefore(first, il.Create(OpCodes.Newobj, create));
+            il.InsertBefore(first, il.Create(OpCodes.Stsfld, field));
+        }
+        foreach (var instruction in old)
+            il.Remove(instruction);
+
+        var getBatcher = access.Methods.Single(m => m.Name == "GetBatcher");
+        getBatcher.Body = new MethodBody(getBatcher);
+        il = getBatcher.Body.GetILProcessor();
+        il.Emit(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Call, module.ImportReference(native.GetMethod("GetBatcher")!));
+        il.Emit(OpCodes.Ret);
     }
 
     private static void ApplyCompositeCamera(ModuleDefinition module, Type native, System.Reflection.MethodInfo worldScale)
@@ -337,6 +509,60 @@ public static class PhoneDynamicShader
         Run(il.Create(OpCodes.Ldloc, index));
         Run(il.Create(OpCodes.Ldloc_0));
         Run(il.Create(OpCodes.Bge, loop.Next));
+        if (projectTiles.DeclaringType?.GetMethod("TryDrawGroundGrid") is { } grid)
+            BatchSubdividedGround(module, rewriter, projection, terrainData, grid);
+    }
+
+    private static void BatchSubdividedGround(ModuleDefinition module, TypeDefinition rewriter, TypeDefinition projection,
+        FieldDefinition terrainData, System.Reflection.MethodInfo draw)
+    {
+        var emit = rewriter.Methods.Single(m => m.Name == "EmitSubdividedGround");
+        var il = emit.Body.GetILProcessor();
+        var original = emit.Body.Instructions[0];
+        var heights = new VariableDefinition(terrainData.FieldType);
+        emit.Body.Variables.Add(heights);
+        void Add(Instruction instruction) => il.InsertBefore(original, instruction);
+        void FromThis(string name)
+        {
+            Add(il.Create(OpCodes.Ldarg_0));
+            Add(il.Create(OpCodes.Ldfld, rewriter.Fields.Single(f => f.Name == name)));
+        }
+        FromThis("_emissionSlot");
+        Add(il.Create(OpCodes.Ldc_I4_0));
+        Add(il.Create(OpCodes.Bge, original));
+        Add(il.Create(OpCodes.Ldarg_3)); // held quads are released by the mod in a later draw
+        Add(il.Create(OpCodes.Call, module.ImportReference(typeof(float).GetMethod(nameof(float.IsNaN), new[] { typeof(float) })!)));
+        Add(il.Create(OpCodes.Brfalse, original));
+        Add(il.Create(OpCodes.Ldloca, heights));
+        Add(il.Create(OpCodes.Initobj, heights.VariableType));
+        FromThis("Terrain");
+        var batch = il.Create(OpCodes.Ldarg_1);
+        Add(il.Create(OpCodes.Brfalse, batch));
+        FromThis("Terrain");
+        Add(il.Create(OpCodes.Ldfld, terrainData));
+        Add(il.Create(OpCodes.Stloc, heights));
+        Add(batch);
+        var copy = emit.Parameters[1].ParameterType.GetElementType().Resolve();
+        foreach (var name in new[] { "Texture", "SortKey", "TopLeft", "TopRight", "BottomLeft", "BottomRight" })
+        {
+            Add(il.Create(OpCodes.Ldarg_2));
+            Add(il.Create(name == "SortKey" || name == "Texture" ? OpCodes.Ldfld : OpCodes.Ldflda, copy.Fields.Single(f => f.Name == name)));
+        }
+        Add(il.Create(OpCodes.Ldloc, heights));
+        foreach (var name in new[] { "PadX", "PadTop", "ViewportX", "ViewportY" })
+            FromThis(name);
+        foreach (var name in new[] { "CenterX", "CenterY", "Strength", "Magnify" })
+        {
+            Add(il.Create(OpCodes.Ldarg_0));
+            Add(il.Create(OpCodes.Ldflda, rewriter.Fields.Single(f => f.Name == "Projection")));
+            Add(il.Create(OpCodes.Ldfld, projection.Fields.Single(f => f.Name == name)));
+        }
+        FromThis("ElevationReference");
+        Add(il.Create(OpCodes.Ldsfld, projection.Fields.Single(f => f.Name == "EncodeDepth")));
+        Add(il.Create(OpCodes.Ldsflda, rewriter.Fields.Single(f => f.Name == "QuadsWithoutDepth")));
+        Add(il.Create(OpCodes.Call, module.ImportReference(draw)));
+        Add(il.Create(OpCodes.Brfalse, original));
+        Add(il.Create(OpCodes.Ret));
     }
 
     private static void BatchDepthOfFieldRegions(ModuleDefinition module, Type native, TypeDefinition renderer)
@@ -422,6 +648,149 @@ public static class PhoneDynamicShader
         tileIl.Emit(OpCodes.Ldsfld, depth);
         tileIl.Emit(OpCodes.Call, module.ImportReference(native.GetMethod("ProjectTerrainTile")!));
         tileIl.Emit(OpCodes.Ret);
+    }
+
+    private static void BatchRoofTiles(ModuleDefinition module, TypeDefinition rewriter, TypeDefinition projection, Type mesh)
+    {
+        var resolver = rewriter.Fields.Single(f => f.Name == "Tiles").FieldType.Resolve();
+        var profiles = resolver.Fields.Single(f => f.Name == "_roofs");
+        var getProfiles = new MethodDefinition("StardewRoofProfiles", MethodAttributes.Assembly | MethodAttributes.HideBySig, profiles.FieldType);
+        resolver.Methods.Add(getProfiles);
+        var getter = getProfiles.Body.GetILProcessor();
+        getter.Emit(OpCodes.Ldarg_0);
+        getter.Emit(OpCodes.Ldfld, profiles);
+        getter.Emit(OpCodes.Ret);
+
+
+        if (mesh.GetMethod("ReadCornerDepths") is { } readCorners)
+            GroupRoofDepths(module, rewriter, getProfiles, readCorners);
+
+        // Classification, eave layout and detailed fallback meshes share the mod's
+        // world-coordinate roof profile, including its handling of vertical end points.
+        var depth = resolver.Methods.Single(m => m.Name == "RoofDepthAt");
+        depth.Body = new MethodBody(depth);
+        var sample = depth.Body.GetILProcessor();
+        sample.Emit(OpCodes.Ldarg_0);
+        sample.Emit(OpCodes.Ldfld, profiles);
+        sample.Emit(OpCodes.Ldarg_1);
+        sample.Emit(OpCodes.Ldarg_2);
+        sample.Emit(OpCodes.Ldarg_3);
+        sample.Emit(OpCodes.Call, module.ImportReference(mesh.GetMethod("DepthAt")!));
+        sample.Emit(OpCodes.Ret);
+
+        var holdDelegate = mesh.GetNestedType("HoldQuads")!;
+        var holdMesh = new MethodDefinition("StardewHoldRoofMesh", MethodAttributes.Private, module.TypeSystem.Void);
+        foreach (var parameter in holdDelegate.GetMethod("Invoke")!.GetParameters())
+            holdMesh.Parameters.Add(new ParameterDefinition(module.ImportReference(parameter.ParameterType)));
+        rewriter.Methods.Add(holdMesh);
+        holdMesh.Body.InitLocals = true;
+        var index = new VariableDefinition(module.TypeSystem.Int32);
+        holdMesh.Body.Variables.Add(index);
+        var append = holdMesh.Body.GetILProcessor();
+        var test = append.Create(OpCodes.Ldloc_0);
+        var loop = append.Create(OpCodes.Ldarg_0);
+        append.Emit(OpCodes.Br, test);
+        append.Append(loop);
+        append.Emit(OpCodes.Ldarg_1); // texture and held row
+        append.Emit(OpCodes.Ldarg_2);
+        var vertex = module.ImportReference(typeof(VertexPositionColorTexture));
+        for (int corner = 0; corner < 4; corner++)
+        {
+            append.Emit(OpCodes.Ldarg_3);
+            append.Emit(OpCodes.Ldarg, holdMesh.Parameters[3]);
+            append.Emit(OpCodes.Ldloc_0);
+            if (corner != 0) { append.Emit(OpCodes.Ldc_I4, corner); append.Emit(OpCodes.Add); }
+            append.Emit(OpCodes.Ldelem_U1);
+            append.Emit(OpCodes.Ldelema, vertex);
+        }
+        append.Emit(OpCodes.Call, rewriter.Methods.Single(m => m.Name == "Hold"));
+        append.Emit(OpCodes.Ldloc_0);
+        append.Emit(OpCodes.Ldc_I4_4);
+        append.Emit(OpCodes.Add);
+        append.Emit(OpCodes.Stloc_0);
+        append.Append(test);
+        append.Emit(OpCodes.Ldarg, holdMesh.Parameters[4]);
+        append.Emit(OpCodes.Blt, loop);
+        append.Emit(OpCodes.Ret);
+        var submit = AddCallback(module, rewriter, "stardewHoldRoofMesh", holdMesh.Name, holdDelegate);
+        var grid = rewriter.Methods.Single(m => m.Name == "EmitRoofGrid");
+        var il = grid.Body.GetILProcessor();
+        var original = grid.Body.Instructions.First();
+        void Add(Instruction instruction) => il.InsertBefore(original, instruction);
+        void FromThis(string name)
+        {
+            Add(il.Create(OpCodes.Ldarg_0));
+            Add(il.Create(OpCodes.Ldfld, rewriter.Fields.Single(f => f.Name == name)));
+        }
+        void FromArgument(int index, string name, bool byRef = false)
+        {
+            var arg = grid.Parameters[index];
+            var field = arg.ParameterType.GetElementType().Resolve().Fields.Single(f => f.Name == name);
+            Add(il.Create(OpCodes.Ldarg, arg));
+            Add(il.Create(byRef ? OpCodes.Ldflda : OpCodes.Ldfld, field));
+        }
+
+        FromThis(submit.Name);
+        Add(il.Create(OpCodes.Ldarg_1)); // batcher
+        FromArgument(2, "RoofTexture");
+        FromArgument(1, "Texture");
+        FromArgument(1, "SortKey");
+        FromArgument(2, "HoldRow");
+        FromThis("_emissionSlot");
+        foreach (string corner in new[] { "TopLeft", "TopRight", "BottomLeft", "BottomRight" })
+            FromArgument(1, corner, byRef: true);
+        FromThis("Tiles");
+        Add(il.Create(OpCodes.Callvirt, getProfiles));
+        foreach (string field in new[] { "ReplacementIndex", "RoofLeftRow", "RoofRightRow", "EdgeLiftLeft", "EdgeLiftRight" })
+            FromArgument(2, field);
+        foreach (string field in new[] { "ViewportX", "ViewportY", "PadX", "PadTop" })
+            FromThis(field);
+        foreach (string field in new[] { "CenterX", "CenterY", "Strength", "Magnify" })
+        {
+            Add(il.Create(OpCodes.Ldarg_0));
+            Add(il.Create(OpCodes.Ldflda, rewriter.Fields.Single(f => f.Name == "Projection")));
+            Add(il.Create(OpCodes.Ldfld, projection.Fields.Single(f => f.Name == field)));
+        }
+        Add(il.Create(OpCodes.Ldsfld, projection.Fields.Single(f => f.Name == "EncodeDepth")));
+        Add(il.Create(OpCodes.Call, module.ImportReference(mesh.GetMethod("TryDraw")!)));
+        Add(il.Create(OpCodes.Brfalse, original));
+        Add(il.Create(OpCodes.Ret));
+
+    }
+
+    private static void GroupRoofDepths(ModuleDefinition module, TypeDefinition rewriter, MethodReference getProfiles,
+        System.Reflection.MethodInfo native)
+    {
+        var classify = rewriter.Methods.Single(m => m.Name == "TryClassifyTile");
+        classify.Body.SimplifyMacros();
+        var body = classify.Body.Instructions;
+        var calls = body.Where(i => i.Operand is MethodReference { Name: "RoofDepth" }).ToArray();
+        if (calls.Length != 4 || calls[^1].Next.Operand is not MethodReference { Name: ".ctor", DeclaringType.Name: "Vector4" })
+            throw new InvalidOperationException("Unexpected roof depth classification.");
+        var roof = (VariableDefinition)calls[0].Previous.Previous.Previous.Operand;
+        var first = calls[0].Previous.Previous.Previous.Previous;
+        // Keep the address of the original Vector4; a branch enters at that instruction.
+        if (first.Previous.OpCode != OpCodes.Ldloca)
+            throw new InvalidOperationException("Unexpected roof depth destination.");
+        var end = calls[^1].Next.Next;
+        var old = body.SkipWhile(i => i != first).TakeWhile(i => i != end).ToArray();
+        var il = classify.Body.GetILProcessor();
+        void Add(Instruction i) => il.InsertBefore(first, i);
+        Add(il.Create(OpCodes.Ldarg_0));
+        Add(il.Create(OpCodes.Ldfld, rewriter.Fields.Single(f => f.Name == "Tiles")));
+        Add(il.Create(OpCodes.Callvirt, getProfiles));
+        Add(il.Create(OpCodes.Ldloc, roof));
+        foreach (string name in new[] { "tl", "tr", "bl", "br" })
+            Add(il.Create(OpCodes.Ldarg, classify.Parameters.Single(p => p.Name == name)));
+        foreach (string name in new[] { "PadX", "PadTop", "ViewportX", "ViewportY" })
+        {
+            Add(il.Create(OpCodes.Ldarg_0));
+            Add(il.Create(OpCodes.Ldfld, rewriter.Fields.Single(f => f.Name == name)));
+        }
+        Add(il.Create(OpCodes.Call, module.ImportReference(native)));
+        foreach (var instruction in old)
+            il.Remove(instruction);
+        classify.Body.OptimizeMacros();
     }
 
     private static FieldDefinition AddCallback(ModuleDefinition module, TypeDefinition type, string fieldName,
@@ -524,6 +893,16 @@ public static class PhoneDynamicShader
         Begin(il.Create(OpCodes.Ldarg, draw.Parameters[3]));
         Begin(il.Create(OpCodes.Ldarg_0));
         Begin(il.Create(OpCodes.Ldflda, visible));
+        if (visibility.Name == "MarkProjectedDepth")
+        {
+            var projection = Field("_projection");
+            foreach (string name in new[] { "CenterX", "CenterY", "Strength", "Magnify" })
+            {
+                Begin(il.Create(OpCodes.Ldarg_0));
+                Begin(il.Create(OpCodes.Ldflda, projection));
+                Begin(il.Create(OpCodes.Ldfld, projection.FieldType.Resolve().Fields.Single(f => f.Name == name)));
+            }
+        }
         Begin(il.Create(OpCodes.Call, module.ImportReference(visibility)));
 
         var textures = draw.Body.Instructions.First(i => i.OpCode == OpCodes.Ldfld && i.Operand == Field("_quadTextures") &&
@@ -564,6 +943,40 @@ public static class PhoneDynamicShader
         Add(il.Create(OpCodes.Mul));
         Add(il.Create(OpCodes.Ldloc, texture));
         Add(il.Create(OpCodes.Call, setKind));
+    }
+
+    private static void PackDepthBatches(ModuleDefinition module, TypeDefinition renderer, System.Reflection.MethodInfo pack)
+    {
+        var draw = renderer.Methods.Single(method => method.Name == "DrawDepth");
+        var body = draw.Body;
+        body.SimplifyMacros();
+        var groupCount = body.Instructions.First(i => i.OpCode == OpCodes.Ldfld &&
+            i.Operand is FieldReference { Name: "_textureStarts" }).Previous.Previous;
+        var ensure = body.Instructions.Single(i => i.Operand is MethodReference { Name: "EnsureIndices" });
+        var total = ensure.Previous.Previous.Previous;
+        var resume = total.Previous;
+        if (groupCount.OpCode != OpCodes.Stloc || groupCount.Previous.Operand is not MethodReference { Name: "get_Count" }
+            || groupCount.Previous.Previous.Operand is not FieldReference { Name: "_idTextures" }
+            || total.OpCode != OpCodes.Ldloc || resume.OpCode != OpCodes.Ldarg && resume.OpCode != OpCodes.Ldarg_0)
+            throw new InvalidOperationException("Unexpected depth grouping layout.");
+
+        var il = body.GetILProcessor();
+        var first = groupCount.Next;
+        void LoadField(string name, bool address = false)
+        {
+            il.InsertBefore(first, il.Create(OpCodes.Ldarg_0));
+            il.InsertBefore(first, il.Create(address ? OpCodes.Ldflda : OpCodes.Ldfld, renderer.Fields.Single(f => f.Name == name)));
+        }
+        LoadField("_quadIds");
+        LoadField("_quadCount");
+        il.InsertBefore(first, il.Create(OpCodes.Ldloc, (VariableDefinition)groupCount.Operand));
+        LoadField("_vertices");
+        LoadField("_textureStarts", true);
+        LoadField("_drawVertices", true);
+        il.InsertBefore(first, il.Create(OpCodes.Call, module.ImportReference(pack)));
+        il.InsertBefore(first, il.Create(OpCodes.Stloc, (VariableDefinition)total.Operand));
+        il.InsertBefore(first, il.Create(OpCodes.Br, resume));
+        body.OptimizeMacros();
     }
 
     private static void CacheMapRows(ModuleDefinition module, Type native, TypeDefinition resolver)

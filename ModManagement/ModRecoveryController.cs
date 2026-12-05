@@ -22,7 +22,7 @@ public sealed class ModRecoveryController : UITableViewController
     {
         this.library = library; this.diagnostics = diagnostics; this.start = start;
         this.restartRequired = restartRequired; this.startupError = startupError; this.earlier = earlier;
-        Title = "Mod 诊断与恢复";
+        Title = "模组诊断与恢复";
     }
 
     public override void ViewDidLoad()
@@ -43,7 +43,7 @@ public sealed class ModRecoveryController : UITableViewController
 
     private string Status()
     {
-        if (scheduled) return "已安排仅本次无 Mod 启动。\n请从最近使用的 App 中关闭 StarDuo，再重新打开。";
+        if (scheduled) return "已安排仅本次无模组启动。\n请从最近使用的应用中关闭 Stardew，再重新打开。";
         var record = Record;
         string title = startupError is not null || record?.Phase == "failed" ? "启动失败"
             : diagnostics.PreviousIncomplete ? "上次启动未完成" : "启动诊断";
@@ -57,7 +57,7 @@ public sealed class ModRecoveryController : UITableViewController
             var mod = record.Mods.FirstOrDefault(value => value.UniqueID == id);
             if (mod?.LastError is { Length: > 0 } message) detail += "\n最后错误记录：\n" + message;
         }
-        return title + (detail.Length > 0 ? "\n" + detail : "\n可查看上次结果，或仅本次跳过用户 Mod 启动。");
+        return title + (detail.Length > 0 ? "\n" + detail : "\n可查看上次结果，或仅本次跳过用户模组启动。");
     }
 
     private void SafeStart()
@@ -91,7 +91,7 @@ public sealed class ModRecoveryController : UITableViewController
         { 0 => 1, 1 => owner.earlier is null ? 3 : 4, _ => owner.rows.Length };
         public override string? TitleForHeader(UITableView tableView, nint section) => section == 2 ? "本次或上次的真实加载结果" : null;
         public override string? TitleForFooter(UITableView tableView, nint section) => section == 1
-            ? "恢复启动不加载用户 Mod，也不自动续玩；原勾选、资源和存档保留。先检查诊断并调整 Mod，再重新启动正常游戏。" : null;
+            ? "恢复启动不加载用户模组，也不自动续玩；原勾选、资源和存档保留。先检查诊断并调整模组，再重新启动正常游戏。" : null;
         public override UITableViewCell GetCell(UITableView tableView, NSIndexPath path)
         {
             var cell = new UITableViewCell(UITableViewCellStyle.Subtitle, null);
@@ -106,15 +106,15 @@ public sealed class ModRecoveryController : UITableViewController
             {
                 content.Text = path.Row switch
                 {
-                    0 => owner.restartRequired ? "准备下次无 Mod 启动" : "恢复启动（仅本次无 Mod）",
-                    1 => "管理 Mod",
+                    0 => owner.restartRequired ? "准备下次无模组启动" : "恢复启动（仅本次无模组）",
+                    1 => "管理模组",
                     3 => "恢复上一份可用进度",
                     _ => owner.restartRequired ? "保留原选择，重开后正常启动" : "按原选择正常启动"
                 };
                 cell.AccessibilityIdentifier = path.Row switch
                 { 0 => "StarDuoRecoverySafeStart", 1 => "StarDuoRecoveryManage", 3 => "launcher.resume.previous", _ => "StarDuoRecoveryNormalStart" };
                 content.TextProperties.Color = UIColor.SystemBlue;
-                if (path.Row == 1 && owner.library is null) content.SecondaryText = "Mod 清单无法读取；仍可使用无 Mod 恢复启动";
+                if (path.Row == 1 && owner.library is null) content.SecondaryText = "模组清单无法读取；仍可使用无模组恢复启动";
             }
             else
             {

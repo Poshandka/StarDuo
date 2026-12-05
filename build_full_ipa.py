@@ -52,8 +52,11 @@ def main():
     parser.add_argument('--build-simulator', action='store_true', help='Also compile a matching simulator app for validation')
     target = parser.add_mutually_exclusive_group()
     target.add_argument('--windows-kit', action='store_true', help='Produce a Windows x64 kit with a portable device host')
+    parser.add_argument('--windows10-compat', action='store_true', help='Use the Windows 10 compatibility launcher with --windows-kit')
     target.add_argument('--update-only', action='store_true', help='Reuse the game resources already installed on the device')
     args = parser.parse_args()
+    if args.windows10_compat and not args.windows_kit:
+        parser.error('--windows10-compat requires --windows-kit')
     if args.windows_kit and args.build_simulator:
         parser.error('The Windows kit requires a device host.')
     deps, work = args.dependencies.resolve(), args.work_dir.resolve()
@@ -61,7 +64,8 @@ def main():
     game, content = find_game(args.game)
     if work.exists() or work.is_relative_to(ROOT) or work.is_relative_to(game.parent) or work.is_relative_to(deps) or deps.is_relative_to(work):
         raise ValueError('Use a new private work directory outside the source, game, and dependency directories')
-    filename = f'StarDuo-{args.version}-Windows-x64.zip' if args.windows_kit else f'StarDuo-PC-{args.version}-Full-Universal-unsigned.ipa'
+    platform = 'Windows10' if args.windows10_compat else 'Windows'
+    filename = f'StarDuo-{args.version}-{platform}-x64.zip' if args.windows_kit else f'StarDuo-PC-{args.version}-Full-Universal-unsigned.ipa'
     if args.update_only:
         filename=f'Stardew-{args.version}-Update-unsigned.ipa'
     output = (args.output or work / 'Delivery' / filename).resolve()
@@ -197,6 +201,8 @@ def main():
             run('build-native-ui-' + rid, native_command)
             build_root = work / 'Builds' / rid
             verb = 'build' if rid.startswith('iossimulator-') else 'publish'
+            # Device builds execute the owner's map and sprite loops as native code.
+            optimize_device_core = rid == 'ios-arm64' and not args.windows_kit
             command = [dotnet, verb, ROOT / 'PcCoreHost/PcCoreHost.csproj', '-c', 'Release', '-r', rid,
                 '--nologo', '-p:PrecompilePcCore=true', '-p:UseStarDuoNativeUI=true', '-p:BundlePrivateRuntime=true',
                 *(['-p:PortablePcHost=true'] if args.windows_kit else []),
@@ -210,7 +216,8 @@ def main():
                 '-p:AssemblyOriginatorKeyFile=' + str(inputs / 'TextCopy.publickey'),
                 '-p:EnableCodeSigning=false', '-p:CodesignKey=', '-p:CodesignProvision=',
                 '-p:TrimmerRemoveSymbols=true', '-p:DebugType=none', '-p:DebugSymbols=false',
-                '-p:MtouchUseLlvm=false', '-p:BuildIpa=false', '-p:ArchiveOnBuild=false']
+                '-p:MtouchUseLlvm=' + ('true' if optimize_device_core else 'false'),
+                '-p:BuildIpa=false', '-p:ArchiveOnBuild=false']
             run('compile-' + rid, command)
             target_framework = 'net10.0-ios' + host.ios
             app = build_root / 'bin/PcCoreHost/Release' / target_framework / rid / 'PcCoreHost.app'
@@ -225,7 +232,8 @@ def main():
         report['apps'] = apps
         if args.windows_kit:
             run('windows-x64-kit', [sys.executable, ROOT/'scripts/windows_kit.py', '--app', apps['ios-arm64'],
-                '--dotnet', dotnet, '--work-dir', work/'WindowsKit', '--output', output])
+                '--dotnet', dotnet, '--work-dir', work/'WindowsKit', '--output', output,
+                *(['--windows10-compat'] if args.windows10_compat else [])])
         else:
             print(json.dumps({'step': 'package-single-ipa', 'status': 'running'}), flush=True)
             report['package'] = package(Path(apps['ios-arm64']), output, work / 'Packaging',

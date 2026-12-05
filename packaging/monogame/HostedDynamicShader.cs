@@ -8,6 +8,19 @@ namespace Microsoft.Xna.Framework.Graphics
     {
         // Read at the display callback, after all fixed-step updates for the frame.
         public static int MinimumDrawIntervalMilliseconds { get; set; }
+        public static bool WarmFrameLimit { get; set; }
+
+        // Match SMAPI's stock tile renderer, including its stored, centered
+        // position and its uniform-scale SpriteBatch overload. The caller has
+        // checked that this static tile currently has no transform properties.
+        public static void DrawPlainMapTile(SpriteBatch batch, Texture2D texture, ref Vector2 position,
+            Rectangle source, Color color, int zoom, float layerDepth)
+        {
+            var origin = new Vector2(source.Width / 2f, source.Height / 2f);
+            position.X += origin.X * zoom;
+            position.Y += origin.X * zoom;
+            batch.Draw(texture, position, source, color, 0f, origin, zoom, SpriteEffects.None, layerDepth);
+        }
 
         private static Texture2D emptyHud;
         private static GraphicsDevice hudDevice;
@@ -184,6 +197,39 @@ namespace Microsoft.Xna.Framework.Graphics
         public static Texture2D GetTexture(object item) => ((SpriteBatchItem)item).Texture;
         public static float GetSortKey(object item) => ((SpriteBatchItem)item).SortKey;
 
+#if IOS
+        // The supported mod normally builds these accessors with expressions and
+        // DynamicMethod. Bind its delegates to the compiled renderer on iOS.
+        public static object GetBatcher(SpriteBatch batch) => batch.HostedBatcher;
+        public static object[] GetItems(object batcher) => ((SpriteBatcher)batcher).HostedItems;
+        public static int GetCount(object batcher) => ((SpriteBatcher)batcher).HostedCount;
+        public static void SetCount(object batcher, int count) => ((SpriteBatcher)batcher).HostedCount = count;
+        public static object CreateItem(object batcher) => ((SpriteBatcher)batcher).CreateBatchItem();
+        public static void SetSortKey(object item, float key) => ((SpriteBatchItem)item).SortKey = key;
+        public static void SetTexture(object item, Texture2D texture) => ((SpriteBatchItem)item).Texture = texture;
+
+        public static void WriteQuad(object item, Texture2D texture, float key, in VertexPositionColorTexture tl,
+            in VertexPositionColorTexture tr, in VertexPositionColorTexture bl, in VertexPositionColorTexture br)
+        {
+            var quad = (SpriteBatchItem)item;
+            quad.Texture = texture;
+            quad.SortKey = key;
+            quad.vertexTL = tl;
+            quad.vertexTR = tr;
+            quad.vertexBL = bl;
+            quad.vertexBR = br;
+        }
+
+#endif
+
+        public static int GetAtlasTile(Texture2D texture, int columns, in VertexPositionColorTexture tl,
+            in VertexPositionColorTexture tr, in VertexPositionColorTexture bl, in VertexPositionColorTexture br)
+        {
+            float x = MathF.Min(MathF.Min(tl.TextureCoordinate.X, tr.TextureCoordinate.X), MathF.Min(bl.TextureCoordinate.X, br.TextureCoordinate.X));
+            float y = MathF.Min(MathF.Min(tl.TextureCoordinate.Y, tr.TextureCoordinate.Y), MathF.Min(bl.TextureCoordinate.Y, br.TextureCoordinate.Y));
+            return (int)MathF.Round(y * texture.Height / 16f) * columns + (int)MathF.Round(x * texture.Width / 16f);
+        }
+
         public readonly struct GroundTerrain
         {
             internal readonly int Width, Height;
@@ -217,6 +263,16 @@ namespace Microsoft.Xna.Framework.Graphics
 
         [ThreadStatic] private static GroundCorner[] groundCorners;
         [ThreadStatic] private static int groundGeneration;
+        [ThreadStatic] private static VertexPositionColorTexture[] groundRows;
+
+        private static void BeginGroundRun()
+        {
+            if (groundCorners == null)
+                groundCorners = new GroundCorner[2048];
+            if (++groundGeneration != 0) return;
+            Array.Clear(groundCorners, 0, groundCorners.Length);
+            groundGeneration = 1;
+        }
 
         // The ground layer projects every ordinary 64px map tile the same way.
         // Stop at the first other sprite so the mod still classifies, splits,
@@ -228,14 +284,7 @@ namespace Microsoft.Xna.Framework.Graphics
             var camera = new GroundCamera { Terrain = terrain, PadX = padX, PadY = padY, ViewX = viewportX, ViewY = viewportY,
                 CenterX = centerX, CenterY = centerY, Strength = strength, Magnify = magnify,
                 Reference = elevationReference, EncodeDepth = encodeDepth };
-            const int capacity = 2048;
-            if (groundCorners == null)
-                groundCorners = new GroundCorner[capacity];
-            if (++groundGeneration == 0)
-            {
-                Array.Clear(groundCorners, 0, groundCorners.Length);
-                groundGeneration = 1;
-            }
+            BeginGroundRun();
             for (; index < end; index++)
             {
                 var item = (SpriteBatchItem)items[index];
@@ -254,6 +303,74 @@ namespace Microsoft.Xna.Framework.Graphics
                 ProjectCorner(ref br, cellX, cellY, in camera);
             }
             return index;
+        }
+
+        public static bool TryDrawGroundGrid(object batcher, Texture2D texture, float sortKey,
+            in VertexPositionColorTexture tl, in VertexPositionColorTexture tr, in VertexPositionColorTexture bl,
+            in VertexPositionColorTexture br, GroundTerrain terrain, float padX, float padY, float viewportX, float viewportY,
+            float centerX, float centerY, float strength, float magnify, float elevationReference, bool encodeDepth,
+            ref int withoutDepth)
+        {
+            int columns = Math.Max(1, (int)MathF.Ceiling(Vector3.Distance(tl.Position, tr.Position) / 64f));
+            int rows = Math.Max(1, (int)MathF.Ceiling(Vector3.Distance(tl.Position, bl.Position) / 64f));
+            if (columns > 256 || rows > 256 || columns * rows < 8) return false;
+            var camera = new GroundCamera { Terrain = terrain, PadX = padX, PadY = padY, ViewX = viewportX, ViewY = viewportY,
+                CenterX = centerX, CenterY = centerY, Strength = strength, Magnify = magnify,
+                Reference = elevationReference, EncodeDepth = encodeDepth };
+            var target = (SpriteBatcher)batcher;
+            int length = columns + 1, top = 0, bottom = length;
+            if (groundRows == null || groundRows.Length < 2 * length)
+                groundRows = new VertexPositionColorTexture[2 * length];
+            BeginGroundRun();
+            int missing = 0;
+            for (int y = 0; y <= rows; y++)
+            {
+                float v = (float)y / rows;
+                for (int x = 0; x <= columns; x++)
+                {
+                    float u = (float)x / columns;
+                    var north = Vector3.Lerp(tl.Position, tr.Position, u);
+                    var south = Vector3.Lerp(bl.Position, br.Position, u);
+                    var upperUV = Vector2.Lerp(tl.TextureCoordinate, tr.TextureCoordinate, u);
+                    var lowerUV = Vector2.Lerp(bl.TextureCoordinate, br.TextureCoordinate, u);
+                    ref var vertex = ref groundRows[bottom + x];
+                    vertex = new VertexPositionColorTexture(Vector3.Lerp(north, south, v), tl.Color, Vector2.Lerp(upperUV, lowerUV, v));
+                    if (!terrain.HasGullies)
+                        ProjectCorner(ref vertex.Position, -1, -1, in camera);
+                }
+                if (y > 0)
+                for (int x = 0; x < columns; x++)
+                {
+                    var item = target.CreateBatchItem();
+                    item.Texture = texture;
+                    item.SortKey = sortKey;
+                    item.vertexTL = groundRows[top + x];
+                    item.vertexTR = groundRows[top + x + 1];
+                    item.vertexBL = groundRows[bottom + x];
+                    item.vertexBR = groundRows[bottom + x + 1];
+                    if (terrain.HasGullies)
+                    {
+                        // Adjacent cells may have different floor heights along the same painted edge.
+                        ref var a = ref item.vertexTL.Position; ref var b = ref item.vertexTR.Position;
+                        ref var c = ref item.vertexBL.Position; ref var d = ref item.vertexBR.Position;
+                        float left = MathF.Min(a.X, c.X), right = MathF.Max(b.X, d.X);
+                        float upper = MathF.Min(a.Y, b.Y), lower = MathF.Max(c.Y, d.Y);
+                        int cx = -1, cy = -1;
+                        if (right - left <= 65f && lower - upper <= 65f)
+                        {
+                            cx = (int)MathF.Floor(((left + right) * .5f - padX + viewportX) / 64f);
+                            cy = (int)MathF.Floor(((upper + lower) * .5f - padY + viewportY) / 64f);
+                        }
+                        ProjectCorner(ref a, cx, cy, in camera); ProjectCorner(ref b, cx, cy, in camera);
+                        ProjectCorner(ref c, cx, cy, in camera); ProjectCorner(ref d, cx, cy, in camera);
+                    }
+                    if (encodeDepth && (item.vertexTL.Position.Z >= 0f || item.vertexTR.Position.Z >= 0f ||
+                        item.vertexBL.Position.Z >= 0f || item.vertexBR.Position.Z >= 0f)) missing++;
+                }
+                int swap = top; top = bottom; bottom = swap;
+            }
+            withoutDepth += missing;
+            return true;
         }
 
         private static void ProjectCorner(ref Vector3 point, int cellX, int cellY, in GroundCamera camera)
@@ -377,6 +494,15 @@ namespace Microsoft.Xna.Framework.Graphics
         // same pixels even if another texture was submitted between them.
         public static void MarkDepthVisibility(VertexPositionColorTexture[] vertices, Texture2D[] textures,
             int count, int width, int height, ref byte[] visible)
+            => MarkDepth(vertices, textures, count, width, height, ref visible, false, default);
+
+        public static void MarkProjectedDepth(VertexPositionColorTexture[] vertices, Texture2D[] textures,
+            int count, int width, int height, ref byte[] visible, float centerX, float centerY, float strength, float magnify)
+            => MarkDepth(vertices, textures, count, width, height, ref visible, true,
+                new Vector4(centerX, centerY, MathF.Max(strength, .001f), magnify));
+
+        private static void MarkDepth(VertexPositionColorTexture[] vertices, Texture2D[] textures,
+            int count, int width, int height, ref byte[] visible, bool tagFaces, Vector4 camera)
         {
             if (visible == null || visible.Length < count)
                 visible = new byte[textures.Length];
@@ -409,13 +535,80 @@ namespace Microsoft.Xna.Framework.Graphics
                 depthSlots[slot] = i + 1;
                 // Flat sprites are tagged at capture time, when the mod knows
                 // which character owns the texture. Slopes only depend on geometry.
-                visible[i] = flat ? (byte)1 : (byte)2;
+                if (tagFaces && !flat)
+                {
+                    byte kind = ProjectedSurfaceKind(in a, in b, in c, in d, in camera);
+                    vertices[v].Color     = new Color(kind, (byte)0,   (byte)0,   (byte)255);
+                    vertices[v + 1].Color = new Color(kind, (byte)255, (byte)0,   (byte)255);
+                    vertices[v + 2].Color = new Color(kind, (byte)0,   (byte)255, (byte)255);
+                    vertices[v + 3].Color = new Color(kind, (byte)255, (byte)255, (byte)255);
+                }
+                visible[i] = flat || tagFaces ? (byte)1 : (byte)2;
             }
+        }
+
+        private static Vector3 DepthWorldPoint(in Vector3 p, in Vector4 camera)
+        {
+            float distance = MathF.Max(-2f * p.Z, .05f);
+            float scale = camera.W / distance;
+            float x = camera.X + (p.X - camera.X) / scale;
+            float y = camera.Y + (p.Y - camera.Y) / scale;
+            float ground = camera.Y - (distance - 1f) * camera.Y / camera.Z;
+            return new Vector3(x, ground, ground - y);
+        }
+
+        private static byte ProjectedSurfaceKind(in Vector3 a, in Vector3 b, in Vector3 c, in Vector3 d, in Vector4 camera)
+        {
+            var normal = Vector3.Cross(DepthWorldPoint(in b, in camera) - DepthWorldPoint(in c, in camera),
+                DepthWorldPoint(in d, in camera) - DepthWorldPoint(in a, in camera));
+            if (normal.LengthSquared() < .000001f) return 0;
+            normal.Normalize();
+            if (normal.Y + normal.Z < 0) normal = -normal;
+            if (normal.Z > .97f) return 0;
+            if (normal.Z > .3f) return 1;
+            if (MathF.Abs(normal.X) > .6f)
+            {
+                if (MathF.Abs(normal.Z) < .1f)
+                    return (a.X + b.X + c.X + d.X) * .25f < camera.X ? (byte)3 : (byte)4;
+                return 1;
+            }
+            return 2;
         }
 
         // Surface tags for a flat sprite are checked separately.
         private static bool SameDepthVertex(VertexPositionColorTexture[] vertices, int a, int b)
             => vertices[a].Position == vertices[b].Position && vertices[a].TextureCoordinate == vertices[b].TextureCoordinate;
+
+        public static int PackDepthVertices(int[] textureIds, int quadCount, int textureCount,
+            VertexPositionColorTexture[] vertices, ref int[] starts, ref VertexPositionColorTexture[] output)
+        {
+            if (starts.Length <= textureCount)
+                starts = new int[textureCount * 2 + 1];
+            else
+                Array.Clear(starts, 0, textureCount + 1);
+            for (int i = 0; i < quadCount; i++)
+                if (textureIds[i] >= 0) starts[textureIds[i] + 1]++;
+            for (int i = 0; i < textureCount; i++)
+                starts[i + 1] += starts[i];
+
+            int visible = starts[textureCount];
+            if (output.Length < visible * 4)
+                output = new VertexPositionColorTexture[vertices.Length];
+            Span<int> next = textureCount <= 256 ? stackalloc int[textureCount] : new int[textureCount];
+            starts.AsSpan(0, textureCount).CopyTo(next);
+            for (int i = 0; i < quadCount;)
+            {
+                int first = i;
+                int id = textureIds[i++];
+                while (i < quadCount && textureIds[i] == id) i++;
+                if (id < 0) continue;
+                int length = i - first;
+                // Keep the original draw order within each texture, including transparent roof edges.
+                vertices.AsSpan(first * 4, length * 4).CopyTo(output.AsSpan(next[id] * 4));
+                next[id] += length;
+            }
+            return visible;
+        }
 
         public static void RecordDepthBatch(object[] items, int count, bool capture, bool skipFlatGround, bool captureShadow,
             Texture2D upperShadow, Texture2D lowerShadow, float centerY, float magnify, float strength,
@@ -493,18 +686,29 @@ namespace Microsoft.Xna.Framework.Graphics
             float strength, float magnify, bool encodeDepth)
             => ApplyScale(ref position, ScaleForRow(row, centerY, strength, magnify), centerX, centerY, magnify, encodeDepth);
 
-        private static float ScaleForRow(float row, float centerY, float strength, float magnify)
+        internal static float ScaleForRow(float row, float centerY, float strength, float magnify)
+            => ScaleForRow(row, centerY, strength, magnify, out _);
+
+        internal static float ScaleForRow(float row, float centerY, float strength, float magnify, out float denominator)
         {
-            float denominator = 1 + strength * (centerY - row) / centerY;
-            if (denominator < 0.2f)
-                denominator = 0.2f;
-            return (magnify - denominator) / denominator;
+            denominator = 1 + strength * (centerY - row) / centerY;
+            float bounded = MathF.Max(.2f, denominator);
+            return (magnify - bounded) / bounded;
         }
 
         public static void ApplyScale(ref Vector3 position, float scale, float centerX, float centerY,
             float magnify, bool encodeDepth)
         {
-            position.X += (position.X - centerX) * scale;
+            ApplyScales(ref position, scale, HostedRoofMesh.FrontScale, centerX, centerY, magnify, encodeDepth);
+        }
+
+        internal static void ApplyScales(ref Vector3 position, float scale, float frontScale, float centerX,
+            float centerY, float magnify, bool encodeDepth)
+        {
+            // The painted front and roof share the camera's horizontal translation.
+            // A small depth cue still reveals which side of the building faces the player.
+            float horizontal = frontScale > 0f ? MathHelper.Lerp(frontScale - 1f, scale, .08f) : scale;
+            position.X += (position.X - centerX) * horizontal;
             position.Y += (position.Y - centerY) * scale;
             if (encodeDepth)
                 position.Z = -0.5f * magnify / (1 + scale);

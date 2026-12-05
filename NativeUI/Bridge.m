@@ -213,14 +213,14 @@ NSDictionary *starduo_native_pad_geometry(UIView *pad,UIView *owner){
     if(![pad respondsToSelector:@selector(stickHome)]||owner.bounds.size.width<=0||owner.bounds.size.height<=0)return @{};
     CGPoint center=[pad convertPoint:[pad stickHome] toView:owner];
     NSMutableDictionary *geometry=[@{@"nativeStickX":@(center.x/owner.bounds.size.width),@"nativeStickY":@(center.y/owner.bounds.size.height),@"nativeStickR":@([pad stickR:0]/owner.bounds.size.width)} mutableCopy];
-    CGPoint rightFace=[pad convertPoint:[pad facePos:0] toView:owner];
+    CGPoint right=[pad facePos:0],a=[pad facePos:1];
+    CGPoint rightFace=[pad convertPoint:right toView:owner];
     geometry[@"faceRightInset"]=@(CGRectGetWidth(owner.bounds)-rightFace.x-[pad faceR]);
-    CGPoint a=[pad facePos:0];
     CGFloat health=[pad starduoHealthLeft];
     if(health>0){
-        geometry[@"healthButtonGap"]=@(health-a.x-[pad faceR]);
-        geometry[@"aHit"]=@(([pad faceAt:a]&1)!=0);
-        geometry[@"healthHit"]=@([pad faceDistance:CGPointMake(health,a.y)]<=1);
+        geometry[@"healthButtonGap"]=@(health-right.x-[pad faceR]);
+        geometry[@"aHit"]=@(([pad faceAt:a]&(UINT64_C(1)<<1))!=0);
+        geometry[@"healthHit"]=@([pad faceDistance:CGPointMake(health,right.y)]<=1);
     }
     geometry[@"screenPadOpacity"]=@([pad starduoControlsOpacity]);
     if (dm_gamepad_remote_phone_enabled()) {
@@ -273,7 +273,9 @@ extern void dm_gamepad_reset(void);
 void starduo_native_fps(double value) {
     dispatch_async(dispatch_get_main_queue(), ^{
         const char *setting=getenv("DM_SHOW_FPS");
-        if(setting && !strcmp(setting,"0")){fpsLabel.hidden=YES;return;}
+        BOOL enabled = setting ? strcmp(setting, "1") == 0 :
+            [[NSUserDefaults.standardUserDefaults stringForKey:@"launcher.DM_SHOW_FPS"] isEqualToString:@"1"];
+        if (!enabled) { fpsLabel.hidden = YES; return; }
         if(!rootController.view.window || value<=0)return;
         if(!fpsLabel){
             fpsLabel=[[UILabel alloc]initWithFrame:CGRectMake(0,0,78,24)];

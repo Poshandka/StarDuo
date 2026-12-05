@@ -6,10 +6,7 @@
 #import "save_sync_apple.h"
 void dm_gamepad_pixel_theme(int enabled);
 int starduo_physical_pad(void);
-int starduo_controller_target(int source);
-void starduo_controller_bind(int source,int target);
-void starduo_controller_restore(void);
-void starduo_controller_editor_visible(bool visible);
+#import "ControllerMapping.h"
 void starduo_request_pairing_display(NSString *hostID);
 void starduo_begin_companion_client(void);
 void starduo_start_tablet_host(void);
@@ -27,7 +24,7 @@ void starduo_native_keyboard(int visible);
 void starduo_native_notice(const char *message);
 void dm_launch_transition(void);
 typedef void (*StarDuoLauncherStart)(void);
-typedef void *(*StarDuoLauncherMods)(void);
+typedef void *(*StarDuoLauncherMods)(int importOnOpen);
 typedef NS_ENUM(NSInteger, StarDuoLaunchDestination) {
     StarDuoLaunchDestinationTitle = 0,
     StarDuoLaunchDestinationLatest = 1,
@@ -41,7 +38,7 @@ bool starduo_launcher_can_restore_previous(void);
 bool starduo_launcher_has_running_game(void);
 void starduo_launcher_play_pressed(StarDuoLaunchDestination destination);
 void starduo_launcher_play_cancelled(void);
-void *starduo_launcher_mods(void);
+void *starduo_launcher_mods(int importOnOpen);
 NSDictionary *starduo_native_pad_geometry(UIView *pad,UIView *owner);
 void starduo_capture_remote_calendar(UIView *pad,UIView *owner);
 CGSize starduo_remote_recess_size(UIView *view, BOOL face);

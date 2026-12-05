@@ -3,7 +3,6 @@ using StarDuo.ModLibrary;
 using UIKit;
 using CoreGraphics;
 using System.Text.Json;
-using UniformTypeIdentifiers;
 using Library = StarDuo.ModLibrary.ModLibrary;
 
 namespace StarDuo.ModManagement;
@@ -31,6 +30,7 @@ public sealed class ModLibraryController : UITableViewController
     private UILabel selectionCount = null!;
     private UIButton batchButton = null!;
     private bool busy;
+    private bool importOnOpen;
     private UIDocumentPickerViewController? picker;
     private bool CanEdit => !busy && readError is null;
     private int DetailIndex => expandedIndex < 0 ? -1 : expandedIndex + 1;
@@ -41,14 +41,15 @@ public sealed class ModLibraryController : UITableViewController
         : this(() => library, start, gameRunning, diagnostics, diagnose) { }
 
     public ModLibraryController(Func<Library> openLibrary, Action start, bool gameRunning = false,
-        ModDiagnostics? diagnostics = null, Action? diagnose = null) : base(UITableViewStyle.InsetGrouped)
+        ModDiagnostics? diagnostics = null, Action? diagnose = null, bool importOnOpen = false) : base(UITableViewStyle.InsetGrouped)
     {
         this.openLibrary = openLibrary;
         this.start = start;
         this.gameRunning = gameRunning;
+        this.importOnOpen = importOnOpen;
         this.diagnostics = diagnostics; this.diagnose = diagnose;
         source = new Source(this);
-        Title = "Mod 管理";
+        Title = "模组管理";
     }
 
     public override void ViewDidLoad()
@@ -64,7 +65,7 @@ public sealed class ModLibraryController : UITableViewController
         {
             TranslatesAutoresizingMaskIntoConstraints = false,
             SearchBarStyle = UISearchBarStyle.Minimal,
-            Placeholder = "搜索名称、Mod ID 或 N 网尾号",
+            Placeholder = "搜索名称、模组标识 或 N 网尾号",
             AutocapitalizationType = UITextAutocapitalizationType.None,
             AutocorrectionType = UITextAutocorrectionType.No,
             AccessibilityIdentifier = "StarDuoModSearch"
@@ -92,6 +93,7 @@ public sealed class ModLibraryController : UITableViewController
             TranslatesAutoresizingMaskIntoConstraints = false,
             Font = UIFont.PreferredSubheadline,
             TextColor = UIColor.SecondaryLabel,
+            Lines = 2,
             AdjustsFontSizeToFitWidth = true,
             AccessibilityIdentifier = "StarDuoModSelectionCount"
         };
@@ -120,11 +122,12 @@ public sealed class ModLibraryController : UITableViewController
             selectionCount.CenterYAnchor.ConstraintEqualTo(batchButton.CenterYAnchor)
         ]);
         TableView.TableHeaderView = header;
-        importButton = new UIBarButtonItem("导入 ZIP", UIBarButtonItemStyle.Plain, (_, _) =>
+        importButton = new UIBarButtonItem(ModImportPicker.Title, UIBarButtonItemStyle.Plain, (_, _) =>
         {
             if (readError is not null) _ = Refresh();
-            else PickArchives();
+            else PickMods();
         });
+        importButton.AccessibilityIdentifier = "StarDuoModImport";
         startButton = new UIBarButtonItem(gameRunning ? "完成" : "开始游戏", UIBarButtonItemStyle.Done, (_, _) => start());
         startButton.AccessibilityIdentifier = "StarDuoModLibraryDone";
         NavigationItem.LeftBarButtonItem = importButton;
@@ -135,7 +138,15 @@ public sealed class ModLibraryController : UITableViewController
             diagnosisButton.AccessibilityIdentifier = "StarDuoModStartupDiagnostics";
             NavigationItem.RightBarButtonItems = [startButton, diagnosisButton];
         }
-        _ = Refresh();
+        if (!importOnOpen) _ = Refresh();
+    }
+
+    public override void ViewDidAppear(bool animated)
+    {
+        base.ViewDidAppear(animated);
+        if (!importOnOpen) return;
+        importOnOpen = false;
+        PickMods(refreshOnCancel: true);
     }
 
     public override void ViewDidLayoutSubviews()
@@ -146,34 +157,27 @@ public sealed class ModLibraryController : UITableViewController
         TableView.TableHeaderView = header;
     }
 
-    private void PickArchives()
+    private void PickMods(bool refreshOnCancel = false)
     {
-        picker = new UIDocumentPickerViewController([UTTypes.Zip], asCopy: true) { AllowsMultipleSelection = true };
+        if (picker is not null || PresentedViewController is not null) return;
+        picker = ModImportPicker.Create();
+        picker.WasCancelled += (_, _) =>
+        {
+            picker = null;
+            if (refreshOnCancel) _ = Refresh();
+        };
         picker.DidPickDocumentAtUrls += async (_, args) =>
         {
+            picker = null;
             var urls = args.Urls;
-            var access = urls.Select(url => url.StartAccessingSecurityScopedResource()).ToArray();
-            try
-            {
-                await Refresh(library =>
-                {
-                    foreach (var url in urls)
-                    {
-                        using var file = File.OpenRead(url.Path ?? throw new IOException("The selected file has no local path."));
-                        library.ImportZip(file);
-                    }
-                });
-            }
-            finally
-            {
-                for (int i = 0; i < urls.Length; i++)
-                    if (access[i]) urls[i].StopAccessingSecurityScopedResource();
-            }
+            string? summary = null;
+            await Refresh(library => summary = ModImportPicker.Import(library, urls), "模组导入结果");
+            if (summary is not null && readError is null) selectionCount.Text = summary;
         };
         PresentViewController(picker, true, null);
     }
 
-    private async Task Refresh(Action<Library>? edit = null)
+    private async Task Refresh(Action<Library>? edit = null, string errorTitle = "无法完成模组操作")
     {
         if (busy) return;
         busy = true;
@@ -196,7 +200,7 @@ public sealed class ModLibraryController : UITableViewController
             rows = await Task.Run(() =>
             {
                 var library = openLibrary();
-                // A multi-file import can commit earlier ZIPs before a later one fails.
+                // Refresh the catalog even if only part of a batch was imported.
                 try { edit?.Invoke(library); }
                 catch (Exception error) { editError = error.Message; }
                 return ModCatalogEntry.Build(library.GetManagementStates(), diagnostics?.Current ?? diagnostics?.Previous);
@@ -207,7 +211,7 @@ public sealed class ModLibraryController : UITableViewController
         {
             busy = false;
             if (edit is not null && NavigationController is { } navAfter) navAfter.ModalInPresentation = false;
-            importButton.Title = readError is null ? "导入 ZIP" : "重新读取";
+            importButton.Title = readError is null ? ModImportPicker.Title : "重新读取";
             importButton.Enabled = true;
             startButton.Enabled = gameRunning || readError is null;
             if (diagnosisButton is not null) diagnosisButton.Enabled = true;
@@ -217,7 +221,7 @@ public sealed class ModLibraryController : UITableViewController
         }
         if (editError is not null && ViewIfLoaded?.Window is not null)
         {
-            var alert = UIAlertController.Create("无法完成 Mod 操作", editError, UIAlertControllerStyle.Alert);
+            var alert = UIAlertController.Create(errorTitle, editError, UIAlertControllerStyle.Alert);
             alert.AddAction(UIAlertAction.Create("好", UIAlertActionStyle.Default, null));
             PresentViewController(alert, true, null);
         }
@@ -442,11 +446,11 @@ public sealed class ModLibraryController : UITableViewController
             owner.visibleRows.Length + (owner.DetailIndex >= 0 ? 1 : 0);
         public override string? TitleForHeader(UITableView tableView, nint section)
         {
-            if (owner.readError is { } error) return "无法读取 Mod：" + error;
-            if (owner.rows.Length == 0) return owner.busy ? "正在读取 Mod…" : "尚未导入 Mod";
+            if (owner.readError is { } error) return "无法读取模组：" + error;
+            if (owner.rows.Length == 0) return owner.busy ? "正在读取模组…" : "尚未导入模组";
             if (owner.visibleRows.Length == 0)
                 return owner.filter == ModListFilter.Issues && owner.searchWords.Length == 0
-                    ? "已勾选的 Mod 中没有发现问题" : "没有匹配的 Mod";
+                    ? "已勾选的模组中没有发现问题" : "没有匹配的模组";
             return null;
         }
         public override string TitleForFooter(UITableView tableView, nint section) =>

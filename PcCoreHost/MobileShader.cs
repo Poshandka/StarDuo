@@ -24,10 +24,6 @@ internal sealed class MobileShader
     private Texture2D? groundPixel;
     private long nextTemperatureCheck;
     private readonly ShaderFrameBudget budget=new();
-    private Func<bool>? useRoofModels;
-    private Action<bool>? setRoofModels;
-    private GameLocation? lastRoofLocation;
-    private bool restoreRoofModels;
 
     private MobileShader(object renderer)
     {
@@ -54,46 +50,10 @@ internal sealed class MobileShader
         {
             var runtime=type.GetField("_current",BindingFlags.Static|BindingFlags.NonPublic)?.GetValue(null);
             if(runtime!=null && type.GetProperty("PerspectiveRenderer")?.GetValue(runtime) is {} renderer)
-            {
                 Current=new MobileShader(renderer);
-                var info=PcSmapi.RegisteredMod("Latteholn.RuralsOfItaly");
-                if(info?.GetType().GetProperty("ContentPack")?.GetValue(info)!=null)Current.BindReplacementRoofs();
-            }
         }
         catch(Exception e) when(e is ArgumentException or MissingMemberException or NullReferenceException or TargetInvocationException)
         { Console.WriteLine("[Stardew] DynamicShader mobile controls unavailable: "+e.GetBaseException().Message); }
-    }
-
-    private void BindReplacementRoofs()
-    {
-        var type=renderer.GetType();
-        var heights=type.GetField("_tileHeights",BindingFlags.Instance|BindingFlags.NonPublic)?.GetValue(renderer);
-        var catalog=heights?.GetType().GetProperty("Buildings")?.GetValue(heights);
-        var read=catalog?.GetType().GetProperty("RoofsEnabled")?.GetMethod;
-        var write=type.GetMethod("SetRoofsEnabled",[typeof(bool)]);
-        if(read?.ReturnType!=typeof(bool) || write?.ReturnType!=typeof(void))return;
-        useRoofModels=read.CreateDelegate<Func<bool>>(catalog);
-        setRoofModels=write.CreateDelegate<Action<bool>>(renderer);
-    }
-
-    private void UpdateReplacementRoofs()
-    {
-        var location=Game1.currentLocation;
-        if(setRoofModels==null || ReferenceEquals(location,lastRoofLocation))return;
-        lastRoofLocation=location;
-        // These sheets are repainted in place. The tile IDs still match the
-        // shader's vanilla roof silhouettes and strips for extruded side walls.
-        bool replaced=location?.NameOrUniqueName is "Town" or "Mountain" or "Forest" or "Railroad" or "Beach" or "BeachNightMarket";
-        if(replaced && useRoofModels!())
-        {
-            setRoofModels(false);
-            restoreRoofModels=true;
-        }
-        else if(!replaced && restoreRoofModels)
-        {
-            setRoofModels(true);
-            restoreRoofModels=false;
-        }
     }
 
     internal void WorldDrawn()
@@ -146,14 +106,15 @@ internal sealed class MobileShader
             nextTemperatureCheck=0;
             budget.Reset();
             HostedDynamicShader.MinimumDrawIntervalMilliseconds=0;
+            HostedDynamicShader.WarmFrameLimit=false;
             return;
         }
-        UpdateReplacementRoofs();
         long now=Environment.TickCount64;
         if(now>=nextTemperatureCheck)
         {
             budget.Sample(NSProcessInfo.ProcessInfo.ThermalState,now);
             HostedDynamicShader.MinimumDrawIntervalMilliseconds=budget.MinimumDrawMilliseconds;
+            HostedDynamicShader.WarmFrameLimit=budget.WarmFrameLimit;
             nextTemperatureCheck=now+2000;
         }
     }
@@ -161,9 +122,10 @@ internal sealed class MobileShader
 
 internal sealed class ShaderFrameBudget
 {
-    private long? warmSince,coolSince;
+    private long? warmSince,coolSince,belowSeriousSince;
     internal int MinimumDrawMilliseconds {get;private set;}
-    internal void Reset(){warmSince=coolSince=null;MinimumDrawMilliseconds=0;}
+    internal bool WarmFrameLimit {get;private set;}
+    internal void Reset(){warmSince=coolSince=belowSeriousSince=null;MinimumDrawMilliseconds=0;WarmFrameLimit=false;}
 
     internal void Sample(NSProcessInfoThermalState state,long now)
     {
@@ -171,14 +133,24 @@ internal sealed class ShaderFrameBudget
         {
             warmSince=null;
             coolSince??=now;
-            if(now-coolSince.Value>=30000)MinimumDrawMilliseconds=0;
+            if(now-coolSince.Value>=30000)Reset();
             return;
         }
         coolSince=null;
         warmSince??=now;
-        // Allow normal 60 Hz timing jitter while aiming for 30 or 20 drawn frames.
-        if(state==NSProcessInfoThermalState.Critical)MinimumDrawMilliseconds=47;
-        else if(state==NSProcessInfoThermalState.Serious || now-warmSince.Value>=20000)MinimumDrawMilliseconds=31;
+        if(state is NSProcessInfoThermalState.Critical or NSProcessInfoThermalState.Serious)
+        {
+            belowSeriousSince=null;
+            WarmFrameLimit=false;
+            MinimumDrawMilliseconds=state==NSProcessInfoThermalState.Critical ? 47 : 31;
+            return;
+        }
+        belowSeriousSince??=now;
+        if(now-warmSince.Value>=20000 && (MinimumDrawMilliseconds==0 || now-belowSeriousSince.Value>=30000))
+        {
+            MinimumDrawMilliseconds=0;
+            WarmFrameLimit=true;
+        }
     }
 }
 #endif

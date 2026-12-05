@@ -139,7 +139,7 @@ private struct SVModLibraryPage: View {
             }
             ScrollView(.vertical) {
                 LazyVStack(spacing: 4) {
-                    if count == 0 { text(busy || !hasCatalog ? "正在读取 Mod…" : "导入作者发布的 Mod ZIP", 20).padding(.vertical, 24) }
+                    if count == 0 { text(busy || !hasCatalog ? "正在读取 Mod…" : "尚未导入 Mod", 20).padding(.vertical, 24) }
                     else if items.isEmpty {
                         text(filter == .issues && search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                             ? "已勾选的 Mod 中没有发现问题" : "没有匹配的 Mod", 17, width: max(1, width - 28))
@@ -185,7 +185,7 @@ private struct SVModLibraryPage: View {
                             .disabled(busy || model.number("modlib.selectable") == 0)
                             .accessibilityLabel("批量操作").accessibilityIdentifier("StarDuoModBatch")
                     }
-                    SVWorkbenchButton(model: model, title: busy ? "处理中" : "导入 ZIP", height: 39) {
+                    SVWorkbenchButton(model: model, title: busy ? "处理中" : "导入 Mod", height: 39) {
                         model.action("mod.import")
                     }.frame(width: 105).disabled(busy)
                         .accessibilityIdentifier("StarDuoModImport")

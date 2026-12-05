@@ -10,7 +10,7 @@ from public_inputs import fetch_all, sha256, unzip
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def compile_host(platform, game, work, dotnet, env, cache):
+def compile_host(platform, game, work, dotnet, env, cache, *, windows10_compat=False):
     from starduo import apply_patch, run
     windows = platform == 'windows'
     pins = ['smapi-desktop', 'python-windows', 'zeroconf-windows', 'ifaddr'] if windows else ['smapi-desktop','ui']
@@ -31,7 +31,8 @@ def compile_host(platform, game, work, dotnet, env, cache):
     rid = 'win-x64' if windows else 'osx-x64'
     flags = ['-c','Release','--nologo','-p:StarDuoPrivateBuildRoot='+str(work/'build')]
     publish = work/'host'
-    run([dotnet,'publish',ROOT/'desktop/Host/Host.csproj',*flags,'-r',rid,'--self-contained','false','-o',publish],
+    run([dotnet,'publish',ROOT/'desktop/Host/Host.csproj',*flags,'-r',rid,'--self-contained','false','-o',publish,
+         *(['-p:CETCompat=false'] if windows and windows10_compat else [])],
         cwd=ROOT,env=env)
     for name in ('StarDuo'+('.exe' if windows else ''),'StarDuo.dll','StarDuo.ModLibrary.dll','StarDuo.deps.json'):
         shutil.copy2(publish/name,runtime/name)
@@ -72,8 +73,8 @@ def compile_host(platform, game, work, dotnet, env, cache):
     return runtime
 
 
-def extend_windows_kit(base,output,work,dotnet,game,cache,env):
-    runtime=compile_host('windows',game,work,dotnet,env,cache)
+def extend_windows_kit(base,output,work,dotnet,game,cache,env,*,windows10_compat=False):
+    runtime=compile_host('windows',game,work,dotnet,env,cache,windows10_compat=windows10_compat)
     # Only public readers, tools and notices are copied to the distributable kit.
     local = work/'local'
     downloads = fetch_all(['node-win-x64', 'xnb', 'harmony', 'nvorbis'], cache/'downloads')

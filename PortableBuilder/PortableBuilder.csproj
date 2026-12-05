@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <CETCompat Condition="'$(StarDuoWindows10Builder)' == 'true' and '$(RuntimeIdentifier)' == 'win-x64'">false</CETCompat>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="SharpZipLib" Version="1.4.2" />

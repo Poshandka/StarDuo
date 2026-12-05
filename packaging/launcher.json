@@ -4,80 +4,80 @@
   {
    "env": "DM_LANG",
    "kind": "choice",
-   "section": "Game",
-   "label": "Game language",
+   "section": "游戏",
+   "label": "游戏语言",
    "note": "",
    "default": "zh-Hans",
    "options": [
     [
      "en-US",
-     "American English"
+     "英语（美国）"
     ],
     [
      "en-GB",
-     "British English"
+     "英语（英国）"
     ],
     [
      "ja",
-     "Japanese"
+     "日语"
     ],
     [
      "fr",
-     "French"
+     "法语"
     ],
     [
      "de",
-     "German"
+     "德语"
     ],
     [
      "es-419",
-     "Latin American Spanish"
+     "西班牙语（拉丁美洲）"
     ],
     [
      "es",
-     "Spanish"
+     "西班牙语"
     ],
     [
      "it",
-     "Italian"
+     "意大利语"
     ],
     [
      "pt",
-     "Portuguese"
+     "葡萄牙语"
     ],
     [
      "ru",
-     "Russian"
+     "俄语"
     ],
     [
      "ko",
-     "Korean"
+     "韩语"
     ],
     [
      "zh-Hant",
-     "Traditional Chinese"
+     "繁体中文"
     ],
     [
      "zh-Hans",
-     "Simplified Chinese"
+     "简体中文"
     ]
    ]
   },
   {
    "env": "DM_SHOW_FPS",
    "kind": "toggle",
-   "section": "Game",
-   "label": "Frame-rate counter",
+   "section": "游戏",
+   "label": "显示帧率",
    "note": "",
-   "default": "1",
+   "default": "0",
    "on": "1",
    "off": "0"
   },
   {
    "env": "DM_TOUCH_HAPTICS",
    "kind": "toggle",
-   "section": "Controls",
-   "label": "Touch feedback",
+   "section": "操作",
+   "label": "触控反馈",
    "note": "",
    "default": "1",
    "on": "1",
@@ -86,8 +86,8 @@
   {
    "env": "DM_RUMBLE",
    "kind": "toggle",
-   "section": "Controls",
-   "label": "Game rumble",
+   "section": "操作",
+   "label": "手柄震动",
    "note": "",
    "default": "1",
    "on": "1",
@@ -96,8 +96,8 @@
   {
    "env": "DM_RUMBLE_GAIN",
    "kind": "range",
-   "section": "Controls",
-   "label": "Rumble strength",
+   "section": "操作",
+   "label": "震动强度",
    "note": "",
    "default": "1.0",
    "min": 0.0,

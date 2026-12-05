@@ -6,18 +6,18 @@ using UIKit;
 internal static class NativeLauncher
 {
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void StartCallback();
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate IntPtr ModsCallback();
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate IntPtr ModsCallback(int importOnOpen);
     private static readonly StartCallback OnStart = Start;
     private static readonly ModsCallback OnMods = CreateMods;
     private static Action? play;
-    private static Func<UIViewController>? mods;
+    private static Func<bool, UIViewController>? mods;
     private static UIViewController? modController;
     private static bool requested;
 
     public static void ConfigurePaths(string documents, string saves) => SetPaths(documents, Path.GetFullPath(saves));
     public static string Language => Marshal.PtrToStringUTF8(GetLanguage()) ?? "zh-Hans";
 
-    public static bool Show(UIViewController owner, Action start, Func<UIViewController> factory, (bool Latest,bool Earlier) checkpoints, bool hasRunningGame)
+    public static bool Show(UIViewController owner, Action start, Func<bool, UIViewController> factory, (bool Latest,bool Earlier) checkpoints, bool hasRunningGame)
     {
         play = start; mods = factory; requested = false;
         SetResumeAvailable(checkpoints.Latest?1:0,checkpoints.Earlier?1:0,hasRunningGame?1:0);
@@ -36,9 +36,9 @@ internal static class NativeLauncher
         });
     }
     [MonoPInvokeCallback(typeof(ModsCallback))]
-    private static IntPtr CreateMods()
+    private static IntPtr CreateMods(int importOnOpen)
     {
-        modController = mods?.Invoke();
+        modController = mods?.Invoke(importOnOpen != 0);
         return modController?.Handle ?? IntPtr.Zero;
     }
     [DllImport("__Internal", EntryPoint = "starduo_launcher_callbacks")]

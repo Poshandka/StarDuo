@@ -12,12 +12,12 @@ public static class ModDiagnosticView
         Func<string, ModLoadResult?> find, Func<string, bool> selected)
     {
         if (launch is null) return new("not-started", "尚未启动", "启动后显示 SMAPI 的实际结果");
-        if (launch.SafeMode) return new("recovery", "恢复模式 · 本次未加载", "仅本次跳过用户 Mod，原勾选和存档保留");
+        if (launch.SafeMode) return new("recovery", "恢复模式 · 本次未加载", "仅本次跳过用户模组，原勾选和存档保留");
         var result = find(package.UniqueID) ?? find("path:" + package.Key);
         if (result is null)
         {
             if (!selected(package.UniqueID))
-                return new("not-selected", "本次未加载", "本次启动未选择此 Mod");
+                return new("not-selected", "本次未加载", "本次启动未选择此模组");
             return launch.ModsReady
                 ? new("not-found", "未被 SMAPI 识别", "本次扫描没有找到这个 Mod，请检查文件和清单", IsError: true)
                 : new("waiting", "等待 SMAPI 加载");
@@ -25,7 +25,7 @@ public static class ModDiagnosticView
         string details = result.Details;
         if (result.LastError.Length > 0 && !details.Contains(result.LastError, StringComparison.Ordinal))
             details = details.Length == 0 ? result.LastError : details + "\n\n" + result.LastError;
-        if (result.State == "entry-failed") return new("entry-failed", "初始化失败", "Mod 的启动方法抛出异常", details, true);
+        if (result.State == "entry-failed") return new("entry-failed", "初始化失败", "模组的启动方法抛出异常", details, true);
         if (result.State == "failed")
         {
             if (result.Reason == "MissingDependencies")
@@ -39,14 +39,14 @@ public static class ModDiagnosticView
                 "Incompatible" => "游戏、SMAPI 版本或代码不兼容",
                 "InvalidManifest" => "Mod 清单或入口文件无效",
                 "Duplicate" => "发现重复的 Mod",
-                "Obsolete" => "此 Mod 已被标记为过时",
+                "Obsolete" => "此模组已被标记为过时",
                 "XnbMod" => "这是直接替换游戏文件的旧格式",
                 "Malicious" => "SMAPI 拒绝加载此文件",
-                _ => "SMAPI 未能加载此 Mod"
+                _ => "SMAPI 未能加载此模组"
             };
             return new("load-failed", "加载失败", reason, details, true);
         }
-        if (result.State == "api-failed") return new("api-failed", "已加载 · API 报错", "Mod 的对外接口初始化失败", details, true);
+        if (result.State == "api-failed") return new("api-failed", "已加载 · API 报错", "模组的对外接口初始化失败", details, true);
         if (result.State is "loaded" or "content-pack")
         {
             bool pack = result.State == "content-pack", error = result.LastError.Length > 0;

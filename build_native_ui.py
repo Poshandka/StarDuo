@@ -42,6 +42,29 @@ pad_copy = out / 'DmGamepad.m'
 pad_source = (SOURCE / 'dm/ios/Sources/DmGamepad.m').read_text()
 pad_source = replace_once(pad_source, 'static void publish(void) {', '#include "ControllerMapping.inc"\nstatic void publish(void) {')
 pad_source = replace_once(pad_source,
+    '        static NSString *const names[B_N] = {@"A", @"B", @"X", @"Y", @"L3", @"R3", @"L", @"R", @"ZL", @"ZR", @"+", @"−"};\n', '')
+pad_source = replace_once(pad_source, 'if (names[b]) _label[b] = label(_key[b], names[b]);',
+    'NSString *legend=xboxGameLabels[xboxTargets[b]];\n            if (legend) _label[b] = label(_key[b], legend);')
+pad_source = replace_once(pad_source, 'label(_rightKnob,@"R")', 'label(_rightKnob,xboxGameLabels[B_RS])')
+pad_source = replace_once(pad_source, 'g_pixel_labels[@"R"]', 'g_pixel_labels[xboxGameLabels[B_RS]]')
+pad_source = replace_once(pad_source,
+    'if([@[@"A",@"B",@"X",@"Y",@"L",@"R",@"ZL",@"ZR",@"L3",@"R3",@"+",@"−"]containsObject:text]){g_pixel_labels[text]=(__bridge id)image;[g_view setNeedsLayout];}',
+    '''for (int key = 0; key < B_N; key++) {
+        if ([xboxGameLabels[key] isEqualToString:text]) {
+            g_pixel_labels[text] = (__bridge id)image;
+            [g_view setNeedsLayout];
+            return;
+        }
+    }''')
+# Reuse the four pixel-art tints in Xbox order at the physical east, south, north and west slots.
+pad_source = replace_once(pad_source, '0xc9db8e,0xf6d49a,0xb8d6db,0xe8bba0', '0xe8bba0,0xc9db8e,0xf6d49a,0xb8d6db')
+pad_source = replace_once(pad_source, 'pixel?MAX(12,18*u):_sideControls?MAX(9,18*u):18*u,pixel);',
+    'MIN(rc.size.width*.26, pixel?MAX(12,18*u):_sideControls?MAX(9,18*u):18*u),pixel);')
+touch_configuration = (SOURCE/'dm/ios/Sources/TouchControlsConfiguration.inc').read_text()
+(out/'TouchControlsConfiguration.inc').write_text(replace_once(touch_configuration,
+    '@"L",@"R",@"ABXY",@"D-pad",@"ZL / L",@"ZR / R",@"L3",@"R3",@"−",@"+",@"Screen controls"',
+    '@"左摇杆",@"右摇杆",@"ABXY",@"方向键",@"LT / LB",@"RT / RB",@"LS",@"RS",@"View",@"Menu",@"屏幕按键"'))
+pad_source = replace_once(pad_source,
     '''    if (tilted(g_pad_lx, g_pad_ly)) { lx = g_pad_lx; ly = g_pad_ly; }   // a tilted physical stick wins
     if (tilted(g_pad_rx, g_pad_ry)) { rx = g_pad_rx; ry = g_pad_ry; }
     const uint64_t manual=g_touch_btn|g_pad_btn;''',
@@ -49,7 +72,7 @@ pad_source = replace_once(pad_source,
     uint64_t physical=mappedControllerLocked(&plx,&ply,&prx,&pry);
     if (tilted(plx,ply)) { lx=plx; ly=ply; }
     if (tilted(prx,pry)) { rx=prx; ry=pry; }
-    const uint64_t manual=g_touch_btn|physical;''')
+    const uint64_t manual=mapPadButtons(g_touch_btn,xboxTargets)|physical;''')
 pad_source = replace_once(pad_source,'dm_companion_remote_input(g_touch_btn | g_pad_btn,','dm_companion_remote_input(manual,')
 pad_source = replace_once(pad_source,'dm_input_set(g_touch_btn | g_pad_btn | g_shake_btn,','dm_input_set(manual | g_shake_btn,')
 pad_source = replace_once(pad_source, '#include "haptics_apple.h"', 'extern void starduo_select_controller(GCController *);')
@@ -164,8 +187,19 @@ for source in [WORK/'lz4/lz4.c',ROOT/'NativeUI/Lz4.c', SOURCE/'dm/host/hle_hapti
 swift = [SOURCE / 'dm/ios/Sources' / (name + '.swift') for name in
     ['StardewCompanion', 'StardewRemoteScreen', 'StardewWiki', 'StardewSessionStatus', 'StardewUpdates', 'TouchControls', 'GameHostingController',
      'LauncherSettings', 'CloudSaves', 'ControllerHapticsTest']]
+touch_editor = SOURCE/'dm/ios/Sources/TouchControls.swift'
+touch_editor_copy = out/touch_editor.name
+touch_editor_copy.write_text(touch_editor.read_text().replace("companionText(", "settingsText("))
+swift = [touch_editor_copy if source == touch_editor else source for source in swift]
 launcher = (SOURCE/'dm/ios/Sources/Launcher.swift').read_text()
 changes = {
+    '"Set by an env file"': '"由配置文件指定"',
+    '?? "Game")': '?? "Stardew")',
+    'Text("Version ': 'Text("版本 ',
+    'Button("Reset to tested defaults")': 'Button("恢复默认设置")',
+    'Text("Brings back all settings this game was tested with.")': 'Text("恢复游戏语言、帧率显示和操作选项的默认值。")',
+    'Text("Memory available")': 'Text("可用内存")',
+    'let h = GameHostingController(rootView: view)': 'let h = GameHostingController(rootView: view.environment(\\.locale, stardewSettingsLocale))',
     '''GeometryReader { geometry in
             HStack(spacing: 0) {
                 ScrollView {
@@ -208,10 +242,15 @@ changes = {
         '.font(.title.weight(.bold)).multilineTextAlignment(.center).lineLimit(1).minimumScaleFactor(0.6)',
     '.font(.callout).foregroundStyle(.secondary)\n                    playButton':
         '.font(.callout).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.6)\n                    playButton',
-    '@State private var showResidents = false': '@State private var showResidents = false\n    @State private var showMods = false',
+    '@State private var showResidents = false': '@State private var showResidents = false\n    @State private var modPage: PcModDestination?',
     '                        if isStardewCompanion() {': '''                        PcModStartupToggle()
-                        Button { showMods = true } label: { Label("Mod 管理", systemImage: "puzzlepiece.extension") }
-                            .accessibilityIdentifier("launcher.mods")
+                        HStack {
+                            Button { modPage = .picker } label: { Label("导入模组", systemImage: "square.and.arrow.down") }
+                                .accessibilityIdentifier("launcher.importMods")
+                            Spacer()
+                            Button("管理") { modPage = .library }
+                                .accessibilityLabel("模组管理").accessibilityIdentifier("launcher.mods")
+                        }.buttonStyle(.borderless)
                         if isStardewCompanion() {''',
     '                    playButton\n                    startupStatus': '''                    playButton
                     if starduo_launcher_can_resume() {
@@ -249,7 +288,7 @@ changes = {
     '            done()\n        }':
         '            if launchWindow.rootViewController === parent { done() }\n        }',
     '.sheet(isPresented:$showSecondScreenHost){StardewRemoteHost()}':
-        '.sheet(isPresented:$showSecondScreenHost){StardewRemoteHost()}\n        .sheet(isPresented:$showMods){PcLauncherMods()}\n        .onReceive(NotificationCenter.default.publisher(for: .init("StarDuoLauncherCloseMods"))) { _ in showMods = false }',
+        '.sheet(isPresented:$showSecondScreenHost){StardewRemoteHost()}\n        .sheet(item: $modPage) { PcLauncherMods(destination: $0) }\n        .onReceive(NotificationCenter.default.publisher(for: .init("StarDuoLauncherCloseMods"))) { _ in modPage = nil }',
 }
 for before, after in changes.items():
     assert launcher.count(before) == 1, before
@@ -261,7 +300,7 @@ begin = launcher.index('        .sheet(isPresented: $showResidents) {')
 end = launcher.index('        .sheet(isPresented: $showControllerTest)', begin)
 launcher = launcher[:begin] + launcher[end:]
 launcher_copy = out/'Launcher.swift'
-launcher_copy.write_text(launcher)
+launcher_copy.write_text(launcher.replace("dm_save_sync_text(", "saveSettingsText(").replace("companionText(", "settingsText("))
 performance = (SOURCE/'dm/ios/Sources/PerformanceSettings.swift').read_text()
 performance = replace_once(performance, 'import VideoToolbox\n', '')
 performance = replace_once(performance, '    @AppStorage("DmMotionSmoothing") private var smoothing=false\n', '')
@@ -274,10 +313,13 @@ performance = performance[:begin] + performance[end:]
 performance = replace_once(performance, '            Form {', '''            Form {
                 if UIDevice.current.userInterfaceIdiom == .phone { PcPhonePerformancePreset() }''')
 performance_copy = out/'PerformanceSettings.swift'
-performance_copy.write_text(performance)
+performance_copy.write_text(performance.replace("dm_save_sync_text(", "saveSettingsText("))
 save_center = SOURCE/'dm/ios/Sources/CloudSaves.swift'
 save_text = save_center.read_text()
 for before, after in {
+    'dm_save_sync_text(key)': 'saveSettingsText(key)',
+    'DateFormatter.localizedString(from: $0, dateStyle: .short, timeStyle: .short)': 'settingsDate($0)',
+    'DateFormatter.localizedString(from:date,dateStyle:.short,timeStyle:.short)': 'settingsDate(date)',
     '@Published var choosingFolder = false': '''@Published var choosingFolder = false
     @Published var choosingFarm = false
     @Published var farmImportStatus = FarmImportStatus.idle''',
@@ -374,7 +416,7 @@ private final class PcRemoteDiagnostic: UIView {
     }
 }
 '''
-remote_copy=out/'StardewRemoteScreen.swift';remote_copy.write_text(remote_text)
+remote_copy=out/'StardewRemoteScreen.swift';remote_copy.write_text(remote_text.replace("companionText(", "settingsText("))
 swift=[remote_copy if source==remote_source else source for source in swift]
 # The PC app has its own release number. Keep the original wiki's data-version
 # check tied to the actual game version, without changing the frontend source.
@@ -388,6 +430,8 @@ swift=[patched if source==wiki else source for source in swift]
 # Add phased room input in the generated adapter copy.
 companion=SOURCE/'dm/ios/Sources/StardewCompanion.swift'
 original=companion.read_text()
+original=replace_once(original, 'for label in ["A", "B", "X", "Y", "L", "R", "ZL", "ZR", "L3", "R3", "+", "−"]',
+    'for label in stardewPadLegends')
 original=replace_once(original,'struct StardewMapPosition: Equatable {','''private struct SVTrackedVillager: Identifiable, Decodable, Equatable {
     let id, name, icon: String
     let x, y, w, h: Int

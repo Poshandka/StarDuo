@@ -1,0 +1,253 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using StardewValley;
+using xTile.Layers;
+using xTile.Tiles;
+
+namespace StardewModdingAPI.Framework.ModLoading;
+
+/// <summary>Fits DynamicShader's tile geometry to Rurals of Italy's repainted exteriors.</summary>
+public static class PhoneBuildingRoofs
+{
+    private const string PackId = "Latteholn.RuralsOfItaly";
+    private const string StoreAndClinic = "Pierre's General Store and Clinic";
+    private static readonly JsonDocumentOptions JsonOptions = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
+    private static readonly string[] Seasons = { "{{season}}_", "spring_", "summer_", "fall_", "winter_" };
+    private static IContentPack? source;
+    private static DateTime settingsStamp, patchesStamp;
+    private static Dictionary<(string Sheet, int X, int Y), string> painted = new();
+    private static string? lastError;
+
+    // Measurements in fractions of the building's map rectangle. The main
+    // wall may end before an attached porch or garden in the replacement art.
+    private readonly record struct Gable(float Eave, float Rise, float Ridge, float Left = .04f, float Right = .96f, float LeftFoot = 1f, float RightFoot = 1f);
+
+    private static Gable Shape(string option) => option switch
+    {
+        "Alex's House" => new(.69f, .29f, .39f, .035f, .81f, .98f, .81f),
+        "Elliot's House" or "Leah's House" => new(.48f, .15f, .50f),
+        "Blacksmith Shop" => new(.54f, .16f, .46f, .04f, .85f),
+        StoreAndClinic => new(.48f, .07f, .50f),
+        "Mayor Lewis's House" => new(.49f, .13f, .44f),
+        "Carpenter Shop" => new(.55f, .20f, .46f),
+        "Community Center Complete" or "Community Center Incomplete" => new(.49f, .17f, .50f),
+        "Pam's House Upgrade" or "Pam's Trailer" => new(.56f, .17f, .32f),
+        "Stardrop Saloon" or "Emily and Haley's House" or "Sam's House" or "Bathhouse" => new(.43f, 0f, .50f),
+        _ => new(.50f, .08f, .50f)
+    };
+
+    /// <summary>Adapts the resolved building rectangles when their visible tiles come from the enabled pack.</summary>
+    public static void Apply(IList? buildings, GameLocation location, bool roofsEnabled)
+    {
+        if (!roofsEnabled || buildings is not { Count: > 0 } || !location.IsOutdoors) return;
+        try
+        {
+            var pack = SCore.Instance?.GetLoadedContentPack(PackId);
+            if (pack is null || pack.Manifest.Version.ToString() != "1.0.2") return;
+            ReadPaintedTiles(pack);
+            if (painted.Count == 0) return;
+
+            var mapLayer = location.Map.Layers[0];
+            var layers = location.buildingLayers.Concat(location.frontLayers).Concat(location.alwaysFrontLayers)
+                .Select(pair => pair.Key)
+                .Where(layer => layer.LayerWidth == mapLayer.LayerWidth && layer.LayerHeight == mapLayer.LayerHeight)
+                .Distinct().ToList();
+            if (layers.Count == 0) return;
+            Type rect = buildings[0]!.GetType();
+            var roof = rect.GetProperty("RoofLine")!;
+            var rate = rect.GetProperty("RoofRate")!;
+            var plane = rect.GetProperty("PlanarRoof")!;
+            var loose = rect.GetProperty("Loose")!;
+            var leftWall = rect.GetProperty("LeftWall")!;
+            var rightWall = rect.GetProperty("RightWall")!;
+            var readWall = leftWall.PropertyType.GetMethod("Read", new[] { typeof(JsonElement) })!;
+            for (int i = 0; i < buildings.Count; i++)
+            {
+                // MapBuildingRect is a value type. The boxed copy belongs to this result only.
+                object box = buildings[i]!;
+                if (rect.GetProperty("Kind")!.GetValue(box)?.ToString() != "Building") continue;
+                int Read(string key) => (int)rect.GetProperty(key)!.GetValue(box)!;
+                int x = Read("Left"), y = Read("Top"), right = Read("Right"), bottom = Read("BaseRow");
+                if (x < 0 || y < 0 || right >= layers[0].LayerWidth || bottom >= layers[0].LayerHeight || right <= x || bottom <= y) continue;
+                var option = GetReplacement(layers, x, y, right, bottom);
+                if (option is null) continue;
+
+                var shape = Shape(option);
+                int width = right - x + 1, height = bottom - y + 1;
+                float leftEdge = x + width * shape.Left, rightEdge = x + width * shape.Right;
+                float eave = y + height * shape.Eave;
+                roof.SetValue(box, new[] { leftEdge, eave, x + width * shape.Ridge, eave - height * shape.Rise, rightEdge, eave });
+                rate.SetValue(box, .72f);
+                plane.SetValue(box, true);
+                // Stock chimney fragments and wall atlas strips refer to different pixels on these sheets.
+                loose.SetValue(box, null);
+                leftWall.SetValue(box, MakeWall(readWall, layers, option, leftEdge, eave, y + height * shape.LeftFoot, true));
+                rightWall.SetValue(box, MakeWall(readWall, layers, option, rightEdge, eave, y + height * shape.RightFoot, false));
+                buildings[i] = box;
+            }
+        }
+        catch (Exception error)
+        {
+            ReportError(error);
+        }
+    }
+
+    // The stock clinic dormer has a pixel cutout and separate triangular faces.
+    // On a repainted single-slope roof those faces sample unrelated tiles. Filter
+    // the whole model before the mod builds either its cutout atlas or its placements.
+    public static Array? FilterUprights(Array? models, string asset, GameLocation location)
+    {
+        if (models is not { Length: > 0 } || SheetName(asset) != "town") return models;
+        try
+        {
+            var pack = SCore.Instance?.GetLoadedContentPack(PackId);
+            if (pack == null || pack.Manifest.Version.ToString() != "1.0.2") return models;
+            ReadPaintedTiles(pack);
+            var sheet = location.Map.TileSheets.FirstOrDefault(s => s.ImageSource == asset);
+            if (sheet == null || sheet.SheetWidth <= 0) return models;
+            var type = models.GetType().GetElementType()!;
+            var cells = type.GetField("Cells")!;
+            var dormer = type.GetField("Dormer")!;
+            var keep = new List<object>(models.Length);
+            foreach (object model in models)
+            {
+                if (dormer.GetValue(model) != null && cells.GetValue(model) is ValueTuple<int, int, int>[] tiles
+                    && tiles.Any(t => painted.TryGetValue(("town", t.Item3 % sheet.SheetWidth, t.Item3 / sheet.SheetWidth), out var option)
+                        && option == StoreAndClinic)) continue;
+                keep.Add(model);
+            }
+            if (keep.Count == models.Length) return models;
+            var result = Array.CreateInstance(type, keep.Count);
+            ((ICollection)keep).CopyTo(result, 0);
+            return result;
+        }
+        catch (Exception error)
+        {
+            ReportError(error);
+            return models;
+        }
+    }
+
+    private static void ReportError(Exception error)
+    {
+        string message = error.GetBaseException().Message;
+        if (lastError != message) Console.WriteLine("[Stardew] DynamicShader building geometry: " + message);
+        lastError = message;
+    }
+
+    private static string SheetName(string path)
+    {
+        string sheet = Path.GetFileNameWithoutExtension(path.Replace('\\', '/')).ToLowerInvariant();
+        foreach (string season in Seasons)
+            if (sheet.StartsWith(season, StringComparison.Ordinal)) return sheet.Substring(season.Length);
+        return sheet;
+    }
+
+    private static void ReadPaintedTiles(IContentPack pack)
+    {
+        string config = Path.Combine(pack.DirectoryPath, "config.json"), content = Path.Combine(pack.DirectoryPath, "content.json");
+        var settingsTime = File.GetLastWriteTimeUtc(config);
+        var patchesTime = File.GetLastWriteTimeUtc(content);
+        if (ReferenceEquals(source, pack) && settingsStamp == settingsTime && patchesStamp == patchesTime) return;
+        using var patches = JsonDocument.Parse(File.ReadAllBytes(content), JsonOptions);
+        using var choices = File.Exists(config) ? JsonDocument.Parse(File.ReadAllBytes(config), JsonOptions) : null;
+        var enabled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var option in patches.RootElement.GetProperty("ConfigSchema").EnumerateObject())
+        {
+            if (!option.Value.TryGetProperty("Section", out var group) || group.GetString() != "Buildings") continue;
+            var value = choices != null && choices.RootElement.TryGetProperty(option.Name, out var setting)
+                ? setting : option.Value.GetProperty("Default");
+            if (bool.TryParse(value.ToString(), out bool on) && on) enabled.Add(option.Name);
+        }
+        var tiles = new Dictionary<(string, int, int), string>();
+        foreach (var patch in patches.RootElement.GetProperty("Changes").EnumerateArray())
+        {
+            if (patch.GetProperty("Action").GetString() != "EditImage" || !patch.TryGetProperty("When", out var when)
+                || !patch.TryGetProperty("ToArea", out var box)) continue;
+            string? option = null;
+            foreach (var condition in when.EnumerateObject())
+                if (enabled.Contains(condition.Name) && bool.TryParse(condition.Value.ToString(), out bool on) && on) option = condition.Name;
+            if (option == null) continue;
+            foreach (var target in patch.GetProperty("Target").GetString()!.Split(','))
+            {
+                string asset = target.Trim();
+                if (!asset.StartsWith("Maps/", StringComparison.OrdinalIgnoreCase)) continue;
+                string sheet = SheetName(asset);
+                int x = box.GetProperty("X").GetInt32(), y = box.GetProperty("Y").GetInt32();
+                int width = box.GetProperty("Width").GetInt32(), height = box.GetProperty("Height").GetInt32();
+                for (int row = y / 16; row < (y + height + 15) / 16; row++)
+                    for (int col = x / 16; col < (x + width + 15) / 16; col++)
+                        tiles[(sheet, col, row)] = option;
+            }
+        }
+        painted = tiles; source = pack; settingsStamp = settingsTime; patchesStamp = patchesTime;
+    }
+
+    private static string? GetReplacement(List<Layer> layers, int left, int top, int right, int bottom)
+    {
+        var counts = new Dictionary<string, int>();
+        string? best = null;
+        int highest = 0, occupied = 0;
+        foreach (var layer in layers)
+            for (int y = top; y <= bottom; y++)
+                for (int x = left; x <= right; x++)
+                {
+                    var tile = layer.Tiles[x, y];
+                    if (tile == null) continue;
+                    occupied++;
+                    if (PaintedBy(tile) is not { } option) continue;
+                    counts.TryGetValue(option, out int count);
+                    counts[option] = ++count;
+                    if (count > highest) { highest = count; best = option; }
+                }
+        // A nearby decorative tile can overlap a vanilla building's rectangle.
+        return highest >= Math.Max(3, (occupied + 3) / 4) ? best : null;
+    }
+
+    private static string? PaintedBy(Tile tile)
+    {
+        var sheet = tile.TileSheet;
+        int columns = sheet.SheetWidth, index = tile.TileIndex;
+        return columns > 0 && index >= 0 && !string.IsNullOrEmpty(sheet.ImageSource) && painted.TryGetValue((SheetName(sheet.ImageSource), index % columns, index / columns), out var option) ? option : null;
+    }
+
+    private static object? MakeWall(MethodInfo read, List<Layer> layers, string option, float edge, float eave, float foot, bool left)
+    {
+        // Sample a narrow, continuous vertical strip inside the visible facade.
+        // If the mapped tiles end or change material, leave that side open.
+        float sampleX = edge + (left ? .7f : -.7f);
+        int col = (int)MathF.Floor(sampleX), pixelX = Math.Clamp((int)((sampleX - col) * 16), 0, 12);
+        int first = (int)MathF.Round(eave * 16), end = (int)MathF.Round(foot * 16) - 3;
+        if (first >= end || col < 0 || col >= layers[0].LayerWidth) return null;
+        string? sheet = null;
+        var bands = new JsonArray();
+        for (int at = first; at < end;)
+        {
+            int row = at / 16, within = at % 16, h = Math.Min(16 - within, end - at);
+            Tile? sourceTile = null;
+            foreach (var layer in layers)
+            {
+                var tile = layer.Tiles[col, row];
+                if (tile != null && (sheet == null || tile.TileSheet.Id == sheet) && PaintedBy(tile) == option) sourceTile = tile;
+            }
+            if (sourceTile == null) return null;
+            sheet = sourceTile.TileSheet.Id;
+            JsonArray Region() => new JsonArray(sourceTile.TileIndex, pixelX, within, 4, h);
+            bands.Add(new JsonObject { ["fill"] = Region(), ["rearPost"] = Region() });
+            at += h;
+        }
+        var definition = new JsonObject
+        {
+            ["sheet"] = sheet, ["x"] = edge, ["eaveX"] = edge, ["top"] = first / 16f,
+            ["depth"] = Math.Clamp((end - first) / 40f, .65f, 1.6f), ["repeatWidth"] = 8, ["bands"] = bands
+        };
+        using var json = JsonDocument.Parse(definition.ToJsonString());
+        return read.Invoke(null, new object[] { json.RootElement });
+    }
+}

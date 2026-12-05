@@ -214,7 +214,7 @@ diff --git a/src/SMAPI/Framework/SCore.cs b/src/SMAPI/Framework/SCore.cs
 index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9b580d4af 100644
 --- a/src/SMAPI/Framework/SCore.cs
 +++ b/src/SMAPI/Framework/SCore.cs
-@@ -62,6 +62,40 @@
+@@ -62,6 +62,42 @@
  /// <summary>The core class which initializes and manages SMAPI.</summary>
  internal class SCore : IDisposable
  {
@@ -229,6 +229,8 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
 +
 +    /// <summary>Reports Mod errors with the original monitor's unique ID.</summary>
 +    public Action<string, string, string>? HostModLog { get; set; }
++
++    internal IContentPack? GetLoadedContentPack(string id) => this.ModRegistry.Get(id)?.ContentPack;
 +
 +    /// <summary>Whether this checkpoint is loading behind the native startup page.</summary>
 +    public Func<bool>? HostCheckpointLoading { get; set; }
@@ -457,3 +459,21 @@ diff --git a/src/SMAPI/Framework/SModHooks.cs b/src/SMAPI/Framework/SModHooks.cs
          return task;
      }
  
+diff --git a/src/SMAPI/Framework/Rendering/SDisplayDevice.cs b/src/SMAPI/Framework/Rendering/SDisplayDevice.cs
+--- a/src/SMAPI/Framework/Rendering/SDisplayDevice.cs
++++ b/src/SMAPI/Framework/Rendering/SDisplayDevice.cs
+@@ -20,7 +20,13 @@
+     /// <param name="contentManager">The content manager through which to load tiles.</param>
+     /// <param name="graphicsDevice">The graphics device with which to render tiles.</param>
+     public SDisplayDevice(ContentManager contentManager, GraphicsDevice graphicsDevice)
+-        : base(contentManager, graphicsDevice) { }
++        : base(contentManager, graphicsDevice)
++    {
++        // A custom display device retains its own virtual DrawImpl. The host
++        // also checks the live tile type and properties before each native draw.
++        if (OperatingSystem.IsIOS() && this.GetType() == typeof(SDisplayDevice))
++            typeof(XnaDisplayDevice).GetField("__StarDuo_StockTileTransforms")?.SetValue(this, true);
++    }
+
+     /// <inheritdoc />
+     protected override void DrawImpl(Tile tile, Location location, float layerDepth, Texture2D tileSheetTexture)

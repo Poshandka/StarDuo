@@ -18,15 +18,15 @@ public static class GameResourceInstaller
         {
             using var archive=ZipFile.OpenRead(archivePath);
             var metadata=archive.GetEntry("starduo-resources.json")??throw new InvalidDataException("请选择 StarDuo PC 资源包。");
-            if(metadata.Length>8*1024*1024)throw new InvalidDataException("Resource manifest is too large.");
-            using var stream=metadata.Open();var manifest=JsonSerializer.Deserialize<Manifest>(stream)??throw new InvalidDataException("Resource manifest is invalid.");
+            if(metadata.Length>8*1024*1024)throw new InvalidDataException("资源清单超过了大小上限。");
+            using var stream=metadata.Open();var manifest=JsonSerializer.Deserialize<Manifest>(stream)??throw new InvalidDataException("资源清单格式无效。");
             if(manifest.Format!="starduo-pc-resources"||manifest.GameVersion!=GameVersion||manifest.Files.Length is 0 or >20000)
                 throw new InvalidDataException("资源包版本不匹配，需要 PC 1.6.15 资源。");
             var expected=manifest.Files.ToDictionary(file=>file.Path,StringComparer.OrdinalIgnoreCase);
             var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);long total=0,done=0;
             foreach(var file in manifest.Files)
-            {if(file.Bytes<0||file.Bytes>512L*1024*1024)throw new InvalidDataException("Invalid resource size.");total=checked(total+file.Bytes);}
-            if(total>2L*1024*1024*1024)throw new InvalidDataException("Resource archive is too large.");
+            {if(file.Bytes<0||file.Bytes>512L*1024*1024)throw new InvalidDataException("资源文件大小无效。");total=checked(total+file.Bytes);}
+            if(total>2L*1024*1024*1024)throw new InvalidDataException("资源包超过了大小上限。");
             foreach(var entry in archive.Entries)
             {
                 if(entry.FullName==metadata.FullName)continue;
@@ -34,16 +34,16 @@ public static class GameResourceInstaller
                 var name=entry.FullName;
                 if(!name.StartsWith("Content/",StringComparison.Ordinal)||name.Contains('\\')||name.Contains(':')||name.Split('/').Any(part=>part is ".." or "." or "")
                    ||((entry.ExternalAttributes>>16)&0xf000)==0xa000||!seen.Add(name)||!expected.TryGetValue(name,out var record)||record.Bytes!=entry.Length)
-                    throw new InvalidDataException("The resource archive contains an invalid entry.");
+                    throw new InvalidDataException("资源包中有无效的文件。");
                 var path=Path.GetFullPath(Path.Combine(temporary,name));
-                if(!path.StartsWith(temporary+Path.DirectorySeparatorChar,StringComparison.Ordinal))throw new InvalidDataException("Invalid resource path.");
+                if(!path.StartsWith(temporary+Path.DirectorySeparatorChar,StringComparison.Ordinal))throw new InvalidDataException("资源路径无效。");
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 using(var source=entry.Open())using(var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write))
                 {
                     var buffer=new byte[81920];long copied=0;int count;
                     while((count=source.Read(buffer))>0)
-                    {copied+=count;if(copied>record.Bytes)throw new InvalidDataException("Resource entry exceeds its declared size.");output.Write(buffer,0,count);}
-                    if(copied!=record.Bytes)throw new InvalidDataException("Resource entry is truncated.");
+                    {copied+=count;if(copied>record.Bytes)throw new InvalidDataException("资源文件大于清单中声明的大小。");output.Write(buffer,0,count);}
+                    if(copied!=record.Bytes)throw new InvalidDataException("资源文件不完整，请重新选择完整资源包。");
                 }
                 using(var file=File.OpenRead(path))
                 using(var hash=SHA256.Create())

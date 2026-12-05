@@ -61,7 +61,7 @@ public sealed class GmcmSettings
         {
             CloseCore();
             config = Configurations().FirstOrDefault(value => Text(Get(value,"ModManifest"),"UniqueID").Equals(id,StringComparison.OrdinalIgnoreCase))
-                ?? throw new InvalidOperationException("这个 Mod 尚未注册通用设置，或还未完成加载。");
+                ?? throw new InvalidOperationException("这个模组尚未注册通用设置，或还未完成加载。");
             UniqueID = id; Name = Text(Get(config,"ModManifest"),"Name"); Session = ++token;
             openedAtTitle = titleScreen();
             var options = Enumerate(Call(config,"GetAllOptions")).ToArray();
@@ -154,7 +154,7 @@ public sealed class GmcmSettings
         Run(() =>
         {
             if (config is null) return;
-            if (!CanReset) throw new InvalidOperationException("这个 Mod 含标题页专用选项，请回到标题页恢复默认。");
+            if (!CanReset) throw new InvalidOperationException("这个模组含标题页专用选项，请回到标题页恢复默认。");
             foreach (var binding in bindings) Call(binding.Option,"BeforeReset");
             Invoke(Get(config,"Reset"));
             foreach (var binding in bindings) Call(binding.Option,"AfterReset");

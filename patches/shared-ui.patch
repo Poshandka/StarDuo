@@ -1668,3 +1668,87 @@ diff --git a/scripts/build_stardew_wiki.mjs b/scripts/build_stardew_wiki.mjs
      entries: catalog,
      recipes,
  }) + "\n");
+diff --git a/dm/ios/Sources/ControllerHapticsTest.swift b/dm/ios/Sources/ControllerHapticsTest.swift
+--- a/dm/ios/Sources/ControllerHapticsTest.swift
++++ b/dm/ios/Sources/ControllerHapticsTest.swift
+@@ -42,5 +42,5 @@
+     var controller: GCController? { controllers.indices.contains(selection) ? controllers[selection] : nil }
+     var localities: [GCHapticsLocality] { (controller?.haptics?.supportedLocalities ?? []).sorted { $0.rawValue < $1.rawValue } }
+-    var localityNames: String { localities.map(\.rawValue).joined(separator: ", ") }
++    var localityNames: String { localities.map { residentText($0.rawValue) }.joined(separator: "、") }
+-
++
+     func refresh() {
+@@ -198,9 +198,9 @@
+                         Picker(residentText("Controller"), selection: $model.selection) {
+                             ForEach(model.controllers.indices, id: \.self) { i in
+-                                Text("\(i + 1). \(model.controllers[i].vendorName ?? "Controller")").tag(i)
++                                Text("\(i + 1). \(residentText(model.controllers[i].vendorName ?? "Controller"))").tag(i)
+                             }
+                         }.disabled(model.busy || model.comparison)
+                         if let c = model.controller {
+-                            LabeledContent(residentText("Controller type"), value: c.productCategory)
++                            LabeledContent(residentText("Controller type"), value: residentText(c.productCategory))
+                             Text(model.localityNames.isEmpty ? residentText("No vibration outputs reported") : model.localityNames)
+                                 .font(.footnote).foregroundStyle(.secondary)
+diff --git a/dm/ios/Sources/zh-Hans.lproj/ResidentMod.strings b/dm/ios/Sources/zh-Hans.lproj/ResidentMod.strings
+--- a/dm/ios/Sources/zh-Hans.lproj/ResidentMod.strings
++++ b/dm/ios/Sources/zh-Hans.lproj/ResidentMod.strings
+@@ -1,4 +1,17 @@
+ // Launcher tools localization.
+ "Controller vibration test" = "手柄震动自测";
++"Default" = "默认位置";
++"All" = "全部位置";
++"Handles" = "双侧握把";
++"Left Handle" = "左握把";
++"Right Handle" = "右握把";
++"Triggers" = "双侧扳机";
++"Left Trigger" = "左扳机";
++"Right Trigger" = "右扳机";
++"Extended Gamepad" = "标准手柄";
++"Gamepad" = "游戏手柄";
++"Generic Controller" = "通用手柄";
++"Micro Gamepad" = "迷你手柄";
++"HID Controller" = "通用手柄";
+ "Choose a test. Each effect lasts one second." = "请选择测试，每次持续 1 秒。";
+ "Connect your controller, then return here." = "请先连接手柄，再返回这里。";
+diff --git a/dm/ios/Sources/zh-Hans.lproj/SaveSync.strings b/dm/ios/Sources/zh-Hans.lproj/SaveSync.strings
+--- a/dm/ios/Sources/zh-Hans.lproj/SaveSync.strings
++++ b/dm/ios/Sources/zh-Hans.lproj/SaveSync.strings
+@@ -17,7 +17,7 @@
+ "Cloud save ready." = "存档检查完成，可以开始游戏；上传状态需单独确认。";
+ "Choose the same iCloud Drive folder on every device." = "请在每台设备上选择同一个 iCloud 云盘文件夹。";
+-"Share one complete island between iPad, iPhone and Mac. Choose an iCloud Drive folder once on each device." = "在 iPad、iPhone 和 Mac 之间共用一座完整岛屿。首次使用时，请在每台设备选择同一个 iCloud 云盘文件夹。";
++"Share one complete island between iPad, iPhone and Mac. Choose an iCloud Drive folder once on each device." = "要在 iPad、iPhone 和 Mac 之间续玩同一份农场存档，请在每台设备上选择同一个 iCloud 云盘文件夹。";
+ "Game saves stay local while playing. Each successful save sends a complete checkpoint to the selected folder. Three versions per device are kept." = "游戏在本机运行，每次保存成功后向同步文件夹发送完整存档快照。每台设备保留最近 3 个版本。";
+-"Play on one device at a time. Save and wait for iCloud Drive to finish before opening the game elsewhere. Different progress is kept for you to choose; it is never merged automatically." = "每次只在一台设备上玩。保存后等待 iCloud 云盘完成同步，再到另一台设备继续。出现不同进度时会保留两份，由你选择，不会自动合并岛屿。";
++"Play on one device at a time. Save and wait for iCloud Drive to finish before opening the game elsewhere. Different progress is kept for you to choose; it is never merged automatically." = "每次在一台设备上游玩。保存后请等待 iCloud 云盘同步完成，再到另一台设备继续。若两边进度不同，会保留两份农场存档供你选择。";
+ "Checkpoint saved to the cloud folder. Wait for iCloud Drive before switching devices." = "完整快照已写入同步文件夹。请等待 iCloud 云盘上传完成，再切换设备。";
+ "Wait for iCloud Drive to finish before switching devices." = "请等待 iCloud 云盘完成同步，再切换设备。";
+@@ -27,4 +27,5 @@
+ "Choose which save to continue" = "选择要继续玩的存档";
+ "Devices have different progress. Choose which complete save to use." = "设备上出现了不同进度，请选择要使用的完整存档。";
++"Different devices have different progress. Choose which complete save to use." = "两台设备的农场进度不同，请选择要继续的存档。";
+ "Devices have different progress. Your current local save will be backed up before replacement." = "设备上出现了不同进度。替换前会先备份本机当前存档。";
+ "Use this complete save?" = "使用这份完整存档？";
+@@ -66,5 +67,5 @@
+ "Checkpoint name" = "备份名称（可选）";
+ "Create checkpoint" = "创建命名备份";
+-"A named checkpoint contains the complete island and stays on this device. Restore before starting the game; your current save is backed up first." = "命名备份包含完整岛屿，保存在本机。请在开始游戏前恢复；恢复前会先备份当前进度。";
++"A named checkpoint contains the complete island and stays on this device. Restore before starting the game; your current save is backed up first." = "命名备份会把完整农场进度保存在本机。请在开始游戏前恢复，恢复前会先备份当前进度。";
+ "Save history" = "存档历史";
+ "Cross-device handoff" = "切换设备";
+@@ -72,5 +73,5 @@
+ "Refresh save status" = "刷新存档状态";
+ "Writing a checkpoint to the folder is separate from uploading it. An uploaded file does not confirm that another device has read it." = "写入同步文件夹和完成上传是两个步骤。即使系统确认上传，也不表示另一台设备已经读取。";
+-"Restore this complete island?" = "恢复这份完整岛屿存档？";
++"Restore this complete island?" = "恢复这份农场存档？";
+ "Delete this named checkpoint?" = "删除这份命名备份？";
+ "Restore" = "恢复";
+@@ -120,5 +121,5 @@
+ "The operation failed." = "操作失败。";
+ "Checkpoint folder" = "快照子文件夹";
+-"Checkpoints are .nxsave and .nxmeta files in the checkpoint folder. Original main.dat files are not overwritten." = "同步文件保存在上述子文件夹中，格式为 .nxsave 和 .nxmeta；不会覆盖原来的 main.dat 文件。";
++"Checkpoints are .nxsave and .nxmeta files in the checkpoint folder. Original main.dat files are not overwritten." = "备份文件以 .nxsave 和 .nxmeta 格式保存在上方的快照子文件夹中。";
+ "Complete checkpoint verified in the selected folder. iCloud upload is confirmed separately." = "完整快照已写入并校验同步文件夹；iCloud 上传状态需单独确认。";
+ "Local save matches a verified folder checkpoint. iCloud upload status is shown separately." = "本机存档与文件夹内的完整快照一致；iCloud 上传状态请看下方。";

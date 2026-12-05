@@ -226,7 +226,7 @@ public sealed class ModDiagnostics
             || record.CurrentMod is null || record.Error is null || record.SelectedIDs is null || record.Mods is null
             || record.Mods.Any(mod => mod is null || mod.UniqueID is null || mod.State is null || mod.Reason is null
                 || mod.Details is null || mod.LastError is null || mod.Version is null))
-            throw new InvalidDataException("The Mod diagnostic record is incomplete or uses an unsupported format.");
+            throw new InvalidDataException("模组诊断记录不完整，或格式不受支持。");
         return record;
     }
 }

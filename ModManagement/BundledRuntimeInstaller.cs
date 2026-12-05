@@ -45,28 +45,28 @@ public static class BundledRuntimeInstaller
         var timer = Stopwatch.StartNew();
         using var indexStream=File.OpenRead(indexPath);
         var index = JsonSerializer.Deserialize(indexStream,RuntimeIndexJson.Default.Index)
-            ?? throw new InvalidDataException("The bundled resource index is empty.");
+            ?? throw new InvalidDataException("安装包内的资源索引为空。");
         if (index.Format != "starduo-runtime-v1" || index.Files is null || index.Files.Length is 0 or >30000)
-            throw new InvalidDataException("The bundled resource index is invalid.");
+            throw new InvalidDataException("安装包内的资源索引无效。");
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var file in index.Files)
         {
-            if (file is null) throw new InvalidDataException("A bundled resource entry is empty.");
+            if (file is null) throw new InvalidDataException("安装包内有空的资源条目。");
             ValidatePath(file.Path);
             if (!seen.Add(file.Path) || file.Bytes < 0 || file.Sha256 is null || file.Sha256.Length != 64 || !file.Sha256.All(Uri.IsHexDigit))
-                throw new InvalidDataException("Invalid bundled resource entry: " + file.Path);
+                throw new InvalidDataException("安装包内的资源条目无效：" + file.Path);
         }
-        if (index.Id != Identity(index.Files)) throw new InvalidDataException("The bundled resource index checksum is invalid.");
+        if (index.Id != Identity(index.Files)) throw new InvalidDataException("安装包的资源索引校验失败。");
         sourceRoot = Path.GetFullPath(sourceRoot); destinationRoot = Path.GetFullPath(destinationRoot);
         Directory.CreateDirectory(destinationRoot);
         if ((File.GetAttributes(destinationRoot) & FileAttributes.ReparsePoint) != 0)
-            throw new InvalidDataException("The installed game directory must not be a link.");
+            throw new InvalidDataException("游戏安装目录不能是链接。");
         Receipt? previous = ReadReceipt(receiptPath);
         string pendingRoot = Path.Combine(Path.GetDirectoryName(receiptPath)!, "Pending");
         if (Directory.Exists(pendingRoot))
         {
             if ((File.GetAttributes(pendingRoot) & FileAttributes.ReparsePoint) != 0)
-                throw new InvalidDataException("The runtime staging directory must not be a link.");
+                throw new InvalidDataException("运行文件的临时目录不能是链接。");
             foreach (string temporary in Directory.EnumerateFiles(pendingRoot, "*.tmp")) File.Delete(temporary);
         }
         var old = previous?.Files.ToDictionary(x => x.File.Path, StringComparer.Ordinal)
@@ -86,7 +86,7 @@ public static class BundledRuntimeInstaller
             var file = new FileInfo(target);
             var attributes=file.Attributes;
             if(attributes!=(FileAttributes)(-1)&&(attributes&FileAttributes.ReparsePoint)!=0)
-                throw new InvalidDataException("A bundle-owned resource path contains a link: "+entry.Path);
+                throw new InvalidDataException("安装包的资源路径含有链接："+entry.Path);
             bool matches = file.Exists && file.Length == entry.Bytes;
             bool recorded = matches && old.TryGetValue(entry.Path, out var record)
                 && record.File == entry && record.ModifiedUtcTicks == file.LastWriteTimeUtc.Ticks;
@@ -157,7 +157,7 @@ public static class BundledRuntimeInstaller
         if (string.IsNullOrWhiteSpace(path) || path.StartsWith('/') || path.Contains('\\') || path.Contains(':')
             || path.Split('/').Any(x => x is "" or "." or "..")
             || new[] { "Mods", "Saves", "Checkpoints", "ModLibrary" }.Contains(path.Split('/')[0], StringComparer.OrdinalIgnoreCase))
-            throw new InvalidDataException("Invalid bundle-owned resource path: " + path);
+            throw new InvalidDataException("安装包的资源路径无效：" + path);
     }
 
     private static void NoLinks(string root, string relative, HashSet<string>? checkedPaths = null)
@@ -170,7 +170,7 @@ public static class BundledRuntimeInstaller
             try
             {
                 if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
-                    throw new InvalidDataException("A bundle-owned resource path contains a link: " + relative);
+                    throw new InvalidDataException("安装包的资源路径含有链接：" + relative);
                 checkedPaths?.Add(current);
             }
             catch (FileNotFoundException) { return; }
@@ -189,7 +189,7 @@ public static class BundledRuntimeInstaller
             File.Copy(source, temporary);
             cancellation.ThrowIfCancellationRequested();
             if (new FileInfo(temporary).Length != entry.Bytes || Hash(temporary) != entry.Sha256)
-                throw new InvalidDataException("Bundled resource checksum failed: " + entry.Path);
+                throw new InvalidDataException("安装包内的资源文件校验失败：" + entry.Path);
             File.Move(temporary, target, overwrite: true);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }

@@ -36,6 +36,12 @@ public static class ManagedDetours
             ?? throw new MissingMethodException(method.DeclaringType.FullName, mapping.MethodName);
 
     public static void Install(MethodBase method, MethodBase replacement)
+        => InstallCore(method, replacement, null);
+
+    public static void InstallPatched(MethodBase method, MethodBase replacement, object patchInfo)
+        => InstallCore(method, replacement, patchInfo);
+
+    private static void InstallCore(MethodBase method, MethodBase replacement, object? patchInfo)
     {
         var mapping = method.GetCustomAttribute<OriginalBodyAttribute>()
             ?? throw new PlatformNotSupportedException($"Method has no prepared managed entry point: {method.DeclaringType?.FullName}.{method.Name}");
@@ -45,6 +51,23 @@ public static class ManagedDetours
             throw new ArgumentException("Replacement must be a managed method.", nameof(replacement));
         Console.WriteLine($"[StarDuo detour] {method.DeclaringType?.FullName}.{method.Name} -> {target.Name}");
         var callback = target.CreateDelegate(slot.FieldType);
+        if (method.Name == "DrawTile" && method.DeclaringType.FullName == "xTile.Display.XnaDisplayDevice"
+            && method.DeclaringType.GetField("__StarDuo_SoleTileFilter", Members) is { } recognized)
+            recognized.SetValue(null, IsSoleMarkedTileFilter(patchInfo) ? callback : null);
         slot.SetValue(null, callback);
+    }
+
+    private static bool IsSoleMarkedTileFilter(object? info)
+    {
+        if (info is null) return false;
+        var type = info.GetType();
+        foreach (var name in new[] { "postfixes", "transpilers", "finalizers", "innerprefixes", "innerpostfixes" })
+            if (type.GetField(name, Members)?.GetValue(info) is not Array { Length: 0 }) return false;
+        if (type.GetField("prefixes", Members)?.GetValue(info) is not Array { Length: 1 } prefixes
+            || prefixes.GetValue(0) is not { } patch
+            || patch.GetType().GetProperty("PatchMethod", Members)?.GetValue(patch) is not MethodInfo prefix)
+            return false;
+        return prefix.Name == "Prefix" && prefix.DeclaringType?.FullName == "DynamicShader.Core.Patches.MapTileDrawPatches"
+            && prefix.DeclaringType.GetField("__StarDuo_HasTileCandidates", Members)?.IsLiteral == true;
     }
 }

@@ -181,8 +181,8 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
         bool hasRunningGame = gameWindow is not null;
         var checkpoints = hasRunningGame ? (false, false) : CheckpointLaunchOptions();
         if (!NativeLauncher.Show(Window!.RootViewController!, () => RequestGame(scene),
-            () => LauncherModManager(scene), checkpoints, hasRunningGame))
-            throw new InvalidDataException("The bundled Stardew launcher is missing or invalid.");
+            importOnOpen => LauncherModManager(scene, importOnOpen), checkpoints, hasRunningGame))
+            throw new InvalidDataException("安装包内的 Stardew 启动界面缺失或损坏。");
         launcherState = LauncherState.Settings;
         Save("launcher-ready");
     }
@@ -309,7 +309,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
                 {
                     if (await Task.WhenAny(install, prepareMods) == install && generation == launchGeneration
                         && install.IsCompletedSuccessfully && !prepareMods.IsCompleted)
-                        loading?.Show("正在准备 Mod…");
+                        loading?.Show("正在准备模组…");
                     await Task.WhenAll(install, prepareMods);
                 }
                 var resources = await install;
@@ -330,7 +330,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
             {
                 if (prepareMods is not null)
                 {
-                    if (!prepareMods.IsCompleted) loading?.Show("正在准备 Mod…");
+                    if (!prepareMods.IsCompleted) loading?.Show("正在准备模组…");
                     var prepared = await prepareMods;
                     if (generation != launchGeneration) return;
                     modLibrary = prepared.Library;
@@ -380,11 +380,11 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
         return (false,false);
 #endif
     }
-    private UIViewController LauncherModManager(UIWindowScene scene)
+    private UIViewController LauncherModManager(UIWindowScene scene, bool importOnOpen)
     {
         string bundleRoot = NSBundle.MainBundle.BundlePath;
         return new UINavigationController(new ModLibraryController(() => GetModLibrary(bundleRoot),
-            NativeLauncher.CloseMods, gameRunning: true, diagnostics: diagnostics, diagnose: () => ShowRecovery(scene)));
+            NativeLauncher.CloseMods, gameRunning: true, diagnostics: diagnostics, diagnose: () => ShowRecovery(scene), importOnOpen: importOnOpen));
     }
 
     private ModLibrary GetModLibrary(string bundleRoot)
@@ -467,7 +467,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
                 using var input = File.OpenRead(gameDll);
                 var actual = Convert.ToHexString(SHA256.HashData(input)).ToLowerInvariant();
                 if (actual != expected.RootElement.GetProperty("preparedSHA256").GetString())
-                    throw new InvalidDataException("The staged game core does not match this private precompiled test build.");
+                    throw new InvalidDataException("游戏核心与此版本不匹配，请检查安装包。");
                 report["precompiledGameSHA256"] = actual;
             }
             Step("coreVerification");
@@ -496,7 +496,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
             if (Environment.GetEnvironmentVariable("STARDUO_NATIVE_UI") != "0")
             {
                 var lz4 = NativeLz4Library();
-                if (lz4 == IntPtr.Zero) throw new DllNotFoundException("The linked LAN compression entry points are unavailable.");
+                if (lz4 == IntPtr.Zero) throw new DllNotFoundException("局域网连接所需的压缩接口不可用。");
                 NativeLibrary.SetDllImportResolver(gameAssembly, (name, assembly, path) => name == "liblwjgl_lz4" ? lz4 : IntPtr.Zero);
                 report["lanCompressionLinked"] = true;
                 var codecType = gameAssembly.GetType("StardewValley.Network.Compress.LZ4NetCompression", true)!;
@@ -504,7 +504,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
                 var input = Enumerable.Range(0, 65536).Select(index => (byte)(index / 7 % 251)).ToArray();
                 var packed = (byte[])codecType.GetMethod("CompressAbove")!.Invoke(codec, [input, 256])!;
                 var unpacked = (byte[])codecType.GetMethod("DecompressBytes")!.Invoke(codec, [packed])!;
-                if (!input.SequenceEqual(unpacked)) throw new InvalidDataException("The original LAN codec failed its native round-trip check.");
+                if (!input.SequenceEqual(unpacked)) throw new InvalidDataException("局域网数据的压缩与解压校验失败。");
                 report["lanCompressionSelfTest"] = new { inputBytes = input.Length, packedBytes = packed.Length, passed = true };
             }
             Step("lanCodecInitialization");
@@ -536,7 +536,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
                 var sdk = Activator.CreateInstance(nullSdkType);
                 var field = program.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
                     .SingleOrDefault(candidate => candidate.FieldType.IsAssignableFrom(nullSdkType));
-                if (field is null) throw new MissingFieldException("No SDK helper storage was found for the game's offline SDK implementation.");
+                if (field is null) throw new MissingFieldException("无法初始化游戏的离线服务。");
                 field.SetValue(null, sdk);
                 report["sdkImplementation"] = nullSdkType.FullName;
             }
@@ -583,12 +583,12 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
                 }
                 report["smapiAssembly"] = smapi.FullName;
                 Save("smapi-constructed");
-                loading?.Show("正在加载游戏画面和 Mod…");
+                loading?.Show("正在加载游戏画面和模组…");
                 loadClock.Restart();
                 core.GetMethod("RunInteractively")!.Invoke(smapiCore, null);
                 Step("smapiRunAndFirstAssets");
                 game = core.GetField("Game", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance)?.GetValue(smapiCore) as Game
-                    ?? throw new InvalidOperationException("SMAPI did not initialize a game. Inspect its generated log for the cause.");
+                    ?? throw new InvalidOperationException("SMAPI 未能启动游戏，具体原因请查看 SMAPI 日志。");
             }
             else
             {
@@ -598,7 +598,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
                 if (!Maintenance) diagnostics!.Notify("", "ready", "", "");
             }
             gameWindow = game.Services.GetService(typeof(UIWindow)) as UIWindow
-                ?? throw new InvalidOperationException("The iOS graphics platform did not provide its window.");
+                ?? throw new InvalidOperationException("无法获取 iOS 游戏窗口。");
             gameWindow.WindowScene = scene;
             Window = gameWindow;
 #if STARDUO_NATIVE_UI

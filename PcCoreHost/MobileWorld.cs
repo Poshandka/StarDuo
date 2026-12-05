@@ -5,6 +5,7 @@ using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
 using StardewValley;
+using StardewValley.Buildings;
 using StardewValley.Menus;
 using StardewValley.Monsters;
 using StardewValley.Objects;
@@ -15,9 +16,14 @@ using SObject=StardewValley.Object;
 /// <summary>Mobile intents driven through the PC game's collision, input and tool APIs.</summary>
 internal sealed class MobileWorld
 {
-    internal enum Intent { Walk, Check, Talk, Chest, Exit, Approach, Seed, Gather, CollectDrop, Axe, Pick, Hoe, Water, Weed, Grass, Weapon }
-    private sealed record Target(Point Tile,Intent Action=Intent.Walk,NPC? Actor=null,object? Subject=null,Item? Seed=null,bool Quiet=false,Vector2? GroundPoint=null,bool FromApproach=false);
+    internal enum Intent { Walk, Check, Talk, Chest, Exit, Approach, Seed, Gather, CollectDrop, LoadMachine, Axe, Pick, Hoe, Water, Weed, Grass, Weapon }
+    private sealed record Target(Point Tile,Intent Action=Intent.Walk,NPC? Actor=null,object? Subject=null,Item? Input=null,bool Quiet=false,Vector2? GroundPoint=null,bool FromApproach=false,bool AllowNearbyExit=true)
+    {
+        // An unreachable control can be approached, but it must not activate a different door.
+        public Target Approach()=>new(Tile,Intent.Approach,Quiet:Quiet,AllowNearbyExit:AllowNearbyExit && Action is (Intent.Walk or Intent.Approach or Intent.Exit));
+    }
     private static MobileWorld? current;
+    [ThreadStatic] private static bool checkingTouchAction;
     private readonly List<Point> route=[];
     private readonly List<Vector2> steering=[];
     private readonly List<Rectangle> characterBounds=[];
@@ -63,6 +69,10 @@ internal sealed class MobileWorld
     public bool Walking=>target!=null&&next<route.Count;
     public static bool Ready=>Game1.gameMode==3&&Game1.player!=null&&Game1.currentLocation?.Map!=null;
     public static bool WorldInput=>Ready&&CompanionMenus.AllowsWorld&&!Game1.eventUp&&Game1.currentMinigame==null&&!Game1.fadeToBlack;
+    private static bool CanNavigate=>WorldInput || (Ready && Game1.eventUp &&
+        Game1.CurrentEvent is { isFestival:true, playerControlSequence:true } && Game1.player.CanMove &&
+        Game1.activeClickableMenu==null && Game1.currentMinigame==null && !Game1.dialogueUp &&
+        !Game1.freezeControls && !Game1.fadeToBlack && Game1.locationRequest==null);
     public MobileWorld(){current=this;}
     public int PointerMode
     {
@@ -72,7 +82,7 @@ internal sealed class MobileWorld
                 if(ReadField<Response[]>(dialogue,"responses") is not {Length:>0})return 2;
                 if(CompanionMenus.ShowsWorldDialogue)return 6;
             }
-            return WorldInput?1:0;
+            return CanNavigate?1:0;
         }
     }
     public object Diagnostic=>new {walking=Walking,action=target?.Action.ToString(),tile=target?.Tile.ToString(),
@@ -129,7 +139,7 @@ internal sealed class MobileWorld
         if(name=="world.preview")
         {
             pressedLocation=Ready?Game1.currentLocation:null;
-            showPress=WorldInput&&Game1.fadeToBlackAlpha<=0 && GamePad.GetHostedManualState().ThumbSticks.Left.LengthSquared()<=.01f;
+            showPress=CanNavigate&&Game1.fadeToBlackAlpha<=0 && GamePad.GetHostedManualState().ThumbSticks.Left.LengthSquared()<=.01f;
             if(showPress)pressedTile=TileAt(WorldPoint((ulong)argument));
             return true;
         }
@@ -182,7 +192,7 @@ internal sealed class MobileWorld
         if(name is "world.tap" or "world.drag" or "world.hold")
         {
             showPress=false;
-            if(!WorldInput||Game1.fadeToBlackAlpha>0||(pressedLocation!=null&&pressedLocation!=Game1.currentLocation))return true;
+            if(!CanNavigate||Game1.fadeToBlackAlpha>0||(pressedLocation!=null&&pressedLocation!=Game1.currentLocation))return true;
             var manual=GamePad.GetHostedManualState();
             if(manual.ThumbSticks.Left.LengthSquared()>.01f)return true;
             pending=true;pendingPoint=WorldPoint((ulong)argument);pendingLocation=Game1.currentLocation;
@@ -256,7 +266,7 @@ internal sealed class MobileWorld
         }
         if(markerState!=0)
         {
-            if(Game1.currentLocation!=markerLocation||Game1.fadeToBlack||Game1.eventUp)markerState=0;
+            if(Game1.currentLocation!=markerLocation||Game1.fadeToBlack||(Game1.eventUp&&!CanNavigate))markerState=0;
             else if(target is {Quiet:false} && target.Tile==markerTile)
                 markerUntil=Math.Max(markerUntil,clock+.35);
             else if(clock>=markerUntil)markerState=0;
@@ -285,7 +295,11 @@ internal sealed class MobileWorld
         bool manual=input.ThumbSticks.Left.LengthSquared()>.01f||input.DPad.Up==ButtonState.Pressed||
             input.DPad.Down==ButtonState.Pressed||input.DPad.Left==ButtonState.Pressed||input.DPad.Right==ButtonState.Pressed;
         if(manual)Cancel();
-        if(!WorldInput){ClearTapSearch();pending=showPress=false;GamePad.SetHostedAssistance(Vector2.Zero);return;}
+        if(!CanNavigate){
+            if(Game1.eventUp && (target!=null || tapSearch!=null || pending || held || dragging))Cancel();
+            else {ClearTapSearch();pending=showPress=false;GamePad.SetHostedAssistance(Vector2.Zero);}
+            return;
+        }
         if(pending && pendingLocation!=Game1.currentLocation)pending=false;
         if(pending||target!=null||tapSearch!=null)RefreshCharacterBounds();
         if(pending&&(!pendingQuiet||!dragging||ticks-lastPlan>=2))
@@ -350,10 +364,82 @@ internal sealed class MobileWorld
     private static bool GroundHoe(Point tile)=>MapTile(tile)&&ObjectAt(tile)==null&&FeatureAt(tile)==null&&
         Game1.currentLocation.doesTileHaveProperty(tile.X,tile.Y,"Diggable","Back")!=null;
     private static string? TileAction(Point tile)=>MapTile(tile)?Game1.currentLocation.doesTileHaveProperty(tile.X,tile.Y,"Action","Buildings"):null;
+    // ShippingBin implements doAction directly without advertising a building action tile.
+    private static bool ShippingBinTile(Building? building,Point tile)=>
+        building is ShippingBin && tile.Y==building.tileY.Value && building.occupiesTile(tile.X,tile.Y);
+    private static Target? ReadyMachineAt(Vector2 point,Point tile)
+    {
+        // Object.draw puts the product bubble above its machine. Adjacent bubbles
+        // can overlap at the edges, so prefer the closest visible icon.
+        Target? best=null;
+        float closest=float.MaxValue;
+        float bob=4f*(float)Math.Round(Math.Sin(Game1.currentGameTime.TotalGameTime.TotalMilliseconds/250),2);
+        for(int y=tile.Y+1;y<=tile.Y+2;y++)
+        for(int x=(int)MathF.Floor((point.X-72)/64)+1;x<=(int)MathF.Floor((point.X+8)/64);x++)
+        {
+            var machineTile=new Point(x,y);
+            if(ObjectAt(machineTile) is not {isTemporarilyInvisible:false, readyForHarvest.Value:true, heldObject.Value:not null} machine)continue;
+            var relative=point-new Vector2(x*64-8,y*64-112+bob);
+            if(relative.Y<0 || relative.Y>=96)continue;
+            float distance=Vector2.DistanceSquared(relative,new Vector2(40,40));
+            if(distance<=closest){closest=distance;best=new(machineTile,Intent.Check,Subject:machine);}
+        }
+        return best;
+    }
+    private static bool HasRaisedAction(Point tile,Point below)
+    {
+        var map=Game1.currentLocation;
+        if(!MapTile(tile)||!MapTile(below))return false;
+        var action=TileAction(below);
+        if(action=="Mailbox"||action?.StartsWith("Billboard ",StringComparison.Ordinal)==true)return true;
+        // A map action may be at the base of a two-row sign. A plain path above
+        // an action is still walkable unless the map actually draws a fixture there.
+        if(action!=null && (map.getTileIndexAt(tile,"Buildings")>=0 || map.getTileIndexAt(tile,"Front")>=0 ||
+            map.getTileIndexAt(tile,"AlwaysFront")>=0))return true;
+        foreach(var building in map.buildings)
+        {
+            if(ShippingBinTile(building,below))return true;
+            if(!building.isActionableTile(below.X,below.Y,Game1.player))continue;
+            if(building.occupiesTile(tile.X,tile.Y))return true;
+            var local=below-new Point(building.tileX.Value,building.tileY.Value);
+            if(building.GetData()?.GetActionAtTile(local.X,local.Y)=="Mailbox")return true;
+        }
+        return false;
+    }
+    private static bool HitActor(NPC npc,Vector2 point)
+    {
+        if(npc.IsInvisible)return false;
+        var body=npc.GetBoundingBox();body.Y-=64;body.Height+=64;
+        return body.Contains(point);
+    }
     private static Target Classify(Vector2 point,bool quiet)
     {
         var tile=TileAt(point);
         if(quiet)return new(tile,Quiet:true,GroundPoint:point);
+        if(Game1.CurrentEvent is { isFestival:true } festival){
+            foreach(var actor in festival.actors)
+                if(HitActor(actor,point))return new(actor.TilePoint,Intent.Talk,actor,festival,AllowNearbyExit:false);
+            if(MapTile(tile)){
+                var box=new Rectangle(tile.X*64,tile.Y*64,64,64);
+                var location=Game1.currentLocation;
+                // Festival props and booths use Event.checkAction, including stalls
+                // whose Buildings tiles have no Action property.
+                if(TileAction(tile)!=null || ObjectAt(tile)!=null || festival.festivalProps.Any(prop=>prop.isColliding(box)) ||
+                    (location.getTileIndexAt(tile,"Buildings")>=0 && !location.isTilePassable(new xTile.Dimensions.Location(tile.X,tile.Y),Game1.viewport)))
+                    return new(tile,Intent.Check,Subject:festival,AllowNearbyExit:false);
+            }
+            return new(tile,GroundPoint:point,AllowNearbyExit:false);
+        }
+        if(Game1.currentLocation is Farm && Game1.mailbox.Count>0)
+        {
+            // Farm.draw positions the 20x24 unread bubble above the current
+            // player's mailbox, including a farmhand's cabin or a moved house.
+            var mailbox=Game1.player.getMailboxPosition();
+            float bob=4f*(float)Math.Round(Math.Sin(Game1.currentGameTime.TotalGameTime.TotalMilliseconds/250),2);
+            var relative=point-new Vector2(mailbox.X*64,mailbox.Y*64-144+bob);
+            if(relative.X>=0 && relative.X<80 && relative.Y>=0 && relative.Y<96)
+                return new(mailbox,Intent.Check);
+        }
         // Chunks also represent sparks and tool animations. Only target real loot.
         Chunk? closest=null;float nearest=32*32;
         foreach(var debris in Game1.currentLocation.debris){
@@ -366,10 +452,9 @@ internal sealed class MobileWorld
         if(closest!=null)return new(DropTile(closest),Intent.CollectDrop,Subject:closest);
         foreach(var npc in Game1.currentLocation.characters)
         {
-            if(npc.IsInvisible)continue;
-            var body=npc.GetBoundingBox();body.Y-=64;body.Height+=64;
-            if(body.Contains(point))return new(npc.TilePoint,npc is Monster?Intent.Weapon:Intent.Talk,npc,npc);
+            if(HitActor(npc,point))return new(npc.TilePoint,npc is Monster?Intent.Weapon:Intent.Talk,npc,npc);
         }
+        if(ReadyMachineAt(point,tile) is {} product)return product;
         if(FeatureAt(tile) is Tree tree)return new(tile,Intent.Axe,Subject:tree);
         if(FeatureAt(tile) is FruitTree fruit)return new(tile,fruit.fruit.Count>0?Intent.Gather:Intent.Axe,Subject:fruit);
         if(FeatureAt(tile) is Grass grass)return new(tile,Intent.Grass,Subject:grass);
@@ -385,15 +470,24 @@ internal sealed class MobileWorld
             if(obj.IsBreakableStone())return new(tile,Intent.Pick,Subject:obj);
             if(obj.IsSpawnedObject)return new(tile,Intent.Gather,Subject:obj);
             if(obj.checkForAction(Game1.player,true))return new(tile,Intent.Check,Subject:obj);
+            if(!obj.isTemporarilyInvisible && Game1.player.ActiveObject is {} input && obj.GetMachineData()!=null)
+                return new(tile,Intent.LoadMachine,Subject:obj,Input:input);
         }
-        var action=TileAction(tile);
-        if(action!=null)return new(tile,Intent.Check);
+        if(TileAction(tile)!=null)return new(tile,Intent.Check);
         var dirt=Game1.currentLocation.GetHoeDirtAtTile(Vector(tile));
         if(dirt?.readyForHarvest()==true&&dirt.crop?.GetHarvestMethod()==StardewValley.GameData.Crops.HarvestMethod.Grab)
             return new(tile,Intent.Gather,Subject:dirt);
         if(Game1.player.ActiveObject is SObject seed&&seed.Category==-74&&dirt!=null)
-            return new(tile,Intent.Seed,Subject:dirt,Seed:seed);
+            return new(tile,Intent.Seed,Subject:dirt,Input:seed);
         if(dirt?.state.Value==0)return new(tile,Intent.Water,Subject:dirt);
+        var map=Game1.currentLocation;
+        if(MapTile(tile) && (map.isActionableTile(tile.X,tile.Y,Game1.player) ||
+            ShippingBinTile(map.getBuildingAt(Vector(tile)),tile)))
+            return new(tile,Intent.Check);
+        var below=new Point(tile.X,tile.Y+1);
+        if(map.GetFridgePosition() is Point fridge && (tile==fridge || below==fridge))
+            return new(fridge,Intent.Check);
+        if(HasRaisedAction(tile,below))return new(below,Intent.Check);
         var entrance=NearbyEntrance(tile,point);
         if(entrance!=null)return entrance;
         if(Game1.player.CurrentTool is Hoe&&GroundHoe(tile))return new(tile,Intent.Hoe);
@@ -444,6 +538,8 @@ internal sealed class MobileWorld
     }
     private static bool Valid(Target value)
     {
+        if(value.Subject is Event festival)return ReferenceEquals(Game1.CurrentEvent,festival) &&
+            (value.Actor==null || festival.actors.Contains(value.Actor));
         if(value.Subject is Chunk chunk)return Game1.currentLocation.debris.Any(d=>Collectible(d)&&d.Chunks.Contains(chunk));
         if(value.Actor!=null)return Game1.currentLocation.characters.Contains(value.Actor) &&
             (value.Actor is not Monster monster||monster.Health>0);
@@ -479,13 +575,19 @@ internal sealed class MobileWorld
     }
     private static bool NeedsTool(Intent action)=>action>=Intent.Axe;
     private static bool SameTarget(Target candidate,Target? active)=>active!=null&&candidate.Tile==active.Tile&&
-        candidate.Action==active.Action&&candidate.Subject==active.Subject&&candidate.Seed==active.Seed&&candidate.Quiet==active.Quiet;
+        candidate.Action==active.Action&&candidate.Subject==active.Subject&&candidate.Input==active.Input&&candidate.Quiet==active.Quiet;
+    private static bool CanLoadMachine(Target value)=>
+        value.Subject is SObject machine && !machine.isTemporarilyInvisible &&
+        value.Input is SObject input && ReferenceEquals(input,Game1.player.ActiveObject) &&
+        machine.GetMachineData() is {} data &&
+        machine.PlaceInMachine(data,input,probe:true,Game1.player,showMessages:false,playSounds:false);
     private static Target ResolveTarget(Target value)
     {
-        bool unavailable=(value.Action==Intent.Seed&&(!(value.Seed is SObject seed)||
+        bool unavailable=(value.Action==Intent.LoadMachine&&!CanLoadMachine(value))||
+            (value.Action==Intent.Seed&&(!(value.Input is SObject seed)||
             Game1.currentLocation.GetHoeDirtAtTile(Vector(value.Tile))?.canPlantThisSeedHere(seed.ItemId)!=true))||
             (NeedsTool(value.Action)&&FindTool(value.Action)<0)||(value.Action!=Intent.Walk&&!Valid(value));
-        return unavailable?new(value.Tile,Intent.Approach,Quiet:value.Quiet):value;
+        return unavailable?value.Approach():value;
     }
     private void BeginTapSearch(Target value,long requestedAt)
     {
@@ -516,7 +618,7 @@ internal sealed class MobileWorld
             if(Walking){walkingSince=requestTime;walkStart=Game1.player.Position;}
         }
         else if(value.Action!=Intent.Approach)
-            BeginTapSearch(new(value.Tile,Intent.Approach,Quiet:value.Quiet),requestTime);
+            BeginTapSearch(value.Approach(),requestTime);
         else
         {
             ClearTapSearch();
@@ -529,7 +631,7 @@ internal sealed class MobileWorld
         var plan=Plan(value);
         if(plan==null&&value.Action!=Intent.Approach)
         {
-            value=new(value.Tile,Intent.Approach,Quiet:value.Quiet);
+            value=value.Approach();
             plan=Plan(value);
         }
         if(plan==null){Cancel();Mark(value,false);return;}
@@ -538,7 +640,7 @@ internal sealed class MobileWorld
     private void ApplyRoute(Target value,List<Point> plan)
     {
         if(value.Action==Intent.Walk&&(plan.Count==0?Game1.player.TilePoint:plan[^1])!=value.Tile)
-            value=new(value.Tile,Intent.Approach,Quiet:value.Quiet);
+            value=value.Approach();
         Mark(value,true);
         if(plan.Count==0&&value.Action is Intent.Walk or Intent.Approach){Cancel();FinishGroundRoute(value);return;}
         StartRoute(value,plan);
@@ -551,7 +653,7 @@ internal sealed class MobileWorld
     private void FinishGroundRoute(Target arrived)
     {
         target=null;
-        if(arrived.Action!=Intent.Approach || arrived.Quiet || !WorldInput)return;
+        if(arrived.Action!=Intent.Approach || !arrived.AllowNearbyExit || arrived.Quiet || !WorldInput)return;
         // Only consider exits beside the spot actually reached. A wall must
         // not turn a tap into a long detour to a door on its other side.
         List<Point>? lastSteps=null;
@@ -693,14 +795,18 @@ internal sealed class MobileWorld
     {
         characterBounds.Clear();
         var mount=Game1.player.mount;
-        foreach(var npc in Game1.currentLocation.characters)
+        void Include(NPC npc)
         {
             if(npc.IsInvisible||npc.farmerPassesThrough||ReferenceEquals(npc,mount)||
-                npc is Monster monster && (monster.Health<=0||monster.isGlider.Value))continue;
+                npc is Monster monster && (monster.Health<=0||monster.isGlider.Value))return;
             var bounds=npc.GetBoundingBox();
             if(npc.layingDown){bounds.Y-=64;bounds.Height+=64;}
             characterBounds.Add(bounds);
         }
+        if(Game1.CurrentEvent is { isFestival:true } festival)
+            foreach(var actor in festival.actors)Include(actor);
+        else
+            foreach(var npc in Game1.currentLocation.characters)Include(npc);
     }
     private bool CharactersBlock(Vector2 from,Vector2 to,Vector2 feet,Rectangle body)
     {
@@ -856,7 +962,7 @@ internal sealed class MobileWorld
         {
             var retry=!replanned?Plan(target,detour:true):null;replanned=true;stalled=0;
             if(retry!=null){route.Clear();route.AddRange(retry);next=0;steeringNode=-1;}
-            else if(target.Action!=Intent.Approach&&!target.FromApproach){Request(new(target.Tile,Intent.Approach,Quiet:target.Quiet));}
+            else if(target.Action!=Intent.Approach&&!target.FromApproach){Request(target.Approach());}
             else{var failed=target;Cancel();Mark(failed,false);}
         }
     }
@@ -891,7 +997,8 @@ internal sealed class MobileWorld
             // collection audio and inventory capacity, including in multiplayer.
             held=false;return true;
         }
-        if(value.Action==Intent.Seed&&!ReferenceEquals(value.Seed,Game1.player.ActiveObject)){held=false;Mark(value,false);return true;}
+        if((value.Action==Intent.Seed&&!ReferenceEquals(value.Input,Game1.player.ActiveObject)) ||
+            (value.Action==Intent.LoadMachine&&!CanLoadMachine(value))){held=false;Mark(value,false);return true;}
         var tile=value.Actor?.TilePoint??value.Tile;
         if(Distance(Game1.player.TilePoint,tile)>1)
         {
@@ -901,6 +1008,11 @@ internal sealed class MobileWorld
         if(value.Subject is Tree {falling.Value:true})return false;
         var farmer=Game1.player;var from=farmer.TilePoint;
         if(tile!=from)farmer.faceDirection(tile.X>from.X?1:tile.X<from.X?3:tile.Y>from.Y?2:0);
+        if(value.Subject is Event){
+            held=false;
+            if(!Game1.currentLocation.checkAction(new xTile.Dimensions.Location(tile.X,tile.Y),Game1.viewport,farmer))Mark(value,false);
+            return true;
+        }
         if(value.Action==Intent.Gather){
             held=false;
             bool collected=value.Subject is TerrainFeature terrain?terrain.performUseAction(Vector(tile)):
@@ -917,7 +1029,7 @@ internal sealed class MobileWorld
             if(farmer.canReleaseTool)farmer.EndUsingTool();swings++;
             return true;
         }
-        if(value.Action==Intent.Seed&&value.Seed is SObject seed)
+        if(value.Action==Intent.Seed&&value.Input is SObject seed)
             return Utility.tryToPlaceItem(Game1.currentLocation,seed,tile.X*64+32,tile.Y*64+32);
         if(value.Actor!=null)return value.Actor.checkAction(farmer,Game1.currentLocation);
         if(value.Subject is Chest chest)
@@ -927,8 +1039,24 @@ internal sealed class MobileWorld
             var callback=(Action)open.CreateDelegate(typeof(Action),chest);
             mutex.RequestLock(callback);return true;
         }
-        if(value.Action==Intent.Check)return Game1.currentLocation.checkAction(new xTile.Dimensions.Location(tile.X,tile.Y),Game1.viewport,farmer);
+        if(value.Action is Intent.Check or Intent.LoadMachine)
+        {
+            held=false;
+            // Dispatch one native action at the resolved tile. Some buildings
+            // require a fresh action-button edge to open even when checkAction is called.
+            bool previous=checkingTouchAction;
+            checkingTouchAction=true;
+            try { if(!Game1.tryToCheckAt(Vector(tile),farmer))Mark(value,false); }
+            finally { checkingTouchAction=previous; }
+            return true;
+        }
         return true;
+    }
+    public static bool TouchActionPressed(ref bool __result)
+    {
+        if(!checkingTouchAction)return true;
+        __result=true;
+        return false;
     }
     private void Fight()
     {
@@ -957,7 +1085,7 @@ internal sealed class MobileWorld
     }
     private void DrawMarker(SpriteBatch batch)
     {
-        if(!WorldInput||dragging||Game1.fadeToBlackAlpha>0)return;
+        if(!CanNavigate||dragging||Game1.fadeToBlackAlpha>0)return;
         bool preview=showPress&&pressedLocation==Game1.currentLocation;
         bool planning=tapDestination!=null&&location==Game1.currentLocation;
         if(!preview&&!planning&&(markerState==0||markerLocation!=Game1.currentLocation))return;

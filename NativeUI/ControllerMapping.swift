@@ -1,32 +1,31 @@
 import SwiftUI
 
-// Order matches the controller bits passed to Stardew by the input adapter.
-private let controllerKeys: [(game: String, source: String, legends: String)] = [
-    ("A", "右面键", "Xbox B · PS ○ · Switch A"),
-    ("B", "下面键", "Xbox A · PS × · Switch B"),
-    ("X", "上面键", "Xbox Y · PS △ · Switch X"),
-    ("Y", "左面键", "Xbox X · PS □ · Switch Y"),
-    ("L3", "左摇杆按下", "LS · L3"),
-    ("R3", "右摇杆按下", "RS · R3"),
-    ("L", "左肩键", "LB · L1 · L"),
-    ("R", "右肩键", "RB · R1 · R"),
-    ("ZL", "左扳机", "LT · L2 · ZL"),
-    ("ZR", "右扳机", "RT · R2 · ZR"),
-    ("＋", "菜单键", "Menu · Options · ＋"),
-    ("−", "辅助菜单键", "View · Create · −"),
-    ("方向左", "方向左", ""),
-    ("方向上", "方向上", ""),
-    ("方向右", "方向右", ""),
-    ("方向下", "方向下", "")
+// Source indices are stable across updates so existing custom bindings retain their actions.
+private let controllerKeys: [(source: String, legends: String)] = [
+    ("右面键", "Xbox B · PS ○ · Switch A"),
+    ("下面键", "Xbox A · PS × · Switch B"),
+    ("上面键", "Xbox Y · PS △ · Switch X"),
+    ("左面键", "Xbox X · PS □ · Switch Y"),
+    ("左摇杆按下", "LS · L3"),
+    ("右摇杆按下", "RS · R3"),
+    ("左肩键", "LB · L1 · L"),
+    ("右肩键", "RB · R1 · R"),
+    ("左扳机", "LT · L2 · ZL"),
+    ("右扳机", "RT · R2 · ZR"),
+    ("菜单键", "Menu · Options · ＋"),
+    ("辅助菜单键", "View · Create · −"),
+    ("方向左", ""), ("方向上", ""), ("方向右", ""), ("方向下", "")
 ]
+private let controllerDefaults = controllerKeys.indices.map { Int(starduo_controller_default_target(Int32($0))) }
+let stardewPadLegends = controllerKeys.indices.compactMap { starduo_controller_game_label(Int32($0)) }
 private let controllerGroups = [
-    ("面键", [0, 1, 2, 3]), ("肩键与扳机", [6, 7, 8, 9]),
+    ("面键", [1, 0, 3, 2]), ("肩键与扳机", [6, 7, 8, 9]),
     ("摇杆按压与菜单", [4, 5, 10, 11]), ("方向键", [12, 13, 14, 15])
 ]
 
 struct ControllerMappingEditor: View {
     @Environment(\.dismiss) private var dismiss
-    @State private var targets = Array(controllerKeys.indices)
+    @State private var targets = controllerDefaults
     @State private var path: [Int] = []
     @State private var confirmingReset = false
     @State private var visible = false
@@ -36,7 +35,8 @@ struct ControllerMappingEditor: View {
     }
 
     private func targetName(_ index: Int) -> String {
-        controllerKeys.indices.contains(index) ? controllerKeys[index].game : "不绑定"
+        guard controllerKeys.indices.contains(index) else { return "不绑定" }
+        return starduo_controller_game_label(Int32(index)) ?? controllerKeys[index].source
     }
 
     var body: some View {
@@ -70,7 +70,7 @@ struct ControllerMappingEditor: View {
                 }
                 Section {
                     Button("恢复默认映射", role: .destructive) { confirmingReset = true }
-                        .disabled(targets.elementsEqual(controllerKeys.indices))
+                        .disabled(targets == controllerDefaults)
                         .accessibilityIdentifier("controller.mapping.reset")
                 }
             }
@@ -102,8 +102,8 @@ struct ControllerMappingEditor: View {
         List {
             ForEach(controllerGroups.indices, id: \.self) { group in
                 Section(controllerGroups[group].0) {
-                    ForEach(controllerGroups[group].1, id: \.self) { target in
-                        targetButton(target, for: source)
+                    ForEach(controllerGroups[group].1, id: \.self) { slot in
+                        targetButton(controllerDefaults[slot], for: source)
                     }
                 }
             }

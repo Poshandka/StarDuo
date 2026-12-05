@@ -57,12 +57,13 @@ def require_x64(path):
             raise ValueError('Expected a Windows x64 executable: ' + path.name)
 
 
-def build_kit(template, output, work, dotnet, local_paths=()):
+def build_kit(template, output, work, dotnet, local_paths=(), *, windows10_compat=False):
     work.mkdir(parents=True, exist_ok=True)
     verify_template(template, [work, dotnet.parent, *local_paths])
     tools = work/'tools'
     subprocess.run([dotnet, 'publish', ROOT/'PortableBuilder/PortableBuilder.csproj', '-c', 'Release',
                     '-r', 'win-x64', '--self-contained', 'true', '--nologo', '-o', tools,
+                    *(['-p:StarDuoWindows10Builder=true'] if windows10_compat else []),
                     '-p:StarDuoPrivateBuildRoot=' + str(work/'build'),
                     '-p:StarDuoHostSHA256=' + digest(template)], cwd=ROOT, check=True)
     require_x64(tools/'StarDuo.Builder.exe')
@@ -96,6 +97,7 @@ def build_kit(template, output, work, dotnet, local_paths=()):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--windows10-compat', action='store_true')
     for name in ('app', 'dotnet', 'work-dir', 'output'):
         parser.add_argument('--' + name, type=Path, required=True)
     args = parser.parse_args()
@@ -104,7 +106,8 @@ def main():
     template = work/'ios-host.zip'
     subprocess.run([sys.executable, ROOT/'make_portable_template.py', '--app', args.app,
                     '--work-dir', work/'template-stage', '--output', template], check=True)
-    build_kit(template, args.output.resolve(), work, args.dotnet.resolve(), [args.app.resolve()])
+    build_kit(template, args.output.resolve(), work, args.dotnet.resolve(), [args.app.resolve()],
+              windows10_compat=args.windows10_compat)
 
 
 if __name__ == '__main__':

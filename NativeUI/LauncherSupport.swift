@@ -61,34 +61,47 @@ struct PcModStartupToggle: View {
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text("启用 Mod")
-                Text("下次进入游戏时加载 SMAPI 和已勾选的 Mod。")
+                Text("启用模组")
+                Text("下次进入游戏时加载 SMAPI 和已勾选的模组。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture { enabled.toggle() }
             .accessibilityHidden(true)
-            Toggle("启用 Mod", isOn: $enabled)
+            Toggle("启用模组", isOn: $enabled)
                 .labelsHidden()
-                .accessibilityHint("下次进入游戏时加载 SMAPI 和已勾选的 Mod。")
+                .accessibilityHint("下次进入游戏时加载 SMAPI 和已勾选的模组。")
                 .accessibilityIdentifier("launcher.loadMods")
         }
     }
 }
 
-func residentText(_ key: String) -> String {
-    var bundle = Bundle.main
-    if (ProcessInfo.processInfo.environment["DM_LANG"] ?? "zh-Hans").hasPrefix("zh"),
-       let path = bundle.path(forResource: "zh-Hans", ofType: "lproj"), let localized = Bundle(path: path) {
-        bundle = localized
-    }
-    return bundle.localizedString(forKey: key, value: key, table: "ResidentMod")
+// The launcher and its settings use Chinese regardless of the in-game language.
+let stardewSettingsLocale = Locale(identifier: "zh-Hans")
+private let settingsBundle = Bundle.main.url(forResource: "zh-Hans", withExtension: "lproj")
+    .flatMap { Bundle(url: $0) } ?? Bundle.main
+
+func settingsText(_ key: String, table: String = "Companion") -> String {
+    settingsBundle.localizedString(forKey: key, value: key, table: table)
+}
+
+func saveSettingsText(_ key: String) -> String { settingsText(key, table: "SaveSync") }
+func residentText(_ key: String) -> String { settingsText(key, table: "ResidentMod") }
+
+func settingsDate(_ date: Date) -> String {
+    date.formatted(Date.FormatStyle(date: .numeric, time: .shortened, locale: stardewSettingsLocale))
+}
+
+enum PcModDestination: Identifiable {
+    case library, picker
+    var id: Self { self }
 }
 
 struct PcLauncherMods: UIViewControllerRepresentable {
+    let destination: PcModDestination
     func makeUIViewController(context: Context) -> UIViewController {
-        guard let pointer = starduo_launcher_mods() else { return UIViewController() }
+        guard let pointer = starduo_launcher_mods(destination == .picker ? 1 : 0) else { return UIViewController() }
         return Unmanaged<UIViewController>.fromOpaque(pointer).takeUnretainedValue()
     }
     func updateUIViewController(_ controller: UIViewController, context: Context) { }

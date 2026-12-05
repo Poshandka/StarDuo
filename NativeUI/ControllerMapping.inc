@@ -2,15 +2,23 @@
 // shares g_mu with that state, so each published sample uses one complete map.
 static void publish(void);
 static NSString *const controllerMappingKey=@"Stardew.PhysicalButtonMap.v1";
+// Keep the saved source slots (east, south, north, west) and the LAN protocol.
+// The PC host decodes the first four packet bits as XNA A, B, Y, X.
+static const uint8_t xboxTargets[B_N]={
+    B_B,B_A,B_X,B_Y,B_LS,B_RS,B_L,B_R,B_ZL,B_ZR,B_PLUS,B_MINUS,B_LEFT,B_UP,B_RIGHT,B_DOWN
+};
+static NSString *const xboxGameLabels[B_N]={
+    @"A",@"B",@"Y",@"X",@"LS",@"RS",@"LB",@"RB",@"LT",@"RT",@"Menu",@"View"
+};
 static uint8_t controllerTargets[B_N];
-static BOOL defaultControllerMap=YES, leftNeedsCenter, rightNeedsCenter;
+static BOOL leftNeedsCenter, rightNeedsCenter;
 static unsigned mappingEditors;
 static uint64_t blockedUntilRelease;
 
 static void loadControllerMapping(void) {
     static dispatch_once_t once;
     dispatch_once(&once,^{
-        for(int i=0;i<B_N;i++)controllerTargets[i]=i;
+        memcpy(controllerTargets,xboxTargets,sizeof controllerTargets);
         NSData *saved=[NSUserDefaults.standardUserDefaults dataForKey:controllerMappingKey];
         if(saved.length!=B_N)return;
         const uint8_t *targets=saved.bytes;
@@ -21,9 +29,16 @@ static void loadControllerMapping(void) {
             if(target>B_N || (used&(1u<<target)))return;
             used|=1u<<target;
         }
-        defaultControllerMap=memcmp(controllerTargets,targets,B_N)==0;
         memcpy(controllerTargets,targets,B_N);
     });
+}
+
+int starduo_controller_default_target(int source) {
+    return source>=0 && source<B_N ? xboxTargets[source] : B_N;
+}
+
+NSString *starduo_controller_game_label(int target) {
+    return target>=0 && target<B_N ? xboxGameLabels[target] : nil;
 }
 
 int starduo_controller_target(int source) {
@@ -37,9 +52,8 @@ int starduo_controller_target(int source) {
 
 // The editor writes on the main thread. Keep preferences I/O outside the input lock.
 static void saveControllerMappingAndUnlock(void) {
-    defaultControllerMap=YES;
-    for(int i=0;i<B_N;i++)if(controllerTargets[i]!=i){defaultControllerMap=NO;break;}
-    NSData *saved=defaultControllerMap?nil:[NSData dataWithBytes:controllerTargets length:B_N];
+    BOOL isDefault=memcmp(controllerTargets,xboxTargets,sizeof controllerTargets)==0;
+    NSData *saved=isDefault?nil:[NSData dataWithBytes:controllerTargets length:B_N];
     blockedUntilRelease|=g_pad_btn;
     pthread_mutex_unlock(&g_mu);
     if(saved)[NSUserDefaults.standardUserDefaults setObject:saved forKey:controllerMappingKey];
@@ -63,7 +77,7 @@ void starduo_controller_bind(int source,int target) {
 void starduo_controller_restore(void) {
     loadControllerMapping();
     pthread_mutex_lock(&g_mu);
-    for(int i=0;i<B_N;i++)controllerTargets[i]=i;
+    memcpy(controllerTargets,xboxTargets,sizeof controllerTargets);
     saveControllerMappingAndUnlock();
 }
 
@@ -78,6 +92,14 @@ void starduo_controller_editor_visible(bool visible) {
     publish();
 }
 
+static uint64_t mapPadButtons(uint64_t raw,const uint8_t targets[B_N]) {
+    uint64_t mapped=0;
+    for(int i=0;raw && i<B_N;i++,raw>>=1){
+        if((raw&1) && targets[i]!=B_N)mapped|=UINT64_C(1)<<targets[i];
+    }
+    return mapped;
+}
+
 static uint64_t mappedControllerLocked(int32_t *lx,int32_t *ly,int32_t *rx,int32_t *ry) {
     loadControllerMapping();
     if(mappingEditors){
@@ -88,11 +110,5 @@ static uint64_t mappedControllerLocked(int32_t *lx,int32_t *ly,int32_t *rx,int32
     if(leftNeedsCenter){leftNeedsCenter=tilted(*lx,*ly);*lx=*ly=0;}
     if(rightNeedsCenter){rightNeedsCenter=tilted(*rx,*ry);*rx=*ry=0;}
     blockedUntilRelease&=g_pad_btn;
-    uint64_t raw=g_pad_btn&~blockedUntilRelease;
-    if(defaultControllerMap)return raw;
-    uint64_t mapped=0;
-    for(int i=0;raw && i<B_N;i++,raw>>=1){
-        if((raw&1) && controllerTargets[i]!=B_N)mapped|=UINT64_C(1)<<controllerTargets[i];
-    }
-    return mapped;
+    return mapPadButtons(g_pad_btn&~blockedUntilRelease,controllerTargets);
 }

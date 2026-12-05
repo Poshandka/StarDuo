@@ -42,7 +42,7 @@ private final class SVBitmapTextMetrics: NSObject, XMLParserDelegate {
             height = max(height, y + glyph.y + glyph.height)
             x += glyph.advance
         }
-        let control = wrap == 0 && ["A", "B", "X", "Y", "L", "R", "ZL", "ZR", "L3", "R3", "+", "−"].contains(text)
+        let control = wrap == 0 && stardewPadLegends.contains(text)
         return CGSize(width: min(4096, max(4, wrap > 0 ? wrap : width + (control ? 4 : 0))),
                       height: min(2048, max(4, height + (control ? 8 : 0))))
     }
