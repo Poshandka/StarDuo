@@ -30,6 +30,7 @@ private struct SVModLibraryPage: View {
     @FocusState private var editingSearch: Bool
     @State private var batchOpen = false
     @State private var recoveryOpen = false
+    @State private var errorDetail: String?
     @State private var reportToken: Int?
     @State private var settingsID: String?
     @State private var checkedPairedSelection = false
@@ -75,6 +76,9 @@ private struct SVModLibraryPage: View {
                 library(width: geometry.size.width)
             }
         }.background(SVBox(model: model, edge: 12, dialoguePaper: true))
+            .alert("模组管理详情", isPresented: Binding(get: { errorDetail != nil }, set: { if !$0 { errorDetail = nil } })) {
+                Button("好", role: .cancel) {}
+            } message: { Text(errorDetail ?? "") }
             .onAppear { model.action("mod.open", surface) }
             .onDisappear { if supportsBatch { model.action("mod.close", surface) } }
             .onChange(of: hasCatalog) { _, available in
@@ -154,11 +158,14 @@ private struct SVModLibraryPage: View {
             if !editingSearch {
                 if supportsBatch && batchOpen { batchOptions(items) }
                 if model.number("modlib.error") != 0 {
-                    Text(model.text("modlib.message"))
-                        .font(.system(size: 12, weight: .medium)).foregroundStyle(svRed)
-                        .lineLimit(3)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("StarDuoModLibraryError")
+                    Button { errorDetail = model.text("modlib.message") } label: {
+                        HStack {
+                            Text(model.text("modlib.message")).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                            Image(systemName: "info.circle")
+                        }.font(.system(size: 12, weight: .medium)).foregroundStyle(svRed)
+                    }
+                    .buttonStyle(.plain).accessibilityHint("查看完整原因")
+                    .accessibilityIdentifier("StarDuoModLibraryError")
                 } else {
                     text(model.text("modlib.message"), 15, width: max(1, width - 28))
                         .accessibilityIdentifier("StarDuoModLibraryMessage")

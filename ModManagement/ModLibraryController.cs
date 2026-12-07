@@ -25,13 +25,14 @@ public sealed class ModLibraryController : UITableViewController
     private bool detailReadFailed;
     private string[] searchWords = [];
     private ModListFilter filter;
-    private string? readError, importStatus;
+    private string? readError, importStatus, importFailure;
     private UIBarButtonItem? importButton, startButton, diagnosisButton;
     private UILabel selectionCount = null!;
     private UIButton batchButton = null!;
     private bool busy;
-    private bool importOnOpen;
-    private UIDocumentPickerViewController? picker;
+    private readonly SemaphoreSlim catalogWork = new(1, 1);
+    private bool choosingMods;
+    private int latestPicker;
     private NSObject? activeObserver;
     private bool CanEdit => !busy && readError is null;
     private int DetailIndex => expandedIndex < 0 ? -1 : expandedIndex + 1;
@@ -42,15 +43,14 @@ public sealed class ModLibraryController : UITableViewController
         : this(() => library, start, gameRunning, diagnostics, diagnose) { }
 
     public ModLibraryController(Func<Library> openLibrary, Action start, bool gameRunning = false,
-        ModDiagnostics? diagnostics = null, Action? diagnose = null, bool importOnOpen = false) : base(UITableViewStyle.InsetGrouped)
+        ModDiagnostics? diagnostics = null, Action? diagnose = null) : base(UITableViewStyle.InsetGrouped)
     {
         this.openLibrary = openLibrary;
         this.start = start;
         this.gameRunning = gameRunning;
-        this.importOnOpen = importOnOpen;
         this.diagnostics = diagnostics; this.diagnose = diagnose;
         source = new Source(this);
-        Title = "模组管理";
+        Title = "Mod管理";
     }
 
     public override void ViewDidLoad()
@@ -139,7 +139,7 @@ public sealed class ModLibraryController : UITableViewController
             diagnosisButton.AccessibilityIdentifier = "StarDuoModStartupDiagnostics";
             NavigationItem.RightBarButtonItems = [startButton, diagnosisButton];
         }
-        if (!importOnOpen) _ = Refresh();
+        _ = Refresh();
     }
 
     public override void ViewDidAppear(bool animated)
@@ -147,11 +147,8 @@ public sealed class ModLibraryController : UITableViewController
         base.ViewDidAppear(animated);
         activeObserver ??= NSNotificationCenter.DefaultCenter.AddObserver(UIApplication.DidBecomeActiveNotification, notification =>
         {
-            if (PresentedViewController is null) _ = Refresh();
+            if (!choosingMods && PresentedViewController is null) _ = Refresh();
         });
-        if (!importOnOpen) return;
-        importOnOpen = false;
-        PickMods(refreshOnCancel: true);
     }
 
     public override void ViewDidDisappear(bool animated)
@@ -171,44 +168,54 @@ public sealed class ModLibraryController : UITableViewController
         TableView.TableHeaderView = header;
     }
 
-    private void PickMods(bool refreshOnCancel = false)
+    private void PickMods()
     {
-        if (picker is not null || PresentedViewController is not null) return;
-        ModImportPicker.ChooseSource(this, folder => OpenPicker(folder, refreshOnCancel), () =>
+        if (busy || choosingMods || PresentedViewController is not null) return;
+        choosingMods = true;
+        int attempt = ++latestPicker;
+        void Closed(string notice, bool failed)
         {
-            if (refreshOnCancel) _ = Refresh();
-        });
+            if (attempt != latestPicker) return;
+            choosingMods = false;
+            SetImportStatus(notice, failed);
+        }
+        SetImportStatus("正在等待「文件」返回所选模组…");
+        ModImportPicker.Present(this, async urls =>
+        {
+            if (attempt != latestPicker) return;
+            choosingMods = true;
+            SetImportStatus("正在读取和导入模组…");
+            string? summary = null;
+            try
+            {
+                await Refresh(library => summary = ModImportPicker.Import(library, urls), "模组导入结果", isImport: true);
+                if (summary is not null && readError is null) SetImportStatus(summary);
+            }
+            finally { choosingMods = false; }
+        }, Closed);
     }
 
-    private void OpenPicker(bool folder, bool refreshOnCancel)
+    private void SetImportStatus(string notice, bool failed = false)
     {
-        picker = ModImportPicker.Create(folder);
-        picker.WasCancelled += (_, _) =>
-        {
-            picker = null;
-            if (refreshOnCancel) _ = Refresh();
-        };
-        picker.DidPickDocumentAtUrls += async (_, args) =>
-        {
-            picker = null;
-            var urls = args.Urls;
-            if (urls.Length == 0) return;
-            importStatus = "正在读取和导入模组…";
-            selectionCount.Text = importStatus;
-            TableView.SetContentOffset(new CGPoint(0, -TableView.AdjustedContentInset.Top), false);
-            string? summary = null;
-            await Refresh(library => summary = ModImportPicker.Import(library, urls, folder), "模组导入结果", isImport: true);
-            if (summary is not null && readError is null)
-                selectionCount.Text = importStatus = summary;
-        };
-        PresentViewController(picker, true, null);
+        importFailure = failed ? notice : null;
+        selectionCount.Text = importStatus = failed ? "模组导入结果" : notice;
+        TableView.ReloadData();
+        TableView.SetContentOffset(new CGPoint(0, -TableView.AdjustedContentInset.Top), false);
     }
 
     private async Task Refresh(Action<Library>? edit = null, string errorTitle = "无法完成模组操作", bool isImport = false)
     {
-        if (busy) return;
+        // A confirmed selection must survive an in-flight foreground refresh.
+        if (isImport) await catalogWork.WaitAsync();
+        else if (!catalogWork.Wait(0)) return;
+        try { await RefreshCatalog(edit, errorTitle, isImport); }
+        finally { catalogWork.Release(); }
+    }
+
+    private async Task RefreshCatalog(Action<Library>? edit, string errorTitle, bool isImport)
+    {
         busy = true;
-        if (!isImport) importStatus = null;
+        if (!isImport && edit is not null) importStatus = importFailure = null;
         readError = null;
         importButton!.Enabled = false;
         startButton!.Enabled = gameRunning && edit is null;
@@ -247,9 +254,9 @@ public sealed class ModLibraryController : UITableViewController
             FilterRows();
             UpdateEditControls();
         }
-        if (isImport && (readError ?? editError) is { } errorMessage)
-            selectionCount.Text = importStatus = errorMessage.Split('\n')[0];
-        if (editError is not null && ViewIfLoaded?.Window is not null)
+        if (isImport && (editError ?? readError) is { } errorMessage)
+            SetImportStatus(errorMessage, failed: true);
+        if (!isImport && editError is not null && ViewIfLoaded?.Window is not null)
         {
             var alert = UIAlertController.Create(errorTitle, editError, UIAlertControllerStyle.Alert);
             alert.AddAction(UIAlertAction.Create("好", UIAlertActionStyle.Default, null));
@@ -476,6 +483,7 @@ public sealed class ModLibraryController : UITableViewController
             owner.visibleRows.Length + (owner.DetailIndex >= 0 ? 1 : 0);
         public override string? TitleForHeader(UITableView tableView, nint section)
         {
+            if (owner.importFailure is { } detail) return detail;
             if (owner.readError is { } error) return "无法读取模组：" + error;
             if (owner.rows.Length == 0) return owner.busy ? "正在读取模组…" : "尚未导入模组";
             if (owner.visibleRows.Length == 0)
@@ -484,7 +492,7 @@ public sealed class ModLibraryController : UITableViewController
             return null;
         }
         public override string TitleForFooter(UITableView tableView, nint section) =>
-            "开关和删除在下次启动游戏时生效，所需依赖一起调整。DynamicShader 和 SDV-Radiance 一次选用一个。待删除项目可点按撤销。";
+            "开关和删除在下次启动游戏时生效，所需依赖一起调整。已适配的 DynamicShader 和 SDV-Radiance 程序集可同时勾选。待删除项目可点按撤销。";
         public override UITableViewCell GetCell(UITableView tableView, NSIndexPath indexPath)
         {
             if (indexPath.Row == owner.DetailIndex)

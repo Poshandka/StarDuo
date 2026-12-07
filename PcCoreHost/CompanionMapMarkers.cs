@@ -18,7 +18,8 @@ internal sealed class CompanionMapMarkers
     private object? suite,locations;
     private FieldInfo? optionsField,markerField,configField;
     private MethodInfo? locate,head,exclude,sourceRect;
-    private bool resolved,warned;
+    private bool resolved,warned,opening=true;
+    private Action<bool>? refreshLocations;
     private long nextRefresh;
     private int imageSequence;
     private string snapshot="[]";
@@ -38,6 +39,9 @@ internal sealed class CompanionMapMarkers
         locations=Loaded("Bouhm.NPCMapLocations");suite=Loaded("Annosz.UiInfoSuite2");
         if(locations!=null){
             var type=locations.GetType();markerField=type.GetField("NpcMarkers",Members);
+            if(OperatingSystem.IsIOS() && type.Assembly.GetName().Version is {Major:3,Minor:5} &&
+                type.GetMethod("UpdateMarkers",Members,null,[typeof(bool)],null) is {} refresh)
+                refreshLocations=refresh.CreateDelegate<Action<bool>>(locations);
             configField=type.GetField("Config",BindingFlags.Public|BindingFlags.Static);
             exclude=type.GetMethod("ShouldExcludeNpc",[typeof(string),typeof(bool)]);
             sourceRect=type.Assembly.GetType("NPCMapLocations.Framework.NpcMarker")?.GetMethod("GetSpriteSourceRect");
@@ -48,13 +52,15 @@ internal sealed class CompanionMapMarkers
         }
         resolved=true;
     }
+    public void Hidden()=>opening=true;
     public string Read()
     {
         long now=Environment.TickCount64;
-        if(now<nextRefresh)return snapshot;
+        if(!opening && now<nextRefresh)return snapshot;
         nextRefresh=now+400;
         try{
             if(!resolved)Resolve();
+            if(opening){opening=false;refreshLocations?.Invoke(true);}
             var rows=new List<Marker>();
             if(locations!=null)ReadLocations(rows);
             else if(suite!=null)ReadSuite(rows);

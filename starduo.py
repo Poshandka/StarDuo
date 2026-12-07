@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT/'scripts'))
 
 from build_full_ipa import RUNTIME_NAMES, SUPPORTED_SHA256, find_game
 from scripts.local_toolchain import check_xcode, mac_toolchain, setup
-from scripts.public_inputs import fetch_all, sha256, unzip
+from scripts.public_inputs import fetch_all, sha256, stage_framework_mods, unzip
 
 
 def run(command, *, cwd, env):
@@ -49,9 +49,11 @@ def prepare_sources(downloads, deps, env):
     shutil.copyfile(ROOT/'packaging/monogame/HostedDynamicShader.cs', framework/'MonoGame.Framework/Graphics/HostedDynamicShader.cs')
     shutil.copyfile(ROOT/'packaging/monogame/HostedRoofMesh.cs', framework/'MonoGame.Framework/Graphics/HostedRoofMesh.cs')
     shutil.copyfile(ROOT/'packaging/monogame/HostedFramePacing.cs', framework/'MonoGame.Framework/HostedFramePacing.cs')
+    shutil.copyfile(ROOT/'packaging/monogame/HostedFrameMetrics.cs', framework/'MonoGame.Framework/HostedFrameMetrics.cs')
     smapi = deps/'SMAPI-source-4.5.2'
     unzip(downloads['smapi'],smapi)
     apply_patch(smapi, 'smapi-ios.patch', env)
+    shutil.copyfile(ROOT/'StarDuo.ModLibrary/LightingModules.cs', smapi/'src/SMAPI/Framework/ModLoading/LightingModules.cs')
     shutil.copyfile(ROOT/'packaging/smapi/PhoneDynamicShader.cs', smapi/'src/SMAPI/Framework/ModLoading/PhoneDynamicShader.cs')
     shutil.copyfile(ROOT/'packaging/smapi/PhoneBuildingRoofs.cs', smapi/'src/SMAPI/Framework/ModLoading/PhoneBuildingRoofs.cs')
     shutil.copyfile(ROOT/'packaging/smapi/PhoneBuildingProjection.cs', smapi/'src/SMAPI/Framework/ModLoading/PhoneBuildingProjection.cs')
@@ -59,6 +61,8 @@ def prepare_sources(downloads, deps, env):
     shutil.copyfile(ROOT/'packaging/smapi/HostedPatchCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/HostedPatchCompatibility.cs')
     shutil.copyfile(ROOT/'packaging/smapi/VirtualKeyboardCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/VirtualKeyboardCompatibility.cs')
     shutil.copyfile(ROOT/'packaging/smapi/RadianceWeatherCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/RadianceWeatherCompatibility.cs')
+    shutil.copyfile(ROOT/'packaging/smapi/RadiancePerformanceCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/RadiancePerformanceCompatibility.cs')
+    shutil.copyfile(ROOT/'packaging/smapi/RadianceScreenSpaceCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/RadianceScreenSpaceCompatibility.cs')
     shutil.copyfile(ROOT/'AssemblyPreparation/PreparedEntry.cs', smapi/'src/SMAPI/Framework/ModLoading/PreparedEntry.cs')
     unzip(downloads['harmony'],deps/'harmony',prefix=False,keep=['lib/net6.0/0Harmony.dll'])
     unzip(downloads['angle'],deps/'ANGLE-a92df08',prefix=False)
@@ -207,6 +211,7 @@ def main():
             downloads = fetch_all(names,cache/'downloads')
             print('Preparing the public framework, SMAPI and local launcher',flush=True)
             sources = prepare_sources(downloads,deps,env)
+            stage_framework_mods(deps/'RuntimeBundle', cache/'downloads', include_archives=not args.windows_kit)
             build_components(dotnet,node,game,content,artwork,run_dir,deps,sources,env)
             print('Compiling the iOS host and checking the Windows kit' if args.windows_kit
                   else 'Compiling for iPhone and iPad, then checking the IPA', flush=True)

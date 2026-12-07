@@ -161,9 +161,20 @@ static CGRect previousToolbar;
 static ToolbarSpan previousLimits,previousFit;
 static BOOL toolbarPositionCached;
 
-static void updateTabletToolbarControls(UIView *pad,UIView *game,BOOL landscape){
+static HudUnitRect noticeStick;
+void starduo_notice_stick(HudUnitRect *rect){*rect=noticeStick;}
+static void updateHudControlBounds(UIView *pad,UIView *game,BOOL landscape){
     toolbarControlCount=0;toolbarPositionCached=NO;toolbarCanvas=game.bounds.size;
-    if(!landscape||pad.hidden||!game.window||UIDevice.currentDevice.userInterfaceIdiom!=UIUserInterfaceIdiomPad)return;
+    noticeStick=(HudUnitRect){0};
+    if(!landscape||pad.hidden||!game.window||toolbarCanvas.width<=0||toolbarCanvas.height<=0)return;
+    CGPoint home=[pad stickHome];
+    if([pad pointInside:home withEvent:nil] && [pad starduoControlsOpacity]>0){
+        CGPoint center=[pad convertPoint:home toView:game];
+        CGFloat extent=[pad stickR:0]+6;
+        noticeStick=(HudUnitRect){(center.x-extent)/toolbarCanvas.width,(center.y-extent)/toolbarCanvas.height,
+            2*extent/toolbarCanvas.width,2*extent/toolbarCanvas.height};
+    }
+    if(UIDevice.currentDevice.userInterfaceIdiom!=UIUserInterfaceIdiomPad)return;
     for(int i=0;i<5;i++){
         CGPoint point=i==0?[pad stickHome]:[pad facePos:i-1];
         if(![pad pointInside:point withEvent:nil])continue;
@@ -270,12 +281,14 @@ extern CGRect dm_gamepad_settings_rect(UIView *parent);
 extern CGFloat dm_gamepad_settings_icon_size(void);
 extern void dm_gamepad_reset(void);
 
+static BOOL showsFps(void) {
+    const char *setting=getenv("DM_SHOW_FPS");
+    return setting ? strcmp(setting, "1") == 0 :
+        [[NSUserDefaults.standardUserDefaults stringForKey:@"launcher.DM_SHOW_FPS"] isEqualToString:@"1"];
+}
 void starduo_native_fps(double value) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        const char *setting=getenv("DM_SHOW_FPS");
-        BOOL enabled = setting ? strcmp(setting, "1") == 0 :
-            [[NSUserDefaults.standardUserDefaults stringForKey:@"launcher.DM_SHOW_FPS"] isEqualToString:@"1"];
-        if (!enabled) { fpsLabel.hidden = YES; return; }
+        if (!showsFps()) { fpsLabel.hidden = YES; return; }
         if(!rootController.view.window || value<=0)return;
         if(!fpsLabel){
             fpsLabel=[[UILabel alloc]initWithFrame:CGRectMake(0,0,78,24)];
@@ -448,6 +461,10 @@ CGFloat dm_canvas_rotation(UIViewController *owner){return 0; /* Embedded views 
 @property(nonatomic,strong)UIView *pad;
 @property(nonatomic,strong)UIButton *settings;
 @property(nonatomic,strong)UIButton *journalButton,*gameMenuButton;
+@property(nonatomic,strong)UIButton *mirrorBack;
+@property(nonatomic,strong)NSLayoutConstraint *mirrorBackTop;
+@property(nonatomic,strong)UIBarButtonItem *editingDone;
+@property(nonatomic)int64_t mirrorRevision;
 @property(nonatomic)BOOL portrait;
 @property(nonatomic)NSInteger menuState;
 @property(nonatomic)CGSize lastSize;
@@ -474,16 +491,39 @@ CGFloat dm_canvas_rotation(UIViewController *owner){return 0; /* Embedded views 
     [self.view addSubview:self.settings];
     self.journalButton=[self hudButton:@"任务日志" identifier:@"stardew.hud.journal" action:@selector(openJournal)];
     self.gameMenuButton=[self hudButton:@"游戏菜单" identifier:@"stardew.hud.menu" action:@selector(openGameMenu)];
+    self.mirrorBack=[UIButton buttonWithType:UIButtonTypeSystem];
+    UIButtonConfiguration *mirrorStyle=UIButtonConfiguration.filledButtonConfiguration;
+    mirrorStyle.image=[UIImage systemImageNamed:@"chevron.backward"];
+    mirrorStyle.imagePadding=5;
+    mirrorStyle.baseBackgroundColor=[UIColor colorWithRed:1 green:.91 blue:.72 alpha:1];
+    mirrorStyle.baseForegroundColor=[UIColor colorWithRed:.29 green:.16 blue:.09 alpha:1];
+    mirrorStyle.background.strokeColor=[UIColor colorWithRed:.51 green:.31 blue:.16 alpha:1];
+    mirrorStyle.background.strokeWidth=1.5;
+    self.mirrorBack.configuration=mirrorStyle;
+    self.mirrorBack.hidden=YES;
+    self.mirrorBack.accessibilityIdentifier=@"stardew.mirror.back";
+    [self.mirrorBack addTarget:self action:@selector(returnFromMirrorPage) forControlEvents:UIControlEventTouchUpInside];
+    self.mirrorBack.translatesAutoresizingMaskIntoConstraints=NO;
+    [self.view addSubview:self.mirrorBack];
+    self.mirrorBackTop=[self.mirrorBack.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:4];
+    [NSLayoutConstraint activateConstraints:@[
+        [self.mirrorBack.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:8],
+        self.mirrorBackTop,
+        [self.mirrorBack.heightAnchor constraintGreaterThanOrEqualToConstant:44]
+    ]];
     self.textInput=[[UITextField alloc]initWithFrame:CGRectMake(0,-100,1,1)];
     self.textInput.delegate=self;self.textInput.autocorrectionType=UITextAutocorrectionTypeNo;
     self.textInput.autocapitalizationType=UITextAutocapitalizationTypeNone;self.textInput.returnKeyType=UIReturnKeyDone;
     [self.textInput addTarget:self action:@selector(textChanged) forControlEvents:UIControlEventEditingChanged];
     UIToolbar *accessory=[[UIToolbar alloc]initWithFrame:CGRectMake(0,0,100,44)];
-    accessory.items=@[[[UIBarButtonItem alloc]initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil],[[UIBarButtonItem alloc]initWithTitle:@"完成" style:UIBarButtonItemStyleDone target:self action:@selector(finishText)]];
+    self.editingDone=[[UIBarButtonItem alloc]initWithTitle:@"完成" style:UIBarButtonItemStyleDone target:self action:@selector(finishText)];
+    self.editingDone.accessibilityIdentifier=@"stardew.text.done";
+    accessory.items=@[[UIBarButtonItem flexibleSpaceItem],self.editingDone];
     self.textInput.inputAccessoryView=accessory;[self.view addSubview:self.textInput];
     [[NSNotificationCenter defaultCenter]addObserver:self selector:@selector(suspend) name:UIApplicationWillResignActiveNotification object:nil];
     [[NSNotificationCenter defaultCenter]addObserver:self selector:@selector(refreshMenu) name:@"StarDuoStateChanged" object:nil];
     [[NSNotificationCenter defaultCenter]addObserver:self selector:@selector(padDidChange) name:@"StarDuoPadChanged" object:nil];
+    [[NSNotificationCenter defaultCenter]addObserver:self selector:@selector(padDidChange) name:@"DmTouchProfileChanged" object:nil];
     [self refreshMenu];
 }
 - (void)padDidChange {[self.view setNeedsLayout];}
@@ -506,13 +546,67 @@ CGFloat dm_canvas_rotation(UIViewController *owner){return 0; /* Embedded views 
 - (void)editControls {starduo_controls_editor((__bridge void *)self,self.portrait);}
 - (void)suspend {
     dm_gamepad_reset();action(@"native_pointer_release",0);
-    UIBackgroundTaskIdentifier task=[[UIApplication sharedApplication]beginBackgroundTaskWithName:@"StarDuo checkpoint" expirationHandler:^{}];
-    action(@"native_checkpoint_now",0);
-    if(task!=UIBackgroundTaskInvalid)[[UIApplication sharedApplication]endBackgroundTask:task];
 }
 - (void)textChanged {action([@"native_text/" stringByAppendingString:self.textInput.text?:@""],self.textSession);}
-- (void)finishText {[self textChanged];action(@"native_text_done",self.textSession);[self.textInput resignFirstResponder];keyboardVisible=NO;}
+- (void)finishText {[self.textInput resignFirstResponder];}
+- (void)textFieldDidEndEditing:(UITextField *)field {
+    if(!self.textSession)return;
+    [self textChanged];
+    action(@"native_text_done",self.textSession);
+    self.textSession=0;
+    keyboardVisible=NO;
+}
+- (void)returnFromMirrorPage {action(@"hud.mirrorBack",self.mirrorRevision);}
+- (void)setMirrorPage:(int)page revision:(int64_t)revision {
+    self.mirrorRevision=revision;
+    self.mirrorBack.hidden=page==0;
+    self.mirrorBackTop.constant=showsFps()?36:4;
+    NSString *title=page==1?@"返回镜子":page==3?@"返回穿搭":@"返回";
+    UIButtonConfiguration *style=self.mirrorBack.configuration;
+    style.title=title;
+    self.mirrorBack.configuration=style;
+    UIToolbar *bar=(UIToolbar *)self.textInput.inputAccessoryView;
+    NSMutableArray *items=[NSMutableArray array];
+    if(page){
+        UIBarButtonItem *back=[[UIBarButtonItem alloc]initWithTitle:title style:UIBarButtonItemStylePlain target:self action:@selector(returnFromMirrorPage)];
+        back.accessibilityIdentifier=@"stardew.mirror.keyboardBack";
+        [items addObject:back];
+    }
+    [items addObjectsFromArray:@[[UIBarButtonItem flexibleSpaceItem],self.editingDone]];
+    bar.items=items;
+}
 - (BOOL)textFieldShouldReturn:(UITextField *)field {[self finishText];return NO;}
+static UIAction *farmAction(NSString *title, NSString *command, NSString *stateKey, BOOL enabled) {
+    UIAction *item=[UIAction actionWithTitle:title image:nil identifier:nil handler:^(UIAction *sender) {
+        dm_gamepad_reset();
+        action(command,stateKey && ![currentSnapshot[stateKey] boolValue] ? 1 : 0);
+    }];
+    if(stateKey)item.state=[currentSnapshot[stateKey] boolValue]?UIMenuElementStateOn:UIMenuElementStateOff;
+    if(!enabled)item.attributes=UIMenuElementAttributesDisabled;
+    return item;
+}
+static UIMenu *farmHelpersMenu(void) {
+    UIDeferredMenuElement *rows=[UIDeferredMenuElement elementWithUncachedProvider:^(void (^complete)(NSArray<UIMenuElement *> *)) {
+        BOOL free=![currentSnapshot[@"stardew.helper.busy"] boolValue];
+        BOOL allowed=free && [currentSnapshot[@"stardew.helper.available"] boolValue];
+        UIMenu *common=[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[
+            farmAction(@"恢复生命与体力",@"helper_heal",nil,allowed),
+            farmAction(@"增加 10000 金",@"helper_money",nil,allowed),
+            farmAction(@"无限体力",@"helper_energy",@"stardew.helper.energy",allowed),
+            farmAction(@"锁定时间",@"helper_freeze",@"stardew.helper.freeze",allowed),
+            farmAction(@"快速行走",@"helper_speed",@"stardew.helper.speed",allowed),
+            farmAction(@"保存进度",@"stardew_checkpoint",nil,allowed),
+            farmAction(@"自动战斗",@"stardew_auto_combat",@"stardew.combat.enabled",free && [currentSnapshot[@"stardew.ready"] boolValue])]];
+        UIMenu *farm=[UIMenu menuWithTitle:@"农场操作" children:@[
+            farmAction(@"催熟本地图作物",@"helper_grow",nil,allowed),
+            farmAction(@"浇灌本地图耕地",@"helper_water",nil,allowed),
+            farmAction(@"领取资源包",@"helper_resources",nil,allowed),
+            farmAction(@"全技能升一级",@"helper_skills",nil,allowed),
+            farmAction(@"村民十心好感",@"helper_friends",nil,allowed)]];
+        complete(@[common,farm]);
+    }];
+    return [UIMenu menuWithTitle:@"农场辅助" image:[UIImage systemImageNamed:@"leaf"] identifier:nil options:0 children:@[rows]];
+}
 - (void)refreshMenu {
     NSInteger flags=([currentSnapshot[@"stardew.mods.chests"] boolValue]?1:0)|([currentSnapshot[@"stardew.mods.info"] boolValue]?2:0)|([currentSnapshot[@"stardew.ready"] boolValue]?4:0);
     BOOL hideLandscape=[NSUserDefaults.standardUserDefaults boolForKey:@"StarDuo.HideLandscapePad"];
@@ -526,6 +620,7 @@ CGFloat dm_canvas_rotation(UIViewController *owner){return 0; /* Embedded views 
             image:[UIImage systemImageNamed:hideLandscape?@"eye":@"eye.slash"] identifier:nil
             handler:^(UIAction *a){[weak toggleLandscapePad];}];
         [entries addObject:toggle];
+        [entries addObject:farmHelpersMenu()];
     }
     [entries addObject:[UIAction actionWithTitle:@"按键布局与慢走区域" image:[UIImage systemImageNamed:@"gamecontroller"] identifier:nil handler:^(UIAction *a){[weak editControls];}]];
     [entries addObject:[UIAction actionWithTitle:@"手柄按键映射" image:[UIImage systemImageNamed:@"arrow.left.arrow.right"] identifier:nil handler:^(UIAction *a){
@@ -588,7 +683,7 @@ CGFloat dm_canvas_rotation(UIViewController *owner){return 0; /* Embedded views 
     self.companion.view.frame=CGRectMake(0,split,size.width,size.height-split);self.companion.view.hidden=!portrait;
     self.pad.frame=self.view.bounds;dm_gamepad_presentation(portrait,NO);
     dm_gamepad_companion_frame(self.view,portrait?self.companion.view.frame:CGRectZero);
-    updateTabletToolbarControls(self.pad,self.game.view,hudLandscape);
+    updateHudControlBounds(self.pad,self.game.view,hudLandscape);
     [self layoutHudActions];
     self.settings.frame=dm_gamepad_settings_rect(self.view);
     self.settings.layer.cornerRadius=self.settings.bounds.size.height/2;
@@ -642,6 +737,9 @@ CGFloat dm_canvas_rotation(UIViewController *owner){return 0; /* Embedded views 
     }
 }
 @end
+void starduo_mirror_navigation(int page,int64_t revision) {
+    [(StarDuoCanvasController *)rootController setMirrorPage:page revision:revision];
+}
 void starduo_hud_layout(const HudActions *layout){
     if(layout->canvas && layout->canvas!=hudRevision)return;
     hudActionsVisible=layout->canvas!=0;
@@ -656,7 +754,7 @@ void starduo_pad_health_left(float fraction){
     StarDuoCanvasController *canvas=(StarDuoCanvasController *)rootController;
     [canvas.pad setNeedsLayout];
     if(canvas && UIDevice.currentDevice.userInterfaceIdiom==UIUserInterfaceIdiomPad)
-        updateTabletToolbarControls(canvas.pad,canvas.game.view,hudLandscape);
+        updateHudControlBounds(canvas.pad,canvas.game.view,hudLandscape);
 }
 CGFloat starduo_hud_health_edge(UIView *pad){
     if(hudHealthFraction>0)return pad.bounds.size.width*hudHealthFraction;

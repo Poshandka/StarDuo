@@ -58,11 +58,12 @@ internal sealed class MobileCheckpoint(MobileWorld world, Func<bool>? coveredSta
     internal bool CanStartBeforeFirstDraw => ResumeSelection > 0 && coveredStartup?.Invoke() == true;
     public string? Error {get;private set;}
     public double LastMilliseconds {get;private set;}
+    private readonly Dictionary<string,double> saveSteps=new();
     internal IReadOnlyDictionary<string,double> LoadTimings=>loadTimings;
     internal object? ResumeOutcome {get;private set;}
     internal Action<bool,bool>? OfferRecovery {get;set;}
     public object Diagnostic=>new {status=Status,error=Error,saveMilliseconds=LastMilliseconds,restoring=restoring!=null,
-        root,lastSavedState=lastState};
+        root,lastSavedState=lastState,saveSteps};
     public void Register()=>instance=this;
     public void Update(bool presentationReady)
     {
@@ -112,6 +113,14 @@ internal sealed class MobileCheckpoint(MobileWorld world, Func<bool>? coveredSta
         {Status=-1;return false;}
         string state=$"{Game1.uniqueIDForThisGame}:{Game1.year}:{Game1.dayOfMonth}:{Game1.timeOfDay}:{Game1.currentLocation.NameOrUniqueName}:{Game1.player.Position}";
         var elapsed=Stopwatch.StartNew();world.Cancel();
+        saveSteps.Clear();
+        long started=Stopwatch.GetTimestamp();
+        void EndStep(string name)
+        {
+            long now=Stopwatch.GetTimestamp();
+            saveSteps[name]=Math.Round(Stopwatch.GetElapsedTime(started,now).TotalMilliseconds,2);
+            started=now;
+        }
         // Close through the original emergency handler so an item held by an
         // inventory or shop menu is returned before serializing the player.
         CompanionMenus.CloseForSave();
@@ -133,9 +142,11 @@ internal sealed class MobileCheckpoint(MobileWorld world, Func<bool>? coveredSta
             Directory.CreateDirectory(saveFolder);Status=1;Error=null;Saving=true;
             SaveRootOverride=saves+Path.DirectorySeparatorChar;
             ModCheckpointWriteFolder=saveFolder;
+            EndStep("capture");
             // Let SMAPI mods write their current state before the game copies
             // the farmer and location data into the checkpoint.
             NotifyModSaving?.Invoke();
+            EndStep("modSaving");
             // The normal PC save omits temporary mine instances. Keep the
             // current location with the game's own polymorphic XML serializer.
             using(var stream=File.Create(Path.Combine(pending,"location.xml")))
@@ -145,8 +156,11 @@ internal sealed class MobileCheckpoint(MobileWorld world, Func<bool>? coveredSta
             using(var stream=File.Create(Path.Combine(pending,"map.tbin")))
                 xTile.Format.FormatManager.Instance.BinaryFormat.Store(location.Map,stream);
             if(location is MineShaft mine)AtomicJson(Path.Combine(pending,"mine.json"),CaptureMineFields(mine));
+            EndStep("locationAndMap");
             using(var iterator=SaveGame.Save())
-                while(iterator.MoveNext())Thread.Sleep(1);
+                while(iterator.MoveNext())
+                    if(iterator.Current==1)Thread.Sleep(1);
+            EndStep("gameSave");
             if(!File.Exists(Path.Combine(saves,key,key)))throw new IOException("The game did not finish its checkpoint file.");
             var files=Directory.EnumerateFiles(pending,"*",SearchOption.AllDirectories).Select(file=>new StoredFile(
                 Path.GetRelativePath(pending,file),new FileInfo(file).Length,Hash(file))).ToArray();
@@ -155,6 +169,7 @@ internal sealed class MobileCheckpoint(MobileWorld world, Func<bool>? coveredSta
             Directory.CreateDirectory(Path.GetDirectoryName(saved)!);Directory.Move(pending,saved);
             AtomicJson(Path.Combine(root,"latest.json"),new Dictionary<string,string>{{"generation",generation},{"saveKey",key}});
             lastState=state;Status=2;
+            EndStep("publish");
             Console.WriteLine($"[StarDuo checkpoint] committed reason={reason} farm={record.FarmId} location={record.Location} time={record.Time}");
         }
         catch(Exception error)
@@ -162,9 +177,14 @@ internal sealed class MobileCheckpoint(MobileWorld world, Func<bool>? coveredSta
         finally
         {
             ModCheckpointWriteFolder=null;SaveRootOverride=null;Saving=false;LastMilliseconds=elapsed.Elapsed.TotalMilliseconds;
+        }
+        try { NotifyModSaved?.Invoke(); }
+        finally
+        {
+            EndStep("modSaved");
+            LastMilliseconds=elapsed.Elapsed.TotalMilliseconds;
             Console.WriteLine($"[StarDuo checkpoint] duration={LastMilliseconds:F1}ms status={Status}");
         }
-        NotifyModSaved?.Invoke();
         return true;
     }
     private static bool CheckpointError(Exception error)=>error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException;

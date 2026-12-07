@@ -11,6 +11,7 @@ namespace StardewModdingAPI.Framework.ModLoading;
 public static class HostedPatchCompatibility
 {
     private static readonly Guid NpcExclusions = new("f67d09f4-326c-44a4-908e-64eb69e1419b");
+    private static readonly Guid NpcMapLocations = new("2ebc189a-c32d-4662-b645-373390cd9ff8");
     private static readonly Guid FashionSense = new("917c0152-6d14-4129-94ad-dd271b1e84de");
     private static readonly Guid DialogueUnboxed = new("4d4c4699-3330-4b69-9728-bf33be3f6fa0");
     private static readonly (string TypeName, string[] Methods)[] FashionReversePatches =
@@ -27,6 +28,20 @@ public static class HostedPatchCompatibility
 
         if (VirtualKeyboardCompatibility.Prepare(modId, module))
             return true;
+
+        if (modId == "Bouhm.NPCMapLocations" && module.Mvid == NpcMapLocations)
+        {
+            var tick = module.GetType("NPCMapLocations.ModEntry").Methods.Single(m => m.Name == "OnUpdateTicked");
+            var updates = tick.Body.Instructions.Where(i => i.Operand is MethodReference
+                { Name: "get_IsMainPlayer", DeclaringType.FullName: "StardewModdingAPI.Context" }).ToArray();
+            var markers = tick.Body.Instructions.Single(i => i.Operand is MethodReference { Name: "UpdateMarkers" });
+            if (updates.Length != 2 || updates[0].Offset >= markers.Offset || updates[1].Offset <= markers.Offset)
+                return false;
+            // The first check forces a full marker refresh even on a solo farmer's
+            // closed map. Leave the minimap, map-open flag and network broadcast intact.
+            updates[0].Operand = module.ImportReference(typeof(HostedPatchCompatibility).GetMethod(nameof(NeedsHostMarkers))!);
+            return true;
+        }
 
         // The desktop transpiler rewrites a 2,500-instruction method which
         // crashes the iOS Mono interpreter during optimization. Use the same
@@ -70,6 +85,10 @@ public static class HostedPatchCompatibility
         }
         return true;
     }
+
+    public static bool NeedsHostMarkers() => Context.IsMainPlayer &&
+        (Context.IsMultiplayer || Game1.activeClickableMenu is not null ||
+         AppContext.GetData("Stardew.CompanionMapVisible") is not Func<bool> visible || visible());
 
     private static void SizeUnboxedDialogue(ModuleDefinition module)
     {

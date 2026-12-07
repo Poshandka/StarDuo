@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Xml;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 
@@ -70,6 +72,45 @@ public static class SpaceCoreCompatibility
         var currentPath = serialize.Body.Instructions.Single(instruction => instruction.Operand is MethodReference
             { Name: "get_CurrentSavePath", DeclaringType.FullName: "StardewModdingAPI.Constants" });
         currentPath.Operand = module.ImportReference(typeof(SpaceCoreCompatibility).GetMethod(nameof(SerializationSaveFolder))!);
+
+        var scan = serialize.Body.Instructions.Single(instruction => instruction.Operand is MethodReference
+            { Name: "FindAndRemoveModNodes", DeclaringType.FullName: "SpaceCore.Patches.SaveGamePatcher" });
+        scan.Operand = module.ImportReference(typeof(SpaceCoreCompatibility).GetMethod(nameof(ExtractModNodes))!);
+    }
+
+    // SpaceCore writes child indices from the original document, with entries
+    // ordered from right to left, descendants before parents. XmlNodeList[i]
+    // walks the sibling list. On a large farm that made wide lists quadratic.
+    public static bool ExtractModNodes(XmlNode root, List<KeyValuePair<string, string>> nodes, string prefix)
+    {
+        var indices = new List<int>();
+        int first = nodes.Count;
+        VisitChildren(root);
+        nodes.Reverse(first, nodes.Count - first);
+        return IsModNode(root);
+
+        void VisitChildren(XmlNode parent)
+        {
+            int depth = indices.Count;
+            indices.Add(0);
+            for (XmlNode? child = parent.FirstChild; child is not null; indices[depth]++)
+            {
+                var next = child.NextSibling;
+                if (IsModNode(child))
+                {
+                    int slot = nodes.Count;
+                    nodes.Add(default);
+                    if (child.HasChildNodes) VisitChildren(child);
+                    nodes[slot] = new(prefix + "/" + string.Join("/", indices), child.OuterXml);
+                    parent.RemoveChild(child);
+                }
+                else if (child.HasChildNodes) VisitChildren(child);
+                child = next;
+            }
+            indices.RemoveAt(depth);
+        }
+
+        static bool IsModNode(XmlNode node) => node.Attributes?["xsi:type"]?.Value.StartsWith("Mods_", StringComparison.Ordinal) == true;
     }
 
     private static string SymbolImagePath => Path.Combine(Constants.GamePath, "SourceSymbols", "Stardew Valley.pe");

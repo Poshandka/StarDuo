@@ -11,11 +11,12 @@ namespace StardewModdingAPI.Framework.ModLoading;
 public static class PhoneDynamicShader
 {
     // Only the inspected DynamicShader 1.1.0 binary uses this allocation and sampling layout.
-    private static readonly Guid SupportedModule = new("6b63dc89-d491-44aa-82d2-1b05d375cb8e");
+    internal static readonly Guid SupportedModule = StarDuo.Compatibility.LightingModules.Dynamic;
 
     internal static bool TryApply(string modId, ModuleDefinition module)
     {
-        if (modId != "Nook.DynamicShader" || module.Mvid != SupportedModule || !OperatingSystem.IsIOS())
+        if (modId != "Nook.DynamicShader" || module.Mvid != SupportedModule || !OperatingSystem.IsIOS()
+            || !RadiancePerformanceCompatibility.Verified(module))
             return false;
 
         var renderer = module.GetType("DynamicShader.Core.Rendering.DepthOfFieldRenderer");

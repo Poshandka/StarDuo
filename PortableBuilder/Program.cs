@@ -5,8 +5,7 @@ using System.Text;
 using System.Text.Json;
 using AppleZip = ICSharpCode.SharpZipLib.Zip;
 
-// This executable only reads local inputs and writes local output. It does not
-// call Xcode, a signing service, or a remote build server.
+// Steam inputs and the resulting IPA stay on this computer.
 return Run(args);
 
 static int Run(string[] arguments)
@@ -19,16 +18,23 @@ static int Run(string[] arguments)
             LocalGameAssets.GenerateSaveSerializers(inputs, generatorWork, serializerFile);
             return 0;
         }
-        const string usage = "Usage: starduo.cmd \"<Steam Stardew Valley folder>\" [--output \"<new .ipa file>\"]";
+        const string usage = "Usage: starduo.cmd \"<Steam Stardew Valley folder>\" [--output \"<new .ipa file>\"] [--with-frameworks]";
         if (arguments is ["--help"] or ["-h"]) { Console.WriteLine(usage); return 0; }
         if (arguments.Length == 0) throw new ArgumentException(usage);
         bool fromKit = !arguments[0].StartsWith("-", StringComparison.Ordinal);
         var options = new Dictionary<string, string>(StringComparer.Ordinal);
         if (fromKit) options.Add("--game", arguments[0]);
-        for (int i = fromKit ? 1 : 0; i < arguments.Length; i += 2)
+        bool withFrameworks = false;
+        for (int i = fromKit ? 1 : 0; i < arguments.Length; i++)
         {
-            if (i + 1 >= arguments.Length || arguments[i] is not ("--game" or "--template" or "--output" or "--mods")
-                || (fromKit && arguments[i] != "--output") || !options.TryAdd(arguments[i], arguments[i + 1]))
+            string option = arguments[i];
+            if (fromKit && option == "--with-frameworks" && !withFrameworks)
+            {
+                withFrameworks = true;
+                continue;
+            }
+            if (i + 1 >= arguments.Length || option is not ("--game" or "--template" or "--output" or "--mods")
+                || (fromKit && option != "--output") || !options.TryAdd(option, arguments[++i]))
                 throw new ArgumentException(usage);
         }
         string Required(string key) => Path.GetFullPath(options.GetValueOrDefault(key) ?? throw new ArgumentException("Missing " + key));
@@ -158,6 +164,8 @@ static int Run(string[] arguments)
         }
         if (buildLocalAssets)
             LocalGameAssets.Prepare(kit, game, input, Path.Combine(runtime, "Content"), app, work);
+        if (fromKit && buildLocalAssets)
+            LocalFrameworks.CopyToApp(kit, app, withFrameworks);
         if (options.TryGetValue("--mods", out string? mods))
         {
             string folder = Path.GetFullPath(mods);

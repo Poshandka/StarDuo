@@ -22,8 +22,8 @@ internal sealed class MobileShader
     private Vector2 drawable,offset;
     private float scale;
     private Texture2D? groundPixel;
-    private long nextTemperatureCheck;
-    private readonly ShaderFrameBudget budget=new();
+    private static long nextTemperatureCheck;
+    private static readonly ShaderFrameBudget budget=new();
 
     private MobileShader(object renderer)
     {
@@ -99,7 +99,7 @@ internal sealed class MobileShader
             rewrite.Invoke(renderer,[batch,0,groundRule]);
     }
 
-    internal void Update(Game game,bool suspended)
+    internal static void UpdateThermal(Game game,bool suspended)
     {
         if(suspended || !game.IsActive || !MobileWorld.Ready)
         {
@@ -112,9 +112,14 @@ internal sealed class MobileShader
         long now=Environment.TickCount64;
         if(now>=nextTemperatureCheck)
         {
-            budget.Sample(NSProcessInfo.ProcessInfo.ThermalState,now);
+            var thermal = NSProcessInfo.ProcessInfo.ThermalState;
+            Microsoft.Xna.Framework.HostedFrameMetrics.Thermal = (int)thermal;
+            budget.Sample(thermal,now);
             HostedDynamicShader.MinimumDrawIntervalMilliseconds=budget.MinimumDrawMilliseconds;
-            HostedDynamicShader.WarmFrameLimit=budget.WarmFrameLimit;
+            // A loaded but temporarily inactive/manual Radiance controller cannot
+            // acknowledge a heat request. Keep the host fallback available.
+            HostedDynamicShader.WarmFrameLimit=budget.WarmFrameLimit && (Current != null || HostedFrameMetrics.RadianceVisible ||
+                AppDomain.CurrentDomain.GetData("StarDuo.Optimization.phuicmt.SDVRadiance") != null);
             nextTemperatureCheck=now+2000;
         }
     }

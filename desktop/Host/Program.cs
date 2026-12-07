@@ -24,6 +24,7 @@ internal static class Program
             Directory.SetCurrentDirectory(root);
             var mods = Path.Combine(profile, "Mods");
             var library = new ModLibrary(Path.Combine(profile, "ModLibrary"), mods);
+            library.InstallBundledFrameworks(root);
             library.ApplyBeforeGameStart();
             var source = Path.Combine(root, "StarDuoCompanion");
             string target = Path.Combine(mods, "StarDuoCompanion");

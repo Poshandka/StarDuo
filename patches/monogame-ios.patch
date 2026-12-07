@@ -9,31 +9,37 @@ index 4748847d49f52d507ce8a93a75ed47c915a62580..59dc9a3ca01f3ec0a3533e719419cee9
  // This file is subject to the terms and conditions defined in
  // file 'LICENSE.txt', which is part of this source code package.
 diff --git a/MonoGame.Framework/Game.cs b/MonoGame.Framework/Game.cs
+index e3fea529fc3c874308493f2d6bdfe6c1b40dc027..a6f96b65dc956963cd7e246c0eb78154469db96b 100644
 --- a/MonoGame.Framework/Game.cs
 +++ b/MonoGame.Framework/Game.cs
-@@ -403,4 +403,5 @@
+@@ -403,4 +403,5 @@ namespace Microsoft.Xna.Framework
              _gameTime.ElapsedGameTime = TimeSpan.Zero;
              _previousTicks = 0L;
 +            _usingDisplayClock = false;
          }
 
-@@ -493,4 +494,8 @@
+@@ -493,4 +494,11 @@ namespace Microsoft.Xna.Framework
          private Stopwatch _gameTimer;
          private long _previousTicks = 0;
 +        private bool _usingDisplayClock;
 +        private TimeSpan? _pendingDisplayElapsed;
 +        private int _expectedDisplaySteps;
 +        private long _additionalDisplayUpdateTicks;
++        internal long DisplayUpdateTicks, DisplayDrawTicks;
++        internal int DisplayUpdates;
++        internal bool DisplayDrew;
          private int _updateFrameLag;
 
-@@ -516,5 +521,19 @@
+@@ -516,5 +524,21 @@ namespace Microsoft.Xna.Framework
          /// make exactly one call to <see cref="Update"/>.
          /// </summary>
 +        internal long TickFromDisplay(TimeSpan elapsed, int expectedSteps)
 +        {
 +            _pendingDisplayElapsed = elapsed;
 +            _expectedDisplaySteps = expectedSteps;
-+            _additionalDisplayUpdateTicks = 0;
++            _additionalDisplayUpdateTicks = DisplayUpdateTicks = DisplayDrawTicks = 0;
++            DisplayUpdates = 0;
++            DisplayDrew = false;
 +            try { Tick(); return _additionalDisplayUpdateTicks; }
 +            finally { _pendingDisplayElapsed = null; }
 +        }
@@ -46,7 +52,7 @@ diff --git a/MonoGame.Framework/Game.cs b/MonoGame.Framework/Game.cs
 +            _pendingDisplayElapsed = null;
 +            int expectedSteps = displayElapsed.HasValue ? _expectedDisplaySteps : 1;
              // NOTE: This code is very sensitive and can break very badly
-@@ -537,5 +556,15 @@
+@@ -537,5 +561,15 @@ namespace Microsoft.Xna.Framework
              // Advance the accumulated elapsed time.
              var currentTicks = _gameTimer.Elapsed.Ticks;
 -            _accumulatedElapsedTime += TimeSpan.FromTicks(currentTicks - _previousTicks);
@@ -63,42 +69,47 @@ diff --git a/MonoGame.Framework/Game.cs b/MonoGame.Framework/Game.cs
 +            _usingDisplayClock = displayElapsed.HasValue;
              _previousTicks = currentTicks;
 
-@@ -567,7 +596,8 @@
+@@ -567,7 +601,8 @@ namespace Microsoft.Xna.Framework
              // This code is from FNA.
 
 -            AdvanceElapsedTime();
--
--            if (IsFixedTimeStep)
 +            if (!displayElapsed.HasValue)
 +                AdvanceElapsedTime();
-+
+
+-            if (IsFixedTimeStep)
 +            if (!displayElapsed.HasValue && IsFixedTimeStep)
              {
                  /* If we are in fixed timestep, we want to wait until the next frame,
-@@ -601,5 +631,5 @@
+@@ -601,5 +636,5 @@ namespace Microsoft.Xna.Framework
              if (IsFixedTimeStep)
              {
 -                while (_accumulatedElapsedTime + _worstCaseSleepPrecision < TargetElapsedTime)
 +                while (!displayElapsed.HasValue && _accumulatedElapsedTime + _worstCaseSleepPrecision < TargetElapsedTime)
                  {
                      System.Threading.Thread.Sleep(1);
-@@ -610,4 +640,5 @@
+@@ -610,4 +645,6 @@ namespace Microsoft.Xna.Framework
                  _gameTime.ElapsedGameTime = TargetElapsedTime;
                  var stepCount = 0;
++                long updateStart = displayElapsed.HasValue ? Stopwatch.GetTimestamp() : 0;
 +                long additionalUpdateStart = 0;
 
                  // Perform as many full fixed length time steps as we can.
-@@ -617,10 +648,19 @@
+@@ -617,10 +654,24 @@ namespace Microsoft.Xna.Framework
                      _accumulatedElapsedTime -= TargetElapsedTime;
                      ++stepCount;
-+                    if (stepCount == 2 && displayElapsed.HasValue && expectedSteps > 1)
++                    if (stepCount == 2 && displayElapsed.HasValue)
 +                        additionalUpdateStart = Stopwatch.GetTimestamp();
 
                      DoUpdate(_gameTime);
                  }
 
-+                if (additionalUpdateStart != 0)
-+                    _additionalDisplayUpdateTicks = Stopwatch.GetTimestamp() - additionalUpdateStart;
++                if (displayElapsed.HasValue && stepCount > 0)
++                {
++                    long end = Stopwatch.GetTimestamp();
++                    DisplayUpdates = stepCount;
++                    DisplayUpdateTicks = end - updateStart;
++                    if (additionalUpdateStart != 0) _additionalDisplayUpdateTicks = end - additionalUpdateStart;
++                }
 +
 +                // An early display callback has no new simulation state to present.
 +                if (stepCount == 0 && displayElapsed.HasValue && !_shouldExit)
@@ -109,14 +120,30 @@ diff --git a/MonoGame.Framework/Game.cs b/MonoGame.Framework/Game.cs
 +                _updateFrameLag += Math.Max(0, stepCount - expectedSteps);
 
                  //If we think we are running slowly, wait until the lag clears before resetting it
-@@ -637,5 +677,5 @@
+@@ -637,5 +688,5 @@ namespace Microsoft.Xna.Framework
 
                  //Every time we just do one update and one draw, then we are not running slowly, so decrease the lag
 -                if (stepCount == 1 && _updateFrameLag > 0)
 +                if (stepCount > 0 && stepCount <= expectedSteps && _updateFrameLag > 0)
                      _updateFrameLag--;
 
-@@ -910,4 +950,9 @@
+@@ -651,5 +702,7 @@ namespace Microsoft.Xna.Framework
+                 _accumulatedElapsedTime = TimeSpan.Zero;
+
++                long start = displayElapsed.HasValue ? Stopwatch.GetTimestamp() : 0;
+                 DoUpdate(_gameTime);
++                if (displayElapsed.HasValue) { DisplayUpdates = 1; DisplayUpdateTicks = Stopwatch.GetTimestamp() - start; }
+             }
+
+@@ -659,5 +712,7 @@ namespace Microsoft.Xna.Framework
+             else
+             {
++                long start = displayElapsed.HasValue ? Stopwatch.GetTimestamp() : 0;
+                 DoDraw(_gameTime);
++                if (displayElapsed.HasValue) DisplayDrawTicks = Stopwatch.GetTimestamp() - start;
+             }
+
+@@ -910,4 +965,9 @@ namespace Microsoft.Xna.Framework
          internal void DoUpdate(GameTime gameTime)
          {
 +#if IOS
@@ -126,6 +153,12 @@ diff --git a/MonoGame.Framework/Game.cs b/MonoGame.Framework/Game.cs
 +#endif
              AssertNotDisposed();
              if (Platform.BeforeUpdate(gameTime))
+@@ -932,4 +992,5 @@ namespace Microsoft.Xna.Framework
+                 Draw(gameTime);
+                 EndDraw();
++                DisplayDrew = true;
+             }
+         }
 diff --git a/MonoGame.Framework/GameWindow.cs b/MonoGame.Framework/GameWindow.cs
 index c2619d4e9dabfbe3243f1b35d6cea77a79483d19..7c87c562d64019ac769dc50a6b51c6dda30b6efc 100644
 --- a/MonoGame.Framework/GameWindow.cs
@@ -636,19 +669,19 @@ index e05605dd903b185f53a84808c9586d012197ce81..139bdc62d5cf3b8645f05b778c70c4ce
  
  #if ANDROID
 diff --git a/MonoGame.Framework/Platform/iOS/iOSGamePlatform.cs b/MonoGame.Framework/Platform/iOS/iOSGamePlatform.cs
+index f9458de5b6d0f15b07cb2b5b39789240e035a77f..39b9bc773e5e1264cbf199e6447b7456643f0e58 100644
 --- a/MonoGame.Framework/Platform/iOS/iOSGamePlatform.cs
 +++ b/MonoGame.Framework/Platform/iOS/iOSGamePlatform.cs
-@@ -91,4 +91,9 @@
+@@ -91,4 +91,8 @@ namespace Microsoft.Xna.Framework
          private List<NSObject> _applicationObservers;
          private CADisplayLink _displayLink;
-+        private bool _requestedDraw;
 +        private readonly HostedFramePacing _pacing = new HostedFramePacing();
 +        private double _previousDisplayTime;
 +        private int _fullRate, _requestedRate;
 +        private long _lastSceneTicks = -1;
 
          public iOSGamePlatform(Game game) :
-@@ -107,5 +112,17 @@
+@@ -107,4 +111,16 @@ namespace Microsoft.Xna.Framework
 
              // Create a full-screen window
 -            _mainWindow = new UIWindow (UIScreen.MainScreen.Bounds);
@@ -666,8 +699,7 @@ diff --git a/MonoGame.Framework/Platform/iOS/iOSGamePlatform.cs b/MonoGame.Frame
 +            }
 +            _mainWindow = hostScene != null ? new UIWindow(hostScene) : new UIWindow(UIScreen.MainScreen.Bounds);
  			//_mainWindow.AutoresizingMask = UIViewAutoresizing.FlexibleDimensions;
- 			
-@@ -132,14 +149,26 @@
+@@ -132,14 +148,27 @@ namespace Microsoft.Xna.Framework
          {
              if (_displayLink != null)
 -                _displayLink.RemoveFromRunLoop(NSRunLoop.Main, NSRunLoopMode.Default);
@@ -676,6 +708,7 @@ diff --git a/MonoGame.Framework/Platform/iOS/iOSGamePlatform.cs b/MonoGame.Frame
 +                _displayLink.Dispose();
 +            }
 +            _pacing.Reset();
++            HostedFrameMetrics.Reset();
 +            _previousDisplayTime = 0;
 
              _displayLink = UIScreen.MainScreen.CreateDisplayLink(_viewController.View as iOSGameView, new Selector("doTick"));
@@ -684,15 +717,14 @@ diff --git a/MonoGame.Framework/Platform/iOS/iOSGamePlatform.cs b/MonoGame.Frame
 -            // is called again. We calculate this by dividing our target elapsed time by
 -            // the duration of a frame on iOS (Which is 1/60.0f at the time of writing this).
 -            _displayLink.FrameInterval = (int)Math.Round(60f * Game.TargetElapsedTime.TotalSeconds);
--
--            _displayLink.AddToRunLoop(NSRunLoop.Main, NSRunLoopMode.Default);
 +            int panelRate = (int)_mainWindow.Screen.MaximumFramesPerSecond;
 +            _pacing.SupportsForty = panelRate >= 120 && panelRate % 40 == 0;
 +            _fullRate = Math.Clamp((int)Math.Round(1.0 / Game.TargetElapsedTime.TotalSeconds), 1, panelRate);
 +            RequestDisplayRate(_fullRate);
 +            _displayLink.AddToRunLoop(NSRunLoop.Main, NSRunLoopMode.Common);
 +        }
-+
+
+-            _displayLink.AddToRunLoop(NSRunLoop.Main, NSRunLoopMode.Default);
 +        private void RequestDisplayRate(int rate)
 +        {
 +            // Request matching display and callback rates when possible. On ProMotion,
@@ -701,7 +733,7 @@ diff --git a/MonoGame.Framework/Platform/iOS/iOSGamePlatform.cs b/MonoGame.Frame
 +            _requestedRate = rate;
          }
 
-@@ -164,4 +193,7 @@
+@@ -164,4 +193,7 @@ namespace Microsoft.Xna.Framework
          protected override void Dispose(bool disposing)
          {
 +            _displayLink?.Invalidate();
@@ -709,7 +741,7 @@ diff --git a/MonoGame.Framework/Platform/iOS/iOSGamePlatform.cs b/MonoGame.Frame
 +            _displayLink = null;
              base.Dispose(disposing);
              if (disposing)
-@@ -183,4 +215,11 @@
+@@ -183,4 +215,12 @@ namespace Microsoft.Xna.Framework
          }
 
 +        public override void ResetElapsedTime()
@@ -717,25 +749,26 @@ diff --git a/MonoGame.Framework/Platform/iOS/iOSGamePlatform.cs b/MonoGame.Frame
 +            _previousDisplayTime = 0;
 +            _lastSceneTicks = -1;
 +            _pacing.Reset();
++            HostedFrameMetrics.Reset();
 +        }
 +
          public override void BeforeInitialize()
          {
-@@ -213,9 +252,9 @@
+@@ -213,9 +253,9 @@ namespace Microsoft.Xna.Framework
          internal void Tick()
          {
 -            if (!Game.IsActive)
+-                return;
+-
+-            if (IsPlayingVideo)
 +            if (!Game.IsActive || _mainWindow.Hidden || IsPlayingVideo)
 +            {
 +                _previousDisplayTime = 0;
                  return;
--
--            if (IsPlayingVideo)
--                return;
 +            }
 
              // FIXME: Remove this call, and the whole Tick method, once
-@@ -225,8 +264,18 @@
+@@ -225,8 +265,20 @@ namespace Microsoft.Xna.Framework
              //        directly to NSTimer.CreateRepeatingTimer.
              _viewController.View.MakeCurrent();
 -            Game.Tick ();
@@ -745,28 +778,35 @@ diff --git a/MonoGame.Framework/Platform/iOS/iOSGamePlatform.cs b/MonoGame.Frame
 +            double elapsed = continuous ? gap : 1.0 / _requestedRate;
 +            _previousDisplayTime = stamp;
 +            long start = System.Diagnostics.Stopwatch.GetTimestamp();
-+            _requestedDraw = false;
 +            int expectedSteps = Math.Max(1, (int)Math.Round(1.0 / (_requestedRate * Game.TargetElapsedTime.TotalSeconds)));
 +            // At 40 Hz a 60 Hz simulation alternates between one and two updates.
 +            if (_requestedRate == 40 && _fullRate == 60) expectedSteps = 2;
 +            long extraUpdates = Game.TickFromDisplay(TimeSpan.FromSeconds(elapsed), expectedSteps);
++            long tickEnd = System.Diagnostics.Stopwatch.GetTimestamp();
              Threading.Run();
++            long dispatchEnd = System.Diagnostics.Stopwatch.GetTimestamp();
 
 -            if (!IsPlayingVideo)
-+            if (!IsPlayingVideo && _requestedDraw)
++            bool presented = !IsPlayingVideo && Game.DisplayDrew;
++            if (presented)
              {
                  if (Game.GraphicsDevice != null)
-@@ -238,4 +287,9 @@
+@@ -238,4 +290,14 @@ namespace Microsoft.Xna.Framework
                  _viewController.View.Present ();
              }
-+            double work = (System.Diagnostics.Stopwatch.GetTimestamp() - start) / (double)System.Diagnostics.Stopwatch.Frequency;
++            long end = System.Diagnostics.Stopwatch.GetTimestamp();
++            double frequency = System.Diagnostics.Stopwatch.Frequency;
++            double work = (end - start) / frequency;
 +            int rate = _pacing.Observe(_fullRate, Game.IsFixedTimeStep, HostedDynamicShader.MinimumDrawIntervalMilliseconds,
-+                continuous ? gap : 0, work, extraUpdates / (double)System.Diagnostics.Stopwatch.Frequency);
++                continuous ? gap : 0, work, extraUpdates / frequency, presented);
++            HostedFrameMetrics.End(_requestedRate, rate, _pacing.Reason, presented, continuous ? gap : 0,
++                Game.DisplayUpdates, Game.DisplayUpdateTicks / frequency, Game.DisplayDrawTicks / frequency,
++                (dispatchEnd - tickEnd) / frequency, (end - dispatchEnd) / frequency, extraUpdates / frequency, end / frequency);
 +            if (rate != _requestedRate)
 +                RequestDisplayRate(rate);
          }
 
-@@ -245,4 +299,12 @@
+@@ -245,4 +307,11 @@ namespace Microsoft.Xna.Framework
                  return false;
 
 +            // Several fixed updates can share one display callback. Pace draws
@@ -775,11 +815,10 @@ diff --git a/MonoGame.Framework/Platform/iOS/iOSGamePlatform.cs b/MonoGame.Frame
 +            long interval = HostedDynamicShader.MinimumDrawIntervalMilliseconds * TimeSpan.TicksPerMillisecond;
 +            if (_lastSceneTicks >= 0 && now >= _lastSceneTicks && now - _lastSceneTicks < interval)
 +                return false;
-+            _requestedDraw = true;
 +            _lastSceneTicks = now;
              return true;
          }
-@@ -303,4 +365,7 @@
+@@ -303,4 +372,7 @@ namespace Microsoft.Xna.Framework
          private void Application_WillResignActive(NSNotification notification)
          {
 +            ResetElapsedTime();

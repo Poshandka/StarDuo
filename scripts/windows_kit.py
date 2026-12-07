@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT))
 from make_portable_template import USER_ASSEMBLIES, player_generated
 from package_full_ipa import checked_member, digest, local_prefixes
 from starduo import deliver
+from scripts.public_inputs import FRAMEWORK_NOTICES
 
 
 def verify_template(template, paths):
@@ -32,8 +33,10 @@ def verify_template(template, paths):
                 or catalog['assemblies']['Stardew Valley.dll'] not in meta['supportedOriginalSHA256']
                 or any(meta[k] for k in ('gameAotIncluded', 'originalGameAssembliesIncluded', 'gameContentIncluded'))):
             raise ValueError('The template must support the verified Windows Steam game.')
-        blocked = {'content', 'saves', 'mods', 'modlibrary', 'cosmeticmods', 'xcuserdata', '_codesignature'}
+        blocked = {'content', 'saves', 'mods', 'modlibrary', 'cosmeticmods', 'frameworkmods', 'xcuserdata', '_codesignature'}
         expected = {entry['path']: entry for entry in meta['files']}
+        if any(prefix+'ThirdPartyNotices/'+name not in expected for name in FRAMEWORK_NOTICES):
+            raise ValueError('The iOS template is missing framework notices.')
         names = archive.namelist()
         if len(names) != len(set(names)) or set(names) != set(expected) | {'starduo-template.json'}:
             raise ValueError('Incomplete template manifest.')

@@ -122,7 +122,7 @@ internal sealed partial class PcCompanion : DrawableGameComponent
             return roomFrameWidth>0&&(uint)index<(uint)roomReader.Pixels.Length?roomReader.Pixels[index].PackedValue:0;
         }
     }
-    private bool suspended;
+    private bool suspended, backgroundSaveRequested;
     internal object MobileDiagnostic=>new {world=world.Diagnostic,checkpoint=checkpoint.Diagnostic,menus=CompanionMenus.Diagnostic,
         helpers=helpers.Diagnostic,furniture=furniture.Diagnostic,preview=new {reader=roomReader.Diagnostic,
             referenceMatch=roomReferenceMatch,discarded=roomDiscarded,changesDuringDrag=roomChangesDuringDrag,token=roomCaptureToken,sceneVersion=roomSceneVersion,sample=RoomSample},
@@ -135,6 +135,9 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         mods.SettingsAvailable=modSettings.Available;mods.OpenSettings=modSettings.Open;
         mods.OpenRadianceTuner=modSettings.OpenTuner;
         instance=this;DrawOrder=int.MaxValue-1;
+#if !MACOS_PC_CORE
+        AppContext.SetData("Stardew.CompanionMapVisible", (Func<bool>)(() => visible && page == 1));
+#endif
         world=new MobileWorld();checkpoint=new MobileCheckpoint(world, coveredStartup);checkpoint.Register();
 #if !MACOS_PC_CORE && !WINDOWS_DESKTOP
         checkpoint.OfferRecovery=(loadingStarted,canRetry)=>NativeResumeFailure(loadingStarted?1:0,canRetry?OnRetryCheckpoint:null);
@@ -183,9 +186,15 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         void Prefix(MethodInfo original,MethodInfo handler,bool atLaunch=false)
             =>Install(original,Activator.CreateInstance(patchType,[handler]),atLaunch:atLaunch);
 #if !MACOS_PC_CORE
-        Install(typeof(DayTimeMoneyBox).GetMethod(nameof(DayTimeMoneyBox.draw),[typeof(SpriteBatch)])!,
-            postfix:Activator.CreateInstance(patchType,[typeof(MobileHud).GetMethod(nameof(MobileHud.DrawActions))!]));
         object HudPatch(string name)=>Activator.CreateInstance(patchType,[typeof(MobileHud).GetMethod(name)!])!;
+        Install(typeof(DayTimeMoneyBox).GetMethod(nameof(DayTimeMoneyBox.draw),[typeof(SpriteBatch)])!,
+            prefix:HudPatch(nameof(MobileHud.BeginClock)),postfix:HudPatch(nameof(MobileHud.DrawActions)),
+            finalizer:HudPatch(nameof(MobileHud.EndClock)));
+        foreach(var method in new[]{nameof(DayTimeMoneyBox.isWithinBounds),nameof(DayTimeMoneyBox.receiveLeftClick),nameof(DayTimeMoneyBox.performHoverAction)})
+            Install(typeof(DayTimeMoneyBox).GetMethod(method,BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public)!,
+                prefix:HudPatch(nameof(MobileHud.ClockInput)));
+        Install(typeof(HUDMessage).GetMethod(nameof(HUDMessage.draw))!,
+            prefix:HudPatch(nameof(MobileHud.BeginMessage)),finalizer:HudPatch(nameof(MobileHud.EndMessage)));
         var instructionType=assembly.GetType("HarmonyLib.CodeInstruction",true)!;
         if(MobileHud.Tablet){
             var resize=typeof(MobileHud).GetMethod(nameof(MobileHud.TabletMenuResize))!.MakeGenericMethod(instructionType);
@@ -293,19 +302,28 @@ internal sealed partial class PcCompanion : DrawableGameComponent
     }
     private static void QueueAction(string value,long argument)
     {
-        if(value=="native_checkpoint_now"){Suspend();return;}
         instance?.actions.Enqueue((value,argument,value=="world.tap"?Stopwatch.GetTimestamp():0));
     }
-    internal static void Suspend()
+    internal static void InterruptInput()
     {
         var owner=instance;if(owner==null)return;
         if(owner.suspended)return;owner.suspended=true;
-        owner.world.InterruptCamera();owner.world.Cancel();owner.furniture.CancelTouch();owner.roomResetRequested=true;owner.roomReferenceMatch=null;owner.checkpoint.Save("background");
+        owner.world.InterruptCamera();owner.world.Cancel();owner.furniture.CancelTouch();owner.roomResetRequested=true;owner.roomReferenceMatch=null;
 #if !MACOS_PC_CORE
         MobileCamera.ReleaseSpare();
 #endif
     }
-    internal static void Resume(){if(instance!=null)instance.suspended=false;}
+    internal static void Suspend()
+    {
+        InterruptInput();
+        if (instance is not {} owner || owner.backgroundSaveRequested) return;
+        owner.backgroundSaveRequested=true;
+        owner.checkpoint.Save("background");
+    }
+    internal static void Resume()
+    {
+        if(instance is {} owner){owner.suspended=false;owner.backgroundSaveRequested=false;}
+    }
     [MonoPInvokeCallback(typeof(ImageCallback))] private static void ReceiveImage(IntPtr key)
         =>instance?.imageRequests.Enqueue(Marshal.PtrToStringUTF8(key)??"");
     [MonoPInvokeCallback(typeof(InputCallback))] private static void ReceiveInput(ulong mask,int lx,int ly,int rx,int ry)
@@ -381,7 +399,7 @@ internal sealed partial class PcCompanion : DrawableGameComponent
 #if !MACOS_PC_CORE
         HostedFramePacing.GameplayActive = !suspended && Game.IsActive && MobileWorld.Ready && Game1.activeClickableMenu == null;
         MobileShader.FindLoadedShader();
-        MobileShader.Current?.Update(Game,suspended);
+        MobileShader.UpdateThermal(Game,suspended);
         MobileHud.Update(world);
 #endif
         if(heldFishing!=null&&(!visible||!ReferenceEquals(heldFishing,Game1.activeClickableMenu)))
@@ -401,6 +419,9 @@ internal sealed partial class PcCompanion : DrawableGameComponent
                 else if(ticks-pendingInfoTick>60){pendingInfoMenu=null;NativeNotice("UI Info Suite 2 没有加入游戏菜单，请检查 SMAPI 日志。");}
             }
         }
+#if !MACOS_PC_CORE
+        MobileMirror.Update();
+#endif
         var subscriber=Game1.keyboardDispatcher?.Subscriber as TextBox;
         if(subscriber?.Selected!=true)subscriber=null;
         if(subscriber!=focusedText)
@@ -427,6 +448,7 @@ internal sealed partial class PcCompanion : DrawableGameComponent
 #if !MACOS_PC_CORE
         if(name is "hud.journal" or "hud.menu"){MobileHud.Open(name,world);return;}
         if(name=="hud.dismiss"){MobileHud.Dismiss(argument);return;}
+        if(name=="hud.mirrorBack"){MobileMirror.Back(argument);return;}
 #endif
         if(name.StartsWith("toolbar.",StringComparison.Ordinal)){HandleToolbar(name,argument);return;}
         if(modSettings.Handle(name,argument)){dirty=true;return;}
@@ -466,6 +488,9 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         {
             if(name=="native_pointer")
             {
+#if !MACOS_PC_CORE
+                if (!pointerDown) MobileMirror.FocusAt(argument);
+#endif
                 var bounds=Game.Window.ClientBounds;
                 pointerX=(int)((ulong)argument>>32)*bounds.Width/65535;
                 pointerY=(int)((ulong)argument&0xffff)*bounds.Height/65535;
@@ -839,6 +864,7 @@ internal sealed partial class PcCompanion : DrawableGameComponent
             if(roomReader.Allocated){roomReader.Dispose();roomPending=null;}
         }
         else if(!furniture.Dragging&&roomReader.TryRead(out long token))CompleteRoomFrame(token);
+        if(!visible || page!=1)mapMarkers.Hidden();
         if(!dirty)return;
         // Dropping the link doesn't change the player's selected page. Keep
         // the bookmark while the same conversation remains open on the host.

@@ -19,6 +19,7 @@ public sealed class CompanionModLibrary
     private readonly bool loadingEnabled;
 #if !MACOS_PC_CORE
     private readonly Func<UIViewController?> presenter;
+    private int latestPicker;
 #endif
     private readonly ModDiagnostics diagnostics;
     private readonly object catalogGate = new();
@@ -27,6 +28,7 @@ public sealed class CompanionModLibrary
     private ModLaunchRecord? catalogLaunch;
     private long nextToken;
     private volatile bool busy, error;
+    private readonly SemaphoreSlim libraryWork = new(1, 1);
     private int openSurfaces;
     private bool legacyOpen;
     private volatile bool wantsAllDetails;
@@ -35,9 +37,6 @@ public sealed class CompanionModLibrary
     private readonly ConcurrentDictionary<string, ModPresentation> details = new(StringComparer.Ordinal);
     public ModPreview? GetPreview(string key) => details.TryGetValue(key, out var info) ? info.Preview : null;
     private volatile string message = "修改将在下次启动游戏时生效";
-#if !MACOS_PC_CORE
-    private UIDocumentPickerViewController? picker;
-#endif
     public Func<string,bool>? SettingsAvailable { get; set; }
     public Action<string>? OpenSettings { get; set; }
     public Func<bool>? OpenRadianceTuner { get; set; }
@@ -288,10 +287,11 @@ public sealed class CompanionModLibrary
         });
     }
 
-    private async Task Work(Func<string> change)
+    private async Task Work(Func<string> change, string progress = "正在处理…", bool selectedImport = false)
     {
-        if (busy) return;
-        busy = true; error = false; message = "正在处理…";
+        if (selectedImport) await libraryWork.WaitAsync();
+        else if (busy || !libraryWork.Wait(0)) return;
+        busy = true; error = false; message = progress;
         try
         {
             // All library I/O is serialized here. Publish only reads the last
@@ -312,7 +312,7 @@ public sealed class CompanionModLibrary
         {
             error = true; message = failure.Message;
         }
-        finally { busy = false; }
+        finally { busy = false; libraryWork.Release(); }
     }
 
     private void PickMods()
@@ -323,20 +323,18 @@ public sealed class CompanionModLibrary
         _=Work(()=>{using var stream=File.OpenRead(path);return $"已导入 {library.ImportZip(stream).Count} 个模组，重启后生效";});
 #else
         if (presenter() is not { } owner || owner.PresentedViewController is not null) return;
-        busy = true; error = false; message = "请选择 ZIP 或模组文件夹";
-        void Cancel() { picker = null; busy = false; message = "已取消导入"; }
-        ModImportPicker.ChooseSource(owner, folder =>
+        busy = true; error = false; message = "正在等待「文件」返回所选模组…";
+        int attempt = ++latestPicker;
+        void Closed(string notice, bool failed)
         {
-            picker = ModImportPicker.Create(folder);
-            picker.WasCancelled += (_, _) => Cancel();
-            picker.DidPickDocumentAtUrls += async (_, args) =>
-            {
-                picker = null; busy = false;
-                var urls = args.Urls;
-                await Work(() => ModImportPicker.Import(library, urls, folder));
-            };
-            owner.PresentViewController(picker, true, null);
-        }, Cancel);
+            if (attempt != latestPicker) return;
+            error = failed; message = notice; busy = false;
+        }
+        ModImportPicker.Present(owner, urls =>
+        {
+            if (attempt != latestPicker) return Task.CompletedTask;
+            return Work(() => ModImportPicker.Import(library, urls), "正在读取和导入模组…", selectedImport: true);
+        }, Closed);
 #endif
     }
 

@@ -9,29 +9,73 @@ namespace StarDuo.ModManagement;
 
 internal static class ModImportPicker
 {
-    internal const string Title = "导入模组";
+    internal const string Title = "导入Mod";
+    internal const string NoSelection = "文件窗口已关闭，Stardew 没有收到所选模组。可先下载到本机再选，或将 ZIP 或模组文件夹粘贴到「Stardew → Mods」。";
 
-    internal static void ChooseSource(UIViewController owner, Action<bool> open, Action cancelled)
+#if STARDUO_NATIVE_UI
+    [System.Runtime.InteropServices.DllImport("__Internal", EntryPoint = "starduo_watch_import_picker")]
+    private static extern void WatchPicker(IntPtr picker);
+#endif
+
+    internal static void Present(UIViewController owner, Func<NSUrl[], Task> selected,
+        Action<string, bool> closed)
     {
-        var choice = UIAlertController.Create(Title, "ZIP 可以多选，已解压的模组请选择文件夹。也可以直接粘贴到「文件 → Stardew → Mods」，回到 App 后自动导入。", UIAlertControllerStyle.Alert);
-        void Select(bool folders)
+        // Some providers expose valid ZIPs as generic data. Validate their contents
+        // during import and keep every selected URL accessible until that work finishes.
+        var picker = new UIDocumentPickerViewController([UTTypes.Data, UTTypes.Folder], asCopy: false)
+            { AllowsMultipleSelection = true, ShouldShowFileExtensions = true };
+        picker.WasCancelled += (_, _) => closed("文件窗口已取消，本次没有导入模组。", false);
+        picker.DidPickDocumentAtUrls += async (_, args) =>
         {
-            // The Files sheet needs the presenter back after the alert's dismissal.
-            if (choice.PresentingViewController == null) open(folders);
-            else choice.DismissViewController(true, () => open(folders));
-        }
-        choice.AddAction(UIAlertAction.Create("选择 ZIP 文件", UIAlertActionStyle.Default, _ => Select(false)));
-        choice.AddAction(UIAlertAction.Create("选择模组文件夹", UIAlertActionStyle.Default, _ => Select(true)));
-        choice.AddAction(UIAlertAction.Create("取消", UIAlertActionStyle.Cancel, _ => cancelled()));
-        owner.PresentViewController(choice, true, null);
+            var urls = args.Urls;
+            if (urls.Length == 0) { closed(NoSelection, true); return; }
+            var grants = new List<NSUrl>();
+            try
+            {
+                foreach (var url in urls)
+                    if (url.StartAccessingSecurityScopedResource()) grants.Add(url);
+                if (urls.Length == 1)
+                {
+                    var parent = urls[0];
+                    var contents = await Task.Run(() => IsDirectory(parent)
+                        ? Read(parent, NSFileCoordinatorReadingOptions.WithoutChanges, CollectionItems) : null);
+                    if (contents is not null)
+                    {
+                        // Files opens folders when tapped. A directory grant lets the player
+                        // explicitly check ZIPs and folders together, including on iPad.
+                        var candidates = contents.Where(item => !item.Attributes.HasFlag(FileAttributes.ReparsePoint)).ToArray();
+                        if (candidates.Length == 0) throw new InvalidDataException("请选择原始模组文件夹或 ZIP。");
+                        int[]? indices = candidates.Length == 1 ? [0]
+                            : await ModGroupPicker.Choose(owner, picker, parent.LastPathComponent, candidates);
+                        if (indices is null) { closed("已取消导入模组。", false); return; }
+                        var children = new List<NSUrl>(indices.Length);
+                        try
+                        {
+                            foreach (int index in indices)
+                            {
+                                var child = candidates[index];
+                                children.Add(parent.Append(child.Name, child.Attributes.HasFlag(FileAttributes.Directory))
+                                    ?? throw new IOException("无法打开所选项目。"));
+                            }
+                            await selected(children.ToArray());
+                        }
+                        finally { foreach (var child in children) child.Dispose(); }
+                        return;
+                    }
+                }
+                await selected(urls);
+            }
+            catch (Exception error) { closed("模组导入失败。" + error.Message, true); }
+            finally { foreach (var url in grants) url.StopAccessingSecurityScopedResource(); }
+        };
+#if STARDUO_NATIVE_UI
+        WatchPicker(picker.Handle);
+#endif
+        owner.PresentViewController(picker, true, null);
     }
 
-    internal static UIDocumentPickerViewController Create(bool folders) =>
-        // Some Files providers expose ZIPs as generic data. The importer checks the archive itself.
-        new([folders ? UTTypes.Folder : UTTypes.Data], asCopy: false) { AllowsMultipleSelection = !folders };
-
     // The caller runs this on its library worker. Each selection commits separately.
-    internal static string Import(Library library, NSUrl[] urls, bool folder)
+    internal static string Import(Library library, NSUrl[] urls)
     {
         int count = 0;
         var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -52,35 +96,31 @@ internal static class ModImportPicker
         }
         foreach (var url in urls)
         {
-            bool access = url.StartAccessingSecurityScopedResource();
-            try
+            TryImport(url.LastPathComponent, () =>
             {
-                TryImport(url.LastPathComponent, () =>
+                bool folder = IsDirectory(url);
+                if (!folder && string.Equals(url.LastPathComponent, "manifest.json", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("请选择包含 manifest.json 的整个模组文件夹。");
+                var children = folder ? Read(url, NSFileCoordinatorReadingOptions.WithoutChanges, CollectionItems) : null;
+                if (children is null)
                 {
-                    if (!folder && string.Equals(url.LastPathComponent, "manifest.json", StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidDataException("请选择「选择模组文件夹」，导入包含 manifest.json 的整个目录。");
-                    var children = folder ? Read(url, NSFileCoordinatorReadingOptions.WithoutChanges, CollectionItems) : null;
-                    if (children is null)
-                    {
-                        count += Install(library, url, folder, existing);
-                        return;
-                    }
+                    count += Install(library, url, folder, existing);
+                    return;
+                }
 
-                    // The selected parent grants access to its children. Finish listing it before coordinating each child.
-                    foreach (var child in children)
+                // Finish listing the parent before coordinating each child under the same grant.
+                foreach (var child in children)
+                {
+                    TryImport(child.Name, () =>
                     {
-                        TryImport(child.Name, () =>
-                        {
-                            if (child.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                                throw new InvalidDataException("请选择原始模组文件夹或 ZIP。");
-                            bool directory = child.Attributes.HasFlag(FileAttributes.Directory);
-                            using var item = url.Append(child.Name, directory) ?? throw new IOException("无法打开所选项目。");
-                            count += Install(library, item, directory, existing);
-                        });
-                    }
-                });
-            }
-            finally { if (access) url.StopAccessingSecurityScopedResource(); }
+                        if (child.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                            throw new InvalidDataException("请选择原始模组文件夹或 ZIP。");
+                        bool directory = child.Attributes.HasFlag(FileAttributes.Directory);
+                        using var item = url.Append(child.Name, directory) ?? throw new IOException("无法打开所选项目。");
+                        count += Install(library, item, directory, existing);
+                    });
+                }
+            });
         }
         string summary = $"已导入 {count} 个模组";
         if (existing.Count > 0) summary += $"，{existing.Count} 个已安装，保留原版本和勾选";
@@ -90,6 +130,13 @@ internal static class ModImportPicker
         return summary + (NSUserDefaults.StandardUserDefaults.BoolForKey("StarDuo.LoadMods")
             ? "。下次进入游戏时加载已勾选项。" : "。请在 App 设置打开「启用模组」后再开始游戏。");
     }
+
+    private static bool IsDirectory(NSUrl url) => Read(url, NSFileCoordinatorReadingOptions.WithoutChanges, path =>
+    {
+        var attributes = File.GetAttributes(path);
+        if (attributes.HasFlag(FileAttributes.ReparsePoint)) throw new InvalidDataException("请选择原始模组文件夹或 ZIP。");
+        return attributes.HasFlag(FileAttributes.Directory);
+    });
 
     // A mod's own manifest takes precedence over any ZIPs it ships as assets.
     private static List<(string Name, FileAttributes Attributes)>? CollectionItems(string path)
@@ -138,7 +185,7 @@ internal static class ModImportPicker
             catch (Exception ex) { failure = ExceptionDispatchInfo.Capture(ex); }
         });
         failure?.Throw();
-        if (error is not null) throw new IOException(error.LocalizedDescription);
+        if (error is not null) throw new IOException($"文件提供方读取失败。{error.LocalizedDescription}（{error.Domain} {error.Code}）");
         return completed ? result : throw new IOException("文件提供方未返回所选项目。");
     }
 }

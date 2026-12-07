@@ -50,7 +50,7 @@ public sealed class SharedModFolder(string documents)
                             current = next;
                         }
                         using var item = NSUrl.FromFilename(current);
-                        string result = ModImportPicker.Import(library, [item], folder);
+                        string result = ModImportPicker.Import(library, [item]);
                         Move(current, AvailableName(Folder(Path.Combine(root, Archive)), source.Name), folder);
                         messages.Add(source.Name + "　" + result);
                     }

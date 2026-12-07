@@ -27,6 +27,8 @@ public sealed class ModEntry : Mod
         helper.Events.GameLoop.GameLaunched += (_, _) =>
         {
             var library = new StarDuo.ModLibrary.ModLibrary(Path.Combine(profile, "ModLibrary"), Path.Combine(profile, "Mods"));
+            if (Environment.GetEnvironmentVariable("STARDUO_DESKTOP_RUNTIME") is { } runtime)
+                library.InstallBundledFrameworks(runtime);
             var diagnostics = new ModDiagnostics(Path.Combine(profile, "ModDiagnostics"));
             var companion = new PcCompanion(GameRunner.instance, new CompanionModLibrary(library, diagnostics));
             GameRunner.instance.Components.Add(companion);

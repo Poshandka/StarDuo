@@ -120,6 +120,7 @@ internal sealed class FarmHelpers
     }
     public void Publish(Action<string,object?> put)
     {
+        put("helper.available",Allowed && Game1.activeClickableMenu==null ? 1 : 0);
         put("helper.energy",energy?1:0);put("helper.freeze",freeze?1:0);put("helper.speed",speed?1:0);
         put("helper.busy",jobs.Count>0?1:0);put("helper.done",done);put("helper.total",total);put("helper.result",result);
     }

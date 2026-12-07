@@ -5,6 +5,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <IsTrimmable>false</IsTrimmable>
+    <DefineConstants Condition="'$(UseStarDuoNativeUI)' == 'true'">$(DefineConstants);STARDUO_NATIVE_UI</DefineConstants>
   </PropertyGroup>
   <ItemGroup><ProjectReference Include="../StarDuo.ModLibrary/StarDuo.ModLibrary.csproj" /></ItemGroup>
 </Project>

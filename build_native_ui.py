@@ -2,6 +2,7 @@
 """Build the unchanged StarDuo UI sources with the PC host adapter."""
 from pathlib import Path
 import argparse
+import os
 import platform
 import subprocess
 import sys
@@ -96,8 +97,9 @@ pad_source = replace_once(pad_source, '- (void)updateArtwork {', '- (float)stard
 pad_source=replace_once(pad_source,'- (CGPoint)stickHome {CGRect s=self.corner;', '''- (CGPoint)stickHome {
     if(!_sideControls && !g_remote_phone && front_controls_full_canvas() && self.bounds.size.width>self.bounds.size.height){
         CGRect safe=UIEdgeInsetsInsetRect(self.bounds,self.safeAreaInsets);
-        CGFloat r=[self stickR:0]+2;
-        CGPoint p=[self moved:CGPointMake(CGRectGetMinX(safe)+r,CGRectGetMaxY(safe)-r) group:@"leftStick" radius:r];
+        CGFloat radius=[self stickR:0],r=radius+2;
+        CGFloat leftGap=MIN(18,MAX(12,round(radius*.16)));
+        CGPoint p=[self moved:CGPointMake(CGRectGetMinX(safe)+radius+leftGap,CGRectGetMaxY(safe)-r) group:@"leftStick" radius:r];
         p.x=MAX(CGRectGetMinX(safe)+r,MIN(CGRectGetMaxX(safe)-r,p.x));
         p.y=MAX(CGRectGetMinY(safe)+r,MIN(CGRectGetMaxY(safe)-r,p.y));
         return p;
@@ -172,7 +174,7 @@ rumble = replace_once(rumble, 'return [h createEngineWithLocality:GCHapticsLocal
         return nil;''')
 rumble_copy = out/'ControllerHaptics.m'
 rumble_copy.write_text(rumble)
-for source in [pad_copy, rumble_copy, ROOT/'NativeUI/ControllerRumble.m', ROOT / 'NativeUI/Bridge.m', ROOT/'NativeUI/ModPreview.m', ROOT/'NativeUI/RemoteCapture.m', ROOT/'NativeUI/LanTransport.m', ROOT/'NativeUI/PairingStore.m', ROOT / 'NativeUI/WorldTouch.m', ROOT / 'NativeUI/Angle.m', ROOT / 'NativeUI/FrameReadback.m', ROOT/'NativeUI/LauncherSupport.m', save_copy]:
+for source in [pad_copy, rumble_copy, ROOT/'NativeUI/ControllerRumble.m', ROOT / 'NativeUI/Bridge.m', ROOT/'NativeUI/ModPreview.m', ROOT/'NativeUI/RemoteCapture.m', ROOT/'NativeUI/LanTransport.m', ROOT/'NativeUI/PairingStore.m', ROOT / 'NativeUI/WorldTouch.m', ROOT / 'NativeUI/Angle.m', ROOT / 'NativeUI/FrameReadback.m', ROOT/'NativeUI/LauncherSupport.m', ROOT/'NativeUI/ImportPicker.m', save_copy]:
     obj = out / (source.stem + '.o')
     subprocess.run([*clang, '-c', str(source), '-o', str(obj)], check=True)
     objects.append(obj)
@@ -242,15 +244,14 @@ changes = {
         '.font(.title.weight(.bold)).multilineTextAlignment(.center).lineLimit(1).minimumScaleFactor(0.6)',
     '.font(.callout).foregroundStyle(.secondary)\n                    playButton':
         '.font(.callout).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.6)\n                    playButton',
-    '@State private var showResidents = false': '@State private var showResidents = false\n    @State private var modPage: PcModDestination?',
+    '@State private var showResidents = false': '@State private var showResidents = false\n    @State private var showModLibrary = false',
     '                        if isStardewCompanion() {': '''                        PcModStartupToggle()
-                        HStack {
-                            Button { modPage = .picker } label: { Label("导入模组", systemImage: "square.and.arrow.down") }
-                                .accessibilityIdentifier("launcher.importMods")
-                            Spacer()
-                            Button("管理") { modPage = .library }
-                                .accessibilityLabel("模组管理").accessibilityIdentifier("launcher.mods")
-                        }.buttonStyle(.borderless)
+                        Button { showModLibrary = true } label: {
+                            Label("Mod管理", systemImage: "puzzlepiece.extension")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityIdentifier("launcher.mods")
                         if isStardewCompanion() {''',
     '                    playButton\n                    startupStatus': '''                    playButton
                     if starduo_launcher_can_resume() {
@@ -288,7 +289,7 @@ changes = {
     '            done()\n        }':
         '            if launchWindow.rootViewController === parent { done() }\n        }',
     '.sheet(isPresented:$showSecondScreenHost){StardewRemoteHost()}':
-        '.sheet(isPresented:$showSecondScreenHost){StardewRemoteHost()}\n        .sheet(item: $modPage) { PcLauncherMods(destination: $0) }\n        .onReceive(NotificationCenter.default.publisher(for: .init("StarDuoLauncherCloseMods"))) { _ in modPage = nil }',
+        '.sheet(isPresented:$showSecondScreenHost){StardewRemoteHost()}\n        .sheet(isPresented: $showModLibrary) { PcLauncherMods() }\n        .onReceive(NotificationCenter.default.publisher(for: .init("StarDuoLauncherCloseMods"))) { _ in showModLibrary = false }',
 }
 for before, after in changes.items():
     assert launcher.count(before) == 1, before
@@ -321,14 +322,17 @@ for before, after in {
     'DateFormatter.localizedString(from: $0, dateStyle: .short, timeStyle: .short)': 'settingsDate($0)',
     'DateFormatter.localizedString(from:date,dateStyle:.short,timeStyle:.short)': 'settingsDate(date)',
     '@Published var choosingFolder = false': '''@Published var choosingFolder = false
-    @Published var choosingFarm = false
-    @Published var selectingFarmFiles = false
+    @Published var farmPicker: FarmPickerRequest?
+    var latestFarmPickerID: UUID?
     @Published var farmImportStatus = FarmImportStatus.idle''',
     '                LocalSaveCenterSections(model:model)': '''                FarmImportSection(model: model)
                 LocalSaveCenterSections(model:model)''',
-    '        .onAppear{model.refreshCenter()}': '''        .fileImporter(isPresented: $model.choosingFarm, allowedContentTypes: model.selectingFarmFiles ? [.data] : [.folder],
-                      allowsMultipleSelection: model.selectingFarmFiles, onCompletion: model.handleFarmSelection)
-        .onAppear{model.refreshCenter()}''',
+    '.onAppear{model.refreshCenter()}': '''.sheet(item: $model.farmPicker, onDismiss: model.farmPickerClosed) { request in
+            FarmImportPicker(request: request) { model.handleFarmSelection(request, urls: $0) }
+                .presentationDetents([.large])
+        }
+        .onAppear{if model.farmPicker == nil { model.refreshCenter() }}''',
+    '.onDisappear { if !model.busy && !model.choosingFolder': '.onDisappear { if !model.busy && model.farmPicker == nil && !model.choosingFolder',
 }.items():
     save_text = replace_once(save_text, before, after)
 save_center_copy = out/'CloudSaves.swift'
@@ -633,6 +637,8 @@ patched=out/'StardewCompanion.swift';patched.write_text(original)
 swift=[patched if source==companion else source for source in swift]
 command = ['xcrun', '--sdk', sdk, 'swiftc', '-target', triple, '-sdk', sdk_path, '-O', '-swift-version', '5',
     '-module-name', 'StarDuoNativeUI', '-import-objc-header', str(ROOT / 'NativeUI/Bridge.h')]
+if module_cache := os.environ.get('CLANG_MODULE_CACHE_PATH'):
+    command.extend(['-module-cache-path', module_cache])
 for directory in includes: command.extend(['-I', str(directory)])
 subprocess.run([*command, '-emit-library', '-static', '-o', str(out / 'libStarDuoNativeUI.a'),
     *map(str, swift), str(ROOT / 'NativeUI/Support.swift'), *map(str, objects)], check=True)

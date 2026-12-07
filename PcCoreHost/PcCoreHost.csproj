@@ -46,6 +46,8 @@
   </PropertyGroup>
   <ItemGroup Condition="'$(BundlePrivateRuntime)' == 'true'">
     <BundleResource Include="$(PcPrivateInputs)/RuntimeBundle/GameRuntime/**/*" LogicalName="GameRuntime/%(RecursiveDir)%(Filename)%(Extension)" />
+    <BundleResource Include="$(StarDuoDependencyRoot)/RuntimeBundle/FrameworkMods/*.zip" LogicalName="FrameworkMods/%(Filename)%(Extension)" />
+    <BundleResource Include="$(StarDuoDependencyRoot)/RuntimeBundle/ThirdPartyNotices/*.txt" LogicalName="ThirdPartyNotices/%(Filename)%(Extension)" />
     <StarDuoModSeed Include="$(PcPrivateInputs)/RuntimeBundle/ModSeed*.zip" />
     <StarDuoCosmeticInput Include="$(StarDuoDependencyRoot)/RuntimeBundle/CosmeticMods/*.zip" />
     <BundleResource Include="$(PreparedModSeeds)/ModSeed.zip" LogicalName="ModSeed.zip" Condition="Exists('$(PcPrivateInputs)/RuntimeBundle/ModSeed.zip')" />

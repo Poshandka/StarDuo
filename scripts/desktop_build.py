@@ -5,7 +5,7 @@ from pathlib import Path
 import shutil
 import zipfile
 
-from public_inputs import fetch_all, sha256, unzip
+from public_inputs import fetch_all, sha256, stage_framework_mods, unzip
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -18,6 +18,7 @@ def compile_host(platform, game, work, dotnet, env, cache, *, windows10_compat=F
     work.mkdir(parents=True, exist_ok=True)
     runtime = work/'runtime'
     runtime.mkdir()
+    stage_framework_mods(runtime, cache/'downloads')
     os_name = 'windows' if windows else 'macOS'
     with zipfile.ZipFile(downloads['smapi-desktop']) as installer:
         packed = installer.read(f'SMAPI 4.5.2 installer/internal/{os_name}/install.dat')

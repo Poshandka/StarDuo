@@ -71,6 +71,15 @@ public sealed record ModCatalogEntry(ModState State, string Name, ModRuntimeView
             else if (!selectedAtLaunch(id) && observed(id) is { } external) status = "启动时发现 " + external.Version;
             else status = problem = "未安装";
             string? minimum = package.Dependencies.FirstOrDefault(d => d.UniqueID.Equals(id, StringComparison.OrdinalIgnoreCase))?.MinimumVersion;
+            if (string.Equals(id, package.ContentPackFor, StringComparison.OrdinalIgnoreCase))
+                minimum ??= package.ContentPackMinimumVersion;
+            // SMAPI handles unofficial/prerelease ordering. Plain release numbers
+            // can be diagnosed in the manager even before the first game launch.
+            if (problem is null && minimum is not null && dependency is not null &&
+                Version.TryParse(dependency.Version, out var have) && Version.TryParse(minimum, out var need) &&
+                new Version(have.Major, have.Minor, Math.Max(0, have.Build), Math.Max(0, have.Revision)) <
+                new Version(need.Major, need.Minor, Math.Max(0, need.Build), Math.Max(0, need.Revision)))
+                status = problem = "版本过低，已安装 " + dependency.Version;
             report.Add(id + (minimum is null ? "" : " ≥ " + minimum) + "：" + status);
             if (problem is not null) warnings.Add(name + "（" + problem + "）");
         }

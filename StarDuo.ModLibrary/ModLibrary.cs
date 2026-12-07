@@ -1,4 +1,7 @@
 using System.IO.Compression;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
+using StarDuo.Compatibility;
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
@@ -15,6 +18,7 @@ public sealed record ModPackage(string Key, string UniqueID, string Name, string
     // Older catalogs omit this field. An empty value means the manifest was
     // read successfully and does not advertise a Nexus page.
     public string? NexusId { get; init; }
+    public string? ContentPackMinimumVersion { get; init; }
     public string TitleWithNexusId(string name) => NexusId is { Length: > 0 } id ? name + " #" + id : name;
 }
 public sealed record ImportLimits(int Entries = 30000, long TotalBytes = 2L * 1024 * 1024 * 1024, long FileBytes = 128L * 1024 * 1024);
@@ -38,6 +42,7 @@ public sealed partial class ModLibrary
     private readonly ImportLimits limits;
     private readonly object transaction = new();
     private readonly ConcurrentDictionary<string, string> legacyNexusIds = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> frameworkArchives = new(StringComparer.OrdinalIgnoreCase);
     private List<ModPackage> entries;
 
     public ModLibrary(string libraryRoot, string smapiModsRoot, ImportLimits? limits = null)
@@ -91,6 +96,43 @@ public sealed partial class ModLibrary
         return state with { Package = package with { NexusId = id } };
     }).ToArray();
 
+    public void InstallBundledFrameworks(string bundle)
+    {
+        string folder = Path.Combine(bundle, "FrameworkMods");
+        if (!Directory.Exists(folder)) return;
+        lock (transaction)
+        {
+            foreach (var archive in Directory.EnumerateFiles(folder, "*.zip"))
+            {
+                string id = Path.GetFileNameWithoutExtension(archive);
+                if (!IdPattern.IsMatch(id)) throw new InvalidDataException("无效的内置前置标识。");
+                frameworkArchives[id] = archive;
+                string marker = Path.Combine(root, ".framework-" + id);
+                if (File.Exists(marker)) continue;
+                if (!entries.Any(entry => entry.UniqueID.Equals(id, StringComparison.OrdinalIgnoreCase)))
+                    ImportFramework(id, archive);
+                File.WriteAllText(marker, "1");
+            }
+            ReconcileEnabled();
+        }
+    }
+
+    private ModPackage ImportFramework(string id, string path)
+    {
+        using var archive = File.OpenRead(path);
+        return ImportZip(archive, false, expectedFramework: id).Single();
+    }
+
+    private void ReconcileEnabled()
+    {
+        var next = WithDependencies(entries);
+        if (!entries.SequenceEqual(next)) Save(next);
+    }
+
+    private List<ModPackage> WithDependencies(List<ModPackage> packages) =>
+        BuildSelection(true, packages.Where(entry => entry.Enabled && !entry.PendingDelete)
+            .Select(entry => entry.UniqueID).ToArray(), packages);
+
     public void InstallBundledCosmetics(string bundle)
     {
         foreach(var (id,enabled) in new[]{("DaisyNiko.EarthyRecolour",true),("Nyapu.Portraits",false)}){
@@ -109,7 +151,7 @@ public sealed partial class ModLibrary
     public IReadOnlyList<ModPackage> ImportMissing(Stream stream, ICollection<ModPackage> alreadyInstalled) =>
         ImportZip(stream, true, alreadyInstalled);
 
-    private IReadOnlyList<ModPackage> ImportZip(Stream stream, bool enabled, ICollection<ModPackage>? alreadyInstalled = null)
+    private IReadOnlyList<ModPackage> ImportZip(Stream stream, bool enabled, ICollection<ModPackage>? alreadyInstalled = null, string? expectedFramework = null)
     {
         string staging = Path.Combine(root, ".import-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(staging);
@@ -164,6 +206,9 @@ public sealed partial class ModLibrary
                 roots.Add(modRoot);
                 imported.Add(entry);
             }
+            if (expectedFramework is not null && (imported.Count != 1 ||
+                !string.Equals(imported[0].UniqueID, expectedFramework, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("内置前置与清单不匹配：" + expectedFramework);
             if (imported.Count == 0) throw new InvalidDataException("没有找到 SMAPI 的 manifest.json。请选择完整的模组包。");
             lock (transaction)
             {
@@ -199,7 +244,8 @@ public sealed partial class ModLibrary
                     Directory.Move(roots[index], destination);
                     moved.Add(destination);
                 }
-                Save(entries.Concat(imported).ToList());
+                var next = entries.Concat(imported).ToList();
+                Save(expectedFramework is null ? WithDependencies(next) : next);
             }
             return imported;
         }
@@ -229,57 +275,75 @@ public sealed partial class ModLibrary
         }
     }
 
-    private List<ModPackage> BuildSelection(bool enabled, IReadOnlyCollection<string>? scope)
+    private List<ModPackage> BuildSelection(bool enabled, IReadOnlyCollection<string>? scope, List<ModPackage>? original = null)
     {
-        var next = entries.ToList();
+        original ??= entries;
+        var next = original.ToList();
         var installed = next.Select((entry, index) => (entry, index)).Where(pair => !pair.entry.PendingDelete)
             .ToDictionary(pair => pair.entry.UniqueID, pair => pair.index, StringComparer.OrdinalIgnoreCase);
         var targets = scope is null ? installed.Values.ToArray() : scope.Select(id =>
             installed.TryGetValue(id, out int index) ? index
                 : throw new InvalidOperationException("所选模组尚未安装：" + id)).ToArray();
 
-        void Change(IEnumerable<int> roots, bool value)
+        void Disable(IEnumerable<int> roots)
         {
+            var dependents = next.Select((entry, index) => (entry, index))
+                .Where(pair => pair.entry.Enabled && !pair.entry.PendingDelete)
+                .SelectMany(pair => ModDiagnosticView.RequiredIDs(pair.entry).Select(id => (id, pair.index)))
+                .ToLookup(edge => edge.id, edge => edge.index, StringComparer.OrdinalIgnoreCase);
             var pending = new Stack<int>(roots);
             var visited = new HashSet<int>();
-            var dependents = value ? null : installed.Values
-                .Where(index => next[index].Enabled)
-                .SelectMany(index => RequiredDependencies(next[index]).Select(id => (id, index)))
-                .ToLookup(edge => edge.id, edge => edge.index, StringComparer.OrdinalIgnoreCase);
             while (pending.TryPop(out int index))
             {
                 if (!visited.Add(index)) continue;
-                ModPackage entry = next[index];
-                if (entry.Enabled != value) next[index] = entry with { Enabled = value };
-                if (dependents is not null)
-                {
-                    foreach (int dependent in dependents[entry.UniqueID]) pending.Push(dependent);
-                }
-                else
-                {
-                    foreach (string dependency in RequiredDependencies(entry))
-                        if (installed.TryGetValue(dependency, out int required)) pending.Push(required);
-                }
+                var entry = next[index];
+                if (entry.Enabled) next[index] = entry with { Enabled = false };
+                foreach (int dependent in dependents[entry.UniqueID]) pending.Push(dependent);
             }
         }
 
-        Change(targets, enabled);
-        // These two effects compete for the same world render on iOS. Respect an
-        // explicit switch, otherwise keep the previous choice during a bulk edit.
-        if (enabled && OperatingSystem.IsIOS()
+        if (enabled) EnableRequired(next, targets);
+        else Disable(targets);
+        // Older unverified pairs retain their existing exclusive selection. Imports
+        // still leave a newly added second lighting engine off until it is selected.
+        if (OperatingSystem.IsIOS()
             && installed.TryGetValue(DynamicShaderId, out int dynamicShader)
             && installed.TryGetValue(RadianceId, out int radiance)
-            && next[dynamicShader].Enabled && next[radiance].Enabled)
+            && next[dynamicShader].Enabled && next[radiance].Enabled
+            && (!VerifiedLightingEntry(next[dynamicShader]) || !VerifiedLightingEntry(next[radiance])))
         {
-            bool requestsDynamic = targets.Contains(dynamicShader), requestsRadiance = targets.Contains(radiance);
-            if (requestsDynamic || requestsRadiance || !entries[dynamicShader].Enabled || !entries[radiance].Enabled)
-            {
-                bool keepDynamic = requestsDynamic != requestsRadiance ? requestsDynamic
-                    : entries[dynamicShader].Enabled && !entries[radiance].Enabled;
-                Change(new[] { keepDynamic ? radiance : dynamicShader }, false);
-            }
+            bool requestsDynamic = enabled && targets.Contains(dynamicShader), requestsRadiance = enabled && targets.Contains(radiance);
+            bool keepDynamic = requestsDynamic != requestsRadiance ? requestsDynamic
+                : original[dynamicShader].Enabled && !original[radiance].Enabled;
+            Disable(new[] { keepDynamic ? radiance : dynamicShader });
         }
         return next;
+    }
+
+    private void EnableRequired(List<ModPackage> next, IEnumerable<int> roots)
+    {
+        var byId = next.Select((entry, index) => (entry.UniqueID, index))
+            .ToDictionary(pair => pair.UniqueID, pair => pair.index, StringComparer.OrdinalIgnoreCase);
+        var pending = new Stack<int>(roots);
+        var visited = new HashSet<int>();
+        while (pending.TryPop(out int index))
+        {
+            if (!visited.Add(index)) continue;
+            var entry = next[index];
+            if (!entry.Enabled || entry.PendingDelete) next[index] = entry with { Enabled = true, PendingDelete = false };
+            foreach (string id in ModDiagnosticView.RequiredIDs(entry))
+            {
+                if (!byId.TryGetValue(id, out int required))
+                {
+                    // A deleted built-in stays removed until a selected mod needs it again.
+                    if (!frameworkArchives.TryGetValue(id, out string? archive)) continue;
+                    required = next.Count;
+                    next.Add(ImportFramework(id, archive));
+                    byId.Add(id, required);
+                }
+                if (!next[required].PendingDelete || frameworkArchives.ContainsKey(id)) pending.Push(required);
+            }
+        }
     }
 
     /// <summary>Queues removal; running mods retain their files until the next process launch.</summary>
@@ -304,7 +368,11 @@ public sealed partial class ModLibrary
     /// <summary>Must run only before constructing SMAPI, when no game session owns the files.</summary>
     public void ApplyBeforeGameStart()
     {
-        lock (transaction) PublishSelection();
+        lock (transaction)
+        {
+            ReconcileEnabled();
+            PublishSelection();
+        }
     }
 
     private void PublishSelection()
@@ -456,7 +524,7 @@ public sealed partial class ModLibrary
                     !Property(dependency, "IsRequired", out var required) || required.GetBoolean(), String(dependency, "MinimumVersion")));
         }
         return new ModPackage(Guid.NewGuid().ToString("N"), id, name, version, entryDll, contentPack, dependencies.ToArray())
-            { NexusId = NexusIdFrom(data) };
+            { NexusId = NexusIdFrom(data), ContentPackMinimumVersion = String(pack, "MinimumVersion") };
     }
 
     private void Save(List<ModPackage> next)
@@ -485,9 +553,31 @@ public sealed partial class ModLibrary
                 throw new InvalidDataException("模组清单中有无效或重复的模组包。");
     }
 
-    private static IEnumerable<string> RequiredDependencies(ModPackage entry) =>
-        entry.Dependencies.Where(dependency => dependency.IsRequired).Select(dependency => dependency.UniqueID)
-            .Concat(entry.ContentPackFor is null ? Array.Empty<string>() : new[] { entry.ContentPackFor });
+    private bool VerifiedLightingEntry(ModPackage entry)
+    {
+        if (string.IsNullOrWhiteSpace(entry.EntryDll)) return false;
+        string folder = Path.Combine(packages, entry.Key);
+        try
+        {
+            string file = Path.GetFullPath(Path.Combine(folder, entry.EntryDll.Replace('\\', '/')));
+            if (!IsWithin(file, folder)) return false;
+            // Re-read the installed entry so a replaced DLL or an old catalog
+            // cannot inherit a previous module's verified status.
+            using var stream = File.OpenRead(file);
+            using var pe = new PEReader(stream);
+            if (!pe.HasMetadata) return false;
+            var metadata = pe.GetMetadataReader();
+            var module = metadata.GetModuleDefinition();
+            string name = metadata.GetString(module.Name);
+            return Path.GetFileName(file).Equals(name, StringComparison.OrdinalIgnoreCase)
+                && LightingModules.Matches(entry.UniqueID, name, metadata.GetGuid(module.Mvid))
+                && LightingModules.MatchesImage(entry.UniqueID, stream);
+        }
+        catch (Exception ex) when (ex is IOException or BadImageFormatException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+    }
 
     private static bool IsLightingMod(ModPackage entry) => StringComparer.OrdinalIgnoreCase.Equals(entry.UniqueID, DynamicShaderId)
         || StringComparer.OrdinalIgnoreCase.Equals(entry.UniqueID, RadianceId);

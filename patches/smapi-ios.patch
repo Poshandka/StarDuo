@@ -407,15 +407,16 @@ index e89eb3d7d57013e35117d617b10306021aa16524..eb084a8246449a6f825af1ddb6bafef7
  
          harmony.Patch(
 diff --git a/src/SMAPI/Framework/ModLoading/AssemblyLoader.cs b/src/SMAPI/Framework/ModLoading/AssemblyLoader.cs
-index ff2b08db52b789d204b076abd9642a2cb0fc242f..76f3d03eae5cb314a9baa169d133344df5225b5b 100644
+index ff2b08db52b789d204b076abd9642a2cb0fc242f..0b4042fcf385783880a7cd4db17a8a184bb5aca8 100644
 --- a/src/SMAPI/Framework/ModLoading/AssemblyLoader.cs
 +++ b/src/SMAPI/Framework/ModLoading/AssemblyLoader.cs
-@@ -143,7 +143,22 @@ internal class AssemblyLoader : IDisposable
+@@ -143,7 +143,25 @@ internal class AssemblyLoader : IDisposable
                  continue;
  
              // rewrite assembly
 -            bool changed = this.RewriteAssembly(mod, assembly.Definition, loggedMessages, logPrefix: "      ");
-+            bool changed = PhoneDynamicShader.TryApply(mod.Manifest.UniqueID, assembly.Definition.MainModule);
++            bool dynamicApplied = PhoneDynamicShader.TryApply(mod.Manifest.UniqueID, assembly.Definition.MainModule);
++            bool changed = dynamicApplied;
 +            if (changed)
 +                this.Monitor.Log("      Using iOS render optimizations for DynamicShader 1.1.0.", LogLevel.Trace);
 +            bool usingSourceSymbols = SpaceCoreCompatibility.UseSourceSymbols(mod.Manifest.UniqueID, assembly.Definition.MainModule);
@@ -430,10 +431,22 @@ index ff2b08db52b789d204b076abd9642a2cb0fc242f..76f3d03eae5cb314a9baa169d133344d
 +            if (usingWeatherOptimization)
 +                this.Monitor.Log("      Using iOS weather draw limits for SDV-Radiance 2.5.1.", LogLevel.Trace);
 +            changed |= usingWeatherOptimization;
++            changed |= RadiancePerformanceCompatibility.Report(mod.Manifest.UniqueID, mod.Manifest.Version.ToString(),
++                mod.Manifest.EntryDll, assembly.Definition.MainModule, dynamicApplied, usingWeatherOptimization);
 +            changed |= this.RewriteAssembly(mod, assembly.Definition, loggedMessages, logPrefix: "      ");
  
              // detect broken assembly reference
              foreach (AssemblyNameReference reference in assembly.Definition.MainModule.AssemblyReferences)
+@@ -286,6 +304,9 @@ internal class AssemblyLoader : IDisposable
+                 readStream.Position = 0;
+                 assembly = this.TrackForDisposal(AssemblyDefinition.ReadAssembly(readStream, new ReaderParameters(ReadingMode.Immediate) { AssemblyResolver = assemblyResolver, InMemory = true }));
+             }
++
++            if (OperatingSystem.IsIOS())
++                RadiancePerformanceCompatibility.RecordInput(assembly.MainModule, assemblyBytes);
+         }
+         finally
+         {
 diff --git a/src/SMAPI/Framework/SModHooks.cs b/src/SMAPI/Framework/SModHooks.cs
 --- a/src/SMAPI/Framework/SModHooks.cs
 +++ b/src/SMAPI/Framework/SModHooks.cs

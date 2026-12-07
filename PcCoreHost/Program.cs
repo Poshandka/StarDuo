@@ -48,6 +48,11 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
     private object? smapiCore;
     private readonly Dictionary<string, object?> report = new();
     private string documentRoot = "";
+    private readonly object statusCommit = new();
+    private static readonly JsonSerializerOptions StatusJson = new() { WriteIndented = true };
+    private sealed record StatusWrite(long Version, string Path, Dictionary<string,object?> Values);
+    private LatestBackgroundWrite<StatusWrite>? drawingStatus;
+    private long statusVersion, committedVersion;
     private string? embeddedGame;
     private UITextView? statusView;
     private ModLibrary? modLibrary;
@@ -72,12 +77,18 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
             (launcherState == LauncherState.Settings && NativeLauncher.ResumeSelection() >= 0))
             InterruptLaunch();
 #if PRECOMPILED_PC_CORE
-        if (!recoveryVisible) PcCompanion.Suspend();
+        if (!recoveryVisible)
+        {
+            var app=UIApplication.SharedApplication;
+            nint task=app.BeginBackgroundTask("Stardew checkpoint", () => {});
+            try { PcCompanion.Suspend(); }
+            finally { if(task!=UIApplication.BackgroundTaskInvalid)app.EndBackgroundTask(task); }
+        }
 #endif
     }
 
 #if PRECOMPILED_PC_CORE
-    public override void WillResignActive(UIScene scene){if(!recoveryVisible)PcCompanion.Suspend();}
+    public override void WillResignActive(UIScene scene){if(!recoveryVisible)PcCompanion.InterruptInput();}
 #endif
 #if STARDUO_NATIVE_UI
     [DllImport("__Internal", EntryPoint="starduo_apply_orientation")]
@@ -195,7 +206,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
         bool hasRunningGame = gameWindow is not null;
         var checkpoints = hasRunningGame ? (false, false) : CheckpointLaunchOptions();
         if (!NativeLauncher.Show(Window!.RootViewController!, () => RequestGame(scene),
-            importOnOpen => LauncherModManager(scene, importOnOpen), checkpoints, hasRunningGame))
+            () => LauncherModManager(scene), checkpoints, hasRunningGame))
             throw new InvalidDataException("安装包内的 Stardew 启动界面缺失或损坏。");
         launcherState = LauncherState.Settings;
         Save("launcher-ready");
@@ -394,11 +405,11 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
         return (false,false);
 #endif
     }
-    private UIViewController LauncherModManager(UIWindowScene scene, bool importOnOpen)
+    private UIViewController LauncherModManager(UIWindowScene scene)
     {
         string bundleRoot = NSBundle.MainBundle.BundlePath;
         return new UINavigationController(new ModLibraryController(() => ReadSharedMods(bundleRoot),
-            NativeLauncher.CloseMods, gameRunning: true, diagnostics: diagnostics, diagnose: () => ShowRecovery(scene), importOnOpen: importOnOpen));
+            NativeLauncher.CloseMods, gameRunning: true, diagnostics: diagnostics, diagnose: () => ShowRecovery(scene)));
     }
 
     private ModLibrary ReadSharedMods(string bundleRoot)
@@ -425,6 +436,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
             if (library.GetStates().Count == 0) { using var archive = File.OpenRead(seed); library.ImportZip(archive); }
             File.WriteAllText(seeded, "1");
         }
+        library.InstallBundledFrameworks(bundleRoot);
         string gmcmSeed = Path.Combine(bundleRoot, "ModSeed-GMCM.zip");
         string gmcmMarker = Path.Combine(documentRoot, "ModLibrary", ".gmcm-seeded-1");
         if (!File.Exists(gmcmMarker) && File.Exists(gmcmSeed))
@@ -707,11 +719,46 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
         report["stage"] = stage;
         report["timestampUtc"] = DateTime.UtcNow.ToString("O");
         if (error is not null) report["error"] = error;
-        Directory.CreateDirectory(documentRoot);
-        var json = JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true });
-        File.WriteAllText(Path.Combine(documentRoot, "pc-core-status.json"), json);
+        bool periodic = stage == "drawing" && error is null;
+        var values = new Dictionary<string,object?>(report) { ["startupPhases"] = startupPhases.ToArray() };
+        // These two dictionaries accumulate stopwatch readings on the game thread.
+        // Other entries are scalars, immutable records, or published arrays.
+        foreach (var key in new[] { "gameLoadSteps", "resumeLoadSteps" })
+            if (values.GetValueOrDefault(key) is IReadOnlyDictionary<string,double> steps)
+                values[key] = new Dictionary<string,double>(steps);
+        var snapshot = new StatusWrite(Interlocked.Increment(ref statusVersion), Path.Combine(documentRoot,"pc-core-status.json"),values);
+        if (periodic)
+        {
+            drawingStatus ??= new LatestBackgroundWrite<StatusWrite>(item => WriteStatus(item));
+            drawingStatus.Publish(snapshot);
+            return;
+        }
+        // Recovery and failure diagnostics must be on disk even if launch ends here.
+        var json = WriteStatus(snapshot);
         Console.WriteLine(json);
         if (statusView is not null) statusView.Text = json;
+    }
+
+    private string WriteStatus(StatusWrite snapshot)
+    {
+        string json = JsonSerializer.Serialize(snapshot.Values,StatusJson);
+        Directory.CreateDirectory(Path.GetDirectoryName(snapshot.Path)!);
+        string temporary = snapshot.Path + "." + snapshot.Version + ".tmp";
+        try
+        {
+            File.WriteAllText(temporary,json);
+            lock (statusCommit)
+            {
+                // A late regular update must not replace a newer failure record.
+                if (snapshot.Version > committedVersion)
+                {
+                    File.Move(temporary,snapshot.Path,true);
+                    committedVersion = snapshot.Version;
+                }
+            }
+        }
+        finally { File.Delete(temporary); }
+        return json;
     }
 
     [DllImport("__Internal", EntryPoint="starduo_native_fps")]
@@ -724,8 +771,8 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
         private bool recordedPlayable;
         private long lastReport = Stopwatch.GetTimestamp();
         private int lastReportDraws;
-        private readonly PerformanceRecorder performance = new();
-        public FrameMonitor(Game game, CoreSceneDelegate owner) : base(game) { this.owner = owner; }
+        private readonly PerformanceRecorder performance;
+        public FrameMonitor(Game game, CoreSceneDelegate owner) : base(game) { this.owner = owner; performance = new(owner.documentRoot); }
         public override void Draw(GameTime gameTime)
         {
             draws++;
@@ -749,6 +796,12 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
                 owner.report["gameStartToFirstFrameMilliseconds"] = Math.Round(Stopwatch.GetElapsedTime(owner.gameStarted).TotalMilliseconds, 2);
             }
 #if PRECOMPILED_PC_CORE
+            var location = StardewValley.Game1.currentLocation;
+            string phase = !MobileWorld.Ready ? "loading" :
+                StardewValley.Game1.fadeToBlack || StardewValley.Game1.locationRequest != null ? "transition" :
+                StardewValley.Game1.activeClickableMenu != null ? "menu" : StardewValley.Game1.eventUp ? "event" :
+                location.IsOutdoors ? "outdoor-world" : "indoor-world";
+            Microsoft.Xna.Framework.HostedFrameMetrics.SetScene(location, phase);
             performance.Sample(PcCompanion.LastTapToMoveMilliseconds);
 #else
             performance.Sample();

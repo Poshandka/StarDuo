@@ -1,4 +1,4 @@
-StarDuo 2.2.2 — component notices
+StarDuo 2.2.3 — component notices
 
 StarDuo's companion and integration code continue under GPL-3.0-or-later.
 See LICENSE. The Apple host and shared UI portions from nxnative retain their
@@ -51,3 +51,9 @@ and https://github.com/dotnet/roslyn. ANGLE at a92df08 retains its BSD
 notice in licenses/ANGLE.txt (https://github.com/google/angle). See also
 local/notices for bundled dependency notices. The player builds the game artwork,
 offline catalog and save reader locally from the matching Steam installation.
+
+Content Patcher 2.9.1, SpaceCore 1.28.4 and Generic Mod Config Menu 1.16.0
+are available from their authors' CurseForge releases. The source repository
+and Windows kits carry the download pins and MIT notices. Personal app builds
+can include the verified archives. See licenses/ContentPatcher.txt and
+licenses/SpacechaseFrameworks.txt, also retained in ThirdPartyNotices.

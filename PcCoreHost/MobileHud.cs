@@ -24,6 +24,8 @@ internal static class MobileHud
     private static extern float NativeClockTop();
     [DllImport("__Internal",EntryPoint="starduo_hud_safe_bounds")]
     private static extern void NativeSafeBounds(out float left,out float top,out float right,out float bottom);
+    [DllImport("__Internal",EntryPoint="starduo_notice_stick")]
+    private static extern void NoticeStick(out UnitRect rect);
     [DllImport("__Internal",EntryPoint="starduo_fit_tablet_toolbar")]
     private static extern void FitTabletToolbar(ref float x,ref float width,float bottom,float height,float left,float right);
     [DllImport("__Internal",EntryPoint="starduo_pad_health_left")]
@@ -107,7 +109,8 @@ internal static class MobileHud
                     if(gauge>bounds.Center.X)bounds.Width=Math.Min(bounds.Width,gauge-bounds.Left);
                 }
                 float stockUi=Game1.options.baseUIScale*Game1.game1.zoomModifier;
-                float boost=Math.Min(1.5f,1.5f*stockUi/Game1.options.uiScale);
+                float toolbarUi=StarDuo.ModRuntime.TabletUiScale.Compact(1.5f*stockUi);
+                float boost=Math.Min(1.5f,toolbarUi/Game1.options.uiScale);
                 factor=Math.Min(boost,Math.Min(bounds.Width/(float)width,(baseline-bounds.Top)/(float)height));
                 float left=Math.Clamp(x+width*(1-factor)*.5f,bounds.Left,Math.Max(bounds.Left,bounds.Right-width*factor));
                 if(bottom && IsLandscape()!=0){
@@ -215,7 +218,97 @@ internal static class MobileHud
     // plaque adds its 56-pixel sign and the original 8-pixel gap.
     private static int ClockHeight(int boardHeight)=>boardHeight+12+(Game1.player?.hasVisibleQuests==true?64:0);
 
+    private const float CornerScale=.90f;
+    private static SpriteBatch? clockBatch;
+    private static Matrix? clockMatrix;
+    private static bool clockTransformApplied;
+
+    private static void ScaleCorner(SpriteBatch batch, Vector2 anchor, Matrix? original, float lift=0)
+    {
+        Vector2 offset=anchor*(1-CornerScale);
+        offset.Y-=lift;
+        batch.HostedHudTransform=Matrix.CreateScale(CornerScale,CornerScale,1)
+            *Matrix.CreateTranslation(offset.X,offset.Y,0)*(original??Matrix.Identity);
+    }
+
+    public static void BeginClock(SpriteBatch b)
+    {
+        clockBatch=b;
+        clockTransformApplied=false;
+    }
+
+    public static Exception? EndClock(Exception? __exception)
+    {
+        var batch=clockBatch;
+        clockBatch=null;
+        if(clockTransformApplied && batch!=null)batch.HostedHudTransform=clockMatrix;
+        clockTransformApplied=false;
+        return __exception;
+    }
+
+    private static Vector2 ClockAnchor(DayTimeMoneyBox box)=>
+        new(box.xPositionOnScreen+DayTimeMoneyBox.width,box.yPositionOnScreen);
+    private static Vector2 ClockPoint(Vector2 point,Vector2 anchor)=>anchor+(point-anchor)*CornerScale;
+    public static void ClockInput(DayTimeMoneyBox __instance,ref int x,ref int y)
+    {
+        var anchor=ClockAnchor(__instance);
+        x=(int)MathF.Round(anchor.X+(x-anchor.X)/CornerScale);
+        y=(int)MathF.Round(anchor.Y+(y-anchor.Y)/CornerScale);
+    }
+
+    private static float noticeLift;
+    public static void BeginMessage(HUDMessage __instance,SpriteBatch b,int heightUsed,out Matrix? __state)
+    {
+        var safe=FrameworkExtensions.GetTitleSafeArea(Game1.graphics.GraphicsDevice.Viewport);
+        var anchor=new Vector2(safe.Left+16,safe.Bottom-64);
+        // All messages share one origin. Moving only the overlapping message
+        // would cause the next pickup in the stack to paint over it.
+        if(heightUsed==0)noticeLift=NoticeLift(__instance,anchor,safe.Top);
+        __state=b.HostedHudTransform;
+        ScaleCorner(b,anchor,__state,noticeLift);
+    }
+    private static float NoticeLift(HUDMessage current,Vector2 anchor,int safeTop)
+    {
+        NoticeStick(out var stick);
+        if(stick.Width<=0)return 0;
+        var view=Game1.uiViewport;
+        float left=anchor.X,right=anchor.X,height=0;
+        float itemX=Game1.isOutdoorMapSmallerThanViewport()?Math.Max(anchor.X,-view.X+16):anchor.X;
+        void Include(HUDMessage note)
+        {
+            var text=(note.noIcon?Game1.dialogueFont:Game1.smallFont).MeasureString(note.message??"");
+            float x=note.noIcon?anchor.X:itemX;
+            right=Math.Max(right,x+text.X+(note.noIcon?64:128));
+            height+=note.noIcon?text.Y+64:112;
+        }
+        if(Game1.hudMessages.Count==0)Include(current);
+        else foreach(var note in Game1.hudMessages)Include(note);
+        right=anchor.X+(right-anchor.X)*CornerScale;
+        float bottom=anchor.Y-(view.Width<1400?48*CornerScale:0),top=bottom-height*CornerScale;
+        float stickTop=stick.Y*view.Height;
+        if(right<=stick.X*view.Width || left>=(stick.X+stick.Width)*view.Width ||
+           bottom<=stickTop || top>=(stick.Y+stick.Height)*view.Height)return 0;
+        return Math.Clamp(bottom-stickTop,0,Math.Max(0,top-safeTop));
+    }
+    public static Exception? EndMessage(SpriteBatch b,Matrix? __state,Exception? __exception)
+    {
+        b.HostedHudTransform=__state;
+        return __exception;
+    }
+
     public static void PlaceClock(ref Vector2 position,int width,int height)
+    {
+        FitClock(ref position,width,height);
+        // Both the clock and its money dial call updatePosition. The entire
+        // draw, including its two touch signs, shares a single transformed batch.
+        if(clockBatch!=null && !clockTransformApplied){
+            clockMatrix=clockBatch.HostedHudTransform;
+            ScaleCorner(clockBatch,new Vector2((int)position.X+width,(int)position.Y),clockMatrix);
+            clockTransformApplied=true;
+        }
+    }
+
+    private static void FitClock(ref Vector2 position,int width,int height)
     {
         Utility.makeSafe(ref position,width,height);
         var safe=SafeBounds(Game1.uiViewport.Width,Game1.uiViewport.Height);
@@ -277,11 +370,13 @@ internal static class MobileHud
         if(safe.Width<=0||safe.Height<=0||clock==null)return FrameworkExtensions.GetTitleSafeArea(viewport);
         // The game subtracts the clock width and its 288-pixel icon row from
         // this right edge. Wrap the row under the clock on a narrow canvas.
-        int rowRight=PhoneLandscape()!=0?clock.xPositionOnScreen:Math.Min(safe.Right-DayTimeMoneyBox.width,clock.xPositionOnScreen);
+        int visibleWidth=(int)MathF.Ceiling(DayTimeMoneyBox.width*CornerScale);
+        int boardLeft=clock.xPositionOnScreen+DayTimeMoneyBox.width-visibleWidth;
+        int rowRight=PhoneLandscape()!=0?boardLeft:Math.Min(safe.Right-visibleWidth,boardLeft);
         int rowTop=Math.Max(safe.Top+8,clock.yPositionOnScreen);
         if(rowRight-288<safe.Left){
             rowRight=safe.Left+288;
-            rowTop=Math.Clamp(rowTop+ClockHeight(DayTimeMoneyBox.height)+4,safe.Top,Math.Max(safe.Top,safe.Bottom-64));
+            rowTop=Math.Clamp(rowTop+(int)MathF.Ceiling(ClockHeight(DayTimeMoneyBox.height)*CornerScale)+4,safe.Top,Math.Max(safe.Top,safe.Bottom-64));
         }
         int top=rowTop-8;
         return new Rectangle(safe.Left,top,rowRight+DayTimeMoneyBox.width-safe.Left,Math.Max(0,safe.Bottom-top));
@@ -404,9 +499,13 @@ internal static class MobileHud
         for(int row=0;row<3;row++)
             b.Draw(journal.texture,new Rectangle(x+3*unit,y+(5+row*2)*unit,5*unit,unit),ink,Color.White);
         IClickableMenu clock=__instance;
-        var layout=new Layout((x+artWidth*.5f)/w,(bounds.Y+artHeight*.5f)/h,
-            (y+artHeight*.5f)/h,artWidth/(2*w),artHeight/(2*h),hasJournal?1:0,
-            UnitRect.From(new Rectangle(clock.xPositionOnScreen,clock.yPositionOnScreen,clock.width,clock.height),w,h),
+        var anchor=ClockAnchor(__instance);
+        var journalCenter=ClockPoint(new Vector2(x+artWidth*.5f,bounds.Y+artHeight*.5f),anchor);
+        var menuCenter=ClockPoint(new Vector2(x+artWidth*.5f,y+artHeight*.5f),anchor);
+        var board=ClockPoint(new Vector2(clock.xPositionOnScreen,clock.yPositionOnScreen),anchor);
+        var layout=new Layout(menuCenter.X/w,journalCenter.Y/h,menuCenter.Y/h,
+            CornerScale*artWidth/(2*w),CornerScale*artHeight/(2*h),hasJournal?1:0,
+            new UnitRect(board.X/w,board.Y/h,clock.width*CornerScale/w,clock.height*CornerScale/h),
             UnitRect.From(VisibleBuffs(),w,h),canvas);
         if(Game1.player.UsingTool)ToolDraws++;
         if(layout==last)return;
@@ -432,7 +531,8 @@ internal static class MobileHud
         if(action=="hud.journal")
         {
             var point=box!.questButton.bounds.Center;
-            box.receiveLeftClick(point.X,point.Y);
+            var displayed=ClockPoint(new Vector2(point.X,point.Y),ClockAnchor(box));
+            box.receiveLeftClick((int)MathF.Round(displayed.X),(int)MathF.Round(displayed.Y));
         }
         else Game1.activeClickableMenu=new GameMenu();
         TouchMenu=Game1.activeClickableMenu;

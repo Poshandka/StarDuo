@@ -11,6 +11,8 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PINS = json.loads((ROOT / 'packaging/dependencies.json').read_text())
+FRAMEWORK_PINS = {key.removeprefix('framework-'): key for key in PINS if key.startswith('framework-')}
+FRAMEWORK_NOTICES = ('ContentPatcher.txt', 'SpacechaseFrameworks.txt')
 for entry in json.loads((ROOT/'Vendor/lz4/source.json').read_text())['files']:
     PINS['lz4-'+entry['file']] = (entry['source'], entry['sha256'])
 
@@ -47,6 +49,19 @@ def fetch(name, cache):
 def fetch_all(names, cache):
     with ThreadPoolExecutor(max_workers=4) as pool:
         return dict(zip(names, pool.map(lambda name: fetch(name, cache), names)))
+
+
+def stage_framework_mods(runtime, cache, *, include_archives=True):
+    archives = runtime/'FrameworkMods'
+    notices = runtime/'ThirdPartyNotices'
+    notices.mkdir(parents=True, exist_ok=True)
+    for name in FRAMEWORK_NOTICES:
+        shutil.copyfile(ROOT/'licenses'/name, notices/name)
+    if include_archives:
+        archives.mkdir(parents=True, exist_ok=True)
+        downloads = fetch_all(FRAMEWORK_PINS.values(), cache)
+        for mod_id, key in FRAMEWORK_PINS.items():
+            shutil.copyfile(downloads[key], archives/(mod_id+'.zip'))
 
 
 def unzip(source, target, *, prefix=True, keep=None):
