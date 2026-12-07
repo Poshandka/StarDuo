@@ -30,7 +30,10 @@ internal static class HostedStopwatch
     public static long Frequency => System.Diagnostics.Stopwatch.Frequency;
     public static System.Diagnostics.Stopwatch StartNew()=>System.Diagnostics.Stopwatch.StartNew();
     public static long GetTimestamp()=>System.Diagnostics.Stopwatch.GetTimestamp();
-    public static TimeSpan GetElapsedTime(long start)=>TimeSpan.FromSeconds((GetTimestamp()-start)/(double)Frequency);
+    public static TimeSpan GetElapsedTime(long start) => GetElapsedTime(start, GetTimestamp());
+
+    public static TimeSpan GetElapsedTime(long start, long end) =>
+        TimeSpan.FromTicks((long)((end - start) * (TimeSpan.TicksPerSecond / (double)Frequency)));
 }
 internal static class HostedSha256
 {
