@@ -68,7 +68,7 @@ def copy_assets(source,dest):
         shutil.copy2(file,target)
 
 
-def package(platform,game,content,assets,stage,stock,content_catalog,*,python=None,icon=None):
+def package(platform,game,content,assets,stage,stock,content_catalog,*,python=None,icon=None,frameworks=None):
     mac=platform=='mac'
     app=stage/('Stardew.app' if mac else 'Stardew')
     runtime=app/'Contents/MacOS' if mac else app
@@ -80,6 +80,8 @@ def package(platform,game,content,assets,stage,stock,content_catalog,*,python=No
         raise ValueError('Unexpected number of game resources. Verify the original Steam Content folder.')
     copy_checked(files,content.parent,resources,content_catalog['contentSHA256'])
     copy_assets(assets,runtime)
+    if frameworks is not None and frameworks.is_dir():
+        copy_assets(frameworks,runtime/'FrameworkMods')
     launcher = 'StarDuo' if mac else 'StarDuo.exe'
     (runtime/launcher).rename(runtime/('Stardew' if mac else 'Stardew.exe'))
     if python:copy_assets(python,runtime/'StarDuoSupport/python')
@@ -126,6 +128,7 @@ def windows_main():
     parser.add_argument('--desktop',action='store_true',required=True)
     parser.add_argument('game',type=Path)
     parser.add_argument('-o','--output',type=Path)
+    parser.add_argument('--with-frameworks',action='store_true',help='Download the pinned optional frameworks for this and subsequent offline builds.')
     args=parser.parse_args()
     game=args.game.resolve()
     if not (game/'Stardew Valley.dll').is_file():parser.error('Choose the original Windows Steam game folder.')
@@ -141,9 +144,12 @@ def windows_main():
     with tempfile.TemporaryDirectory(prefix='.starduo-',dir=output.parent) as temp:
         stage=Path(temp)
         print('Checking the Steam game and building Stardew for Windows...',flush=True)
+        if args.with_frameworks or (HERE.parent/'framework-cache').is_dir():
+            subprocess.run([HERE.parent/'tools/StarDuo.Builder.exe','--local-frameworks',stage,
+                            *(['--with-frameworks'] if args.with_frameworks else [])],check=True)
         archive=package('windows',game,game/'Content',HERE/'runtime',stage,
                         json.loads((HERE/'steam.json').read_text()),json.loads((HERE/'content.json').read_text()),
-                        python=HERE/'python')
+                        python=HERE/'python',frameworks=stage/'FrameworkMods')
         # On Windows rename never replaces an existing destination.
         archive.rename(output)
     print(str(output))
@@ -151,4 +157,4 @@ def windows_main():
 
 if __name__=='__main__':
     try:windows_main()
-    except (OSError,ValueError,zipfile.BadZipFile) as error:sys.exit('Desktop build failed: '+str(error))
+    except (OSError,ValueError,subprocess.CalledProcessError,zipfile.BadZipFile) as error:sys.exit('Desktop build failed: '+str(error))

@@ -10,7 +10,7 @@ from public_inputs import fetch_all, sha256, stage_framework_mods, unzip
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def compile_host(platform, game, work, dotnet, env, cache, *, windows10_compat=False):
+def compile_host(platform, game, work, dotnet, env, cache, *, windows10_compat=False, include_framework_archives=True):
     from starduo import apply_patch, run
     windows = platform == 'windows'
     pins = ['smapi-desktop', 'python-windows', 'zeroconf-windows', 'ifaddr'] if windows else ['smapi-desktop','ui']
@@ -18,7 +18,7 @@ def compile_host(platform, game, work, dotnet, env, cache, *, windows10_compat=F
     work.mkdir(parents=True, exist_ok=True)
     runtime = work/'runtime'
     runtime.mkdir()
-    stage_framework_mods(runtime, cache/'downloads')
+    stage_framework_mods(runtime, cache/'downloads', include_archives=include_framework_archives)
     os_name = 'windows' if windows else 'macOS'
     with zipfile.ZipFile(downloads['smapi-desktop']) as installer:
         packed = installer.read(f'SMAPI 4.5.2 installer/internal/{os_name}/install.dat')
@@ -75,7 +75,8 @@ def compile_host(platform, game, work, dotnet, env, cache, *, windows10_compat=F
 
 
 def extend_windows_kit(base,output,work,dotnet,game,cache,env,*,windows10_compat=False):
-    runtime=compile_host('windows',game,work,dotnet,env,cache,windows10_compat=windows10_compat)
+    runtime=compile_host('windows',game,work,dotnet,env,cache,windows10_compat=windows10_compat,
+                         include_framework_archives=False)
     # Only public readers, tools and notices are copied to the distributable kit.
     local = work/'local'
     downloads = fetch_all(['node-win-x64', 'xnb', 'harmony', 'nvorbis'], cache/'downloads')
@@ -116,7 +117,11 @@ def write_windows_kit(base,output,runtime,python,local):
             'content.json':ROOT/'packaging/windows-steam.json'}
     for folder,prefix in ((runtime,'runtime'),(python,'python')):
         for file in sorted(folder.rglob('*')):
-            if file.is_file():inputs[prefix+'/'+file.relative_to(folder).as_posix()]=file
+            if file.is_file():
+                relative = file.relative_to(folder)
+                if prefix == 'runtime' and (file.suffix.lower() == '.zip' or 'frameworkmods' in (p.lower() for p in relative.parts)):
+                    raise ValueError('A public desktop runtime cannot include Mod archives: '+relative.as_posix())
+                inputs[prefix+'/'+relative.as_posix()]=file
     with zipfile.ZipFile(base) as original,zipfile.ZipFile(output,'x',zipfile.ZIP_DEFLATED,compresslevel=6) as kit:
         for info in original.infolist():
             if info.filename in ('starduo.cmd','README.md','LICENSES.txt'):continue

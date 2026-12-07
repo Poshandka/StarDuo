@@ -55,4 +55,6 @@ IPA 的 iOS 界面由工具包里的模板决定。换用新版工具包后，�
 .\starduo.cmd --desktop "D:\SteamLibrary\steamapps\common\Stardew Valley"
 ```
 
+离线工具包里的桌面打包命令也支持 `--with-frameworks`，与 IPA 共用同一个前置缓存。用源码直接制作桌面版时会自动准备这三个前置。
+
 电脑按 F8 查看六位配对码，在同一局域网内用 iPhone 上的 Stardew 选择这台电脑即可连接。Windows 如询问网络权限，允许游戏在当前的专用网络通信。
