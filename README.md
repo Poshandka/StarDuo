@@ -1,12 +1,12 @@
-# StarDuo 2.2.3
+# StarDuo 2.2.4
 
-[下载项目源码 ZIP](https://github.com/Poshandka/StarDuo/releases/download/v2.2.3/StarDuo-2.2.3-source.zip) · [Windows x64 离线工具包](https://github.com/Poshandka/StarDuo/releases/download/v2.2.3/StarDuo-2.2.3-Windows-x64.zip) · [Windows 10 x64 兼容包](https://github.com/Poshandka/StarDuo/releases/download/v2.2.3/StarDuo-2.2.3-Windows10-x64.zip) · [English](README.en.md) · [2.2.3 版本说明](RELEASES/2.2.3.md) · [Mac 构建指南](docs/BUILD.zh-CN.md) · [Windows 指南](docs/WINDOWS.zh-CN.md) · [旧版 1.0](https://github.com/Poshandka/StarDuo/releases/tag/v1.0)
+[下载项目源码 ZIP](https://github.com/Poshandka/StarDuo/releases/download/v2.2.4/StarDuo-2.2.4-source.zip) · [Windows x64 离线工具包](https://github.com/Poshandka/StarDuo/releases/download/v2.2.4/StarDuo-2.2.4-Windows-x64.zip) · [Windows 10 x64 兼容包](https://github.com/Poshandka/StarDuo/releases/download/v2.2.4/StarDuo-2.2.4-Windows10-x64.zip) · [English](README.en.md) · [2.2.4 版本说明](RELEASES/2.2.4.md) · [Mac 构建指南](docs/BUILD.zh-CN.md) · [Windows 指南](docs/WINDOWS.zh-CN.md) · [旧版 1.0](https://github.com/Poshandka/StarDuo/releases/tag/v1.0)
 
 在 iPad 或展开的 Duo 上竖着玩《星露谷物语》，上半屏看农场，下半屏整理背包、看地图、和村民对话，虚拟按键放在副屏两侧。普通 iPhone 可以横屏游玩，也可以给同一局域网里的 iPad、Mac 或 Windows 电脑当副屏。
 
-StarDuo 2.2.3 使用 **Steam 版 1.6.15.24356** 的 PC 游戏核心。用自己的游戏文件可以在本机生成完整的未签名 IPA，也可以生成 Mac 或 Windows 桌面版。手机端安装后显示为 **Stardew**。[当前源码的构建号](APP_BUILD)
+StarDuo 2.2.4 使用 **Steam 版 1.6.15.24356** 的 PC 游戏核心。用自己的游戏文件可以在本机生成完整的未签名 IPA，也可以生成 Mac 或 Windows 桌面版。手机端安装后显示为 **Stardew**。[当前源码的构建号](APP_BUILD)
 
-构建 216 修复了 DynamicShader 与 SDV-Radiance 同时启用时，部分屋瓦被画进特效贴图的问题。游戏按实际画出的帧判断何时恢复画质。iPad Pro M5 的晴天小镇双 Mod 长测在预热后平均为 52.13 FPS。
+构建 221 修复了开启 DynamicShader 和 Rurals of Italy 时部分屋瓦落到地面的问题，并减少了满背包时的重复拾取检查。iPad Pro M5 横屏实测，骷髅洞 226 层正常混合拾取平均 59.96 FPS。同路线极限满包堆积从构建 219 的 1.74 FPS 提高到 15.78 FPS，仍会卡顿。
 
 ## 制作完整 IPA
 
@@ -20,13 +20,13 @@ StarDuo 2.2.3 使用 **Steam 版 1.6.15.24356** 的 PC 游戏核心。用自己�
 python3 starduo.py "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"
 ```
 
-成品是 `~/Downloads/Stardew-2.2.3.ipa`，内含游戏资源，自行签名后安装。首次构建会下载公开依赖，以后可复用缓存。设备已单独导入游戏资源时，Mac 命令可加 `--update-only` 生成较小的更新包，沿用原签名和应用标识覆盖安装。先前一直用包内资源的设备可继续用完整 IPA 更新。[Mac 构建与图标设置](docs/BUILD.zh-CN.md)
+成品是 `~/Downloads/Stardew-2.2.4.ipa`，内含游戏资源，自行签名后安装。首次构建会下载公开依赖，以后可复用缓存。设备已单独导入游戏资源时，Mac 命令可加 `--update-only` 生成较小的更新包，沿用原签名和应用标识覆盖安装。先前一直用包内资源的设备可继续用完整 IPA 更新。[Mac 构建与图标设置](docs/BUILD.zh-CN.md)
 
 <a id="windows-11-x64"></a>
 
 ### Windows x64
 
-Intel 或 AMD 的 Windows 11 电脑使用常规离线工具包。Windows 10 x64 遇到 CET 启动报错时选兼容包。工具包也可以从源码重建。[下载工具包](https://github.com/Poshandka/StarDuo/releases/download/v2.2.3/StarDuo-2.2.3-Windows-x64.zip) · [下载 Windows 10 兼容包](https://github.com/Poshandka/StarDuo/releases/download/v2.2.3/StarDuo-2.2.3-Windows10-x64.zip) · [制作步骤](docs/BUILD.zh-CN.md)
+Intel 或 AMD 的 Windows 11 电脑使用常规离线工具包。Windows 10 x64 遇到 CET 启动报错时选兼容包。工具包也可以从源码重建。[下载工具包](https://github.com/Poshandka/StarDuo/releases/download/v2.2.4/StarDuo-2.2.4-Windows-x64.zip) · [下载 Windows 10 兼容包](https://github.com/Poshandka/StarDuo/releases/download/v2.2.4/StarDuo-2.2.4-Windows10-x64.zip) · [制作步骤](docs/BUILD.zh-CN.md)
 
 完整解压工具包，在含有 `starduo.cmd` 的文件夹打开 PowerShell。
 
@@ -34,7 +34,7 @@ Intel 或 AMD 的 Windows 11 电脑使用常规离线工具包。Windows 10 x64 
 .\starduo.cmd "D:\SteamLibrary\steamapps\common\Stardew Valley"
 ```
 
-成品是 `output\Stardew-2.2.3.ipa`，重复运行会保留已有文件。工具包自带运行环境和匹配的 iOS 模板，会核对 11 个游戏程序文件与 3,561 个素材文件，打包过程可全程离线。安装到设备前需自行签名。[Windows 操作步骤](docs/WINDOWS.zh-CN.md)
+成品是 `output\Stardew-2.2.4.ipa`，重复运行会保留已有文件。工具包自带运行环境和匹配的 iOS 模板，会核对 11 个游戏程序文件与 3,561 个素材文件，打包过程可全程离线。安装到设备前需自行签名。[Windows 操作步骤](docs/WINDOWS.zh-CN.md)
 
 ## 制作桌面版
 
@@ -42,8 +42,8 @@ Intel 或 AMD 的 Windows 11 电脑使用常规离线工具包。Windows 10 x64 
 
 | 平台 | 在项目目录运行 | 解压成品后打开 |
 | --- | --- | --- |
-| Intel Mac 或 Apple 芯片 Mac | `python3 starduo.py --desktop "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"` | 「下载」里的 `Stardew-2.2.3-Mac.zip` → `Stardew.app` |
-| Windows 11 x64 | `.\starduo.cmd --desktop "D:\SteamLibrary\steamapps\common\Stardew Valley"` | `output\Stardew-2.2.3-Windows-x64.zip` → `Stardew\Stardew.exe` |
+| Intel Mac 或 Apple 芯片 Mac | `python3 starduo.py --desktop "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"` | 「下载」里的 `Stardew-2.2.4-Mac.zip` → `Stardew.app` |
+| Windows 11 x64 | `.\starduo.cmd --desktop "D:\SteamLibrary\steamapps\common\Stardew Valley"` | `output\Stardew-2.2.4-Windows-x64.zip` → `Stardew\Stardew.exe` |
 
 桌面版通过 SMAPI 加载 iPhone 副屏组件。解压后请保留整个游戏文件夹。
 
@@ -51,7 +51,7 @@ Intel 或 AMD 的 Windows 11 电脑使用常规离线工具包。Windows 10 x64 
 
 | 功能 | 玩的时候怎么用 |
 | --- | --- |
-| 主屏触控 | 点地面让角色跑过去，点村民对话，点树或石头会从背包选用合适的工具。双指捏合可以缩放画面。「按键布局与慢走区域」可以调整左摇杆内圈的大小。 |
+| 主屏触控 | 点地面跑过去，点村民对话，点树或石头自动选工具。选中箱子等可放置物品后，单点目标地块即可放置。选中食物或饮料，再点自己的角色即可确认食用。双指捏合可缩放画面。「按键布局与慢走区域」可以调整左摇杆内圈的大小。 |
 | 应用设置 | 从构建 202 起，设置界面使用简体中文，游戏语言可单独选择。帧率默认隐藏，需要时可在「游戏 → 显示帧率」开启。 |
 | 手柄键位 | 从构建 201 起，触屏、副屏及连接到 iPhone 或 iPad 的手柄默认使用 Xbox 布局，A 在下、B 在右、X 在左、Y 在上。已有自定义手柄映射会保留。在 App 设置或游戏内「按键设置」打开「手柄按键映射」，可逐键改绑、取消绑定，或点「恢复默认映射」切回 Xbox 布局。选到已分配的键会自动互换。改动立即生效，重启后保留。手柄连在副屏 iPhone 上时，从副屏左下角的连接图标进入。 |
 | 随身背包和箱子 | 打开随身背包时，仍可用摇杆移动主屏上的角色。拖拽物品可换位，还能拆半、合并同类堆叠或一键整理。打开箱子后，可在副屏存取物品、补齐箱内已有的堆叠或整理箱子。 |
@@ -82,7 +82,7 @@ Intel 或 AMD 的 Windows 11 电脑使用常规离线工具包。Windows 10 x64 
 
 **用 iPhone 当副屏。** 让两台设备连到同一局域网，在 iPad 上进入游戏，或在 Mac、Windows 游戏里按 **F8** 查看配对码。在 iPhone 的 Stardew 首页点「用 iPhone 作为副屏」，选择主机，首次连接按提示输入六位码。下次可直接选择已配对的主机。两块屏幕操作同一个角色。
 
-**两个人一起玩农场。** 两位玩家各自启动游戏，在游戏的合作菜单里由一方开房、另一方加入，各自控制一名农夫。早期 PC 核心适配版在 Mac 宿主和 Duo 模拟器间验证过双方轮流开房，两端都看到了两名玩家。2.2.3 版 Mac 与 iOS 真机农场联机，以及锁屏后重新加入农场，仍待实测。
+**两个人一起玩农场。** 两位玩家各自启动游戏，在游戏的合作菜单里由一方开房、另一方加入，各自控制一名农夫。早期 PC 核心适配版在 Mac 宿主和 Duo 模拟器间验证过双方轮流开房，两端都看到了两名玩家。2.2.4 版 Mac 与 iOS 真机农场联机，以及锁屏后重新加入农场，仍待实测。
 
 ## 机型、系统与验证情况
 

@@ -16,7 +16,7 @@ using SObject=StardewValley.Object;
 /// <summary>Mobile intents driven through the PC game's collision, input and tool APIs.</summary>
 internal sealed class MobileWorld
 {
-    internal enum Intent { Walk, Check, Talk, Chest, Exit, Approach, Seed, Gather, CollectDrop, LoadMachine, Axe, Pick, Hoe, Water, Weed, Grass, Weapon }
+    internal enum Intent { Walk, Check, Talk, Chest, Exit, Approach, Seed, Gather, CollectDrop, LoadMachine, Place, Axe, Pick, Hoe, Water, Weed, Grass, Weapon }
     private sealed record Target(Point Tile,Intent Action=Intent.Walk,NPC? Actor=null,object? Subject=null,Item? Input=null,bool Quiet=false,Vector2? GroundPoint=null,bool FromApproach=false,bool AllowNearbyExit=true)
     {
         // An unreachable control can be approached, but it must not activate a different door.
@@ -37,6 +37,8 @@ internal sealed class MobileWorld
     private Vector2 pendingPoint;
     private GameLocation? pendingLocation;
     private bool pendingQuiet,pendingHeld;
+    private SObject? pendingTapItem;
+    private (GameLocation Location, DialogueBox Menu, GameLocation.afterQuestionBehavior Answer)? foodQuestion;
     private GameLocation? pressedLocation;
     private Point pressedTile;
     private bool showPress;
@@ -197,6 +199,7 @@ internal sealed class MobileWorld
             if(manual.ThumbSticks.Left.LengthSquared()>.01f)return true;
             pending=true;pendingPoint=WorldPoint((ulong)argument);pendingLocation=Game1.currentLocation;
             pendingQuiet=name=="world.drag";pendingHeld=name=="world.hold";
+            pendingTapItem=name=="world.tap"?Game1.player.ActiveObject:null;
             requestTime=name=="world.tap"?queuedAt:0;
             dragging=pendingQuiet;held=pendingHeld;
             if(pendingQuiet)markerState=0;
@@ -206,7 +209,7 @@ internal sealed class MobileWorld
     }
     public void Cancel()
     {
-        pending=held=dragging=showPress=false;target=null;
+        pending=held=dragging=showPress=false;target=null;pendingTapItem=null;
         ClearTapSearch();walkingSince=0;
         route.Clear();steeringNode=-1;next=0;stalled=0;GamePad.SetHostedAssistance(Vector2.Zero);
     }
@@ -247,6 +250,11 @@ internal sealed class MobileWorld
     {
         ticks++;double dt=Math.Clamp(time.ElapsedGameTime.TotalSeconds,0,.1);clock+=dt;
         SamplePinchTest();
+        if(foodQuestion is {} previous && (!Ready || Game1.currentLocation!=previous.Location || CompanionMenus.Current!=previous.Menu))
+        {
+            if(previous.Location.afterQuestion==previous.Answer)previous.Location.afterQuestion=null;
+            foodQuestion=null;
+        }
         if(!Ready)
         {
             Cancel();markerState=0;settingsApplied=zooming=zoomSettling=false;
@@ -301,10 +309,26 @@ internal sealed class MobileWorld
             return;
         }
         if(pending && pendingLocation!=Game1.currentLocation)pending=false;
+        if(!pending && ((target?.Action==Intent.Place && !HoldsPlacement(target)) ||
+           (tapDestination?.Action==Intent.Place && !HoldsPlacement(tapDestination))))
+        {Cancel();markerState=0;}
         if(pending||target!=null||tapSearch!=null)RefreshCharacterBounds();
         if(pending&&(!pendingQuiet||!dragging||ticks-lastPlan>=2))
         {
             var request=Classify(pendingPoint,pendingQuiet);
+            var item=pendingTapItem;
+            pendingTapItem=null;
+            if(item!=null && ReferenceEquals(item,Game1.player.ActiveObject) && WorldInput &&
+                CompanionMenus.Current==null && !Game1.dialogueUp && !Game1.freezeControls)
+            {
+                if(request.Actor==null && item.Edibility!=SObject.inedible && HitSprite(Game1.player,pendingPoint))
+                {
+                    Cancel();markerState=0;
+                    OfferFood(item);
+                    return;
+                }
+                request=PlacementAt(pendingPoint,request,item);
+            }
             if(pendingHeld&&request.Action==Intent.Walk)request=request with{Quiet=true};
             pending=false;lastPlan=ticks;
             if(requestTime!=0)
@@ -406,12 +430,69 @@ internal sealed class MobileWorld
         }
         return false;
     }
-    private static bool HitActor(NPC npc,Vector2 point)
+    private static bool HitSprite(Character character,Vector2 point)
     {
-        if(npc.IsInvisible)return false;
-        var body=npc.GetBoundingBox();body.Y-=64;body.Height+=64;
+        var body=character.GetBoundingBox();body.Y-=64;body.Height+=64;
         return body.Contains(point);
     }
+    private static bool HitActor(NPC npc,Vector2 point)=>!npc.IsInvisible&&HitSprite(npc,point);
+
+    private static bool FoodAllowed(Farmer farmer,SObject food)
+    {
+        string? message=null;
+        if(farmer.currentLocation is StardewValley.Locations.MineShaft mine && mine.getMineArea()==121 &&
+            farmer.team.SpecialOrderRuleActive("SC_NO_FOOD"))
+            message="Strings\\StringsFromCSFiles:Object.cs.13053";
+        else if(farmer.hasBuff("25")&&!food.HasContextTag("ginger_item"))
+            message="Strings\\StringsFromCSFiles:Nauseous_CantEat";
+        if(message==null)return true;
+        Game1.addHUDMessage(new HUDMessage(Game1.content.LoadString(message),3));
+        return false;
+    }
+    private void OfferFood(SObject food)
+    {
+        var farmer=Game1.player;
+        var map=Game1.currentLocation;
+        if(!farmer.CanMove || farmer.UsingTool || farmer.isEating || farmer.canOnlyWalk || farmer.isRidingHorse() ||
+            farmer.FarmerSprite.PauseForSingleAnimation || !Game1.objectData.TryGetValue(food.ItemId,out var data) ||
+            !FoodAllowed(farmer,food))return;
+        bool drink=data.IsDrink && food.preserve.Value!=SObject.PreserveType.Pickle;
+        string prompt=Game1.content.LoadString(drink?"Strings\\StringsFromCSFiles:Game1.cs.3159":"Strings\\StringsFromCSFiles:Game1.cs.3160",food.DisplayName);
+        void Answer(Farmer who,string choice)
+        {
+            if(foodQuestion is not {} question || question.Answer!=Answer || CompanionMenus.Current!=question.Menu)return;
+            foodQuestion=null;
+            if(choice!="Yes" || who!=farmer || who.currentLocation!=map || !ReferenceEquals(who.ActiveObject,food) ||
+                food.Stack<=0 || who.isEating || Game1.eventUp || Game1.fadeToBlack || !FoodAllowed(who,food))return;
+            // The original Eat_Yes handler consumes or rejects the held stack and runs the eating/drinking animation.
+            who.mostRecentlyGrabbedItem=food;
+            map.answerDialogueAction("Eat_Yes",Array.Empty<string>());
+        }
+        farmer.faceDirection(2);
+        map.createQuestionDialogue(prompt,map.createYesNoResponses(),Answer);
+        if(Game1.activeClickableMenu is DialogueBox menu)foodQuestion=(map,menu,Answer);
+    }
+
+    private static Target PlacementAt(Vector2 point,Target existing,SObject item)
+    {
+        if(!item.isPlaceable() || existing.Action is Intent.Talk or Intent.Weapon or Intent.Chest or Intent.Gather or
+            Intent.CollectDrop or Intent.LoadMachine or Intent.Seed)return existing;
+        var tile=TileAt(point);
+        if(!MapTile(tile) || ((existing.Action is Intent.Check or Intent.Exit) &&
+            (existing.Tile==tile || existing.Subject!=null)))return existing;
+        var map=Game1.currentLocation;
+        var farmer=Game1.player;
+        // This probe checks the tile independently of the farmer's current reach.
+        if(!farmer.bathingClothes.Value && !farmer.onBridge.Value && !Utility.isPlacementForbiddenHere(map) &&
+            item.canBePlacedHere(map,Vector(tile)))
+            return new(tile,Intent.Place,Input:item,AllowNearbyExit:false);
+        if(existing.Action==Intent.Walk && item.Category!=SObject.SeedsCategory)
+            return new(tile,Intent.Approach,AllowNearbyExit:false);
+        return existing;
+    }
+    private static bool HoldsPlacement(Target target)=>target.Input is SObject {Stack:>0} item && ReferenceEquals(Game1.player.ActiveObject,item);
+    private static bool CanPlaceNow(Target target)=>HoldsPlacement(target) &&
+        Utility.playerCanPlaceItemHere(Game1.currentLocation,target.Input,target.Tile.X*64+32,target.Tile.Y*64+32,Game1.player);
     private static Target Classify(Vector2 point,bool quiet)
     {
         var tile=TileAt(point);
@@ -682,6 +763,12 @@ internal sealed class MobileWorld
         var goals=new HashSet<Point>();var pass=new Dictionary<Point,bool>();
         var feet=Game1.player.getStandingPosition();
         var body=Game1.player.GetBoundingBox();
+        if(value.Action==Intent.Place && CanPlaceNow(value))
+        {
+            // Vanilla permits free placement for some furniture and wall coverings.
+            yield return [];
+            yield break;
+        }
         bool Clear(Point p)
         {
             if(p==start)return true;
@@ -718,8 +805,11 @@ internal sealed class MobileWorld
         }
         else
         {
-            foreach(var d in Directions){var tile=value.Tile+d;if(Clear(tile))goals.Add(tile);}
-            if(Distance(start,value.Tile)<=1)goals.Add(start);
+            var solidFurniture=value.Action==Intent.Place && value.Input is Furniture furniture &&
+                furniture.isGroundFurniture() && !furniture.isPassable()
+                ?new Rectangle(value.Tile.X,value.Tile.Y,furniture.getTilesWide(),furniture.getTilesHigh()):Rectangle.Empty;
+            foreach(var d in Directions){var tile=value.Tile+d;if(!solidFurniture.Contains(tile)&&Clear(tile))goals.Add(tile);}
+            if(Distance(start,value.Tile)<=1 && !solidFurniture.Contains(start))goals.Add(start);
         }
         bool fallbackAllowed=!detour&&(approachGround||value.Action==Intent.Approach);
         if(goals.Count==0&&!fallbackAllowed)yield break;
@@ -1000,6 +1090,16 @@ internal sealed class MobileWorld
         if((value.Action==Intent.Seed&&!ReferenceEquals(value.Input,Game1.player.ActiveObject)) ||
             (value.Action==Intent.LoadMachine&&!CanLoadMachine(value))){held=false;Mark(value,false);return true;}
         var tile=value.Actor?.TilePoint??value.Tile;
+        if(value.Action==Intent.Place)
+        {
+            held=false;
+            var item=(SObject)value.Input!;
+            int count=item.Stack;
+            // tryToPlaceItem also returns true for a handled placement that the item declined.
+            if(!HoldsPlacement(value) || !Utility.tryToPlaceItem(Game1.currentLocation,item,tile.X*64+32,tile.Y*64+32) ||
+                (ReferenceEquals(Game1.player.ActiveObject,item) && item.Stack==count))Mark(value,false);
+            return true;
+        }
         if(Distance(Game1.player.TilePoint,tile)>1)
         {
             if(value.Actor!=null&&!replanned){Request(value with{Tile=tile});replanned=true;return false;}

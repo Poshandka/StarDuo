@@ -1,0 +1,31 @@
+--- a/MonoGame.Framework/Platform/Audio/OpenALSoundController.cs
++++ b/MonoGame.Framework/Platform/Audio/OpenALSoundController.cs
+@@ -437,12 +437,15 @@
+             lock (availableSourcesCollection)
+             {                
+-                if (availableSourcesCollection.Count == 0)
+-                {
++                int last = availableSourcesCollection.Count - 1;
++                if (last < 0)
++                {
++                    Microsoft.Xna.Framework.HostedTimeline.Add(Microsoft.Xna.Framework.HostedTimeline.Kind.AudioVoice, -1, 0, -1);
+                     throw new InstancePlayLimitException();
+                 }
+ 
+-                sourceNumber = availableSourcesCollection.Last();
++                sourceNumber = availableSourcesCollection[last];
+                 inUseSourcesCollection.Add(sourceNumber);
+-                availableSourcesCollection.Remove(sourceNumber);
++                availableSourcesCollection.RemoveAt(last);
++                Microsoft.Xna.Framework.HostedTimeline.Add(Microsoft.Xna.Framework.HostedTimeline.Kind.AudioVoice, sourceNumber, last, 1);
+             }
+ 
+@@ -458,5 +461,8 @@
+             {
+                 if (inUseSourcesCollection.Remove(sourceId))
++                {
+                     availableSourcesCollection.Add(sourceId);
++                    Microsoft.Xna.Framework.HostedTimeline.Add(Microsoft.Xna.Framework.HostedTimeline.Kind.AudioVoice, sourceId, availableSourcesCollection.Count, 0);
++                }
+             }
+         }

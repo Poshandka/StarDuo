@@ -164,6 +164,10 @@ if (args[0] is "instrument" or "render-hooks" or "xml-hooks" or "smapi-hooks")
         PrepareCheckpointSpawn(module, saveGame);
     if (selectedHooks is null && module.GetType("StardewValley.GameLocation") is { } location)
         OptimizeEmptyLocationQueries(module, location);
+    if (selectedHooks is null && module.GetType("StardewValley.Farmer") is { } farmer)
+        PrepareDebrisCapacity(module, farmer);
+    if (selectedHooks is null && module.GetType("StardewValley.Debris") is { } debris)
+        PrepareDebrisTargets(module, debris);
     if (selectedHooks is null && module.GetType("StardewValley.NPC") is { } npc)
         PrepareMovieInvitation(module, npc);
     if (assembly.Name.Name == "xTile" && module.GetType("xTile.Format.TbinFormat") is { } binaryMap)
@@ -310,6 +314,103 @@ static void PrepareMovieInvitation(ModuleDefinition module, TypeDefinition npc)
     il.InsertBefore(next, Instruction.Create(OpCodes.Ret));
     il.InsertBefore(next, original);
     receive.Body.OptimizeMacros();
+}
+
+static void PrepareDebrisCapacity(ModuleDefinition module, TypeDefinition farmer)
+{
+    var reject = module.ImportReference(typeof(DebrisCapacity).GetMethod(nameof(DebrisCapacity.KnownFull))!);
+    foreach (var method in farmer.Methods.Where(m => m.Name == "couldInventoryAcceptThisItem" && m.HasBody))
+    {
+        bool byItem = method.Parameters.Count == 1 && method.Parameters[0].ParameterType.FullName == "StardewValley.Item";
+        bool byId = method.Parameters.Count == 3 && method.Parameters[0].ParameterType.FullName == "System.String";
+        if (!byItem && !byId) continue;
+        method.Body.SimplifyMacros();
+        var body = method.Body.Instructions;
+        var gold = body.SingleOrDefault(i => i.OpCode == OpCodes.Ldstr && Equals(i.Operand, "(O)GoldCoin"));
+        var gate = gold?.Next?.Next;
+        var loop = gate?.Operand as Instruction;
+        // Only instrument the verified loop after the game's special item/recipe returns.
+        if (gold?.Previous?.Operand is not VariableDefinition id || id.VariableType.FullName != "System.String"
+            || gate?.OpCode != OpCodes.Brfalse || gate.Next?.OpCode != OpCodes.Ldc_I4
+            || !Equals(gate.Next.Operand, 1) || gate.Next.Next?.OpCode != OpCodes.Ret
+            || loop == null || loop != gate.Next.Next.Next || loop.OpCode != OpCodes.Ldc_I4 || !Equals(loop.Operand, 0)
+            || body[^2].OpCode != OpCodes.Ldc_I4 || !Equals(body[^2].Operand, 0) || body[^1].OpCode != OpCodes.Ret)
+        {
+            method.Body.OptimizeMacros();
+            continue;
+        }
+        var il = method.Body.GetILProcessor();
+        var check = il.Create(OpCodes.Ldarg_0);
+        gate.Operand = check;
+        il.InsertBefore(loop, check);
+        il.InsertBefore(loop, il.Create(OpCodes.Ldloc, id));
+        il.InsertBefore(loop, il.Create(byItem ? OpCodes.Ldarg_1 : OpCodes.Ldnull));
+        il.InsertBefore(loop, il.Create(byItem ? OpCodes.Ldc_I4_0 : OpCodes.Ldarg_2));
+        il.InsertBefore(loop, il.Create(OpCodes.Call, reject));
+        il.InsertBefore(loop, il.Create(OpCodes.Brtrue, body[^2]));
+        method.Body.OptimizeMacros();
+    }
+}
+
+static void PrepareDebrisTargets(ModuleDefinition module, TypeDefinition debris)
+{
+    var update = debris.Methods.SingleOrDefault(m => m.Name == "updateChunks" && m.Parameters.Count == 2 && m.HasBody);
+    var position = debris.Methods.SingleOrDefault(m => m.Name == "approximatePosition" && m.Parameters.Count == 0 && m.HasBody);
+    if (update == null || position == null) return;
+    var center = update.Body.Instructions.SingleOrDefault(i => i.Operand is MethodReference m && m.FullName == position.FullName);
+    var expires = debris.Fields.SingleOrDefault(f => f.Name == "timeBeforeReturnToDroppingPlayer" && f.FieldType.MetadataType == MetadataType.Int32);
+    if (center == null || expires == null) return;
+    update.Body.SimplifyMacros();
+    var readOwner = center.Next?.Next?.Next?.Next;
+    var native = readOwner?.Next?.Next;
+    var startPhysics = update.Body.Instructions.FirstOrDefault(i => i.Operand is FieldReference { Name: "chunks" }
+        && i.Next?.Operand is MethodReference { Name: "get_Count" } && i.Next.Next?.OpCode == OpCodes.Ldc_I4
+        && Equals(i.Next.Next.Operand, 1) && i.Next.Next.Next?.OpCode == OpCodes.Sub);
+    var loop = startPhysics?.Previous?.Previous?.Previous;
+    if (readOwner?.Operand is MethodReference { Name: "get_Value", DeclaringType.Name: "NetFarmerRef" }
+        && readOwner.Next.OpCode == OpCodes.Stloc && readOwner.Next.Operand is VariableDefinition farmer
+        && native?.Next?.Operand is MethodReference { Name: "isEssentialItem" }
+        && loop?.OpCode == OpCodes.Ldc_I4 && Equals(loop.Operand, 0) && loop.Next.OpCode == OpCodes.Stloc)
+    {
+        var il = update.Body.GetILProcessor();
+        // Timers have advanced, position was read and the previous collector was
+        // resolved. Only bypass the player search. Keep the game's entire chunk
+        // loop, extrapolation, collision, sinking, effects and removal unchanged.
+        void Before(Instruction i) => il.InsertBefore(native, i);
+        Before(il.Create(OpCodes.Ldloc, farmer));
+        Before(il.Create(OpCodes.Brtrue, native));
+        Before(il.Create(OpCodes.Ldarg_0));
+        Before(il.Create(OpCodes.Ldfld, expires));
+        Before(il.Create(OpCodes.Ldc_I4_0));
+        Before(il.Create(OpCodes.Bgt, native));
+        Before(il.Create(OpCodes.Ldarg_0));
+        Before(il.Create(OpCodes.Ldarg_2));
+        Before(il.Create(OpCodes.Call, module.ImportReference(typeof(DebrisCapacity).GetMethod(nameof(DebrisCapacity.HasNoCollector))!)));
+        Before(il.Create(OpCodes.Brtrue, loop));
+    }
+    update.Body.OptimizeMacros();
+
+    // The shrink list enumerator skips null slots. Count exactly those elements
+    // during the original traversal, in the same order; Count itself otherwise
+    // walks the entire backing NetArray a second time, including for single drops.
+    var instructions = position.Body.Instructions;
+    var addition = instructions.SingleOrDefault(i => i.Operand is MethodReference { Name: "op_Addition" });
+    var count = instructions.SingleOrDefault(i => i.Operand is MethodReference { Name: "get_Count", DeclaringType.Name: "NetObjectShrinkList`1" });
+    if (!position.Body.InitLocals || addition == null || count?.Previous?.Operand is not MethodReference { Name: "get_Chunks" }
+        || count.Previous.Previous.OpCode != OpCodes.Ldarg_0 || count.Next?.OpCode != OpCodes.Conv_R4
+        || count.Next.Next?.Operand is not MethodReference { Name: "op_Division" }) return;
+    var size = new VariableDefinition(module.TypeSystem.Int32);
+    position.Body.Variables.Add(size);
+    var pil = position.Body.GetILProcessor();
+    var afterSum = addition.Next.Next;
+    pil.InsertBefore(afterSum, pil.Create(OpCodes.Ldloc, size));
+    pil.InsertBefore(afterSum, pil.Create(OpCodes.Ldc_I4_1));
+    pil.InsertBefore(afterSum, pil.Create(OpCodes.Add));
+    pil.InsertBefore(afterSum, pil.Create(OpCodes.Stloc, size));
+    count.Previous.Previous.OpCode = OpCodes.Nop;
+    count.Previous.OpCode = OpCodes.Nop; count.Previous.Operand = null;
+    count.OpCode = OpCodes.Ldloc; count.Operand = size;
+    position.Body.OptimizeMacros();
 }
 
 static void OptimizeEmptyLocationQueries(ModuleDefinition module, TypeDefinition location)

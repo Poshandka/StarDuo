@@ -46,6 +46,12 @@ def prepare_sources(downloads, deps, env):
     for name, directory in [('stb-read', 'StbImageSharp'), ('stb-write','StbImageWriteSharp'), ('nvorbis','NVorbis')]:
         unzip(downloads[name],framework/'ThirdParty'/directory)
     apply_patch(framework, 'monogame-ios.patch', env)
+    apply_patch(framework, 'monogame-performance.patch', env)
+    apply_patch(framework, 'monogame-audio-voices.patch', env)
+    shutil.copyfile(ROOT/'packaging/monogame/HostedTimeline.cs', framework/'MonoGame.Framework/HostedTimeline.cs')
+    apply_patch(framework, 'monogame-world-target.patch', env)
+    shutil.copyfile(ROOT/'packaging/monogame/HostedWorldTarget.cs', framework/'MonoGame.Framework/Graphics/HostedWorldTarget.cs')
+    shutil.copyfile(ROOT/'packaging/monogame/HostedWorldBudget.cs', framework/'MonoGame.Framework/Graphics/HostedWorldBudget.cs')
     shutil.copyfile(ROOT/'packaging/monogame/HostedDynamicShader.cs', framework/'MonoGame.Framework/Graphics/HostedDynamicShader.cs')
     shutil.copyfile(ROOT/'packaging/monogame/HostedRoofMesh.cs', framework/'MonoGame.Framework/Graphics/HostedRoofMesh.cs')
     shutil.copyfile(ROOT/'packaging/monogame/HostedFramePacing.cs', framework/'MonoGame.Framework/HostedFramePacing.cs')

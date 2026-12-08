@@ -74,6 +74,36 @@
    "off": "0"
   },
   {
+   "env": "DM_WORLD_BUDGET",
+   "kind": "choice",
+   "section": "游戏",
+   "label": "世界画面分辨率",
+   "note": "保留当前视野和界面大小。重启游戏后生效。",
+   "default": "auto",
+   "options": [
+    [
+     "auto",
+     "自动（优先 60 帧）"
+    ],
+    [
+     "1080",
+     "最高 1920 × 1080"
+    ],
+    [
+     "900",
+     "最高 1600 × 900"
+    ],
+    [
+     "720",
+     "最高 1280 × 720"
+    ],
+    [
+     "original",
+     "原始分辨率"
+    ]
+   ]
+  },
+  {
    "env": "DM_TOUCH_HAPTICS",
    "kind": "toggle",
    "section": "操作",

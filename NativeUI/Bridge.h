@@ -20,6 +20,7 @@ void starduo_native_callbacks(StarDuoAction action, StarDuoInput input, StarDuoI
 void starduo_native_attach(void *controller);
 void starduo_native_publish(const char *json);
 void starduo_native_image(const char *key, const void *pixels, int width, int height, int64_t revision);
+int starduo_reuse_inventory_preview(int64_t currentRevision, int64_t nextRevision);
 void starduo_native_keyboard(int visible);
 void starduo_native_notice(const char *message);
 void dm_launch_transition(void);

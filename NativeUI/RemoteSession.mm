@@ -134,7 +134,7 @@ static NSString *localAddress(uint16_t port){
     uint64_t _actionSequence,_actionReceived;
     BOOL _paired,_active,_busy,_awaitingFrame,_connecting;NSUInteger _attempts;uint64_t _sequence,_received,_inputSequence,_inputReceived;
     NSTimer *_timer;dispatch_queue_t _encoding;NSDictionary *_snapshot;
-    CGImageRef _frame;int64_t _frameRevision;CFTimeInterval _lastInput,_lastFrame,_lastConnect,_lastPhonePacket;
+    CGImageRef _frame;int64_t _frameRevision,_frameImageRevision;CFTimeInterval _lastInput,_lastFrame,_lastConnect,_lastPhonePacket;
     uint64_t _buttons;int32_t _lx,_ly,_rx,_ry;
     NSCache<NSString *,NSDictionary *> *_images;NSMutableDictionary<NSString *,NSMutableArray *> *_imageRequests;
     NSUInteger _statePackets,_actionPackets,_inputPackets,_imagePackets,_previewSends,_previewReuses;
@@ -312,7 +312,7 @@ static NSString *localAddress(uint16_t port){
     _attemptPeer=nil;_workspace=nil;_fresh=NO;_actionSequence=_actionReceived=0;
     [_peers removeAllObjects];[_peerInfo removeAllObjects];[_images removeAllObjects];
     for(NSArray *callbacks in _imageRequests.allValues)for(void(^callback)(NSData *,NSUInteger,NSUInteger) in callbacks)callback(nil,0,0);[_imageRequests removeAllObjects];
-    @synchronized(self){_snapshot=@{};if(_frame)CGImageRelease(_frame);_frame=nil;_frameRevision=0;}[self notify];
+    @synchronized(self){_snapshot=@{};if(_frame)CGImageRelease(_frame);_frame=nil;_frameRevision=_frameImageRevision=0;}[self notify];
 }
 - (void)lostConnection {
     [self resetRumble];
@@ -395,9 +395,8 @@ static NSString *localAddress(uint16_t port){
             if(_active&&CACurrentMediaTime()-_lastInput>=.1)[self sendInput];
             // One outstanding frame bounds queued bytes when Wi-Fi is slow.
             if(!_awaitingFrame&&_active){
-                NSNumber *knownRevision=nil;
-                @synchronized(self){if(_fresh&&_frame)knownRevision=@(_frameRevision);}
-                NSDictionary *request=knownRevision?@{@"type":@"frame",@"knownFrame":knownRevision}:@{@"type":@"frame"};
+                NSDictionary *request=@{@"type":@"frame"};
+                @synchronized(self){if(_fresh&&_frame)request=@{@"type":@"frame",@"knownFrame":@(_frameRevision),@"knownImage":@(_frameImageRevision)};}
                 _awaitingFrame=[self send:request to:_pairedPeer session:_session reliable:YES];
             }
         }else if(_connecting&&CACurrentMediaTime()-_lastConnect>10){
@@ -478,13 +477,15 @@ static NSString *localAddress(uint16_t port){
     });
 }
 - (CGImageRef)copyFrame:(int64_t)revision {@synchronized(self){return _frame&&revision==_frameRevision?CGImageRetain(_frame):nil;}}
-- (void)sendFrame:(SDLanPeer *)peer session:(SDLanSession *)session knownFrame:(id)knownFrame {
+- (void)sendFrame:(SDLanPeer *)peer session:(SDLanSession *)session knownFrame:(id)knownFrame knownImage:(id)knownImage {
     if(_busy){[self send:@{@"type":@"busy"} to:peer session:session reliable:YES];return;}
     _busy=YES;uint64_t sequence=++_sequence;NSString *identity=_sessionID;
     // The backend publishes on the game/main thread. Retain one coherent
     // snapshot and frame there, then encode without touching live game state.
     NSDictionary *state=DMCompanion.shared.snapshot;int64_t revision=[state[@"present.previewRevision"]longLongValue];
     BOOL cached=[knownFrame isKindOfClass:NSNumber.class]&&revision>0&&[knownFrame longLongValue]==revision;
+    NSNumber *imageRevision=state[@"present.previewImageRevision"];
+    if(imageRevision.longLongValue>0 && [knownImage isKindOfClass:NSNumber.class] && [imageRevision isEqual:knownImage])cached=YES;
     CGImageRef frame=cached?NULL:[DMCompanion.shared copyGameFrameForRevision:revision];
     if(cached)++_previewReuses;
     dispatch_async(_encoding,^{@autoreleasepool{
@@ -551,7 +552,7 @@ static NSString *localAddress(uint16_t port){
         }
     }
     if([_role isEqual:@"host"]){
-        if([type isEqual:@"frame"]){[self sendFrame:peer session:session knownFrame:packet[@"knownFrame"]];return;}
+        if([type isEqual:@"frame"]){[self sendFrame:peer session:session knownFrame:packet[@"knownFrame"] knownImage:packet[@"knownImage"]];return;}
         if([type isEqual:@"action"]&&_active&&allowedAction(packet[@"name"])&&[packet[@"value"]isKindOfClass:NSNumber.class]){
             NSNumber *serial=packet[@"actionID"];
             if(serial){
@@ -604,7 +605,12 @@ static NSString *localAddress(uint16_t port){
         if(!_active||([presented isKindOfClass:NSNumber.class]&&!presented.boolValue))return;
         CGImageRef image=fromPNG(packet[@"png"]);int64_t revision=[packet[@"revision"]longLongValue];
         BOOL padChanged=[_snapshot[@"stardew.host.controller"] boolValue]!=[state[@"stardew.host.controller"] boolValue];
-        @synchronized(self){if(image){if(_frame)CGImageRelease(_frame);_frame=image;_frameRevision=revision;}_snapshot=state;}
+        int64_t imageRevision=[state[@"present.previewImageRevision"]longLongValue]?:revision;
+        @synchronized(self){
+            if(image){if(_frame)CGImageRelease(_frame);_frame=image;_frameRevision=revision;_frameImageRevision=imageRevision;}
+            else if(_frame && _frameImageRevision==imageRevision){_frameRevision=revision;}
+            _snapshot=state;
+        }
         if(!_fresh||padChanged){_fresh=YES;[self notify];}return;
     }else if([type isEqual:@"image"]){
         NSString *key=packet[@"key"];if(![key isKindOfClass:NSString.class])return;NSArray *callbacks=[_imageRequests[key]copy];if(!callbacks)return;[_imageRequests removeObjectForKey:key];

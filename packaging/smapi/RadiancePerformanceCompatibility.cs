@@ -32,6 +32,23 @@ public static class RadiancePerformanceCompatibility
     private static readonly Func<bool>? Raise = Bind<Func<bool>>("AllowRadianceRaise");
     private static readonly Action<bool,bool>? Control = Bind<Action<bool,bool>>("SetRadianceControl");
     private static readonly Action<int,int,bool>? Target = Bind<Action<int,int,bool>>("SetRadianceTarget");
+    private static readonly Action<float>? WorldBasis=Bind<Action<float>>("SetRadianceWorldBasis");
+    private static readonly Action<int,int,int>? Effect = Bind<Action<int,int,int>>("SetEffectTarget");
+    internal static void ObserveEffect(int kind,Microsoft.Xna.Framework.Graphics.RenderTarget2D? t)
+        => Effect?.Invoke(kind,t?.ActualWidth??0,t?.ActualHeight??0);
+
+    public static void BoundWorldChain(Microsoft.Xna.Framework.Graphics.RenderTarget2D target,int width,int height,float requestedScale,ref float scale)
+    {
+        float basis=1;
+        if(ReferenceEquals(target,StardewValley.Game1.game1?.screen) && !StardewValley.Game1.game1.takingMapScreenshot &&
+            width==target.Width && height==target.Height && width>0 && height>0)
+        {
+            basis=Math.Min((float)target.ActualWidth/width,(float)target.ActualHeight/height);
+            // Keep the Mod's relative setting and its separate screenshot/zoom limit.
+            scale=Math.Min(scale,requestedScale*basis);
+        }
+        WorldBasis?.Invoke(basis);
+    }
     private static T? Bind<T>(string name) where T : Delegate => Metrics?.GetMethod(name)?.CreateDelegate<T>();
 
     internal static string Apply(ModuleDefinition module)
@@ -56,7 +73,9 @@ public static class RadiancePerformanceCompatibility
             return "unexpected-overrun-branch";
         var pending = pipeline!.Fields.Single(f => f.Name == "_autoProbePending");
         var probe = steer.Body.Instructions.SingleOrDefault(i => i.OpCode == OpCodes.Stfld && i.Operand == pending && i.Previous.OpCode == OpCodes.Ldc_I4_1);
-        if (ema is null || getBudget is null || probe is null || choose.Body.Instructions.Count(i => i.OpCode == OpCodes.Ret) != 1)
+        var bounds = choose.Body.Instructions.SingleOrDefault(i => i.OpCode==OpCodes.Stfld && i.Operand is FieldReference {Name:"_scaledByZoom"});
+        var relativeRequest=choose.Body.Instructions.SingleOrDefault(i=>i.Operand is MethodReference {Name:"AutoRenderScale"});
+        if (WorldBasis is null || relativeRequest is null || bounds is null || ema is null || getBudget is null || probe is null || choose.Body.Instructions.Count(i => i.OpCode == OpCodes.Ret) != 1)
             return "unexpected-controller-layout";
 
         var under = steer.Body.Instructions.FirstOrDefault(i => i.OpCode == OpCodes.Ldc_R8 && Equals(i.Operand,1.02))?.Next;
@@ -111,6 +130,17 @@ public static class RadiancePerformanceCompatibility
 
         choose.Body.SimplifyMacros();
         il = choose.Body.GetILProcessor();
+        var requestedScale=new VariableDefinition(module.TypeSystem.Single);
+        choose.Body.Variables.Add(requestedScale);
+        var keep=il.Create(OpCodes.Dup);
+        il.InsertAfter(relativeRequest,keep);
+        il.InsertAfter(keep,il.Create(OpCodes.Stloc,requestedScale));
+        var sized=bounds.Next;
+        foreach(var name in new[]{"target","width","height"})
+            il.InsertBefore(sized,il.Create(OpCodes.Ldarg,choose.Parameters.Single(p=>p.Name==name)));
+        il.InsertBefore(sized,il.Create(OpCodes.Ldloc,requestedScale));
+        il.InsertBefore(sized,il.Create(OpCodes.Ldarg,choose.Parameters.Single(p=>p.Name=="renderScale")));
+        il.InsertBefore(sized,il.Create(OpCodes.Call,Hook(nameof(BoundWorldChain))));
         var ret = choose.Body.Instructions.Single(i => i.OpCode == OpCodes.Ret);
         ret.OpCode = OpCodes.Ldarg_0; // preserve branches targeting the original return
         Instruction cursor = ret;
@@ -148,6 +178,40 @@ public static class RadiancePerformanceCompatibility
     public static void Quality(float controller, float actual, int width, int height, bool soft, string why)
         => Publish!(controller,actual,width,height,soft,why);
 
+    // The inspected distance texture encodes "far" as four 0xff bytes per texel.
+    // Let the runtime fill valid spans in bulk. Leave unusual ranges to the mod.
+    public static bool TryFillFarWaterTexels(byte[]? pixels, int first, int count)
+    {
+        if (pixels is null || first < 0 || count < 0 || first > pixels.Length / 4 ||
+            count > pixels.Length / 4 - first) return false;
+        pixels.AsSpan(first * 4, count * 4).Fill(byte.MaxValue);
+        return true;
+    }
+
+    private static string RewriteFarWaterFill(ModuleDefinition module)
+    {
+        var fill = module.GetType("SDVRadiance.RenderPipeline")?.Methods.SingleOrDefault(m =>
+            m.Name == "FillFallDistanceFar" && m.IsStatic && m.HasBody && m.ReturnType.MetadataType == MetadataType.Void &&
+            m.Parameters.Select(p => p.ParameterType.FullName).SequenceEqual(new[] { "System.Byte[]", "System.Int32", "System.Int32" }));
+        if (fill is null) return "unexpected-water-fill-method";
+        var body = fill.Body;
+        var stores = body.Instructions.Where(i => i.OpCode == OpCodes.Stelem_I1).ToArray();
+        if (stores.Length != 4 || stores.Any(i => i.Previous.OpCode != OpCodes.Ldc_I4 || !Equals(i.Previous.Operand, 255)) ||
+            body.Instructions.Any(i => i.Operand is MethodReference))
+            return "unexpected-water-fill-body";
+
+        var il = body.GetILProcessor();
+        var original = body.Instructions[0];
+        il.InsertBefore(original, il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(original, il.Create(OpCodes.Ldarg_1));
+        il.InsertBefore(original, il.Create(OpCodes.Ldarg_2));
+        var bulkFill = typeof(RadiancePerformanceCompatibility).GetMethod(nameof(TryFillFarWaterTexels))!;
+        il.InsertBefore(original, il.Create(OpCodes.Call, module.ImportReference(bulkFill)));
+        il.InsertBefore(original, il.Create(OpCodes.Brfalse, original));
+        il.InsertBefore(original, il.Create(OpCodes.Ret));
+        return "applied";
+    }
+
     internal static bool Report(string id, string version, string? entry, ModuleDefinition module, bool dynamicApplied, bool weatherApplied)
     {
         if (id is not ("Nook.DynamicShader" or "phuicmt.SDVRadiance") ||
@@ -161,7 +225,14 @@ public static class RadiancePerformanceCompatibility
         string screen = !OperatingSystem.IsIOS() ? "platform" : !Verified(module) ? skipped : dynamic ? RadianceScreenSpaceCompatibility.RewriteDynamic(module) : RadianceScreenSpaceCompatibility.Rewrite(module);
         // Published once for the entry DLL, including an unsupported module. Never
         // send the package path or the player's game state to the performance log.
-        AppDomain.CurrentDomain.SetData("StarDuo.Optimization."+id,new[]{version,module.Mvid.ToString(),rendering,pacing,screen});
-        return pacing == "applied" || screen == "applied";
+        string[] status = {version,module.Mvid.ToString(),rendering,pacing,screen};
+        string? waterFill = null;
+        if (!dynamic)
+        {
+            waterFill = OperatingSystem.IsIOS() && Verified(module) ? RewriteFarWaterFill(module) : skipped;
+            status = status.Append(waterFill).ToArray();
+        }
+        AppDomain.CurrentDomain.SetData("StarDuo.Optimization."+id,status);
+        return pacing == "applied" || screen == "applied" || waterFill == "applied";
     }
 }

@@ -40,6 +40,7 @@ namespace Microsoft.Xna.Framework
         internal int Observe(int fullRate, bool fixedStep, int thermalInterval, double elapsed, double work,
             double additionalUpdateSeconds, bool drew)
         {
+            Graphics.HostedWorldBudget.Elapse(elapsed);
             bool warm = Graphics.HostedDynamicShader.WarmFrameLimit;
             if (thermalInterval > 0 || !GameplayActive || !fixedStep || fullRate != 60)
             {
@@ -109,10 +110,17 @@ namespace Microsoft.Xna.Framework
                     if (rate == fullRate && qualityAvailable && overloaded)
                         qualityWindow += window;
                     else if (regular) qualityWindow = 0;
-                    HostedFrameMetrics.WantsQualityTrial = rate == 60 && qualityAvailable && pressure >= 2 && qualityWindow < 6;
+                    HostedFrameMetrics.WantsQualityTrial = rate == 60 && qualityAvailable && !Graphics.HostedWorldBudget.Holding && pressure >= 2 && qualityWindow < 6;
                     if (HostedFrameMetrics.WantsQualityTrial)
                         Reason = "quality-trial";
-                    else if (rate == 60 && pressure >= 2)
+                    else if (rate == 60 && pressure >= 2 && !warm && Graphics.HostedWorldBudget.Holding)
+                        Reason = "observing-world-budget";
+                    else if (rate == 60 && pressure >= 3 && !warm && Graphics.HostedWorldBudget.Request(false))
+                    {
+                        Reason = "reduce-world-budget";
+                        pressure = 0;
+                    }
+                    else if (rate == 60 && pressure >= 2 && (pressure>=3 || !Graphics.HostedWorldBudget.Automatic || warm))
                     {
                         bool canUseForty = SupportsForty && cost < middle && overFortyBudget * 4 <= frames;
                         // If halving is the only viable lower tier, tolerate isolated missed
@@ -147,7 +155,12 @@ namespace Microsoft.Xna.Framework
                         unevenWindows = 0;
                         pressure = headroom = fullHeadroom = 0;
                     }
-                    else if (rate == fullRate && !overloaded) Reason = "full-rate";
+                    else if (rate == fullRate && !overloaded)
+                    {
+                        bool restore=fullHeadroom>=12 && !warm && HostedFrameMetrics.Thermal==0 && HostedFrameMetrics.StableFullSeconds>=6 &&
+                            Graphics.HostedWorldBudget.Request(true);
+                        Reason=restore?"restore-world-budget":"full-rate";
+                    }
                     ClearWindow();
                 }
             }

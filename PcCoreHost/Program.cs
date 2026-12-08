@@ -638,6 +638,8 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
 #endif
             game.Components.Add(new FrameMonitor(game, this));
 #if PRECOMPILED_PC_CORE
+            StarDuo.ModRuntime.DebrisCapacity.Reject = DebrisInventory.Reject;
+            StarDuo.ModRuntime.DebrisCapacity.ExcludeCollector = DebrisInventory.HasNoCollector;
             if (Environment.GetEnvironmentVariable("STARDUO_NATIVE_UI") != "0")
             {
                 ModLibrary OpenLibrary()=>modLibrary??=safeMode
@@ -802,6 +804,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
                 StardewValley.Game1.activeClickableMenu != null ? "menu" : StardewValley.Game1.eventUp ? "event" :
                 location.IsOutdoors ? "outdoor-world" : "indoor-world";
             Microsoft.Xna.Framework.HostedFrameMetrics.SetScene(location, phase);
+            performance.Scene(location?.Name, location is StardewValley.Locations.MineShaft mine ? mine.mineLevel : 0);
             performance.Sample(PcCompanion.LastTapToMoveMilliseconds);
 #else
             performance.Sample();

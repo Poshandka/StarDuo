@@ -12,7 +12,47 @@ internal static class MobileCamera
         [typeof(Texture2D),typeof(Vector2),typeof(Rectangle?),typeof(Color),typeof(float),typeof(Vector2),
          typeof(float),typeof(SpriteEffects),typeof(float)])!;
     private static readonly FieldInfo? ScreenField=typeof(Game1).GetField("_screen",BindingFlags.Instance|BindingFlags.NonPublic);
-    private const int SparePixelLimit=8_000_000;
+    // Two RGBA world targets share one limit, including a reusable pinch target.
+    private const long WorldTextureBytes=2L*1920*1080*4;
+    private static int preferredTier=-2;
+    private static Point lastHud;
+    private static bool Budgeted => preferredTier>=0 || preferredTier==-1;
+    private static int ReadBudget()
+    {
+        var value=Foundation.NSUserDefaults.StandardUserDefaults.StringForKey("launcher.DM_WORLD_BUDGET")
+            ??Environment.GetEnvironmentVariable("DM_WORLD_BUDGET");
+        return value switch { "720"=>0, "900"=>1, "1080"=>2, "original"=>-3, _=>-1 };
+    }
+    private static Point TargetSize(int width,int height) => Budgeted
+        ? HostedWorldBudget.Fit(width,height,preferredTier<0?HostedWorldBudget.Tier:preferredTier) : new Point(width,height);
+
+    private static void ApplyWorldBudget()
+    {
+        if(!installed || Game1.game1 is not { takingMapScreenshot:false } game || GameRunner.instance.gameInstances.Count!=1 ||
+            game.screen is not { IsDisposed:false } world || game.uiScreen is not { IsDisposed:false } hud)return;
+        if(preferredTier==-2)preferredTier=ReadBudget();
+        HostedWorldBudget.Automatic=preferredTier==-1;
+        var device=world.GraphicsDevice;
+        if(device.RenderTargetCount!=0 || !MobileWorld.WorldInput || Game1.activeClickableMenu!=null)return;
+        var wanted=TargetSize(world.Width,world.Height);
+        if(world.ActualWidth!=wanted.X || world.ActualHeight!=wanted.Y)
+        {
+            var window=game.localMultiplayerWindow;
+            ResizeWorldBuffer(game,device,new Point(window.Width,window.Height),world.Width,world.Height);
+            world=game.screen;
+        }
+        if(HostedWorldBudget.LogicalWidth!=world.Width || HostedWorldBudget.LogicalHeight!=world.Height ||
+            HostedWorldBudget.PixelWidth!=world.ActualWidth || HostedWorldBudget.PixelHeight!=world.ActualHeight ||
+            lastHud.X!=hud.ActualWidth || lastHud.Y!=hud.ActualHeight)
+        {
+            lastHud=new Point(hud.ActualWidth,hud.ActualHeight);
+            HostedWorldBudget.SetGeometry(world.Width,world.Height,world.ActualWidth,world.ActualHeight);
+            HostedFrameMetrics.WorldBudgetChanged();
+            HostedTimeline.Add(HostedTimeline.Kind.WorldTargets,world.Width,world.Height,0);
+            HostedTimeline.Add(HostedTimeline.Kind.WorldTargets,world.ActualWidth,world.ActualHeight,1);
+            HostedTimeline.Add(HostedTimeline.Kind.WorldTargets,lastHud.X,lastHud.Y,2);
+        }
+    }
     private static RenderTarget2D? spare;
     private static Point spareDrawable;
     private static long spareExpiry;
@@ -45,7 +85,8 @@ internal static class MobileCamera
 
     public static void KeepWorldBuffer(Game1 __instance,ref bool __result)
     {
-        if(!__result && __instance==Game1.game1 && Presenting)__result=true;
+        if(!__result && __instance==Game1.game1 && (Presenting ||
+            !__instance.takingMapScreenshot && __instance.screen is { } world && (world.Width!=world.ActualWidth || world.Height!=world.ActualHeight)))__result=true;
     }
 
     internal static void Begin(float zoom)
@@ -57,6 +98,7 @@ internal static class MobileCamera
 
     internal static void Update()
     {
+        ApplyWorldBudget();
         if(spare is not null && (!MobileWorld.WorldInput || Stopwatch.GetTimestamp()>=spareExpiry))
             ReleaseSpare();
         if(location!=null && (!ReferenceEquals(location,Game1.currentLocation) ||
@@ -131,18 +173,23 @@ internal static class MobileCamera
             cached.GraphicsDevice!=device || spareDrawable!=drawable))ReleaseSpare();
 
         var current=game.screen;
+        var size=TargetSize(width,height);
         RenderTarget2D next;
-        if(spare is { } reusable && reusable.Width==width && reusable.Height==height)
+        if(spare is { } reusable && reusable.Width==width && reusable.Height==height && reusable.ActualWidth==size.X && reusable.ActualHeight==size.Y)
         {
             next=reusable;
             spare=null;
         }
-        else next=new RenderTarget2D(device,width,height,false,SurfaceFormat.Color,
-            DepthFormat.None,0,RenderTargetUsage.PreserveContents){Name="@Game1.screen"};
+        else
+        {
+            // Dispose the older spare before allocating another target.
+            ReleaseSpare();
+            next=new RenderTarget2D(device,size.X,size.Y,false,SurfaceFormat.Color,DepthFormat.None,0,RenderTargetUsage.PreserveContents){Name="@Game1.screen"};
+            if(size.X!=width || size.Y!=height)next.SetHostedWorldSize(width,height);
+        }
 
-        int pixels=current.Width*current.Height;
-        if(ScreenField is not null && !current.IsContentLost && pixels<=SparePixelLimit &&
-            (spare is null || pixels>=spare.Width*spare.Height))
+        long bytes=(long)current.ActualWidth*current.ActualHeight*4;
+        if(ScreenField is not null && !current.IsContentLost && bytes+(long)size.X*size.Y*4<=WorldTextureBytes)
         {
             // The stock property setter disposes the previous target. Transfer
             // ownership first so the next pinch can reuse this world buffer.

@@ -1,7 +1,7 @@
 {
   "Name":"Stardew iPhone Second Screen",
   "Author":"StarDuo",
-  "Version":"2.2.3",
+  "Version":"2.2.4",
   "Description":"Connect the Stardew companion and controls over the local network.",
   "UniqueID":"StarDuo.RemoteCompanion",
   "EntryDll":"StarDuo.Companion.dll",

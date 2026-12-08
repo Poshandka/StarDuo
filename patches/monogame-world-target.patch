@@ -1,0 +1,106 @@
+--- a/MonoGame.Framework/Graphics/Texture2D.cs
++++ b/MonoGame.Framework/Graphics/Texture2D.cs
+@@ -180,6 +180,7 @@
+         {
+             Rectangle checkedRect;
+             ValidateParams(level, arraySlice, rect, data, startIndex, elementCount, out checkedRect);
++            if (HostedScaled) { HostedTransfer(checkedRect, data, startIndex, elementCount, true); return; }
+             PlatformSetData(level, arraySlice, checkedRect, data, startIndex, elementCount);
+         }
+ 
+@@ -196,6 +197,7 @@
+         {
+             Rectangle checkedRect;
+             ValidateParams(level, 0, rect, data, startIndex, elementCount, out checkedRect);
++            if (HostedScaled) { HostedTransfer(checkedRect, data, startIndex, elementCount, true); return; }
+             if (rect.HasValue)
+                 PlatformSetData(level, 0, checkedRect, data, startIndex, elementCount);
+             else
+@@ -213,6 +215,7 @@
+         {
+             Rectangle checkedRect;
+             ValidateParams(0, 0, null, data, startIndex, elementCount, out checkedRect);
++            if (HostedScaled) { HostedTransfer(checkedRect, data, startIndex, elementCount, true); return; }
+             PlatformSetData(0, data, startIndex, elementCount);
+         }
+ 
+@@ -225,6 +228,7 @@
+ 		{
+             Rectangle checkedRect;
+             ValidateParams(0, 0, null, data, 0, data.Length, out checkedRect);
++            if (HostedScaled) { HostedTransfer(checkedRect, data, 0, data.Length, true); return; }
+             PlatformSetData(0, data, 0, data.Length);
+         }
+ 
+@@ -244,6 +248,7 @@
+         {
+             Rectangle checkedRect;
+             ValidateParams(level, arraySlice, rect, data, startIndex, elementCount, out checkedRect);
++            if (HostedScaled) { HostedTransfer(checkedRect, data, startIndex, elementCount, false); return; }
+             PlatformGetData(level, arraySlice, checkedRect, data, startIndex, elementCount);
+         }
+ 
+@@ -399,7 +404,7 @@
+         private void ValidateParams<T>(int level, int arraySlice, Rectangle? rect, T[] data,
+             int startIndex, int elementCount, out Rectangle checkedRect) where T : struct
+         {
+-            var textureBounds = new Rectangle(0, 0, Math.Max(ActualWidth >> level, 1), Math.Max(ActualHeight >> level, 1));
++            var textureBounds = new Rectangle(0, 0, Math.Max((HostedScaled ? width : ActualWidth) >> level, 1), Math.Max((HostedScaled ? height : ActualHeight) >> level, 1));
+             checkedRect = rect ?? textureBounds;
+             if (level < 0 || level >= LevelCount)
+                 throw new ArgumentException("level must be smaller than the number of levels in this texture.", "level");
+--- a/MonoGame.Framework/Platform/Graphics/GraphicsDevice.OpenGL.cs
++++ b/MonoGame.Framework/Platform/Graphics/GraphicsDevice.OpenGL.cs
+@@ -552,10 +552,20 @@
+             }
+         }
+ 
++        private Rectangle HostedRasterBounds(Rectangle bounds)
++        {
++            if (_currentRenderTargetCount == 1 && _currentRenderTargetBindings[0].RenderTarget is Texture2D texture && texture.HostedScaled)
++                return texture.HostedPixels(bounds);
++            return bounds;
++        }
++
+         private void PlatformSetViewport(ref Viewport value)
+         {
+             if (IsRenderTargetBound)
+-                GL.Viewport(value.X, value.Y, value.Width, value.Height);
++            {
++                var raster = HostedRasterBounds(value.Bounds);
++                GL.Viewport(raster.X, raster.Y, raster.Width, raster.Height);
++            }
+             else
+                 GL.Viewport(value.X, PresentationParameters.BackBufferHeight - value.Y - value.Height, value.Width, value.Height);
+             GraphicsExtensions.LogGLError("GraphicsDevice.Viewport_set() GL.Viewport");
+@@ -994,7 +1004,7 @@
+         {
+             if ( _scissorRectangleDirty )
+ 	        {
+-                var scissorRect = _scissorRectangle;
++                var scissorRect = HostedRasterBounds(_scissorRectangle);
+                 if (!IsRenderTargetBound)
+                     scissorRect.Y = PresentationParameters.BackBufferHeight - (scissorRect.Y + scissorRect.Height);
+                 GL.Scissor(scissorRect.X, scissorRect.Y, scissorRect.Width, scissorRect.Height);
+--- a/MonoGame.Framework/Graphics/GraphicsDevice.cs
++++ b/MonoGame.Framework/Graphics/GraphicsDevice.cs
+@@ -897,6 +897,8 @@
+             Viewport = new Viewport(0, 0, renderTargetWidth, renderTargetHeight);
+ 
+             // Set the scissor rectangle to the size of the first render target.
++            // Equal logical rectangles can map to different physical bounds after a framebuffer switch.
++            _scissorRectangleDirty = true;
+             ScissorRectangle = new Rectangle(0, 0, renderTargetWidth, renderTargetHeight);
+ 
+             // In XNA 4, because of hardware limitations on Xbox, when
+--- a/MonoGame.Framework/Platform/iOS/iOSGamePlatform.cs
++++ b/MonoGame.Framework/Platform/iOS/iOSGamePlatform.cs
+@@ -159,7 +159,7 @@
+ 
+             int panelRate = (int)_mainWindow.Screen.MaximumFramesPerSecond;
+             _pacing.SupportsForty = panelRate >= 120 && panelRate % 40 == 0;
+-            _fullRate = Math.Clamp((int)Math.Round(1.0 / Game.TargetElapsedTime.TotalSeconds), 1, panelRate);
++            _fullRate = Math.Clamp((int)Math.Round(1.0 / Game.TargetElapsedTime.TotalSeconds), 1, Math.Min(60, panelRate));
+             RequestDisplayRate(_fullRate);
+             _displayLink.AddToRunLoop(NSRunLoop.Main, NSRunLoopMode.Common);
+         }

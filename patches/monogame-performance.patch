@@ -1,0 +1,176 @@
+diff --git a/MonoGame.Framework/Audio/OggStreamSoundEffect.cs b/MonoGame.Framework/Audio/OggStreamSoundEffect.cs
+index 59dc9a3..92b9a71 100644
+--- a/MonoGame.Framework/Audio/OggStreamSoundEffect.cs
++++ b/MonoGame.Framework/Audio/OggStreamSoundEffect.cs
+@@ -47,6 +47,7 @@ namespace Microsoft.Xna.Framework.Audio
+ 
+             sound.BufferNeeded += (o, e) =>
+             {
++                long started = HostedTimeline.Start();
+                 byte[] buff = null;
+ 
+                 try
+@@ -72,7 +73,10 @@ namespace Microsoft.Xna.Framework.Audio
+ 
+                         // If we submitted buffers then we're done.
+                         if (submitted > 0)
++                        {
++                            HostedTimeline.Finish(HostedTimeline.Kind.OggWait, started, sound.SourceId, submitted);
+                             return;
++                        }
+ 
+                         // If there were no buffers then look and see if we've 
+                         // reached the end of the stream and should stop.
+diff --git a/MonoGame.Framework/Audio/Xact/Cue.cs b/MonoGame.Framework/Audio/Xact/Cue.cs
+index 360c415..ee15129 100644
+--- a/MonoGame.Framework/Audio/Xact/Cue.cs
++++ b/MonoGame.Framework/Audio/Xact/Cue.cs
+@@ -230,6 +230,11 @@ namespace Microsoft.Xna.Framework.Audio
+         /// <remarks>Calling Play when the Cue already is playing can result in an InvalidOperationException.</remarks>
+         public void Play()
+         {
++            var startupSpan = HostedTimeline.Measure(HostedTimeline.Kind.CueStart, _name);
++            long lockStarted = HostedTimeline.Start();
++            using (startupSpan)
+             lock (_engine.UpdateLock)
+             {
++                if (lockStarted != 0)
++                    HostedTimeline.Finish(HostedTimeline.Kind.CueLock, lockStarted, HostedTimeline.NameId(_name), _engine.ActiveCues.Count);
+                 // If this sound has an instance limit, perform the limiting.
+@@ -368,7 +373,9 @@ namespace Microsoft.Xna.Framework.Audio
+ 
+             if (_soundEffect != null)
+             {
++                long launch = HostedTimeline.Start();
+                 _soundEffect.Play();
++                if (launch != 0) HostedTimeline.Finish(HostedTimeline.Kind.CueSubmit, launch, HostedTimeline.NameId(_name));
+ 
+                 _playingCategory = _engine.Categories[_currentXactSound.categoryID];
+                 _playingCategory.AddSound(this);
+diff --git a/MonoGame.Framework/Audio/Xact/WaveBank.Stream.cs b/MonoGame.Framework/Audio/Xact/WaveBank.Stream.cs
+index ef53267..a22e1c4 100644
+--- a/MonoGame.Framework/Audio/Xact/WaveBank.Stream.cs
++++ b/MonoGame.Framework/Audio/Xact/WaveBank.Stream.cs
+@@ -27,7 +27,9 @@ namespace Microsoft.Xna.Framework.Audio
+             {
+                 var start = _playRegionOffset + info.FileOffset;
+                 stream.Seek(start, SeekOrigin.Begin);
+-                stream.Read(buffer, 0, length);
++                long readStarted = HostedTimeline.Start();
++                int bytesRead = stream.Read(buffer, 0, length);
++                HostedTimeline.Finish(HostedTimeline.Kind.WaveRead, readStarted, info.FileOffset, bytesRead);
+             }
+ 
+             // Our alternate OAL implementation in Stardew will decode the ADPCM audio
+diff --git a/MonoGame.Framework/Content/ContentManager.cs b/MonoGame.Framework/Content/ContentManager.cs
+index 3229efd..c8f8dd4 100644
+--- a/MonoGame.Framework/Content/ContentManager.cs
++++ b/MonoGame.Framework/Content/ContentManager.cs
+@@ -312,11 +312,13 @@ namespace Microsoft.Xna.Framework.Content
+ 				throw new ObjectDisposedException("ContentManager");
+ 			}
+ 						
+-			string originalAssetName = assetName;
++			long readStarted = HostedTimeline.Start(), inputBytes = -1;
++            string originalAssetName = assetName;
+ 			object result = null;
+ 
+             // Try to load as XNB file
+             var stream = OpenStream(assetName);
++            if (readStarted != 0 && stream.CanSeek) inputBytes = stream.Length;
+             using (var xnbReader = new BinaryReader(stream))
+             {
+                 using (var reader = GetContentReaderFromXnb(assetName, stream, xnbReader, recordDisposableObject))
+@@ -330,7 +332,8 @@ namespace Microsoft.Xna.Framework.Content
+ 			if (result == null)
+ 				throw new ContentLoadException("Could not load " + originalAssetName + " asset!");
+ 
+-			return (T)result;
++			if (readStarted != 0) HostedTimeline.Finish(HostedTimeline.Kind.AssetRead, readStarted, HostedTimeline.NameId(assetName), inputBytes);
++            return (T)result;
+ 		}
+ 
+         private ContentReader GetContentReaderFromXnb(string originalAssetName, Stream stream, BinaryReader xnbReader, Action<IDisposable> recordDisposableObject)
+diff --git a/MonoGame.Framework/Game.cs b/MonoGame.Framework/Game.cs
+index 442159c..2004d89 100644
+--- a/MonoGame.Framework/Game.cs
++++ b/MonoGame.Framework/Game.cs
+@@ -656,7 +656,9 @@ namespace Microsoft.Xna.Framework
+                     if (stepCount == 2 && displayElapsed.HasValue)
+                         additionalUpdateStart = Stopwatch.GetTimestamp();
+ 
++                    long stepStarted = HostedTimeline.Start();
+                     DoUpdate(_gameTime);
++                    HostedTimeline.Finish(HostedTimeline.Kind.Update, stepStarted, stepCount, HostedFrameMetrics.Sequence + 1);
+                 }
+ 
+                 if (displayElapsed.HasValue && stepCount > 0)
+@@ -703,6 +705,7 @@ namespace Microsoft.Xna.Framework
+ 
+                 long start = displayElapsed.HasValue ? Stopwatch.GetTimestamp() : 0;
+                 DoUpdate(_gameTime);
++                if (displayElapsed.HasValue) HostedTimeline.Finish(HostedTimeline.Kind.Update, start, 1, HostedFrameMetrics.Sequence + 1);
+                 if (displayElapsed.HasValue) { DisplayUpdates = 1; DisplayUpdateTicks = Stopwatch.GetTimestamp() - start; }
+             }
+ 
+diff --git a/MonoGame.Framework/Platform/Audio/DynamicSoundEffectInstance.OpenAL.cs b/MonoGame.Framework/Platform/Audio/DynamicSoundEffectInstance.OpenAL.cs
+index a1b725e..706f860 100644
+--- a/MonoGame.Framework/Platform/Audio/DynamicSoundEffectInstance.OpenAL.cs
++++ b/MonoGame.Framework/Platform/Audio/DynamicSoundEffectInstance.OpenAL.cs
+@@ -13,6 +13,7 @@ namespace Microsoft.Xna.Framework.Audio
+         private Queue<OALSoundBuffer> _queuedBuffers;
+         private ALFormat _format;
+         private bool _finishedQueueing = false;
++        private long lastAudioSample, lastBufferSubmitted;
+ 
+         public void FinishedQueueing()
+         {
+@@ -76,6 +77,7 @@ namespace Microsoft.Xna.Framework.Audio
+         private void PlatformStop()
+         {
+             _finishedQueueing = true;
++            lastAudioSample = lastBufferSubmitted = 0;
+ 
+             AL.GetError();
+             AL.SourceStop(SourceId);
+@@ -129,6 +131,13 @@ namespace Microsoft.Xna.Framework.Audio
+             {
+                 _queuedBuffers.Enqueue(oalBuffer);
+                 AL.SourceQueueBuffer(SourceId, oalBuffer.OpenALDataBuffer);
++                if (HostedTimeline.Enabled)
++                {
++                    long now = HostedTimeline.Start();
++                    if (lastBufferSubmitted != 0)
++                        HostedTimeline.Add(HostedTimeline.Kind.AudioRefill, SourceId, HostedTimeline.Microseconds(now - lastBufferSubmitted));
++                    lastBufferSubmitted = now;
++                }
+             }
+             ALHelper.CheckError();
+ 
+@@ -137,6 +146,7 @@ namespace Microsoft.Xna.Framework.Audio
+             if (_state == SoundState.Playing && sourceState == ALSourceState.Stopped)
+             {
+                 AL.SourcePlay(SourceId);
++                HostedTimeline.Add(HostedTimeline.Kind.AudioRestart, SourceId);
+                 ALHelper.CheckError("Failed to resume source playback.");
+             }
+         }
+@@ -178,6 +188,18 @@ namespace Microsoft.Xna.Framework.Audio
+                 }
+             }
+ 
++            long now = HostedTimeline.Start();
++            if (now != 0 && (lastAudioSample == 0 || now - lastAudioSample >= System.Diagnostics.Stopwatch.Frequency / 4))
++            {
++                double remaining = 0;
++                foreach (var buffer in _queuedBuffers) remaining += buffer.Duration;
++                int offset = 0;
++                if (_queuedBuffers.Count > 0) AL.GetSource(SourceId, ALGetSourcei.SampleOffset, out offset);
++                long queuedUs = (long)(Math.Max(0, remaining - (double)offset / _sampleRate) * 1000000);
++                HostedTimeline.Add(HostedTimeline.Kind.StreamQueue, SourceId, queuedUs,
++                    lastBufferSubmitted == 0 ? -1 : HostedTimeline.Microseconds(now - lastBufferSubmitted));
++                lastAudioSample = now;
++            }
+             // Raise the event for each removed buffer, if needed
+             for (int i = 0; i < numBuffers; i++)
+                 CheckBufferCount();

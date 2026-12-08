@@ -160,7 +160,10 @@ public static class PhoneDynamicShader
         il.InsertBefore(next, il.Create(OpCodes.Ldarg_0));
         il.InsertBefore(next, il.Create(OpCodes.Call, heights.Properties.Single(p => p.Name == "Buildings").GetMethod));
         il.InsertBefore(next, il.Create(OpCodes.Callvirt, catalog.Properties.Single(p => p.Name == "RoofsEnabled").GetMethod));
+        il.InsertBefore(next, il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(next, il.Create(OpCodes.Ldfld, heights.Fields.Single(f => f.Name == "_sheetIds")));
         il.InsertBefore(next, il.Create(OpCodes.Call, module.ImportReference(typeof(PhoneBuildingRoofs).GetMethod(nameof(PhoneBuildingRoofs.Apply))!)));
+        IncludePaintedRoofInserts(module);
 
         var objects = build.Body.Instructions.Single(i => i.Operand is MethodReference m
             && m.DeclaringType.Name == "UprightCatalog" && m.Name == "Find");
@@ -177,6 +180,47 @@ public static class PhoneDynamicShader
         build.Body.OptimizeMacros();
     }
 
+    private static void IncludePaintedRoofInserts(ModuleDefinition module)
+    {
+        var pass = module.GetType("DynamicShader.Core.Rendering.Perspective.GroundResolution.AnnotatedAreaPass");
+        var method = pass.Methods.Single(m => m.Name == "ApplyBuildings");
+        var body = method.Body;
+        body.SimplifyMacros();
+        var il = body.GetILProcessor();
+        var offset = body.Instructions.Single(i => i.Operand is MethodReference { Name: "OffsetOf" });
+        var membership = body.Instructions.Single(i => i.Operand is MethodReference { Name: "IsBuildingPart" });
+        var standing = body.Instructions.Single(i => i.Operand is MethodReference { Name: "StandingBase" });
+        var roof = body.Instructions.First(i => i.Operand is MethodReference { Name: "get_RoofLine" });
+        var sheet = body.Instructions.First(i => i.Operand is FieldReference { Name: "SheetId" });
+        var tile = (FieldReference)membership.Previous.Previous.Previous.Operand;
+        var regular = offset.Next.Next;
+        var anchor = standing.Previous.Previous.Previous;
+        if (offset.Next.OpCode != OpCodes.Stloc || membership.Next.OpCode != OpCodes.Stloc
+            || tile.Name != "TileIndex" || anchor.OpCode != OpCodes.Ldarg ||
+            roof.Previous.Operand is not VariableDefinition rect || sheet.Next.Next.Next.Operand is not VariableDefinition sheetId)
+            throw new InvalidOperationException("Unexpected DynamicShader building membership loop.");
+
+        // The mod already rejected Back layers and empty cells before OffsetOf.
+        // Override the sheet's flat/terrain rule only for a verified facade insert.
+        // Standing-base conflicts, loose objects, ownership, sorting and roof emission
+        // still go through the same instructions as an ordinary annotated building tile.
+        void Add(Instruction instruction) => il.InsertBefore(regular, instruction);
+        Add(il.Create(OpCodes.Ldloca, rect));
+        Add(il.Create(OpCodes.Call, (MethodReference)roof.Operand));
+        Add(il.Create(OpCodes.Ldloc, (VariableDefinition)offset.Previous.Operand)); // cell
+        Add(il.Create(OpCodes.Ldloc, sheetId));
+        Add(il.Create(OpCodes.Ldloc, (VariableDefinition)offset.Previous.Previous.Operand)); // layer
+        Add(il.Create(OpCodes.Ldfld, tile));
+        Add(il.Create(OpCodes.Ldloc, (VariableDefinition)offset.Previous.Operand));
+        Add(il.Create(OpCodes.Ldelem_I4));
+        Add(il.Create(OpCodes.Call, module.ImportReference(typeof(PhoneBuildingRoofs).GetMethod(nameof(PhoneBuildingRoofs.IsRoofInsert))!)));
+        Add(il.Create(OpCodes.Brfalse, regular));
+        Add(il.Create(OpCodes.Ldc_I4_1));
+        Add(il.Create(OpCodes.Stloc, (VariableDefinition)membership.Next.Operand));
+        Add(il.Create(OpCodes.Br, anchor));
+        body.OptimizeMacros();
+    }
+
     private static void OptimizeLargeWaterSurfaces(ModuleDefinition module)
     {
         var type = module.GetType("DynamicShader.Core.Rendering.Water.WaterReflectionTargets");
@@ -190,12 +234,33 @@ public static class PhoneDynamicShader
         il.InsertBefore(first, il.Create(OpCodes.Call,
             module.ImportReference(typeof(PhoneDynamicShader).GetMethod(nameof(WaterSurfaceDivisor))!)));
         il.InsertBefore(first, il.Create(OpCodes.Starg_S, divisor));
+        // Read the actual allocations after Ensure returns, including a failed
+        // allocation which may leave no surface. Keep its bool on the IL stack.
+        foreach (var ret in ensure.Body.Instructions.Where(i => i.OpCode == OpCodes.Ret).ToArray())
+        {
+            ret.OpCode = OpCodes.Ldarg_0;
+            var read = il.Create(OpCodes.Ldfld,type.Fields.Single(f => f.Name == "_surfaceOutput"));
+            il.InsertAfter(ret,read);
+            var report = il.Create(OpCodes.Call,module.ImportReference(typeof(PhoneDynamicShader).GetMethod(nameof(ObserveWater))!));
+            il.InsertAfter(read,report);
+            il.InsertAfter(report,il.Create(OpCodes.Ret));
+        }
     }
 
     // The compositor maps its result using the actual texture dimensions.
     // Keep the world and reflection-source geometry at the original scale.
     public static int WaterSurfaceDivisor(int width, int height, int preferred)
-        => Math.Max(width, height) < 1600 ? preferred : preferred == 1 ? 2 : Math.Max(3, preferred);
+    {
+        var scene=StardewValley.Game1.game1?.screen;
+        bool related=scene is not null && !StardewValley.Game1.game1.takingMapScreenshot &&
+            ((width==scene.Width && height==scene.Height) || (width==scene.ActualWidth && height==scene.ActualHeight));
+        int reference=related?Math.Max(scene!.Width,scene.Height):Math.Max(width,height);
+        int divisor=reference<1600?Math.Max(1,preferred):preferred==1?2:Math.Max(3,preferred);
+        if(!related)return divisor;
+        return (int)Math.Ceiling(divisor*Math.Max((double)width/scene!.ActualWidth,(double)height/scene.ActualHeight)-1e-9);
+    }
+
+    public static void ObserveWater(RenderTarget2D? target) => RadiancePerformanceCompatibility.ObserveEffect(4,target);
 
     private static void ApplyGlCompatibility(ModuleDefinition module)
     {
@@ -1021,6 +1086,10 @@ public static class PhoneDynamicShader
         double scale = output.BackBufferWidth > 0 && output.BackBufferHeight > 0 && width > 0 && height > 0
             ? Math.Min(1, Math.Min((double)output.BackBufferWidth / width, (double)output.BackBufferHeight / height))
             : 1;
+        var scene=StardewValley.Game1.game1?.screen;
+        if(scene != null && scene.Width==width && scene.Height==height && !StardewValley.Game1.game1.takingMapScreenshot)
+            scale=Math.Min(scale,Math.Min((double)scene.ActualWidth/width,(double)scene.ActualHeight/height));
+        RadiancePerformanceCompatibility.ObserveEffect(3,current);
         halfWidth = Math.Max(1, (int)Math.Ceiling(width * scale / 2));
         halfHeight = Math.Max(1, (int)Math.Ceiling(height * scale / 2));
         sampleScale = (float)scale;

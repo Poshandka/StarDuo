@@ -64,6 +64,11 @@ internal sealed partial class PcCompanion : DrawableGameComponent
     // Older paired phones still request the Switch shoulder and menu legends.
     private static readonly string[] ControlLabels=["A","B","X","Y","LB","RB","LT","RT","LS","RS","Menu","View","L","R","ZL","ZR","L3","R3","+","−"];
     private RenderTarget2D? atlas;
+#if !MACOS_PC_CORE
+    private readonly InventoryAtlas inventoryAtlas=new();
+    private RenderTarget2D? atlasPatch;
+    private bool inventoryUploadFailed;
+#endif
     private RenderTarget2D? calendarFrame;
     private RenderTarget2D? fishingFrame;
     private BobberBar? heldFishing;
@@ -77,7 +82,9 @@ internal sealed partial class PcCompanion : DrawableGameComponent
     private Response[]? touchedAnswers;
     private long parkedDialogueToken;
     private IClickableMenu? detached;
-    private int page,ticks,lastAtlasHash=int.MinValue;
+    private int page,ticks,lastIconHash;
+    private int? lastAtlasHash;
+    private long inventoryImageRevision;
     private long revision;
     private bool attached,localVisible,remoteVisible,dirty=true,pointerDown,languageSet;
 #if MACOS_PC_CORE
@@ -562,7 +569,7 @@ internal sealed partial class PcCompanion : DrawableGameComponent
             if((int)argument!=0&&CurrentChestMenu!=null)CompanionMenus.Close(true);
             if((int)argument!=6)furniture.Reset();
             if((int)argument!=4)socialSource=null;
-            page=(int)argument;detached=null;previewPage=-1;lastAtlasHash=int.MinValue;dirty=true;return;
+            page=(int)argument;detached=null;previewPage=-1;lastAtlasHash=null;dirty=true;return;
         }
         if(name.StartsWith("stardew_bag_"))
         {
@@ -594,7 +601,7 @@ internal sealed partial class PcCompanion : DrawableGameComponent
                     DropInventorySlot(index);
                     break;
             }
-            lastAtlasHash=int.MinValue;dirty=true;return;
+            lastAtlasHash=null;dirty=true;return;
         }
         if(name is "dialogue_continue" or "dialogue_answer" or "dialogue_choose")
         {
@@ -638,7 +645,7 @@ internal sealed partial class PcCompanion : DrawableGameComponent
                 }
                 if(name=="menu_fill")storage.FillOutStacks();
                 if(name=="menu_organize_chest")ItemGrabMenu.organizeItemsInList(items);
-                lastAtlasHash=int.MinValue;dirty=true;
+                lastAtlasHash=null;dirty=true;
                 if(name is "menu_take" or "menu_store" or "menu_fill" or "menu_organize_chest")return;
             }
             if(name=="menu_down")menu.receiveLeftClick(x,y,true);
@@ -708,7 +715,14 @@ internal sealed partial class PcCompanion : DrawableGameComponent
                 { changed = true; break; }
             if (!changed) return;
         }
-        NativePublish(JsonSerializer.Serialize(state));
+#if !MACOS_PC_CORE
+        long started=HostedTimeline.Start();
+#endif
+        string json=JsonSerializer.Serialize(state);
+        NativePublish(json);
+#if !MACOS_PC_CORE
+        HostedTimeline.Finish(HostedTimeline.Kind.StatePublish,started,json.Length,state.Count);
+#endif
     }
     private static void MoveInventorySlot(int from,int to)
     {
@@ -752,7 +766,7 @@ internal sealed partial class PcCompanion : DrawableGameComponent
             int to=(int)payload;MoveInventorySlot(from,to);
             if(farmer.CurrentToolIndex==from&&ReferenceEquals(held,farmer.Items[to]))farmer.CurrentToolIndex=to;
         }else if(name=="toolbar.drop")DropInventorySlot(from);
-        lastAtlasHash=int.MinValue;dirty=true;
+        lastAtlasHash=null;dirty=true;
     }
     private void PublishTouchTestState()
     {
@@ -869,6 +883,9 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         // Dropping the link doesn't change the player's selected page. Keep
         // the bookmark while the same conversation remains open on the host.
         if(parkedDialogue!=Game1.activeClickableMenu || !Ready)parkedDialogue=null;
+#if !MACOS_PC_CORE
+        long buildStarted=HostedTimeline.Start();
+#endif
         dirty=false;(state,previousState)=(previousState,state);state.Clear();Put("ready",Ready?1:0);Put("title",Game1.gameMode==0?1:0);Put("page",page);
         Put("host.remotePresented",remoteVisible);
         if(parkedDialogue!=null)Put("dialogue.parked",parkedDialogueToken);
@@ -930,7 +947,13 @@ internal sealed partial class PcCompanion : DrawableGameComponent
             for(int i=0;i<5;i++)Put("skill."+i,farmer.getEffectiveSkillLevel(i));
             if(Game1.activeClickableMenu is DialogueBox dialogue&&parkedDialogue==null)PublishDialogue(dialogue);
             else if(Game1.activeClickableMenu is BobberBar fishing)PublishFishing(fishing);
-            else if(page==0||CurrentChestMenu!=null)PublishInventory();
+            else if(page==0||CurrentChestMenu!=null)
+            {
+                PublishInventory();
+#if !MACOS_PC_CORE
+                if(inventoryUploadFailed)return;
+#endif
+            }
             else if(page==1)PublishMap();
             else if(page is 3 or 4 or 7 or 11)
             {
@@ -944,6 +967,9 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         }
         state["present.previewRevision"]=revision;
         state["present.previewPage"]=Game1.activeClickableMenu is DialogueBox&&parkedDialogue==null?20:Game1.activeClickableMenu is BobberBar?21:CurrentChestMenu!=null?22:page==6&&previewPage!=6?-1:page;
+#if !MACOS_PC_CORE
+        HostedTimeline.Finish(HostedTimeline.Kind.CompanionBuild,buildStarted,(localVisible?1:0)|(remoteVisible?2:0),page);
+#endif
         PublishState();
         base.Draw(gameTime);
     }
@@ -1002,33 +1028,101 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         furniture.Publish(Put,roomFrameViewport);
         for(int i=0;i<36;i++)ItemState(i<Game1.player.Items.Count?Game1.player.Items[i]:null,i,"bag");
     }
+#if !MACOS_PC_CORE
+    private static bool HasFixedMiningIcon(Item? item)
+    {
+        if(StarDuo.ModRuntime.ManagedDetours.InventoryIconDrawingPatched ||
+            item is not StardewValley.Object obj || obj.GetType()!=typeof(StardewValley.Object) ||
+            obj.IsRecipe || obj.bigCraftable.Value || !int.TryParse(obj.ItemId,out _))
+            return false;
+        return obj.Category is StardewValley.Object.GemCategory or StardewValley.Object.mineralsCategory or
+            StardewValley.Object.metalResources or StardewValley.Object.buildingResources or
+            StardewValley.Object.monsterLootCategory ||
+            obj.QualifiedItemId is "(O)378" or "(O)380" or "(O)382" or "(O)384" or "(O)386" or "(O)390" or
+                "(O)535" or "(O)536" or "(O)537" or "(O)749";
+    }
+#endif
     private void PublishInventory()
     {
         var items=Game1.player.Items;
         var chest=CurrentChestMenu?.ItemsToGrabMenu.actualInventory;
         var box=CurrentChestMenu is ItemGrabMenu storageMenu?storageMenu.context as Chest??storageMenu.sourceItem as Chest:null;
         int capacity=chest==null?0:Math.Max(box?.GetActualCapacity()??36,chest.Count);
-        var hash=new HashCode();hash.Add(Game1.player.CurrentToolIndex);hash.Add(page);hash.Add(chest!=null);hash.Add(capacity);
+#if !MACOS_PC_CORE
+        inventoryAtlas.Begin(36+capacity);
+        inventoryUploadFailed=false;
+#endif
+        var icons=new HashCode();var counts=new HashCode();
+        icons.Add(Game1.player.CurrentToolIndex);icons.Add(page);icons.Add(chest!=null);icons.Add(capacity);
+        void AddSlot(Item? item,int index,string prefix)
+        {
+            ItemState(item,index,prefix);
+            int count=item?.Stack??0;
+            counts.Add(count);
+            icons.Add(item?.QualifiedItemId);icons.Add(item?.Quality);icons.Add(item?.GetType());
+#if !MACOS_PC_CORE
+            // These stock sprites draw no digits with StackDrawType.Hide. The
+            // companion already receives each quantity in the slot state.
+            bool fixedIcon=HasFixedMiningIcon(item);
+            inventoryAtlas.Observe(prefix=="bag"?index:index+36,item,fixedIcon);
+            if(fixedIcon)
+                return;
+#endif
+            icons.Add(count);
+        }
         for(int i=0;i<36;i++)
         {
-            Item? item=i<items.Count?items[i]:null;ItemState(item,i,"bag");hash.Add(item?.QualifiedItemId);hash.Add(item?.Stack);hash.Add(item?.Quality);
+            AddSlot(i<items.Count?items[i]:null,i,"bag");
             if(chest!=null)Rect("bag.slot."+i,new Rectangle(i%12*64,i/12*64,64,64));
         }
         for(int i=0;i<capacity;i++)
         {
-            Item? stored=i<chest!.Count?chest[i]:null;ItemState(stored,i,"chest");hash.Add(stored?.QualifiedItemId);hash.Add(stored?.Stack);hash.Add(stored?.Quality);
+            AddSlot(i<chest!.Count?chest[i]:null,i,"chest");
             Rect("chest.slot."+i,new Rectangle(i%12*64,192+i/12*64,64,64));
         }
         Put("ui.atlas",1);Put("ui.atlas.cell",64);Put("ui.chest",chest!=null?1:0);Put("chest.slots",capacity);
         if(CurrentChestMenu is ItemGrabMenu storage)Rect("chest.fill",storage.fillStacksButton?.bounds??new Rectangle(0,0,1,1));
-        int value=hash.ToHashCode();
+        int iconHash=icons.ToHashCode();
+        int value=HashCode.Combine(iconHash,counts.ToHashCode());
         int displayed=chest!=null?22:0;
-        if(value!=lastAtlasHash||revision==0||previewPage!=displayed)
+        bool force=lastAtlasHash==null||revision==0||previewPage!=displayed;
+        if(force||value!=lastAtlasHash)
         {
-            lastAtlasHash=value;revision++;previewPage=displayed;
+            long nextRevision=revision+1;
+#if !MACOS_PC_CORE
+            if(!force && iconHash==lastIconHash && ReuseInventoryPreview(revision,nextRevision)!=0)
+            {
+                revision=nextRevision;lastAtlasHash=value;
+                PublishInventoryStamps();
+                state["present.previewImageRevision"]=inventoryImageRevision;
+                return;
+            }
+#endif
             int height=192+(capacity+11)/12*64;
-            if(atlas?.Height!=height){atlas?.Dispose();atlas=new RenderTarget2D(GraphicsDevice,768,height,false,SurfaceFormat.Color,DepthFormat.None);}
-            Render(atlas,()=>
+            var full=new Rectangle(0,0,768,height);
+            var region=full;
+            RenderTarget2D target;
+#if !MACOS_PC_CORE
+            region=inventoryAtlas.Region(height,force);
+            if(region!=full)
+            {
+                if(atlasPatch?.Width!=region.Width||atlasPatch.Height!=region.Height)
+                {
+                    atlasPatch?.Dispose();
+                    atlasPatch=new RenderTarget2D(GraphicsDevice,region.Width,region.Height,false,SurfaceFormat.Color,DepthFormat.None);
+                }
+                target=atlasPatch;
+            }
+            else
+#endif
+            {
+                if(atlas?.Height!=height){atlas?.Dispose();atlas=new RenderTarget2D(GraphicsDevice,768,height,false,SurfaceFormat.Color,DepthFormat.None);}
+                target=atlas;
+            }
+#if !MACOS_PC_CORE
+            long atlasStarted=HostedTimeline.Start();
+#endif
+            Render(target,()=>
             {
                 for(int i=0;i<36+capacity;i++)
                 {
@@ -1036,10 +1130,36 @@ internal sealed partial class PcCompanion : DrawableGameComponent
                     if(list!=null&&slot<list.Count&&list[slot]!=null)
                         list[slot].drawInMenu(batch!,new Vector2(i%12*64,i/12*64),1,1,0.9f,StackDrawType.Hide,Color.White,false);
                 }
-            });
-            Upload("__preview",atlas,revision);
+            },region==full?null:Matrix.CreateTranslation(-region.X,-region.Y,0));
+#if !MACOS_PC_CORE
+            HostedTimeline.Finish(HostedTimeline.Kind.AtlasDraw,atlasStarted,36+capacity,region.Width*region.Height);
+            long readStarted=HostedTimeline.Start();
+            var pixels=inventoryAtlas.Read(target,region,height,nextRevision);
+            HostedTimeline.Finish(HostedTimeline.Kind.AtlasRead,readStarted,region.Width,region.Height);
+            unsafe { fixed(Color* data=pixels) inventoryUploadFailed=NativeInventoryImage((IntPtr)data,768,height,nextRevision)==0; }
+            inventoryAtlas.Finish(!inventoryUploadFailed);
+            if(inventoryUploadFailed){lastAtlasHash=null;dirty=true;return;}
+#else
+            Upload("__preview",target,nextRevision);
+#endif
+            lastAtlasHash=value;lastIconHash=iconHash;previewPage=displayed;
+            revision=inventoryImageRevision=nextRevision;
         }
+#if !MACOS_PC_CORE
+        PublishInventoryStamps();
+#endif
+        state["present.previewImageRevision"]=inventoryImageRevision;
     }
+#if !MACOS_PC_CORE
+    private void PublishInventoryStamps()
+    {
+        if(inventoryAtlas.Stamps.Length==0)return;
+        Put("ui.atlas.session",inventoryAtlas.Session);
+        Put("ui.atlas.slotVersions",inventoryAtlas.Stamps);
+    }
+    [DllImport("__Internal",EntryPoint="starduo_inventory_image")]
+    private static extern int NativeInventoryImage(IntPtr data,int width,int height,long revision);
+#endif
     private void PublishFishing(BobberBar fishing)
     {
         // Render the actual minigame into a small surface, preserving its own
@@ -1326,12 +1446,21 @@ internal sealed partial class PcCompanion : DrawableGameComponent
     }
     private static unsafe void Upload(string key,Texture2D image,long revision)
     {
-        var pixels=new Color[image.Width*image.Height];image.GetData(pixels);
+        var pixels=new Color[image.Width*image.Height];
+#if !MACOS_PC_CORE
+        long started=key=="__preview"?HostedTimeline.Start():0;
+#endif
+        image.GetData(pixels);
+#if !MACOS_PC_CORE
+        HostedTimeline.Finish(HostedTimeline.Kind.AtlasRead,started,image.Width,image.Height);
+#endif
         fixed(Color* pointer=pixels)NativeImage(key,(IntPtr)pointer,image.Width,image.Height,revision);
     }
 #if !WINDOWS_DESKTOP
     [DllImport("__Internal",EntryPoint="starduo_native_callbacks")] private static extern void NativeCallbacks(ActionCallback action,InputCallback input,ImageCallback image);
 #if !MACOS_PC_CORE
+    [DllImport("__Internal",EntryPoint="starduo_reuse_inventory_preview")]
+    private static extern int ReuseInventoryPreview(long currentRevision,long nextRevision);
     [DllImport("__Internal",EntryPoint="starduo_controller_can_rumble")]
     private static extern int ControllerCanRumble(int index);
     [DllImport("__Internal",EntryPoint="starduo_controller_vibration")]

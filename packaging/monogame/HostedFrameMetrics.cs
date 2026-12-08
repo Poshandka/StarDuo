@@ -53,6 +53,7 @@ namespace Microsoft.Xna.Framework
             qualityFrame = Sequence;
             RadianceControllerScale = controller;
             RadianceActualScale = actual;
+            SetEffectTarget(5,width,height);
             RadianceWidth = width;
             RadianceHeight = height;
             RadianceSoftLowered = soft;
@@ -86,6 +87,27 @@ namespace Microsoft.Xna.Framework
         private static double thermalAge;
         private enum WarmTrial { Idle, Request, Observe, Fallback }
         private static WarmTrial warmTrial;
+        private static readonly Point[] effectTargets = new Point[6];
+        public static Point EffectTarget(int kind) => effectTargets[kind];
+        public static void SetEffectTarget(int kind,int width,int height)
+        {
+            if (kind < 3 || kind > 5 || effectTargets[kind].X == width && effectTargets[kind].Y == height) return;
+            effectTargets[kind] = new Point(width,height);
+            HostedTimeline.Add(HostedTimeline.Kind.WorldTargets,width,height,kind);
+        }
+
+        public static void WorldBudgetChanged()
+        {
+            sceneEpoch++;
+            priorWindowValid = false;
+            probeEpoch = -1;
+            heldScene = -1;
+            if (warmTrial == WarmTrial.Request || warmTrial == WarmTrial.Observe)
+                FairFallback("fair-world-target-changed");
+            ResetDelivery();
+            ProbeEvidence = "inconclusive-world-target-changed";
+        }
+
         public static void SetScene(object location, string phase)
         {
             if (!ReferenceEquals(scene, location) || ScenePhase != phase)
@@ -108,8 +130,10 @@ namespace Microsoft.Xna.Framework
             viewHeight = height;
             SoftEffective = soft;
         }
+        public static float RadianceWorldBasis { get; private set; } = 1;
+        public static void SetRadianceWorldBasis(float value) => RadianceWorldBasis = value>0 && value<=1 ? value : 1;
         public static bool CanReduceQuality => RadianceSteering && RadianceVisible &&
-            ((scaleSteers && Math.Max(.5f, RadianceControllerScale - .1f) + .005f < RadianceActualScale) || (softSteers && !SoftEffective));
+            ((scaleSteers && Math.Max(.5f, RadianceControllerScale - .1f)*RadianceWorldBasis + .005f < RadianceActualScale) || (softSteers && !SoftEffective));
 
         internal static void SevereHeat(bool critical)
         {
@@ -186,6 +210,7 @@ namespace Microsoft.Xna.Framework
         {
             if (Thermal != 0 || warmHold) QualityDecision = "hold-temperature";
             else if (heldScene == sceneEpoch && activeSeconds < retryAfter) QualityDecision = "hold-probe";
+            else if (Graphics.HostedWorldBudget.DeferEffectRaise) QualityDecision = "recover-world-budget-first";
             else if (RequestedHz != 60 || NextHz != 60 || stableFullSeconds < 4) QualityDecision = "recover-rate-first";
             else { QualityDecision = "allow-one-quality-step"; return true; }
             return false;
@@ -194,6 +219,7 @@ namespace Microsoft.Xna.Framework
         public static bool AllowRadianceCut(double work)
         {
             if (ThermalCutRequested) { QualityDecision = "thermal-step"; return true; }
+            if (Graphics.HostedWorldBudget.Holding) { QualityDecision = "observe-world-budget"; return false; }
             if (warmTrial == WarmTrial.Observe || warmTrial == WarmTrial.Fallback)
             { QualityDecision = "hold-after-thermal-decision"; return false; }
             if (heldScene == sceneEpoch && (activeSeconds < retryAfter || RequestedHz <= 0 ||
@@ -272,6 +298,7 @@ namespace Microsoft.Xna.Framework
             warmTrial = WarmTrial.Idle;
             thermalAge = 0;
             ResetDelivery();
+            RadianceWorldBasis = 1;
             Thermal = -1; probeEpoch = -1;
             ThermalDecision = "awaiting-thermal-sample";
             QualityDecision = "observing";

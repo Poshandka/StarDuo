@@ -176,6 +176,52 @@ def remote_controller(source):
 
 
 def companion(source):
+    cache = 'private final class SVItemImageCache {'
+    source = replace_once(source, cache, '''@_silgen_name("starduo_slot_begin") private func starduoSlotBegin() -> UInt64
+@_silgen_name("starduo_slot_end") private func starduoSlotEnd(_ start: UInt64)
+''' + cache)
+    source = replace_once(source, '    private let itemImages = SVItemImageCache()', '    private var itemImages = SVItemImageCache()')
+    slot_method = '    func image(_ atlas: CGImage, slot: Int, cell: Int) -> CGImage? {'
+    source = replace_once(source, slot_method, '''    func matching(_ previous: CGImage, _ image: CGImage, old: [NSNumber], new: [NSNumber]) -> SVItemImageCache {
+        let result = SVItemImageCache()
+        guard source === previous, old.count == new.count else { return result }
+        result.source = image
+        result.slots = slots.filter { entry in
+            let i = entry.key
+            return old.indices.contains(i) && old[i].int64Value == new[i].int64Value
+        }
+        return result
+    }
+''' + slot_method)
+    crop = '        guard cell > 0, let original = atlas.cropping'
+    source = replace_once(source, crop, '        let started = starduoSlotBegin()\n        defer { starduoSlotEnd(started) }\n' + crop)
+    for count_label in ('String(count), height: min(17, edge * 0.28)',
+                        r'"×\(count)", height: 20, fitWidth: quantity'):
+        call = 'SVText(model: model, value: ' + count_label + ')'
+        source = replace_once(source, call, call.replace('SVText(', 'SVStackQuantity('))
+    # A quantity change advances input validation but keeps the native CGImage.
+    # Copy the presentation so its already sharpened slot sprites survive as well.
+    anchor = '    func number(_ key: String) -> Int { (geometry["stardew." + key] as? NSNumber)?.intValue ?? 0 }'
+    source = replace_once(source, anchor, '''    func updatedAtlas(page: Int, image: CGImage, revision: Int64, geometry: [String: Any]) -> Self {
+        var next = Self(page: page, image: image, revision: revision, geometry: geometry)
+        guard self.page == page, let previous = self.image, previous.width == image.width, previous.height == image.height,
+              number("ui.atlas.cell") == (geometry["stardew.ui.atlas.cell"] as? NSNumber)?.intValue else { return next }
+        if previous === image {
+            next.itemImages = itemImages
+        } else if let session = self.geometry["stardew.ui.atlas.session"] as? String,
+                  session == geometry["stardew.ui.atlas.session"] as? String,
+                  let old = self.geometry["stardew.ui.atlas.slotVersions"] as? [NSNumber],
+                  let new = geometry["stardew.ui.atlas.slotVersions"] as? [NSNumber] {
+            next.itemImages = itemImages.matching(previous, image, old: old, new: new)
+        }
+        return next
+    }
+
+''' + anchor)
+    for panel in ('backpack', 'chest'):
+        constructor = ' = StardewPanelPresentation(page: displayedPage, image: image, revision: revision, geometry: values)'
+        source = replace_once(source, panel + constructor,
+                              f'{panel} = {panel}.updatedAtlas(page: displayedPage, image: image, revision: revision, geometry: values)')
     source = replace_once(source,
         'let sizes = ["leftStick": CGSize(width: geometry.stick_r * 2.2, height: geometry.stick_r * 2.2),',
         'let remotePad = dm_gamepad_remote_phone_enabled() != 0\n        let sizes = ["leftStick": remotePad ? starduo_remote_recess_size(pad, false) : CGSize(width: geometry.stick_r * 2.2, height: geometry.stick_r * 2.2),')

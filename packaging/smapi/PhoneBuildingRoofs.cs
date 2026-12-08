@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using StardewValley;
@@ -22,6 +23,8 @@ public static class PhoneBuildingRoofs
     private static IContentPack? source;
     private static DateTime settingsStamp, patchesStamp;
     private static Dictionary<(string Sheet, int X, int Y), string> painted = new();
+    private static Dictionary<(int X, int Y), string> paintedShadowTiles = new();
+    private static readonly ConditionalWeakTable<float[], HashSet<(int Cell, int Sheet, int Tile)>> roofInserts = new();
     private static string? lastError;
 
     // Measurements in fractions of the building's map rectangle. The main
@@ -43,7 +46,7 @@ public static class PhoneBuildingRoofs
     };
 
     /// <summary>Adapts the resolved building rectangles when their visible tiles come from the enabled pack.</summary>
-    public static void Apply(IList? buildings, GameLocation location, bool roofsEnabled)
+    public static void Apply(IList? buildings, GameLocation location, bool roofsEnabled, Dictionary<TileSheet, int> sheetIds)
     {
         if (!roofsEnabled || buildings is not { Count: > 0 } || !location.IsOutdoors) return;
         try
@@ -82,7 +85,9 @@ public static class PhoneBuildingRoofs
                 int width = right - x + 1, height = bottom - y + 1;
                 float leftEdge = x + width * shape.Left, rightEdge = x + width * shape.Right;
                 float eave = y + height * shape.Eave;
-                roof.SetValue(box, new[] { leftEdge, eave, x + width * shape.Ridge, eave - height * shape.Rise, rightEdge, eave });
+                float[] profile = { leftEdge, eave, x + width * shape.Ridge, eave - height * shape.Rise, rightEdge, eave };
+                roof.SetValue(box, profile);
+                RegisterRoofInserts(profile, option, layers, sheetIds, x, y, right, bottom);
                 rate.SetValue(box, .72f);
                 plane.SetValue(box, true);
                 // Stock chimney fragments and wall atlas strips refer to different pixels on these sheets.
@@ -97,6 +102,31 @@ public static class PhoneBuildingRoofs
             ReportError(error);
         }
     }
+
+    // Some building packs store foreground artwork in the seasonal shadow atlas.
+    // Identify the placed tiles here, once per map rebuild. Back-layer shadows and
+    // the same atlas index reused outside this particular facade keep their own rules.
+    private static void RegisterRoofInserts(float[] profile, string option, List<Layer> layers,
+        Dictionary<TileSheet, int> sheetIds, int left, int top, int right, int bottom)
+    {
+        HashSet<(int Cell, int Sheet, int Tile)>? inserts = null;
+        foreach (var layer in layers)
+            for (int y = top; y <= bottom; y++)
+                for (int x = left; x <= right; x++)
+                {
+                    if (layer.Tiles[x, y] is not StaticTile tile || tile.TileSheet is not { SheetWidth: > 0 } sheet
+                        || SheetName(sheet.ImageSource) != "shadows" || !sheetIds.TryGetValue(sheet, out int id))
+                        continue;
+                    int index = tile.TileIndex;
+                    if (paintedShadowTiles.TryGetValue((index % sheet.SheetWidth, index / sheet.SheetWidth), out var painter)
+                        && painter == option)
+                        (inserts ??= new()).Add((x + y * layer.LayerWidth, id, index));
+                }
+        if (inserts != null) roofInserts.Add(profile, inserts);
+    }
+
+    public static bool IsRoofInsert(float[]? profile, int cell, int sheet, int tile) =>
+        profile != null && roofInserts.TryGetValue(profile, out var inserts) && inserts.Contains((cell, sheet, tile));
 
     // The stock clinic dormer has a pixel cutout and separate triangular faces.
     // On a repainted single-slope roof those faces sample unrelated tiles. Filter
@@ -166,6 +196,7 @@ public static class PhoneBuildingRoofs
             if (bool.TryParse(value.ToString(), out bool on) && on) enabled.Add(option.Name);
         }
         var tiles = new Dictionary<(string, int, int), string>();
+        var shadowTiles = new Dictionary<(int, int), string>();
         foreach (var patch in patches.RootElement.GetProperty("Changes").EnumerateArray())
         {
             if (patch.GetProperty("Action").GetString() != "EditImage" || !patch.TryGetProperty("When", out var when)
@@ -183,9 +214,18 @@ public static class PhoneBuildingRoofs
                 int width = box.GetProperty("Width").GetInt32(), height = box.GetProperty("Height").GetInt32();
                 for (int row = y / 16; row < (y + height + 15) / 16; row++)
                     for (int col = x / 16; col < (x + width + 15) / 16; col++)
+                    {
                         tiles[(sheet, col, row)] = option;
+                        if (sheet != "shadows") continue;
+                        int spanX = Math.Min(x + width, (col + 1) * 16) - Math.Max(x, col * 16);
+                        int spanY = Math.Min(y + height, (row + 1) * 16) - Math.Max(y, row * 16);
+                        // The authored atlas has a one-pixel gutter. Ignore a patch
+                        // that merely grazes a neighbouring shadow tile.
+                        if (spanX * spanY >= 15 * 16) shadowTiles[(col, row)] = option;
+                    }
             }
         }
+        paintedShadowTiles = shadowTiles;
         painted = tiles; source = pack; settingsStamp = settingsTime; patchesStamp = patchesTime;
     }
 

@@ -20,6 +20,12 @@ public sealed class OriginalBodyAttribute : Attribute
 public static class ManagedDetours
 {
     private const BindingFlags Members = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
+    // A mod can make an otherwise fixed ore icon depend on its stack. Retain
+    // normal icon invalidation for the session once its drawing path is patched.
+    private static volatile bool inventoryIconDrawingPatched;
+    internal static volatile bool InventoryCapacityPatched;
+    internal static volatile bool DebrisTargetPatched;
+    public static bool InventoryIconDrawingPatched => inventoryIconDrawingPatched;
 
     public static MethodBase OriginalSource(MethodBase method)
     {
@@ -51,6 +57,19 @@ public static class ManagedDetours
             throw new ArgumentException("Replacement must be a managed method.", nameof(replacement));
         Console.WriteLine($"[StarDuo detour] {method.DeclaringType?.FullName}.{method.Name} -> {target.Name}");
         var callback = target.CreateDelegate(slot.FieldType);
+        if (method.DeclaringType?.FullName is ("StardewValley.Item" or "StardewValley.Object") &&
+            method.Name is ("drawInMenu" or "DrawMenuIcons" or "DrawIconBar" or "AdjustMenuDrawForRecipes"))
+            inventoryIconDrawingPatched = true;
+        if (method.DeclaringType?.Assembly.GetName().Name == "Stardew Valley" && method.Name is
+            ("couldInventoryAcceptThisItem" or "isInventoryFull" or "canStackWith" or "maximumStackSize"
+             or "get_Stack" or "get_QualifiedItemId" or "get_ItemId" or "get_TypeDefinitionId" or "get_Items"
+             or "get_MaxItems" or "get_Item" or "get_Count"))
+            InventoryCapacityPatched = true;
+        if (method.DeclaringType?.Assembly.GetName().Name == "Stardew Valley" && method.Name is
+            ("isEssentialItem" or "shouldControlThis" or "findBestPlayer" or "playerInRange" or "GetAppliedMagneticRadius"
+             or "get_StandingPixel" or "get_IsTemporary" or "get_IsMultiplayer" or "getAllFarmers" or "updateChunks"
+             or "get_chunksMoveTowardPlayer" or "get_itemQuality" or "get_IsLocalPlayer"))
+            DebrisTargetPatched = true;
         if (method.Name == "DrawTile" && method.DeclaringType.FullName == "xTile.Display.XnaDisplayDevice"
             && method.DeclaringType.GetField("__StarDuo_SoleTileFilter", Members) is { } recognized)
             recognized.SetValue(null, IsSoleMarkedTileFilter(patchInfo) ? callback : null);

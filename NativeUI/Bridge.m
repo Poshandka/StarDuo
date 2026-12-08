@@ -5,6 +5,26 @@
 #include "ControllerRumble.h"
 #import "HudControls.h"
 #include <QuartzCore/QuartzCore.h>
+#include <time.h>
+#include <mach/mach.h>
+
+int64_t starduo_resident_bytes(void) {
+    mach_task_basic_info_data_t info;
+    mach_msg_type_number_t count=MACH_TASK_BASIC_INFO_COUNT;
+    return task_info(mach_task_self(),MACH_TASK_BASIC_INFO,(task_info_t)&info,&count)==KERN_SUCCESS ? (int64_t)info.resident_size : -1;
+}
+
+// Slot refinement is performed by the SwiftUI presentation on the main thread.
+static bool slotTiming;
+static int slotMisses;
+static int64_t slotUs;
+uint64_t starduo_slot_begin(void) { return slotTiming ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) : 0; }
+void starduo_slot_end(uint64_t start) {
+    if (start) { slotMisses++; slotUs += (int64_t)((clock_gettime_nsec_np(CLOCK_UPTIME_RAW)-start)/1000); }
+}
+void starduo_take_slot_work(int enabled, int *misses, int64_t *us) {
+    slotTiming = enabled != 0; *misses = slotMisses; *us = slotUs; slotMisses = 0; slotUs = 0;
+}
 
 // Public iOS 27.1 selectors. An app linked with the 26.2 SDK can still query
 // the precise camera cutout when it runs on a newer phone.
@@ -358,16 +378,35 @@ void starduo_native_publish(const char *json) {
     }
     [[NSNotificationCenter defaultCenter]postNotificationName:@"StarDuoStateChanged" object:nil];
 }
+int starduo_reuse_inventory_preview(int64_t currentRevision,int64_t nextRevision) {
+    // Keep the same pixels, but retire input tokens issued for the previous stack counts.
+    if(!preview || previewRevision!=currentRevision)return 0;
+    previewRevision=nextRevision;
+    return 1;
+}
+static int starduo_set_preview(NSData *data,int width,int height,int64_t revision) {
+    CGDataProviderRef provider=CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+    if(!provider)return 0;
+    CGColorSpaceRef space=CGColorSpaceCreateDeviceRGB();
+    CGImageRef next=space?CGImageCreate(width,height,8,32,width*4,space,kCGImageAlphaPremultipliedLast,provider,NULL,NO,kCGRenderingIntentDefault):NULL;
+    if(space)CGColorSpaceRelease(space);
+    CGDataProviderRelease(provider);
+    if(!next)return 0;
+    if(preview)CGImageRelease(preview);
+    preview=next;previewRevision=revision;
+    return 1;
+}
+int starduo_inventory_image(const void *pixels,int width,int height,int64_t revision) {
+    if(!pixels||width<=0||height<=0)return 0;
+    NSData *data=[NSData dataWithBytes:pixels length:(NSUInteger)width*height*4];
+    return starduo_set_preview(data,width,height,revision);
+}
 void starduo_native_image(const char *rawKey,const void *pixels,int width,int height,int64_t revision) {
     if(!pixels||width<=0||height<=0)return;
     NSString *key=[NSString stringWithUTF8String:rawKey];
     NSData *data=[NSData dataWithBytes:pixels length:(NSUInteger)width*height*4];
     if([key isEqual:@"__preview"]){
-        CGDataProviderRef provider=CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
-        CGColorSpaceRef space=CGColorSpaceCreateDeviceRGB();
-        CGImageRef next=CGImageCreate(width,height,8,32,width*4,space,kCGImageAlphaPremultipliedLast,provider,NULL,NO,kCGRenderingIntentDefault);
-        CGColorSpaceRelease(space);CGDataProviderRelease(provider);
-        if(preview)CGImageRelease(preview);preview=next;previewRevision=revision;
+        starduo_set_preview(data,width,height,revision);
         return;
     }
     images[key]=@{@"data":data,@"w":@(width),@"h":@(height)};
