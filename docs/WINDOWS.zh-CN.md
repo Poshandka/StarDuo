@@ -1,17 +1,17 @@
-# 在 Windows 上制作 Stardew 2.2.4
+# 在 Windows 上制作 Stardew 2.2.5
 
 常规工具包面向 Windows 11 x64 的 Intel 和 AMD 电脑。Windows 10 x64 遇到 CET 启动错误时，可使用下方的兼容工具包。准备好 Steam 安装的《星露谷物语》1.6.15.24356（Steam 构建 16826371）。可以在 Steam 的游戏属性里点「已安装文件 → 浏览」复制游戏目录。
 
-在 Windows 上制作 IPA 时，完整解压 Windows x64 离线工具包，里面已备齐所需工具。本版工具包内含构建 221 的 iOS 模板。[下载 Windows 离线工具包](https://github.com/Poshandka/StarDuo/releases/download/v2.2.4/StarDuo-2.2.4-Windows-x64.zip)
+在 Windows 上制作 IPA 时，完整解压 Windows x64 离线工具包，里面已备齐所需工具。本版工具包内含构建 223 的 iOS 模板。[下载 Windows 离线工具包](https://github.com/Poshandka/StarDuo/releases/download/v2.2.5/StarDuo-2.2.5-Windows-x64.zip)
 
-1. 将 **StarDuo-2.2.4-Windows-x64.zip** 完整解压到一个可以写入的文件夹，保留里面的 `starduo.cmd`、`tools`、`desktop` 和 `ios-host.zip`。
+1. 将 **StarDuo-2.2.5-Windows-x64.zip** 完整解压到一个可以写入的文件夹，保留里面的 `starduo.cmd`、`tools`、`desktop` 和 `ios-host.zip`。
 2. 在这个文件夹打开 PowerShell，把下面引号里的路径换成自己的 Steam 游戏目录并运行。
 
 ```powershell
 .\starduo.cmd "D:\SteamLibrary\steamapps\common\Stardew Valley"
 ```
 
-成品在工具包旁的 **output\Stardew-2.2.4.ipa**。重复运行会保留上次的文件，依次生成 `Stardew-2.2.4 (2).ipa`、`Stardew-2.2.4 (3).ipa`。可以在命令末尾加 `--output "D:\Output\Farm.ipa"` 指定一个新的文件名。
+成品在工具包旁的 **output\Stardew-2.2.5.ipa**。重复运行会保留上次的文件，依次生成 `Stardew-2.2.5 (2).ipa`、`Stardew-2.2.5 (3).ipa`。可以在命令末尾加 `--output "D:\Output\Farm.ipa"` 指定一个新的文件名。
 
 工具包自带 x64 运行环境和对应的 iOS 模板。这个步骤可以断网完成，无需安装 .NET、Xcode 或连接 Mac。工具核对游戏程序、素材和成品，成功后显示完整路径和 SHA-256。用自己的签名方式安装到 iPhone 或 iPad，最低系统版本为 18.0。
 
@@ -41,7 +41,7 @@ IPA 的 iOS 界面由工具包里的模板决定。换用新版工具包后，�
 
 ## Windows 10 x64 提示 CET 错误
 
-如果运行 `starduo.cmd` 立即显示 `Your Windows doesn't fully support CET`，可以使用[Windows 10 x64 兼容工具包](https://github.com/Poshandka/StarDuo/releases/download/v2.2.4/StarDuo-2.2.4-Windows10-x64.zip)。将它解压到一个新文件夹，先运行 `.\starduo.cmd --help`。看到 `Usage` 后，再运行上面的 Steam 目录命令。
+如果运行 `starduo.cmd` 立即显示 `Your Windows doesn't fully support CET`，可以使用[Windows 10 x64 兼容工具包](https://github.com/Poshandka/StarDuo/releases/download/v2.2.5/StarDuo-2.2.5-Windows10-x64.zip)。将它解压到一个新文件夹，先运行 `.\starduo.cmd --help`。看到 `Usage` 后，再运行上面的 Steam 目录命令。
 
 兼容版采用微软提供的应用级 CET 选项。与常规工具包相比，IPA 打包器少一层硬件栈保护，作用范围仅限本地进程。具体兼容性仍取决于 Windows 10 的系统构建号。[微软的 CET 兼容说明](https://learn.microsoft.com/en-us/dotnet/core/compatibility/interop/9.0/cet-support)
 
@@ -49,7 +49,7 @@ IPA 的 iOS 界面由工具包里的模板决定。换用新版工具包后，�
 
 ## 生成能在 Windows 直接玩的版本
 
-在源码目录或离线工具包内运行以下命令。源码会从固定来源获取构建工具，离线工具包已备好这些组件。完成后解压整个 `output\Stardew-2.2.4-Windows-x64.zip`，双击 `Stardew\Stardew.exe`。
+在源码目录或离线工具包内运行以下命令。源码会从固定来源获取构建工具，离线工具包已备好这些组件。完成后解压整个 `output\Stardew-2.2.5-Windows-x64.zip`，双击 `Stardew\Stardew.exe`。
 
 ```powershell
 .\starduo.cmd --desktop "D:\SteamLibrary\steamapps\common\Stardew Valley"

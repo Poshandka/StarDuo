@@ -168,6 +168,8 @@ if (args[0] is "instrument" or "render-hooks" or "xml-hooks" or "smapi-hooks")
         PrepareDebrisCapacity(module, farmer);
     if (selectedHooks is null && module.GetType("StardewValley.Debris") is { } debris)
         PrepareDebrisTargets(module, debris);
+    if (selectedHooks is null && module.GetType("Netcode.AbstractNetEvent1`1") is { } netEvent)
+        PrepareEmptyEventPoll(netEvent);
     if (selectedHooks is null && module.GetType("StardewValley.NPC") is { } npc)
         PrepareMovieInvitation(module, npc);
     if (assembly.Name.Name == "xTile" && module.GetType("xTile.Format.TbinFormat") is { } binaryMap)
@@ -314,6 +316,38 @@ static void PrepareMovieInvitation(ModuleDefinition module, TypeDefinition npc)
     il.InsertBefore(next, Instruction.Create(OpCodes.Ret));
     il.InsertBefore(next, original);
     receive.Body.OptimizeMacros();
+}
+
+static void PrepareEmptyEventPoll(TypeDefinition netEvent)
+{
+    var poll = netEvent.Methods.SingleOrDefault(m => m.Name == "Poll" && !m.HasParameters && m.HasBody);
+    if (poll == null) return;
+    var code = poll.Body.Instructions;
+    // NetPosition reads poll their pause event on every X/Y access. On the pinned
+    // game an empty incoming list traverses a List<T> enumerator, then returns
+    // without consulting the clock, removing events, or invoking a subscriber.
+    if (code.Count < 8 || code[0].OpCode != OpCodes.Ldnull || code[1].OpCode != OpCodes.Stloc_0
+        || code[2].OpCode != OpCodes.Ldarg_0 || code[3].OpCode != OpCodes.Ldfld
+        || code[3].Operand is not FieldReference { Name: "incomingEvents", FieldType: GenericInstanceType list } incoming
+        || list.ElementType.FullName != "System.Collections.Generic.List`1"
+        || code[4].Operand is not MethodReference { Name: "GetEnumerator" } enumerate
+        || enumerate.DeclaringType.FullName != list.FullName || code[^1].OpCode != OpCodes.Ret
+        || code[6].Operand is not Instruction next || next.Next?.Operand is not MethodReference { Name: "MoveNext" }
+        || next.Next.Next?.OpCode.FlowControl != FlowControl.Cond_Branch
+        || next.Next.Next.Next?.Operand is not Instruction dispatched || dispatched.OpCode != OpCodes.Ldloc_0
+        || dispatched.Next?.OpCode.Code is not (Code.Brfalse or Code.Brfalse_S) || dispatched.Next.Operand != code[^1])
+        return;
+    var count = code.Select(i => i.Operand).OfType<MethodReference>().FirstOrDefault(m =>
+        m.Name == "get_Count" && m.DeclaringType.FullName == list.FullName && !m.HasParameters);
+    if (count == null) return;
+    var il = poll.Body.GetILProcessor();
+    var original = code[0];
+    il.InsertBefore(original, il.Create(OpCodes.Ldarg_0));
+    il.InsertBefore(original, il.Create(OpCodes.Ldfld, incoming));
+    il.InsertBefore(original, il.Create(OpCodes.Callvirt, count));
+    il.InsertBefore(original, il.Create(OpCodes.Brtrue_S, original));
+    il.InsertBefore(original, il.Create(OpCodes.Ret));
+    DebrisBoundsPreparation.Prepare(netEvent, incoming, count);
 }
 
 static void PrepareDebrisCapacity(ModuleDefinition module, TypeDefinition farmer)

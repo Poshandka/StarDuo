@@ -640,6 +640,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
 #if PRECOMPILED_PC_CORE
             StarDuo.ModRuntime.DebrisCapacity.Reject = DebrisInventory.Reject;
             StarDuo.ModRuntime.DebrisCapacity.ExcludeCollector = DebrisInventory.HasNoCollector;
+            StarDuo.ModRuntime.DebrisCapacity.ChunkBounds = DebrisBounds.Check;
             if (Environment.GetEnvironmentVariable("STARDUO_NATIVE_UI") != "0")
             {
                 ModLibrary OpenLibrary()=>modLibrary??=safeMode

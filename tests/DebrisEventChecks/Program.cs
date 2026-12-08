@@ -1,0 +1,88 @@
+using System.Collections;
+using System.Reflection;
+using System.Runtime.Loader;
+using Netcode;
+using StardewValley;
+using StardewValley.Network;
+
+// Pass the directory containing the prepared game first, then its dependency
+// directories. Use --baseline with the original game or a build before 223.
+bool baseline = args.Contains("--baseline");
+var folders = args.Where(s => s != "--baseline").Select(Path.GetFullPath).ToArray();
+if (folders.Length == 0) throw new ArgumentException("Supply a local game assembly directory.");
+AssemblyLoadContext.Default.Resolving += (context, name) =>
+{
+    foreach (string folder in folders)
+    {
+        string file = Path.Combine(folder, name.Name + ".dll");
+        if (File.Exists(file)) return context.LoadFromAssemblyPath(file);
+    }
+    return null;
+};
+Checks.Run(baseline);
+
+internal static class Checks
+{
+    private const BindingFlags Fields = BindingFlags.Instance | BindingFlags.NonPublic;
+
+    internal static void Run(bool baseline)
+    {
+        var chunk = new Chunk();
+        var root = new NetRoot<Chunk>(chunk);
+        var position = chunk.position;
+        var field = typeof(NetPosition).BaseType!;
+        var events = (NetEvent1Field<bool, NetBool>)field.GetField("pauseEvent", Fields)!.GetValue(position)!;
+        // Some offline NetFields are detached. Give the private test event a real
+        // clock so a future packet cannot be treated as immediately available.
+        if (events.Root == null)
+            typeof(AbstractNetSerializable).GetProperty("Root")!.SetValue(events, root);
+        var incoming = (IList)typeof(AbstractNetEvent1<bool>).GetField("incomingEvents", Fields)!.GetValue(events)!;
+        var idle = field.GetMethod("__StarDuo_IdlePosition", Fields)?.CreateDelegate<Func<NetPosition, bool>>();
+        if (!baseline && idle == null) throw new Exception("Prepared position guard is missing.");
+        void Check(bool value, string message)
+        {
+            if (!value) throw new Exception(message);
+        }
+        void ExpectIdle(bool expected)
+        {
+            if (idle != null) Check(idle(position) == expected, "Incorrect position-read guard");
+        }
+        void Queue(bool value, uint tick) => incoming.Add(new AbstractNetEvent1<bool>.EventRecording(value, tick));
+
+        List<bool> seen = [];
+        bool reenter = false;
+        events.onEvent += value =>
+        {
+            seen.Add(value);
+            if (reenter && value) { reenter = false; events.Fire(false); }
+        };
+        ExpectIdle(true);
+        events.Poll();
+        Check(seen.Count == 0, "Empty poll dispatched a callback");
+        uint next = root.Clock.GetLocalTick() + 1;
+        Queue(true, next);
+        ExpectIdle(false);
+        events.Poll();
+        Check(seen.Count == 0 && incoming.Count == 1, "Future event dispatched early");
+        root.TickTree();
+        events.Poll();
+        Check(seen.SequenceEqual([true]) && position.Paused, "Due pause was lost");
+        ExpectIdle(false);
+        Queue(false, 0);
+        ExpectIdle(false);
+        Check(!position.Paused && seen.SequenceEqual([true, false]), "Live getter did not deliver resume");
+        ExpectIdle(true);
+        seen.Clear();
+        Queue(true, 0);
+        Queue(false, 0);
+        events.Poll();
+        events.Poll();
+        Check(seen.SequenceEqual([true, false]), "Events were reordered or redelivered");
+        seen.Clear();
+        reenter = true;
+        events.Fire(true);
+        Check(seen.SequenceEqual([true, false]) && incoming.Count == 0, "Reentrant event was lost");
+        ExpectIdle(true);
+        Console.WriteLine($"Passed native event order, future delivery, pause/resume and reentrancy. Position guard present: {idle != null}.");
+    }
+}

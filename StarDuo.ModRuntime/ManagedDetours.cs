@@ -25,6 +25,7 @@ public static class ManagedDetours
     private static volatile bool inventoryIconDrawingPatched;
     internal static volatile bool InventoryCapacityPatched;
     internal static volatile bool DebrisTargetPatched;
+    internal static volatile bool DebrisPositionPatched;
     public static bool InventoryIconDrawingPatched => inventoryIconDrawingPatched;
 
     public static MethodBase OriginalSource(MethodBase method)
@@ -57,6 +58,18 @@ public static class ManagedDetours
             throw new ArgumentException("Replacement must be a managed method.", nameof(replacement));
         Console.WriteLine($"[StarDuo detour] {method.DeclaringType?.FullName}.{method.Name} -> {target.Name}");
         var callback = target.CreateDelegate(slot.FieldType);
+        var owner = method.DeclaringType?.FullName;
+        if (owner == "StardewValley.Debris" && method.Name == "updateChunks"
+            || (owner is "StardewValley.Network.NetPosition" or "StardewValley.Network.NetWorldState"
+                    or "StardewValley.Game1" or "xTile.Map") && method.Name is
+                ("get_X" or "get_Y" or "Get" or "get_Value" or "get_IsPaused" or "get_HostPaused"
+                 or "get_IsMultiplayer" or "get_DisplayWidth" or "get_DisplayHeight")
+            || owner?.StartsWith("StardewValley.Network.NetPausableField`", StringComparison.Ordinal) == true
+            || owner?.StartsWith("Netcode.AbstractNetEvent1`", StringComparison.Ordinal) == true
+            || ((owner is "Netcode.NetVector2" or "xTile.Dimensions.Size"
+                    || owner?.StartsWith("Netcode.NetFieldBase`", StringComparison.Ordinal) == true)
+                && method.Name is ("Get" or "get_Value" or "get_Width" or "get_Height")))
+            DebrisPositionPatched = true;
         if (method.DeclaringType?.FullName is ("StardewValley.Item" or "StardewValley.Object") &&
             method.Name is ("drawInMenu" or "DrawMenuIcons" or "DrawIconBar" or "AdjustMenuDrawForRecipes"))
             inventoryIconDrawingPatched = true;
