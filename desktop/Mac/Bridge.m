@@ -46,8 +46,13 @@ void starduo_native_publish(const char *json){
     if([value isKindOfClass:NSDictionary.class])publishSnapshot(value);
 }
 void starduo_native_image(const char *raw,const void *pixels,int w,int h,int64_t revision){
-    if(!pixels||w<=0||h<=0)return;
-    NSString *key=[NSString stringWithUTF8String:raw];NSData *data=[NSData dataWithBytes:pixels length:(NSUInteger)w*h*4];
+    NSString *key=[NSString stringWithUTF8String:raw];
+    if(!pixels||w<=0||h<=0){
+        NSArray *pending=[requests[key] copy];[requests removeObjectForKey:key];
+        for(void (^finish)(NSData *,NSUInteger,NSUInteger) in pending)finish(nil,0,0);
+        return;
+    }
+    NSData *data=[NSData dataWithBytes:pixels length:(NSUInteger)w*h*4];
     if([key isEqual:@"__preview"]){
         CGDataProviderRef provider=CGDataProviderCreateWithCFData((__bridge CFDataRef)data);CGColorSpaceRef rgb=CGColorSpaceCreateDeviceRGB();
         CGImageRef next=CGImageCreate(w,h,8,32,w*4,rgb,(CGBitmapInfo)kCGImageAlphaPremultipliedLast,provider,NULL,NO,kCGRenderingIntentDefault);
@@ -79,6 +84,7 @@ uint64_t dm_companion_title_id(void){return UINT64_C(0x0100E65002BB8000);}
 - (void)action:(NSString *)name argument:(int64_t)value{if(actionCallback)actionCallback(name.UTF8String,value);}
 - (void)image:(NSString *)key completion:(void(^)(NSData *,NSUInteger,NSUInteger))callback{
     NSDictionary *value=images[key];if(value){callback(value[@"data"],[value[@"w"]unsignedIntegerValue],[value[@"h"]unsignedIntegerValue]);return;}
+    if(!imageCallback){callback(nil,0,0);return;}
     if(!requests[key])requests[key]=[NSMutableArray new];[requests[key]addObject:[callback copy]];
     if([requests[key]count]==1&&imageCallback)imageCallback(key.UTF8String);
 }

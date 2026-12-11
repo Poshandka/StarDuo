@@ -11,8 +11,11 @@ internal sealed class PerformanceRecorder
     private readonly LatestBackgroundWrite<Window> writer;
     private readonly long started = Stopwatch.GetTimestamp();
     private readonly bool enabled = NSUserDefaults.StandardUserDefaults.BoolForKey("DmPerformanceRecord") ||
-        Environment.GetEnvironmentVariable("STARDUO_INTEGRATION_TEST") == "1" &&
+        LaunchSettings.IntegrationTest &&
         Environment.GetEnvironmentVariable("STARDUO_RECORD_TIMELINE") == "1";
+    private readonly int[] gcBaseline = new int[3];
+    private ForegroundWindow? foreground;
+    private NSObject? activated, resigning;
     private string? sceneName;
     private int mineLevel, lastHeat = -2;
     private long lastDraw, lastWindow;
@@ -26,7 +29,15 @@ internal sealed class PerformanceRecorder
         writer = new(Write);
         if (enabled)
         {
+            foreground = new ForegroundWindow(started,UIKit.UIApplication.SharedApplication.ApplicationState == UIKit.UIApplicationState.Active);
+            var center = NSNotificationCenter.DefaultCenter;
+            activated = center.AddObserver(UIKit.UIApplication.DidBecomeActiveNotification, _ => foreground.Changed(Stopwatch.GetTimestamp(),true));
+            resigning = center.AddObserver(UIKit.UIApplication.WillResignActiveNotification, _ => foreground.Changed(Stopwatch.GetTimestamp(),false));
+            HostedCompanionMetrics.Reset();
+            Microsoft.Xna.Framework.Input.HostedInputDevices.TakeCounts();
+            for(int g=0;g<3;g++) gcBaseline[g]=GC.CollectionCount(g);
             HostedTimeline.Enable();
+            StarDuo.ModRuntime.DebrisCapacity.Recording=true;
             NativeSlotWork(1, out _, out _);
             HostedFrameMetrics.Completed += Complete;
         }
@@ -49,7 +60,16 @@ internal sealed class PerformanceRecorder
 
     private sealed class Window
     {
-        internal object? Targets;
+        internal object? Targets, Debris;
+        internal int ActiveSamples;
+        internal double ActiveWallFraction;
+        internal double? FirstFairSeconds, FirstSeriousSeconds;
+        internal readonly int[] Collections = new int[3];
+        internal long SyncReads, SyncUs;
+        internal (int Keys, int Movement, int Buttons, int Scroll) Devices;
+        internal Dictionary<string,HostedCompanionMetrics.Upload> Uploads = new();
+        internal HostedCompanionMetrics.EventResult[] Interactions = [];
+
         internal readonly double[] Intervals = new double[2048];
         internal int Count, Overflow, Draws, Callbacks, Updates;
         internal double SumIntervals, Update, Draw, Dispatch, Present, Cadence, Work, MaxDraw, MaxPresent;
@@ -78,9 +98,12 @@ internal sealed class PerformanceRecorder
     {
         long now = Stopwatch.GetTimestamp();
         double elapsed = Stopwatch.GetElapsedTime(started,now).TotalSeconds;
-        if (elapsed >= 1800)
+        if (elapsed >= 65 * 60)
         {
             HostedFrameMetrics.Completed -= Complete;
+            if(activated != null) NSNotificationCenter.DefaultCenter.RemoveObserver(activated);
+            if(resigning != null) NSNotificationCenter.DefaultCenter.RemoveObserver(resigning);
+            StarDuo.ModRuntime.DebrisCapacity.Recording=false;
             HostedTimeline.Disable();
             NativeSlotWork(0, out _, out _);
             if (current is { Callbacks: >0 }) Publish(now,elapsed);
@@ -91,6 +114,7 @@ internal sealed class PerformanceRecorder
         NativeSlotWork(1, out int misses, out long slotUs);
         if (misses > 0) HostedTimeline.Add(HostedTimeline.Kind.NativeSlots, misses, slotUs);
         w.Callbacks++;
+        if (UIKit.UIApplication.SharedApplication.ApplicationState == UIKit.UIApplicationState.Active) w.ActiveSamples++;
         w.MaxStableSeconds = Math.Max(w.MaxStableSeconds, HostedFrameMetrics.StableFullSeconds);
         w.Updates += HostedFrameMetrics.Updates;
         w.Update += HostedFrameMetrics.UpdateMs;
@@ -103,6 +127,8 @@ internal sealed class PerformanceRecorder
         else lastDraw = 0;
         if (HostedFrameMetrics.ActiveWorkMs > 0) { w.Work += HostedFrameMetrics.ActiveWorkMs; w.WorkSamples++; }
         int rate = HostedFrameMetrics.RequestedHz, heat = HostedFrameMetrics.Thermal;
+        if (heat == 1) w.FirstFairSeconds ??= elapsed;
+        if (heat == 2) w.FirstSeriousSeconds ??= elapsed;
         string reason = HostedFrameMetrics.Reason;
         w.RequestedHz = rate; w.NextHz = HostedFrameMetrics.NextHz; w.LastReason = reason;
         w.Requests[rate] = w.Requests.GetValueOrDefault(rate)+1;
@@ -124,6 +150,7 @@ internal sealed class PerformanceRecorder
             if (lastDraw != 0)
             {
                 double ms = Stopwatch.GetElapsedTime(lastDraw,now).TotalMilliseconds;
+                HostedCompanionMetrics.Delivered(ms,rate);
                 w.SumIntervals += ms;
                 w.MaxInterval = Math.Max(w.MaxInterval,ms);
                 if (ms > 1000d/30) w.Over33++;
@@ -146,8 +173,10 @@ internal sealed class PerformanceRecorder
         var hud=StardewValley.Game1.game1?.uiScreen;
         w.Targets=new { worldLogical=new[]{HostedWorldBudget.LogicalWidth,HostedWorldBudget.LogicalHeight},
             worldPixels=new[]{HostedWorldBudget.PixelWidth,HostedWorldBudget.PixelHeight},hudPixels=hud==null?null:new[]{hud.ActualWidth,hud.ActualHeight},
+            thermalActuator=HostedFrameMetrics.ThermalActuator, thermalStepConfirmed=HostedFrameMetrics.ThermalStepConfirmed, memoryHold=HostedWorldBudget.MemoryHold,
             dsDepthLastSeen=Size(HostedFrameMetrics.EffectTarget(3)),dsWaterLastSeen=Size(HostedFrameMetrics.EffectTarget(4)),
             radianceLastSeen=Size(HostedFrameMetrics.EffectTarget(5)) };
+        w.Debris=StarDuo.ModRuntime.DebrisCapacity.TakeWindow();
         w.EndingMineLevel = mineLevel;
         w.EndingLocation = sceneName;
         w.BatchSubmissions = (AppDomain.CurrentDomain.GetData("StarDuo.Radiance.BatchCounts") as Func<long[]>)?.Invoke();
@@ -169,13 +198,22 @@ internal sealed class PerformanceRecorder
                 qualityDecision = HostedFrameMetrics.QualityDecision,
                 screenSpace = AppDomain.CurrentDomain.GetData("StarDuo.Radiance.ScreenSpace") as string,
                 comparison = HostedFrameMetrics.ProbeEvidence };
+        for(int g=0;g<3;g++)
+        {
+            int end=GC.CollectionCount(g);
+            w.Collections[g]=end-gcBaseline[g]; gcBaseline[g]=end;
+        }
+        w.ActiveWallFraction = foreground!.Take(now);
+        w.Uploads = HostedCompanionMetrics.TakeIO(out w.SyncReads,out w.SyncUs);
+        w.Interactions = HostedCompanionMetrics.TakeEvents();
+        w.Devices = Microsoft.Xna.Framework.Input.HostedInputDevices.TakeCounts();
         current = null; lastWindow = now;
         writer.Publish(w);
     }
 
     private static object Patch(string[]? status) => status is { Length: >= 4 }
         ? new { version=status[0], mvid=status[1], rendering=status[2], pacing=status[3], screenSpaceHook=status.Length>4 ? status[4] : null,
-            farWaterFill=status.Length>5 ? status[5] : null }
+            farWaterFill=status.Length>5 ? status[5] : null, mineLighting=status.Length>6 ? status[6] : null }
         : (object)new { rendering="entry-not-observed", pacing="entry-not-observed" };
 
     // Summarize the bounded window on the existing writer. A missing stream
@@ -215,8 +253,8 @@ internal sealed class PerformanceRecorder
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         if (!headerWritten)
         {
-            File.AppendAllText(path, JsonSerializer.Serialize(new { format=2, measurementRevision=7, timing="completed-foreground-draw",
-                events="monotonic us from recording start; Update(step,callback,wallUs), FrameGap(us,updates,Hz), Scene(locationHash,mineLevel,thermal), AtlasDraw(slots,pixels,us), AtlasRead(width,height,us), CompanionBuild(surfaceBits,page,us), StatePublish(jsonChars,keys,us), NativeSlots(cacheMisses,totalUs), StreamQueue(source,estimatedQueuedUs,ageSinceRefillUs), AudioRefill(source,gapUs), AudioRestart(source), CueStart/CueSubmit(cueHash,0,wallUs), CueLock(cueHash,activeCues,acquireWallUs), AssetRead(assetHash,inputBytes,wallUs), WaveRead(source,bytes,wallUs), OggWait(source,submitted,wallUs), AudioVoice(source,available,1=reserve/0=recycle/-1=exhausted), WorldTargets(width,height,0=camera/1=world-pixels/2=HUD/3=DS-depth/4=DS-water/5=Radiance), WorldBudget(tier,reason,worldColorBytes)",
+            File.AppendAllText(path, JsonSerializer.Serialize(new { format=2, measurementRevision=10, runtimeStrategy=RuntimeProfile.Strategy, aotProfile=RuntimeProfile.Name, corlibProbeMs=RuntimeProfile.ProbeMilliseconds, timing="completed-foreground-draw",
+                events="monotonic us from recording start; Update(step,callback,wallUs), FrameGap(us,updates,Hz), Scene(locationHash,mineLevel,thermal), AtlasDraw(slots,pixels,us), AtlasRead(width,height,us), CompanionBuild(surfaceBits,page,us), StatePublish(jsonChars,keys,us), NativeSlots(cacheMisses,totalUs), StreamQueue(source,estimatedQueuedUs,ageSinceRefillUs), AudioRefill(source,gapUs), AudioRestart(source), CueStart/CueSubmit(cueHash,0,wallUs), CueLock(cueHash,activeCues,acquireWallUs), AssetRead(assetHash,inputBytes,wallUs), WaveRead(source,bytes,wallUs), OggWait(source,submitted,wallUs), AudioVoice(source,available,1=reserve/0=recycle/-1=exhausted), WorldTargets(width,height,0=camera/1=world-pixels/2=HUD/3=DS-depth/4=DS-water/5=Radiance), WorldBudget(tier,reason,worldColorBytes), CompanionImages(count,0,wallUs), SyncReadback(width,height,wallUs), DefaultDepth(callerHash,depth,stencil), ReadbackIssue(width,height,cpuUs), ReadbackReady(pixels,token,copyCpuUs)",
                 stages="main-thread wall milliseconds per display callback; present includes blocking; GPU time unavailable",
                 qualitySignal="one update plus draw and dispatch; excludes present and time between callbacks",
                 runtime=typeof(PerformanceRecorder).Assembly.GetName().Version?.ToString() })+"\n");
@@ -228,7 +266,21 @@ internal sealed class PerformanceRecorder
         long measuredResident = ResidentBytes();
         long? resident=measuredResident>=0?measuredResident:null;
         var record = new { timestampUtc=w.Timestamp, elapsedSeconds=Math.Round(w.Elapsed,2),
-            frames=w.Draws, callbacks=w.Callbacks, callbacksWithoutDraw=w.Callbacks-w.Draws,
+            firstFairSeconds=w.FirstFairSeconds, firstSeriousSeconds=w.FirstSeriousSeconds,
+            activeSamples=w.ActiveSamples, activeFraction=(double)w.ActiveSamples/Math.Max(1,w.Callbacks),
+            activeWallFraction=w.ActiveWallFraction, eligibleForSummary=100L*w.ActiveSamples>=95L*w.Callbacks && w.ActiveWallFraction>=.95, gcCollections=w.Collections,
+            syncReadback=new {count=w.SyncReads,milliseconds=w.SyncUs/1000d},
+            deviceInput=new {keyEdges=w.Devices.Keys, pointerMoves=w.Devices.Movement,
+                buttonEdges=w.Devices.Buttons, scrollEvents=w.Devices.Scroll},
+            textureUploads=new { calls=w.Uploads.Values.Sum(u=>u.Calls), bytes=w.Uploads.Values.Sum(u=>u.Bytes),
+                assemblies=w.Uploads.Select(e=>new {assembly=e.Key,calls=e.Value.Calls,bytes=e.Value.Bytes}),
+                top5=w.Uploads.OrderByDescending(e=>e.Value.Bytes).ThenBy(e=>e.Key,StringComparer.Ordinal).Take(5)
+                    .Select(e=>new {assembly=e.Key,calls=e.Value.Calls,bytes=e.Value.Bytes}) },
+            userCapCallbacks=w.Reasons.GetValueOrDefault("user-cap"), menuCapCallbacks=w.Reasons.GetValueOrDefault("menu-cap"),
+            afterTenDraws=w.Interactions.Select((e,i)=>new {interaction=((HostedCompanionMetrics.Interaction)i).ToString(),
+                completed=e.Count,maxIntervalMs=e.LongestMs,missedVsync=e.Missed}),
+            intervalHistogram=w.Intervals.Take(w.Count).GroupBy(ms=>(int)Math.Ceiling(ms*10)).ToDictionary(group=>group.Key,group=>group.Count()),
+            frames=w.Draws, intervals=w.Count+w.Overflow, intervalTotalMs=w.SumIntervals, callbacks=w.Callbacks, callbacksWithoutDraw=w.Callbacks-w.Draws,
             maxStableFullSeconds=Math.Round(w.MaxStableSeconds,3), updates=w.Updates, intervalOverflow=w.Overflow,
             fps=w.SumIntervals>0 ? Math.Round((w.Count+w.Overflow)*1000/w.SumIntervals,2) : (double?)null,
             p50Milliseconds=P(.5),p95Milliseconds=P(.95),p99Milliseconds=P(.99), lastTapToMoveMilliseconds=w.Tap,
@@ -245,7 +297,7 @@ internal sealed class PerformanceRecorder
             optimizations=new { dynamicShader=Patch(w.DynamicPatch), radiance=Patch(w.RadiancePatch) },
             timeline=w.Events.Select(e=>new {us=e.At,kind=e.Type.ToString(),a=e.A,b=e.B,c=e.C}),
             observedEvents=EventSummary(w.Events),timelineOverwritten=w.LostEvents,endingLocation=w.EndingLocation,endingMineLevel=w.EndingMineLevel,
-            targets=w.Targets,coalescedWindows=w.Coalesced,residentBytes=resident,managedBytes=GC.GetTotalMemory(false) };
+            debris=w.Debris,targets=w.Targets,coalescedWindows=w.Coalesced,residentBytes=resident,managedBytes=GC.GetTotalMemory(false) };
         File.AppendAllText(path,JsonSerializer.Serialize(record)+"\n");
     }
 }

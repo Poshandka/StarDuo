@@ -53,7 +53,8 @@ internal static class MobileHud
     private static BuffsDisplay? previousBuffs;
     private static readonly FieldInfo? buffField=typeof(BuffsDisplay).GetField("buffs",BindingFlags.Instance|BindingFlags.NonPublic);
     private static Dictionary<ClickableTextureComponent,Buff>? buffIcons;
-    private static bool Available=>MobileWorld.WorldInput && CompanionMenus.Current==null && Game1.displayHUD &&
+    internal static bool HideTouchActions { get; set; }
+    private static bool Available=>!HideTouchActions && MobileWorld.WorldInput && CompanionMenus.Current==null && Game1.displayHUD &&
         Game1.farmEvent==null && !Game1.dialogueUp &&
         Game1.fadeToBlackAlpha<=0 && !Game1.showingEndOfNightStuff;
     private static string? pending;
@@ -136,6 +137,14 @@ internal static class MobileHud
             toolbarBatch=b;
         }
         IClickableMenu.drawTextureBox(b,texture,source,x,y,width,height,color,pixelScale,shadow,depth);
+    }
+    // iPad draws an enlarged toolbar. Keep the actual mouse and world coordinates
+    // unchanged. Only convert points tested against the toolbar's unscaled slots.
+    public static void ToolbarPointer(ref int x, ref int y)
+    {
+        if (!HostedInputDevices.Active || ToolbarScale <= 0) return;
+        x = (int)MathF.Floor((x - ToolbarOffset.X) / ToolbarScale);
+        y = (int)MathF.Floor((y - ToolbarOffset.Y) / ToolbarScale);
     }
     internal static void EndToolbar()
     {
@@ -718,7 +727,7 @@ internal static class MobileHud
     internal static int DirectScrolls {get;private set;}
     public static void MenuHover(ref int x,ref int y)
     {
-        if(TouchMenu!=null&&TouchMenu==Game1.activeClickableMenu){x=finger.X;y=finger.Y;}
+        if(!HostedInputDevices.Active && TouchMenu!=null&&TouchMenu==Game1.activeClickableMenu){x=finger.X;y=finger.Y;}
     }
     private static IClickableMenu? Page(IClickableMenu? target)=>target is GameMenu gm?gm.GetCurrentPage():target;
     internal static void Touch(string phase,long data)

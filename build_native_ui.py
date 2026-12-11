@@ -91,6 +91,8 @@ pad_source = replace_once(pad_source, '_sideControls=dock;_suppressed=suppressed
 pad_source = replace_once(pad_source, '_fade.mode=MAX(0,MIN(2,mode));','_fade.mode=0;')
 pad_source = replace_once(pad_source, 'dm_control_fade_hidden(&_fade,CACurrentMediaTime()) ? 0:0.65', '0.65')
 pad_source = replace_once(pad_source, '    if(_fade.mode==2)return NO;', '''    if(_fade.mode==2)return NO;
+    extern BOOL starduo_pointer_event(UIEvent *);
+    if (!_previewMode && !g_remote_phone && _nativeSurface && starduo_pointer_event(event)) return NO;
     extern BOOL starduo_direct_menu_hit(UIView *, CGPoint);
     if(!_previewMode && !_sideControls && !g_remote_phone && _nativeSurface && starduo_direct_menu_hit(self,point))return NO;''')
 pad_source = replace_once(pad_source, '- (void)updateArtwork {', '- (float)starduoControlsOpacity {return self.hidden||_controls.hidden ? 0 : _controls.opacity;}\n- (void)updateArtwork {')
@@ -174,7 +176,7 @@ rumble = replace_once(rumble, 'return [h createEngineWithLocality:GCHapticsLocal
         return nil;''')
 rumble_copy = out/'ControllerHaptics.m'
 rumble_copy.write_text(rumble)
-for source in [pad_copy, rumble_copy, ROOT/'NativeUI/ControllerRumble.m', ROOT / 'NativeUI/Bridge.m', ROOT/'NativeUI/ModPreview.m', ROOT/'NativeUI/RemoteCapture.m', ROOT/'NativeUI/LanTransport.m', ROOT/'NativeUI/PairingStore.m', ROOT / 'NativeUI/WorldTouch.m', ROOT / 'NativeUI/Angle.m', ROOT / 'NativeUI/FrameReadback.m', ROOT/'NativeUI/LauncherSupport.m', ROOT/'NativeUI/ImportPicker.m', save_copy]:
+for source in [pad_copy, rumble_copy, ROOT/'NativeUI/ControllerRumble.m', ROOT/'NativeUI/DeviceInput.m', ROOT / 'NativeUI/Bridge.m', ROOT/'NativeUI/ModPreview.m', ROOT/'NativeUI/RemoteCapture.m', ROOT/'NativeUI/LanTransport.m', ROOT/'NativeUI/PairingStore.m', ROOT / 'NativeUI/WorldTouch.m', ROOT / 'NativeUI/Angle.m', ROOT / 'NativeUI/FrameReadback.m', ROOT/'NativeUI/LauncherSupport.m', ROOT/'NativeUI/ImportPicker.m', save_copy]:
     obj = out / (source.stem + '.o')
     subprocess.run([*clang, '-c', str(source), '-o', str(obj)], check=True)
     objects.append(obj)
@@ -194,6 +196,12 @@ touch_editor_copy = out/touch_editor.name
 touch_editor_copy.write_text(touch_editor.read_text().replace("companionText(", "settingsText("))
 swift = [touch_editor_copy if source == touch_editor else source for source in swift]
 launcher = (SOURCE/'dm/ios/Sources/Launcher.swift').read_text()
+model_init = 'let model = LauncherModel(file.settings)'
+if launcher.count(model_init) != 1:
+    raise ValueError('Cannot locate the launcher settings model')
+launcher = launcher.replace(model_init, '''let rows = UIDevice.current.userInterfaceIdiom == .pad ? file.settings :
+        file.settings.filter { $0.env != "DM_POINTER_HIDE" && $0.env != "DM_SCROLL_GAIN" }
+    let model = LauncherModel(pcLauncherSettings(rows, for: UIDevice.current.userInterfaceIdiom))''')
 changes = {
     '"Set by an env file"': '"由配置文件指定"',
     '?? "Game")': '?? "Stardew")',

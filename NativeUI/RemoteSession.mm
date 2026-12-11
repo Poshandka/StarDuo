@@ -133,6 +133,8 @@ static NSString *localAddress(uint16_t port){
     CFTimeInterval _lastClockProbe;
     uint64_t _actionSequence,_actionReceived;
     BOOL _paired,_active,_busy,_awaitingFrame,_connecting;NSUInteger _attempts;uint64_t _sequence,_received,_inputSequence,_inputReceived;
+    NSMutableOrderedSet<NSString *> *_hostImageKeys;
+    NSString *_activeImageKey,*_activeImageSession;
     NSTimer *_timer;dispatch_queue_t _encoding;NSDictionary *_snapshot;
     CGImageRef _frame;int64_t _frameRevision,_frameImageRevision;CFTimeInterval _lastInput,_lastFrame,_lastConnect,_lastPhonePacket;
     uint64_t _buttons;int32_t _lx,_ly,_rx,_ry;
@@ -149,7 +151,7 @@ static NSString *localAddress(uint16_t port){
 @implementation DMCompanionRemote
 + (instancetype)shared {static DMCompanionRemote *r;static dispatch_once_t once;dispatch_once(&once,^{r=[self new];});return r;}
 - (instancetype)init {
-    if((self=[super init])){_role=@"idle";_message=@"Second screen";_snapshot=@{};_peers=[NSMutableDictionary new];_peerInfo=[NSMutableDictionary new];_images=[NSCache new];_images.totalCostLimit=64u<<20;_imageRequests=[NSMutableDictionary new];_encoding=dispatch_queue_create("starduo.remote.encode",DISPATCH_QUEUE_SERIAL);_active=YES;}
+    if((self=[super init])){_role=@"idle";_message=@"Second screen";_snapshot=@{};_peers=[NSMutableDictionary new];_peerInfo=[NSMutableDictionary new];_images=[NSCache new];_images.totalCostLimit=64u<<20;_imageRequests=[NSMutableDictionary new];_hostImageKeys=[NSMutableOrderedSet orderedSet];_encoding=dispatch_queue_create("starduo.remote.encode",DISPATCH_QUEUE_SERIAL);_active=YES;}
     return self;
 }
 - (BOOL)clientMode {return remoteClient.load();}
@@ -290,6 +292,7 @@ static NSString *localAddress(uint16_t port){
     return [session sendData:data toPeers:@[peer] withMode:reliable?SDLanSendReliable:SDLanSendUnreliable error:nil];
 }
 - (void)stop {
+    [_hostImageKeys removeAllObjects];
     NSAssert(NSThread.isMainThread,@"Remote lifecycle belongs to the main thread");
     [self resetRumble];
     [NSNotificationCenter.defaultCenter removeObserver:self];
@@ -315,6 +318,7 @@ static NSString *localAddress(uint16_t port){
     @synchronized(self){_snapshot=@{};if(_frame)CGImageRelease(_frame);_frame=nil;_frameRevision=_frameImageRevision=0;}[self notify];
 }
 - (void)lostConnection {
+    [_hostImageKeys removeAllObjects];
     [self resetRumble];
     _paired=NO;_fresh=NO;_pairedPeer=nil;_attemptPeer=nil;_nonce=nil;_inputReceived=0;_awaitingFrame=NO;_connecting=NO;_busy=NO;_lastPhonePacket=0;
     if([_role isEqual:@"host"]){dm_input_remote_reset();[DMCompanion.shared setRemotePresented:NO];_message=@"Waiting for iPhone";}
@@ -470,7 +474,7 @@ static NSString *localAddress(uint16_t port){
 - (void)image:(NSString *)key completion:(void (^)(NSData *,NSUInteger,NSUInteger))completion {
     dispatch_async(dispatch_get_main_queue(),^{
         NSDictionary *cached=[self->_images objectForKey:key];if(cached){completion(cached[@"data"],[cached[@"w"]unsignedIntegerValue],[cached[@"h"]unsignedIntegerValue]);return;}
-        if(!self.paired){completion(nil,0,0);return;}
+        if(!self.paired || ![key hasPrefix:@"module:stardew/"] || key.length>4096){completion(nil,0,0);return;}
         NSMutableArray *callbacks=self->_imageRequests[key];if(callbacks){[callbacks addObject:[completion copy]];return;}
         self->_imageRequests[key]=[NSMutableArray arrayWithObject:[completion copy]];
         if(![self send:@{@"type":@"image",@"key":key} to:self->_pairedPeer session:self->_session reliable:YES]){[self->_imageRequests removeObjectForKey:key];completion(nil,0,0);}
@@ -498,6 +502,45 @@ static NSString *localAddress(uint16_t port){
                 ++self->_previewSends;
         });
     }});
+}
+// Queue keys, not pixel buffers. The frame encoder can run between two ordinary images.
+- (void)sendNextImage {
+    if(_activeImageKey || !self.paired || ![_role isEqual:@"host"] || !_hostImageKeys.count)return;
+    NSString *key=_hostImageKeys.firstObject,*identity=_sessionID;
+    [_hostImageKeys removeObjectAtIndex:0];
+    SDLanSession *session=_session;
+    SDLanPeer *peer=_pairedPeer;
+    _activeImageKey=key;_activeImageSession=identity;
+    [DMCompanion.shared image:key completion:^(NSData *pixels,NSUInteger w,NSUInteger h){
+        // The bridge owns an immutable RGBA snapshot. Game textures stay on the game thread.
+        NSData *rgba=(w && h && w<=4096 && h<=4096 && pixels.length==w*h*4)?[pixels copy]:nil;
+        dispatch_async(self->_encoding,^{ @autoreleasepool{
+            NSData *encoded=nil;
+            if(rgba){
+                CGDataProviderRef provider=CGDataProviderCreateWithCFData((__bridge CFDataRef)rgba);
+                CGColorSpaceRef rgb=CGColorSpaceCreateDeviceRGB();
+                CGImageRef image=(provider&&rgb)?CGImageCreate(w,h,8,32,w*4,rgb,kCGImageAlphaPremultipliedLast,provider,nil,false,kCGRenderingIntentDefault):NULL;
+                if(image){encoded=png(image);CGImageRelease(image);}
+                if(rgb)CGColorSpaceRelease(rgb);
+                if(provider)CGDataProviderRelease(provider);
+            }
+            NSDictionary *empty=@{@"type":@"image",@"key":key,@"session":identity};
+            NSData *packet=nil;
+            if(encoded && encoded.length<packetLimit){
+                NSMutableDictionary *response=[empty mutableCopy];
+                response[@"png"]=encoded;
+                packet=encode(response);
+            }
+            // Complete the client's pending key even when a mod texture exceeds the wire limit.
+            if(!packet || packet.length>packetLimit)packet=encode(empty);
+            dispatch_async(dispatch_get_main_queue(),^{
+                self->_activeImageKey=nil;self->_activeImageSession=nil;
+                if(self.paired && session==self->_session && peer==self->_pairedPeer && [identity isEqual:self->_sessionID])
+                    [session sendData:packet toPeers:@[peer] withMode:SDLanSendReliable error:nil];
+                [self sendNextImage];
+            });
+        }});
+    }];
 }
 - (void)receive:(NSDictionary *)packet peer:(SDLanPeer *)peer session:(SDLanSession *)session {
     if(session!=_session||!packet)return;NSString *type=packet[@"type"];if(![type isKindOfClass:NSString.class])return;
@@ -570,16 +613,16 @@ static NSString *localAddress(uint16_t port){
             ++_inputPackets;_inputReceived=seq;dm_input_remote_set([packet[@"buttons"]unsignedLongLongValue]&0xffff,[a[0]intValue],[a[1]intValue],[a[2]intValue],[a[3]intValue]);return;
         }
         if([type isEqual:@"image"]){
-            NSString *key=packet[@"key"];if(![key isKindOfClass:NSString.class]||![key hasPrefix:@"module:stardew/"]||key.length>4096)return;
-            [DMCompanion.shared image:key completion:^(NSData *pixels,NSUInteger w,NSUInteger h){
-                CGImageRef image=nil;if(pixels&&w&&h&&w<=4096&&h<=4096&&pixels.length==w*h*4){
-                    CGDataProviderRef provider=CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);CGColorSpaceRef rgb=CGColorSpaceCreateDeviceRGB();
-                    image=CGImageCreate(w,h,8,32,w*4,rgb,kCGImageAlphaPremultipliedLast,provider,nil,false,kCGRenderingIntentDefault);CGColorSpaceRelease(rgb);CGDataProviderRelease(provider);
-                }
-                NSData *encoded=png(image);if(image)CGImageRelease(image);
-                NSMutableDictionary *response=[@{@"type":@"image",@"key":key}mutableCopy];if(encoded)response[@"png"]=encoded;
-                dispatch_async(dispatch_get_main_queue(),^{if(self.paired)[self send:response to:peer session:session reliable:YES];});
-            }];return;
+            NSString *key=packet[@"key"];
+            if(![key isKindOfClass:NSString.class]||![key hasPrefix:@"module:stardew/"]||key.length>4096)return;
+            if(([_activeImageSession isEqual:_sessionID] && [_activeImageKey isEqual:key]) || [_hostImageKeys containsObject:key])return;
+            if(_hostImageKeys.count>=96){
+                [self send:@{@"type":@"image",@"key":key} to:peer session:session reliable:YES];
+                return;
+            }
+            [_hostImageKeys addObject:key];
+            [self sendNextImage];
+            return;
         }
     }else if([type isEqual:@"rumble"]){
 #if TARGET_OS_IPHONE

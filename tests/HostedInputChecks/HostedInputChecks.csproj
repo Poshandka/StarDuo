@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../packaging/monogame/HostedInputDevices.cs" />
+    <Compile Include="../../packaging/monogame/HostedTimeline.cs" />
+    <Compile Include="../../packaging/monogame/HostedCompanionMetrics.cs" />
+    <Compile Include="$(MonoGameSource)/Input/Keys.cs;$(MonoGameSource)/Input/KeyState.cs;$(MonoGameSource)/Input/KeyboardState.cs" />
+    <Compile Include="$(MonoGameSource)/Input/ButtonState.cs;$(MonoGameSource)/Input/MouseState.cs" />
+    <Using Include="System.Drawing.Point" Alias="Point" />
+  </ItemGroup>
+  <Target Name="RequireFramework" BeforeTargets="CoreCompile" Condition="!Exists('$(MonoGameSource)/Input/Keys.cs')">
+    <Error Text="Set MonoGameSource to the pinned MonoGame.Framework source directory." />
+  </Target>
+</Project>

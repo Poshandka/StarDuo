@@ -2,6 +2,8 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Netcode;
+using StarDuo.ModRuntime;
+using Skip = StarDuo.ModRuntime.DebrisCapacity.Skip;
 using StardewValley;
 using StardewValley.Inventories;
 using SObject = StardewValley.Object;
@@ -21,26 +23,29 @@ internal sealed class DebrisInventory
         inventory.OnInventoryReplaced += (_, _, _) => dirty = true;
     }
 
+    private static bool NativeCapacity(Skip reason) { DebrisCapacity.SkipNative(reason); return false; }
+    private static object? NativeCollector(Skip reason) { DebrisCapacity.SkipNative(reason); return null; }
+
     internal static bool Reject(object owner, string qualifiedId, object? incoming, int stack)
     {
         // Leave the native failure path in charge of creating the inventory-full HUD message.
         if (Game1.hudMessages.Count == 0 || Game1.IsMultiplayer || !ReferenceEquals(owner, Game1.player)
             || Game1.currentLocation?.debris.Count is not >= 64 || !qualifiedId.StartsWith("(O)", StringComparison.Ordinal)
             || (incoming != null && incoming.GetType() != typeof(SObject)))
-            return false;
+            return NativeCapacity(Skip.CapacityContext);
 
         var who = (Farmer)owner;
         var inventory = who.Items;
         int count = inventory.Count;
         if (count is < 1 or > 64 || count != who.MaxItems || inventory.GetType() != typeof(Inventory))
-            return false;
+            return NativeCapacity(Skip.CapacityRule);
         var index = indices.GetValue(inventory, static bag => new DebrisInventory(bag));
         if (index.dirty) index.Rebuild(inventory);
         if (!index.full || (incoming != null && !index.ordinaryStackRules))
-            return false;
+            return NativeCapacity(Skip.PartialOrCustomBag);
 
         int offered = incoming is Item item ? item.Stack : stack;
-        if (offered <= 0) return false;
+        if (offered <= 0) return NativeCapacity(Skip.CapacityRule);
         index.slots.TryGetValue(qualifiedId, out ulong candidates);
         while (candidates != 0)
         {
@@ -50,29 +55,30 @@ internal sealed class DebrisInventory
             // Always read capacity live. A partial stack, special subtype or a newly freed
             // slot gets the complete native test (including quality, names and Mod data).
             if (existing?.GetType() != typeof(SObject) || unchecked(existing.Stack + offered) <= existing.maximumStackSize())
-                return false;
+                return NativeCapacity(Skip.CompatibleStack);
         }
         return true;
     }
 
-    internal static bool HasNoCollector(object candidate, object location)
+    internal static object? SingleFarmer(object candidate, object location)
     {
-        if (candidate is not Debris drop || drop.GetType() != typeof(Debris)
-            || location.GetType() != typeof(StardewValley.Locations.MineShaft)
-            || !ReferenceEquals(location, Game1.currentLocation) || Game1.IsMultiplayer
-            || !drop.chunksMoveTowardPlayer || drop.debrisType.Value != Debris.DebrisType.OBJECT
-            || drop.item != null || drop.player.defined.Value)
-            return false;
-
+        if (location is not GameLocation map || map.debris.Count < 64 ||
+            (map.GetType() != typeof(StardewValley.Locations.MineShaft) && map.GetType() != typeof(StardewValley.Locations.Desert)) ||
+            !ReferenceEquals(map, Game1.currentLocation) || map.IsTemporary || Game1.IsMultiplayer)
+            return NativeCollector(Skip.SelectorMapOrDensity);
+        if (candidate is not Debris drop || drop.GetType() != typeof(Debris) || drop.player.defined.Value ||
+            drop.debrisType.Value is not (Debris.DebrisType.OBJECT or Debris.DebrisType.RESOURCE) ||
+            drop.item != null && drop.item.GetType() != typeof(SObject))
+            return NativeCollector(Skip.SelectorDropOrOwner);
         var who = Game1.player;
-        string id = drop.itemId.Value;
-        if (who == null || !ReferenceEquals(who.currentLocation, location) || string.IsNullOrEmpty(id)
-            || !Reject(who, id, null, 1))
-            return false;
-        // Run the actual game predicate as well. Special collectibles and registry
-        // aliases can bypass the ordinary inventory loop. Reject already requires
-        // a visible HUD message, so probing here cannot display an out-of-range warning.
-        return !who.couldInventoryAcceptThisItem(id, 1, drop.itemQuality);
+        if (who == null || who.GetType() != typeof(Farmer) || !ReferenceEquals(who.currentLocation, map)) return NativeCollector(Skip.SelectorPlayer);
+        // A queued pause/resume or interpolation must still be observed by the original
+        // coordinate getters. Multiple chunks may change independently between reads.
+        using var chunks = drop.Chunks.GetEnumerator();
+        if (!chunks.MoveNext() || !DebrisBounds.CanReusePosition(chunks.Current) || chunks.MoveNext()) return NativeCollector(Skip.SelectorChunks);
+        using var farmers = map.farmers.GetEnumerator();
+        if (!farmers.MoveNext() || !ReferenceEquals(farmers.Current, who) || farmers.MoveNext()) return NativeCollector(Skip.SelectorFarmers);
+        return who;
     }
 
     private void Rebuild(Inventory inventory)

@@ -45,7 +45,6 @@ internal sealed partial class PcCompanion : DrawableGameComponent
     private readonly CompanionMapMarkers mapMarkers = new();
     private readonly ConcurrentQueue<string> imageRequests=new();
     private Dictionary<string,object?> state=new(), previousState=new();
-    private readonly HashSet<string> uploadedImages=new();
     private SpriteBatch? batch;
     private Toolbar? touchToolbar;
     private Item? toolbarItem;
@@ -73,6 +72,9 @@ internal sealed partial class PcCompanion : DrawableGameComponent
     private RenderTarget2D? fishingFrame;
     private BobberBar? heldFishing;
     private bool capturingFishing;
+#if !MACOS_PC_CORE
+    private int observedTool = -1;
+#endif
     private string calendarStamp = "";
     private string[] calendarDetails = [];
     private SocialPage? socialSource;
@@ -204,6 +206,10 @@ internal sealed partial class PcCompanion : DrawableGameComponent
             prefix:HudPatch(nameof(MobileHud.BeginMessage)),finalizer:HudPatch(nameof(MobileHud.EndMessage)));
         var instructionType=assembly.GetType("HarmonyLib.CodeInstruction",true)!;
         if(MobileHud.Tablet){
+            foreach (var name in new[] { nameof(Toolbar.isWithinBounds), nameof(Toolbar.receiveLeftClick),
+                nameof(Toolbar.receiveRightClick), nameof(Toolbar.performHoverAction) })
+                Install(typeof(Toolbar).GetMethod(name, BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public)!,
+                    prefix:HudPatch(nameof(MobileHud.ToolbarPointer)));
             var resize=typeof(MobileHud).GetMethod(nameof(MobileHud.TabletMenuResize))!.MakeGenericMethod(instructionType);
             Install(typeof(Game1).GetMethod(nameof(Game1.SetWindowSize))!,transpiler:Activator.CreateInstance(patchType,[resize]));
             Install(typeof(ItemGrabMenu).GetMethod(nameof(ItemGrabMenu.gameWindowSizeChanged))!,
@@ -383,6 +389,7 @@ internal sealed partial class PcCompanion : DrawableGameComponent
 #if !MACOS_PC_CORE
         if((!attached || ticks%30==0) && Game.Services.GetService(typeof(UIViewController)) is UIViewController controller && controller.View?.Window!=null)
         {
+            if (!attached) AttachDevices(controller.View);
             NativeAttach(controller.Handle);attached=true;
         }
 #endif
@@ -405,6 +412,16 @@ internal sealed partial class PcCompanion : DrawableGameComponent
 #endif
 #if !MACOS_PC_CORE
         HostedFramePacing.GameplayActive = !suspended && Game.IsActive && MobileWorld.Ready && Game1.activeClickableMenu == null;
+        if (HostedTimeline.Enabled && Ready)
+        {
+            int tool = Game1.player.CurrentToolIndex;
+            if (observedTool >= 0 && tool != observedTool)
+                HostedCompanionMetrics.Mark(HostedCompanionMetrics.Interaction.Tool);
+            observedTool = tool;
+        }
+        HostedFramePacing.ObserveMenu(!suspended && Game.IsActive && MobileWorld.Ready
+            && Game1.activeClickableMenu is not null and not BobberBar && Game1.currentMinigame == null
+            && (Game1.keyboardDispatcher?.Subscriber as TextBox)?.Selected != true, Environment.TickCount64);
         MobileShader.FindLoadedShader();
         MobileShader.UpdateThermal(Game,suspended);
         MobileHud.Update(world);
@@ -434,6 +451,9 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         if(subscriber!=focusedText)
         {
             focusedText=subscriber;textSession++;
+#if !MACOS_PC_CORE
+            HostedInputDevices.Editing = subscriber != null;
+#endif
             NativeKeyboardFocus(subscriber==null?0:textSession,subscriber?.Text??"");
         }
         if(ticks%(visible&&Game1.activeClickableMenu is BobberBar?2:6)==0)dirty=true;
@@ -460,10 +480,25 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         if(name.StartsWith("toolbar.",StringComparison.Ordinal)){HandleToolbar(name,argument);return;}
         if(modSettings.Handle(name,argument)){dirty=true;return;}
         if(mods.Handle(name,argument)){dirty=true;return;}
-        if(name.StartsWith("native_text/") && argument==textSession && focusedText!=null)
-        { focusedText.Text=name[12..];return; }
-        if(name=="native_text_done" && argument==textSession && focusedText!=null)
-        { focusedText.Selected=false;Game1.keyboardDispatcher.Subscriber=null;return; }
+        if(name.StartsWith("native_text", StringComparison.Ordinal))
+        {
+            // Return/Tab can move focus before UIKit sends the old field's final event.
+            if(argument!=textSession || focusedText==null || !focusedText.Selected ||
+                !ReferenceEquals(focusedText,Game1.keyboardDispatcher?.Subscriber)) return;
+            if(name.StartsWith("native_text/", StringComparison.Ordinal))
+            {
+#if !MACOS_PC_CORE
+                if (HostedInputDevices.Enabled && focusedText is ChatTextBox chat)
+                    chat.setText(name[12..]); // Chat uses a list of snippets, not TextBox.Text.
+                else
+#endif
+                    focusedText.Text=name[12..];
+            }
+            else if(name=="native_text_done") focusedText.Selected=false;
+            else if(name=="native_text_return") focusedText.RecieveCommandInput('\r');
+            else if(name=="native_text_tab") focusedText.RecieveCommandInput('\t');
+            return;
+        }
         if(name=="native_ui_visible")
         {
             localVisible=argument!=0;mods.KeepPresentedSurfaces(localVisible,remoteVisible);dirty=true;return;
@@ -810,7 +845,7 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         Put("touch.test.bagWood",farmer.Items.Where(item=>item?.QualifiedItemId=="(O)388").Sum(item=>item.Stack));
         var box=Game1.currentLocation.Objects.TryGetValue(new Vector2(61,20),out var obj)?obj as Chest:null;
         Put("touch.test.chestWood",box?.GetItemsForPlayer().Where(item=>item?.QualifiedItemId=="(O)388").Sum(item=>item.Stack)??0);
-        if(Environment.GetEnvironmentVariable("STARDUO_WORLD_TOUCH_FIXTURE")=="1"){
+        if(LaunchSettings.WorldTouchFixture){
             Put("touch.test.flowers",farmer.Items.Where(i=>i?.QualifiedItemId=="(O)18").Sum(i=>i.Stack));
             Put("touch.test.flowerOnGround",Game1.currentLocation.Objects.ContainsKey(new Vector2(58,20)));
             Put("touch.test.equipped",farmer.CurrentToolIndex);
@@ -861,9 +896,33 @@ internal sealed partial class PcCompanion : DrawableGameComponent
 #endif
         // Texture uploads and render-target readbacks only happen for changed
         // content; the companion never reads the main framebuffer every tick.
-        int budget=6;
-        while(budget-->0&&imageRequests.TryDequeue(out var key))
-            try { SupplyImage(key); }catch(Exception ex){Console.WriteLine("[StarDuo image] "+key+": "+ex.Message);}
+        // One readback may already exceed the slice. Finish that image, then yield.
+#if !MACOS_PC_CORE
+        BeginImageFrame();
+        if (AsyncImages)
+        {
+            if (ReadyToIssue && !imageRequests.IsEmpty) AsyncImageRequests();
+        }
+        else
+#endif
+        if (imageRequests.TryDequeue(out var key))
+        {
+            long began = Stopwatch.GetTimestamp();
+            int count = 0;
+            do
+            {
+                bool supplied = false;
+                try { supplied = SupplyImage(key); }
+                catch (Exception ex) { Console.WriteLine("[StarDuo image] "+key+": "+ex.Message); }
+#if !WINDOWS_DESKTOP
+                if (!supplied) NativeImage(key,IntPtr.Zero,0,0,0);
+#endif
+                count++;
+            } while (count < 6 && Stopwatch.GetElapsedTime(began).TotalMilliseconds < 1.5 && imageRequests.TryDequeue(out key));
+#if !MACOS_PC_CORE
+            if (HostedTimeline.Enabled) HostedTimeline.Finish(HostedTimeline.Kind.CompanionImages,began,count);
+#endif
+        }
         if(roomResetRequested)
         {roomReader.Dispose();roomPending=null;previewPage=-1;roomResetRequested=false;dirty=true;}
         bool roomActive=visible&&Ready&&page==6&&Game1.activeClickableMenu==null&&!suspended;
@@ -914,14 +973,14 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         mods.Publish(Put);
         if(mods.IsOpen)modSettings.Publish(Put);
         Put("ui.viewportW",GraphicsDevice.Viewport.Width);Put("ui.viewportH",GraphicsDevice.Viewport.Height);
-        if(Ready&&Environment.GetEnvironmentVariable("STARDUO_COMPANION_UI_TEST")=="1")PublishTouchTestState();
+        if(Ready&&LaunchSettings.CompanionTest)PublishTouchTestState();
         // Landscape still needs the real mod availability for its shortcuts.
         // Publish that small state without generating hidden companion atlases.
         if(!visible){dialogueAwaitingPublication=false;PublishState();return;}
         if(Ready)
         {
             var farmer=Game1.player;Put("time",Game1.timeOfDay);Put("day",Game1.dayOfMonth);Put("year",Game1.year);
-            if(Environment.GetEnvironmentVariable("STARDUO_EDITOR_UI_TEST")=="1")
+            if(LaunchSettings.EditorTest)
             {
                 Put("touch.test.tick",ticks);Put("touch.test.x",farmer.Position.X);Put("touch.test.y",farmer.Position.Y);
                 Put("touch.test.width",Game1.viewport.Width);Put("touch.test.height",Game1.viewport.Height);
@@ -967,6 +1026,10 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         }
         state["present.previewRevision"]=revision;
         state["present.previewPage"]=Game1.activeClickableMenu is DialogueBox&&parkedDialogue==null?20:Game1.activeClickableMenu is BobberBar?21:CurrentChestMenu!=null?22:page==6&&previewPage!=6?-1:page;
+#if !MACOS_PC_CORE
+        if (AsyncImages && state["present.previewPage"] is int expected && expected is 1 or 3 or 21 && previewPage != expected)
+            state["present.previewPage"] = -1;
+#endif
 #if !MACOS_PC_CORE
         HostedTimeline.Finish(HostedTimeline.Kind.CompanionBuild,buildStarted,(localVisible?1:0)|(remoteVisible?2:0),page);
 #endif
@@ -1177,18 +1240,36 @@ internal sealed partial class PcCompanion : DrawableGameComponent
             int markerX=fishing.xPositionOnScreen>Game1.viewport.Width*.75f?-80:216;
             crop=Rectangle.Union(crop,new Rectangle(markerX-44,0,128,160));
         }
-        if(fishingFrame?.Width!=crop.Width||fishingFrame?.Height!=crop.Height)
-        {fishingFrame?.Dispose();fishingFrame=new RenderTarget2D(GraphicsDevice,crop.Width,crop.Height,false,SurfaceFormat.Color,DepthFormat.None);}
         Put("ui.fishing",1);Rect("ui.crop",new Rectangle(0,0,crop.Width,crop.Height));
         Put("ui.viewportW",crop.Width);Put("ui.viewportH",crop.Height);
         Rect("ui",new Rectangle(0,0,crop.Width,crop.Height));
+#if !MACOS_PC_CORE
+        bool delayed = AsyncImages;
+        if (delayed)
+        {
+            if (!ReadyToIssue || fishRead.Deliver != null || Stopwatch.GetElapsedTime(lastFishingIssue).TotalSeconds < 1d/15) return;
+            lastFishingIssue = Stopwatch.GetTimestamp();
+        }
+#endif
         int uiLayers=0;
         while(Game1.uiMode){Game1.PopUIMode();uiLayers++;}
+#if !MACOS_PC_CORE
+        HostedCompanionMetrics.Mark(HostedCompanionMetrics.Interaction.Fishing);
+#endif
         capturingFishing=true;
         try
         {
             var shift=Matrix.CreateTranslation(-crop.X-fishing.xPositionOnScreen,-crop.Y-fishing.yPositionOnScreen,0);
-            Render(fishingFrame,()=>fishing.draw(batch!),shift);
+#if !MACOS_PC_CORE
+            if (delayed)
+            {
+                Preview(fishRead, 21, crop.Width, crop.Height, () => fishing.draw(batch!), shift);
+                return;
+            }
+#endif
+        if(fishingFrame?.Width!=crop.Width||fishingFrame?.Height!=crop.Height)
+        {fishingFrame?.Dispose();fishingFrame=new RenderTarget2D(GraphicsDevice,crop.Width,crop.Height,false,SurfaceFormat.Color,DepthFormat.None);}
+            Render(fishingFrame!,()=>fishing.draw(batch!),shift);
         }
         finally
         {
@@ -1204,6 +1285,9 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         var hash=new HashCode();hash.Add(dialogue);hash.Add(text);hash.Add(Field<bool>(dialogue,"transitioning"));
         hash.Add(Field<Dialogue>(dialogue,"characterDialogue")?.getPortraitIndex());
         int next=hash.ToHashCode();bool changed=previewPage!=20||dialogueHash!=next;
+#if !MACOS_PC_CORE
+        if (changed) HostedCompanionMetrics.Mark(HostedCompanionMetrics.Interaction.Dialogue);
+#endif
         if(changed){revision++;dialogueHash=next;previewPage=20;}
         Put("ui.dialogue",1);Put("dialogue.text",text);
         var source=Field<Dialogue>(dialogue,"characterDialogue");var speaker=source?.speaker;
@@ -1250,11 +1334,7 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         // from one rendered page must not consume the following page.
         revision++;dirty=true;dialogueAwaitingPublication=true;
     }
-    private static T? Field<T>(object owner,string name)
-    {
-        var value=owner.GetType().GetField(name,BindingFlags.Instance|BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic)?.GetValue(owner);
-        return value is T typed?typed:default;
-    }
+    private static T? Field<T>(object owner,string name) => LaunchSettings.Read<T>(owner,name,true);
     private void PublishNotebook()
     {
         Put("notebook.ready",1);int i=0;
@@ -1308,6 +1388,20 @@ internal sealed partial class PcCompanion : DrawableGameComponent
                 Rect("notebook."+day,calendar.calendarDays[day].bounds);
                 Put("notebook."+day+".detail",calendarDetails[day]);
             }
+#if !MACOS_PC_CORE
+            if (AsyncImages)
+            {
+                int width = GraphicsDevice.Viewport.Width, height = GraphicsDevice.Viewport.Height;
+                if (displayedCalendar != stamp || previewPage != 3 || calendarRead.Surface?.Width != width || calendarRead.Surface.Height != height)
+                {
+                    int day = Game1.dayOfMonth;
+                    Preview(calendarRead, 3, width, height, () => calendar.draw(batch!), valid: () =>
+                        day == Game1.dayOfMonth && ReferenceEquals(detached,calendar) && width == GraphicsDevice.Viewport.Width && height == GraphicsDevice.Viewport.Height,
+                        delivered: () => displayedCalendar = stamp);
+                }
+            }
+            else
+#endif
             if(changed||previewPage!=3||calendarFrame?.Width!=GraphicsDevice.Viewport.Width||calendarFrame?.Height!=GraphicsDevice.Viewport.Height)
             {
                 calendarFrame?.Dispose();calendarFrame=new RenderTarget2D(GraphicsDevice,GraphicsDevice.Viewport.Width,GraphicsDevice.Viewport.Height,false,SurfaceFormat.Color,DepthFormat.None);
@@ -1328,6 +1422,13 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         if(location.HasValue){var point=location.Value.GetMapPixelPosition();Put("map.x",(int)Math.Round(point.X));Put("map.y",(int)Math.Round(point.Y));}
         if(previewPage!=1)
         {
+#if !MACOS_PC_CORE
+            if (AsyncImages)
+            {
+                Preview(mapRead, 1, 64, 64, () => Game1.player.FarmerRenderer.drawMiniPortrat(batch!,Vector2.Zero,.9f,4,2,Game1.player));
+                return;
+            }
+#endif
             using var face=new RenderTarget2D(GraphicsDevice,64,64,false,SurfaceFormat.Color,DepthFormat.None);
             Render(face,()=>Game1.player.FarmerRenderer.drawMiniPortrat(batch!,Vector2.Zero,.9f,4,2,Game1.player));
             previewPage=1;revision++;Upload("__preview",face,revision);
@@ -1387,34 +1488,40 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         var data=ItemRegistry.GetDataOrErrorItem(item.QualifiedItemId);
         Rect(key+".icon",data.GetSourceRect());Put(key+".big",item is StardewValley.Object obj&&obj.bigCraftable.Value?1:0);
     }
-    private void Render(RenderTarget2D target,Action draw,Matrix? transform=null)
+    private void Render(RenderTarget2D target,Action draw,Matrix? transform=null,Action? afterDraw=null)
+    {
+        RenderSurface(target, () =>
+        {
+            batch!.Begin(SpriteSortMode.Deferred,BlendState.AlphaBlend,SamplerState.PointClamp,DepthStencilState.None,RasterizerState.CullNone,transformMatrix:transform);
+            try { draw(); } finally { batch.End(); }
+        }, afterDraw);
+    }
+
+    private void RenderSurface(RenderTarget2D target, Action paint, Action? afterDraw)
     {
         var previous=GraphicsDevice.GetRenderTargets();var viewport=GraphicsDevice.Viewport;var scissor=GraphicsDevice.ScissorRectangle;
         try
         {
             GraphicsDevice.SetRenderTarget(target);GraphicsDevice.Clear(Color.Transparent);
-            batch!.Begin(SpriteSortMode.Deferred,BlendState.AlphaBlend,SamplerState.PointClamp,DepthStencilState.None,RasterizerState.CullNone,transformMatrix:transform);
-            try{draw();}finally{batch.End();}
+            paint();
+            afterDraw?.Invoke();
         }
         finally {GraphicsDevice.SetRenderTargets(previous);GraphicsDevice.Viewport=viewport;GraphicsDevice.ScissorRectangle=scissor;}
     }
-    private unsafe void SupplyImage(string raw)
+    private unsafe bool SupplyImage(string raw)
     {
-#if !WINDOWS_DESKTOP
-        if(uploadedImages.Contains(raw))return;
-#endif
-        const string prefix="module:stardew/";if(!raw.StartsWith(prefix))return;var key=raw[prefix.Length..];
+        const string prefix="module:stardew/";if(!raw.StartsWith(prefix,StringComparison.Ordinal))return false;var key=raw[prefix.Length..];
         if(key.StartsWith("map-head/",StringComparison.Ordinal)){
             if(mapMarkers.TryImage(key,out var face,out var rect)){
                 var pixels=new Color[rect.Width*rect.Height];face!.GetData(0,rect,pixels,0,pixels.Length);
                 fixed(Color* p=pixels)NativeImage(raw,(IntPtr)p,rect.Width,rect.Height,0);
-                uploadedImages.Add(raw);
+                return true;
             }
-            return;
+            return false;
         }
         if(key.StartsWith("mod-preview/",StringComparison.Ordinal)){
-            if(mods.GetPreview(key[12..]) is {} art)NativeModPreview(raw,art.File,art.Crop);
-            return;
+            if(mods.GetPreview(key[12..]) is not {} art)return false;
+            NativeModPreview(raw,art.File,art.Crop);return true;
         }
         Texture2D? texture=key switch {"menu"=>Game1.menuTexture,"cursors"=>Game1.mouseCursors,"objects"=>Game1.objectSpriteSheet,
             "tools"=>Game1.toolSpriteSheet,"weapons"=>Game1.content.Load<Texture2D>("TileSheets/weapons"),
@@ -1422,27 +1529,42 @@ internal sealed partial class PcCompanion : DrawableGameComponent
             "furniture"=>Game1.content.Load<Texture2D>("TileSheets/furniture"),_=>null};
         if(key=="big-craftables")texture=Game1.bigCraftableSpriteSheet;
         if(key=="map-winter")texture=Game1.content.Load<Texture2D>("LooseSprites/map_winter");
-        if(texture!=null){Upload(raw,texture,0);uploadedImages.Add(raw);return;}
+        if(texture!=null){Upload(raw,texture,0);return true;}
         if(key.StartsWith("villager/")&&Game1.getCharacterFromName(key[9..]) is NPC npc)
-        {Upload(raw,npc.Sprite.Texture,0);uploadedImages.Add(raw);return;}
+        {Upload(raw,npc.Sprite.Texture,0);return true;}
         if(key.StartsWith("text/")||key.StartsWith("block/"))
         {
-            string text;int wrap=0;
-            if(key.StartsWith("block/")){int end=key.IndexOf('/',6);if(end<0)return;int.TryParse(key[6..end],out wrap);text=key[(end+1)..];}
-            else text=key[5..];
-            if(text=="−")text="-";
-            bool controlLabel=key.StartsWith("text/")&&ControlLabels.Contains(key[5..]);
-            // One original bitmap font for all companion prose and numbers.
-            // Controller labels retain their previous font and padded pixels.
-            bool unicode=!controlLabel;
-            if(unicode)bitmapFont??=new GameBitmapFont();
-            if(wrap>0&&!unicode)text=Game1.parseText(text,Game1.smallFont,wrap);
-            var size=unicode?bitmapFont!.Measure(text,wrap):Game1.smallFont.MeasureString(text);
-            int width=Math.Clamp(wrap>0?wrap:(int)Math.Ceiling(size.X)+(controlLabel?4:0),4,4096),height=Math.Clamp((int)Math.Ceiling(size.Y)+(controlLabel?8:0),4,2048);
-            using var target=new RenderTarget2D(GraphicsDevice,width,height,false,SurfaceFormat.Color,DepthFormat.None);
-            Render(target,()=>{if(unicode)bitmapFont!.Draw(batch!,text,wrap,Game1.textColor);else batch!.DrawString(Game1.smallFont,text,Vector2.Zero,Game1.textColor);});
-            Upload(raw,target,0);uploadedImages.Add(raw);
+            if (MakeLabel(raw,key) is not {} label) return false;
+            using var target=new RenderTarget2D(GraphicsDevice,label.Width,label.Height,false,SurfaceFormat.Color,DepthFormat.None);
+            Render(target,()=>DrawLabel(label));
+            Upload(raw,target,0);return true;
         }
+        return false;
+    }
+    private sealed record Label(string Key, string Text, int Wrap, bool Bitmap, int Width, int Height);
+    private Label? MakeLabel(string raw,string key)
+    {
+        string text;int wrap=0;
+        if(key.StartsWith("block/")){int end=key.IndexOf('/',6);if(end<0)return null;int.TryParse(key[6..end],out wrap);text=key[(end+1)..];}
+        else text=key[5..];
+        if(text=="−")text="-";
+        bool controlLabel=key.StartsWith("text/")&&ControlLabels.Contains(key[5..]);
+        // One original bitmap font for all companion prose and numbers.
+        // Controller labels retain their previous font and padded pixels.
+        bool unicode=!controlLabel;
+        if(unicode)bitmapFont??=new GameBitmapFont();
+        if(wrap>0&&!unicode)text=Game1.parseText(text,Game1.smallFont,wrap);
+        var size=unicode?bitmapFont!.Measure(text,wrap):Game1.smallFont.MeasureString(text);
+        int width=Math.Clamp(wrap>0?wrap:(int)Math.Ceiling(size.X)+(controlLabel?4:0),4,4096),height=Math.Clamp((int)Math.Ceiling(size.Y)+(controlLabel?8:0),4,2048);
+        return new(raw,text,wrap,unicode,width,height);
+    }
+    private void DrawLabel(Label label)
+    {
+#if !MACOS_PC_CORE
+        HostedCompanionMetrics.Mark(HostedCompanionMetrics.Interaction.Label);
+#endif
+        if(label.Bitmap) bitmapFont!.Draw(batch!,label.Text,label.Wrap,Game1.textColor);
+        else batch!.DrawString(Game1.smallFont,label.Text,Vector2.Zero,Game1.textColor);
     }
     private static unsafe void Upload(string key,Texture2D image,long revision)
     {

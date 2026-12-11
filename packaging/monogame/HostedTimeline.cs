@@ -9,7 +9,7 @@ namespace Microsoft.Xna.Framework
     public static class HostedTimeline
     {
         public enum Kind { Update, FrameGap, Scene, AtlasDraw, AtlasRead, CompanionBuild, StatePublish, NativeSlots, StreamQueue,
-            AudioRestart, AudioRefill, CueStart, CueSubmit, AssetRead, WaveRead, OggWait, WorldTargets, WorldBudget, AudioVoice, CueLock }
+            AudioRestart, AudioRefill, CueStart, CueSubmit, AssetRead, WaveRead, OggWait, WorldTargets, WorldBudget, AudioVoice, CueLock, CompanionImages, SyncReadback, DefaultDepth, ReadbackIssue, ReadbackReady }
 
         public readonly struct Entry
         {
@@ -71,7 +71,10 @@ namespace Microsoft.Xna.Framework
 
         public static void Finish(Kind kind, long since, long a = 0, long b = 0)
         {
-            if (since != 0) Add(kind, a, b, Microseconds(Stopwatch.GetTimestamp() - since));
+            if (since == 0) return;
+            long us = Microseconds(Stopwatch.GetTimestamp() - since);
+            if (kind == Kind.SyncReadback) HostedCompanionMetrics.Sync(us);
+            Add(kind, a, b, us);
         }
 
         public static Entry[] Take(out int lost)

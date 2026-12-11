@@ -29,6 +29,7 @@ public sealed class CoreAppDelegate : UIApplicationDelegate
 #endif
     public override bool FinishedLaunching(UIApplication application, NSDictionary? launchOptions) => true;
 #if PRECOMPILED_PC_CORE
+    public override void ReceiveMemoryWarning(UIApplication application) => Microsoft.Xna.Framework.Graphics.HostedWorldBudget.MemoryWarning();
     public override void WillTerminate(UIApplication application)=>PcCompanion.Suspend();
 #endif
 }
@@ -50,7 +51,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
     private string documentRoot = "";
     private readonly object statusCommit = new();
     private static readonly JsonSerializerOptions StatusJson = new() { WriteIndented = true };
-    private sealed record StatusWrite(long Version, string Path, Dictionary<string,object?> Values);
+    private sealed record StatusWrite(bool Compact, long Version, string Path, Dictionary<string,object?> Values);
     private LatestBackgroundWrite<StatusWrite>? drawingStatus;
     private long statusVersion, committedVersion;
     private string? embeddedGame;
@@ -68,8 +69,8 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
     private static bool LoadMods=>Environment.GetEnvironmentVariable("STARDUO_CORE_MODE") switch {
         "smapi"=>true,"vanilla"=>false,_=>Maintenance||NSUserDefaults.StandardUserDefaults.BoolForKey("StarDuo.LoadMods")
     };
-    private static bool Maintenance => Environment.GetEnvironmentVariable("STARDUO_TEST_RESTORE_PREFERENCES") == "1"
-        || Environment.GetEnvironmentVariable("STARDUO_INTEGRATION_TEST") == "1";
+    private static readonly bool Maintenance = Environment.GetEnvironmentVariable("STARDUO_TEST_RESTORE_PREFERENCES") == "1"
+        || LaunchSettings.IntegrationTest;
     public override void DidEnterBackground(UIScene scene)
     {
         UIApplication.SharedApplication.IgnoreSnapshotOnNextApplicationLaunch();
@@ -139,7 +140,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
         // a disposable farm. Keep their profiles separate from maintenance runs.
         var deviceProfile = Environment.GetEnvironmentVariable("STARDUO_ISOLATED_DEVICE_TEST") switch
         {
-            "1" when Environment.GetEnvironmentVariable("STARDUO_INTEGRATION_TEST") == "1" => "StarDuoDeviceValidation",
+            "1" when LaunchSettings.IntegrationTest => "StarDuoDeviceValidation",
             "mods" => "StarDuoModValidation",
             "mods-missing" => "StarDuoModDependencyValidation",
             _ => null
@@ -164,11 +165,9 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
         report["mode"] = LoadMods ? "smapi-pc-core" : "vanilla-pc-core";
         report["gameplayVerified"] = false;
         report["smapiVerified"] = false;
-#if PORTABLE_PC_HOST
-        report["runtimeStrategy"] = "portable-interpreter";
-#else
-        report["runtimeStrategy"] = "precompiled-game";
-#endif
+        report["runtimeStrategy"] = RuntimeProfile.Strategy;
+        report["aotProfile"] = RuntimeProfile.Name;
+        report["corlibProbeMs"] = null;
         statusView = new UITextView { Editable = false, Hidden = true };
         loading = new StartupLoadingController();
         loading.Show("正在准备游戏资源…");
@@ -485,7 +484,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
             var selected = usesSmapi ? modLibrary?.GetStates().Where(state => state.Package.Enabled && !state.Package.PendingDelete)
                 .Select(state => state.Package.UniqueID).ToArray() ?? [] : [];
             if (!Maintenance) diagnostics!.Begin(selected, safeMode);
-            Environment.SetEnvironmentVariable("STARDUO_RECOVERY_MODE", safeMode ? "1" : "0");
+            LaunchSettings.SelectRecovery(safeMode);
             report["recoveryMode"] = safeMode;
             if (usesSmapi && !safeMode) modLibrary?.ApplyBeforeGameStart();
             Step("modActivation");
@@ -525,7 +524,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
                 static () => new Microsoft.Xml.Serialization.GeneratedAssembly.XmlSerializerContract());
 #endif
 #if PRECOMPILED_PC_CORE
-            if (Environment.GetEnvironmentVariable("STARDUO_NATIVE_UI") != "0")
+            if (LaunchSettings.NativeUi)
             {
                 var lz4 = NativeLz4Library();
                 if (lz4 == IntPtr.Zero) throw new DllNotFoundException("局域网连接所需的压缩接口不可用。");
@@ -639,9 +638,10 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
             game.Components.Add(new FrameMonitor(game, this));
 #if PRECOMPILED_PC_CORE
             StarDuo.ModRuntime.DebrisCapacity.Reject = DebrisInventory.Reject;
-            StarDuo.ModRuntime.DebrisCapacity.ExcludeCollector = DebrisInventory.HasNoCollector;
+            StarDuo.ModRuntime.DebrisCapacity.SingleFarmer = DebrisInventory.SingleFarmer;
             StarDuo.ModRuntime.DebrisCapacity.ChunkBounds = DebrisBounds.Check;
-            if (Environment.GetEnvironmentVariable("STARDUO_NATIVE_UI") != "0")
+            StarDuo.ModRuntime.DebrisCapacity.RestingTile = DebrisBounds.TryGetRestingTile;
+            if (LaunchSettings.NativeUi)
             {
                 ModLibrary OpenLibrary()=>modLibrary??=safeMode
                     ? new ModLibrary(Path.Combine(documentRoot,"ModDiagnostics","SafeLibrary"),Path.Combine(documentRoot,"ModDiagnostics","SafeLibraryMods"))
@@ -714,7 +714,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
     private static extern int NativeLz4Decompress(IntPtr environment, IntPtr type, IntPtr source, [Out] byte[] destination, int size, int capacity);
 #endif
 
-    private void Save(string stage, string? error = null)
+    private void Save(string stage, string? error = null, bool compact = false)
     {
         if (stage != "drawing" && stage != (report.GetValueOrDefault("stage") as string))
             startupPhases.Add(new { stage, milliseconds = Math.Round(startupClock.Elapsed.TotalMilliseconds, 2) });
@@ -729,7 +729,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
         foreach (var key in new[] { "gameLoadSteps", "resumeLoadSteps" })
             if (values.GetValueOrDefault(key) is IReadOnlyDictionary<string,double> steps)
                 values[key] = new Dictionary<string,double>(steps);
-        var snapshot = new StatusWrite(Interlocked.Increment(ref statusVersion), Path.Combine(documentRoot,"pc-core-status.json"),values);
+        var snapshot = new StatusWrite(compact, Interlocked.Increment(ref statusVersion), Path.Combine(documentRoot,"pc-core-status.json"),values);
         if (periodic)
         {
             drawingStatus ??= new LatestBackgroundWrite<StatusWrite>(item => WriteStatus(item));
@@ -744,7 +744,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
 
     private string WriteStatus(StatusWrite snapshot)
     {
-        string json = JsonSerializer.Serialize(snapshot.Values,StatusJson);
+        string json = JsonSerializer.Serialize(snapshot.Values,snapshot.Compact ? null : StatusJson);
         Directory.CreateDirectory(Path.GetDirectoryName(snapshot.Path)!);
         string temporary = snapshot.Path + "." + snapshot.Version + ".tmp";
         try
@@ -774,11 +774,17 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
         private bool recordedPlayable;
         private long lastReport = Stopwatch.GetTimestamp();
         private int lastReportDraws;
+        private long lastStatusWrite;
+        private readonly bool compactStatus = NSUserDefaults.StandardUserDefaults.BoolForKey("StarDuo.CompactStatus")
+            || Environment.GetEnvironmentVariable("STARDUO_COMPACT_STATUS") == "1";
         private readonly PerformanceRecorder performance;
         public FrameMonitor(Game game, CoreSceneDelegate owner) : base(game) { this.owner = owner; performance = new(owner.documentRoot); }
         public override void Draw(GameTime gameTime)
         {
             draws++;
+            if (draws == 2 && HostedTimeline.Enabled) RuntimeProfile.StartProbe();
+            if (RuntimeProfile.ProbeMilliseconds is double probe && owner.report["corlibProbeMs"] is null)
+                owner.report["corlibProbeMs"] = probe;
             if (owner.launcherState == LauncherState.Loading)
             {
 #if PRECOMPILED_PC_CORE
@@ -829,10 +835,15 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
                 var now = Stopwatch.GetTimestamp();
                 if (draws > 1)
                     owner.report["recentFramesPerSecond"] = Math.Round((draws - lastReportDraws) / Stopwatch.GetElapsedTime(lastReport, now).TotalSeconds, 2);
-                if (draws > 1 && Environment.GetEnvironmentVariable("STARDUO_NATIVE_UI") != "0")
+                if (draws > 1 && LaunchSettings.NativeUi)
                     NativeFramesPerSecond((double)owner.report["recentFramesPerSecond"]!);
                 lastReport = now;
                 lastReportDraws = draws;
+            }
+            long statusNow = Stopwatch.GetTimestamp();
+            if (draws == 1 || justPlayable || (compactStatus ? Stopwatch.GetElapsedTime(lastStatusWrite,statusNow).TotalSeconds >= 10 : draws % 120 == 0))
+            {
+                lastStatusWrite = statusNow;
                 owner.report["draws"] = draws;
                 var game1 = owner.gameAssembly?.GetType("StardewValley.Game1");
                 var menu = game1?.GetField("activeClickableMenu", BindingFlags.Public | BindingFlags.Static)?.GetValue(null)
@@ -855,7 +866,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
                     if (!Maintenance && !owner.startupFailed) owner.diagnostics!.MarkHealthy();
                 }
                 owner.report["modDiagnostics"] = owner.diagnostics?.Current;
-                owner.Save("drawing");
+                owner.Save("drawing",compact:compactStatus);
             }
             base.Draw(gameTime);
         }

@@ -1,0 +1,140 @@
+diff --git a/MonoGame.Framework/Platform/Input/Keyboard.Default.cs b/MonoGame.Framework/Platform/Input/Keyboard.Default.cs
+--- a/MonoGame.Framework/Platform/Input/Keyboard.Default.cs
++++ b/MonoGame.Framework/Platform/Input/Keyboard.Default.cs
+@@ -11,19 +11,18 @@
+         static List<Keys> _keys;
+ 
+ #if IOS
+-        private static readonly Queue<List<Keys>> HostedKeys = new Queue<List<Keys>>();
+-        public static void QueueHostedKey(Keys key)
+-        {
+-            lock (HostedKeys) { HostedKeys.Enqueue(new List<Keys> { key }); HostedKeys.Enqueue(new List<Keys>()); }
+-        }
+-        internal static void AdvanceHostedKeys()
+-        {
+-            lock (HostedKeys) if (HostedKeys.Count>0) _keys=HostedKeys.Dequeue();
+-        }
++        public static void QueueHostedKey(Keys key) => HostedInputDevices.Pulse(key);
++        internal static void AdvanceHostedKeys() => HostedInputDevices.AdvanceKeys();
+ #endif
+         private static KeyboardState PlatformGetState()
+         {
++#if IOS
++            var state = HostedInputDevices.KeyboardFrame;
++            if (_keys != null) foreach (var key in _keys) state.InternalSetKey(key);
++            return state;
++#else
+             return new KeyboardState(_keys);
++#endif
+         }
+ 
+         internal static void SetKeys(List<Keys> keys)
+diff --git a/MonoGame.Framework/Platform/Input/Mouse.Default.cs b/MonoGame.Framework/Platform/Input/Mouse.Default.cs
+--- a/MonoGame.Framework/Platform/Input/Mouse.Default.cs
++++ b/MonoGame.Framework/Platform/Input/Mouse.Default.cs
+@@ -10,50 +10,18 @@
+     public static partial class Mouse
+     {
+ #if IOS
+-        private struct PointerSample
+-        {
+-            public int X, Y;
+-            public ButtonState Button;
+-            public bool Movement;
+-        }
+-        private static readonly object PointerGate = new object();
+-        private static readonly List<PointerSample> PointerSamples = new List<PointerSample>();
+-
+-        // Preserve press/release edges even when a native tap completes between
+-        // game updates. Repeated movement samples can share the latest position.
+         public static void QueuePointerInput(int x, int y, ButtonState button, bool movement)
+-        {
+-            lock (PointerGate)
+-            {
+-                var sample = new PointerSample { X = x, Y = y, Button = button, Movement = movement };
+-                if (movement && PointerSamples.Count > 0 && PointerSamples[PointerSamples.Count - 1].Movement)
+-                    PointerSamples[PointerSamples.Count - 1] = sample;
+-                else
+-                    PointerSamples.Add(sample);
+-            }
+-        }
++            => HostedInputDevices.QueuePointer(x, y, (int)button, movement);
+ 
+         internal static void AdvancePointerFrame()
+         {
+-            if (PrimaryWindow == null) return;
+-            lock (PointerGate)
+-            {
+-                if (PointerSamples.Count == 0) return;
+-                var sample = PointerSamples[0];
+-                PointerSamples.RemoveAt(0);
+-                PrimaryWindow.MouseState.X = sample.X;
+-                PrimaryWindow.MouseState.Y = sample.Y;
+-                PrimaryWindow.MouseState.LeftButton = sample.Button;
+-            }
++            if (PrimaryWindow != null) HostedInputDevices.AdvancePointer(ref PrimaryWindow.MouseState);
+         }
+ 
+         internal static void CancelPointerInput()
+         {
+-            lock (PointerGate)
+-            {
+-                PointerSamples.Clear();
+-                if (PrimaryWindow != null) PrimaryWindow.MouseState.LeftButton = ButtonState.Released;
+-            }
++            HostedInputDevices.CancelPointer();
++            if (PrimaryWindow != null) HostedInputDevices.AdvancePointer(ref PrimaryWindow.MouseState);
+         }
+ #endif
+         private static IntPtr PlatformGetWindowHandle()
+diff --git a/MonoGame.Framework/Platform/iOS/iOSGameView_Touch.cs b/MonoGame.Framework/Platform/iOS/iOSGameView_Touch.cs
+--- a/MonoGame.Framework/Platform/iOS/iOSGameView_Touch.cs
++++ b/MonoGame.Framework/Platform/iOS/iOSGameView_Touch.cs
+@@ -91,36 +91,41 @@
+ 		public override void TouchesBegan (NSSet touches, UIEvent evt)
+ 		{
+ 			base.TouchesBegan (touches, evt);
+-			FillTouchCollection (touches);
++			FillTouchCollection (touches, evt);
+ 		}
+ 
+ 		public override void TouchesEnded (NSSet touches, UIEvent evt)
+ 		{
+ 			base.TouchesEnded (touches, evt);
+-			FillTouchCollection (touches);
++			FillTouchCollection (touches, evt);
+ 		}
+ 
+ 		public override void TouchesMoved (NSSet touches, UIEvent evt)
+ 		{
+ 			base.TouchesMoved (touches, evt);
+-			FillTouchCollection (touches);
++			FillTouchCollection (touches, evt);
+ 		}
+ 
+ 		public override void TouchesCancelled (NSSet touches, UIEvent evt)
+ 		{
+ 			base.TouchesCancelled (touches, evt);
+-			FillTouchCollection (touches);
++			FillTouchCollection (touches, evt);
+ 		}
+ 		
+ 		// TODO: Review FillTouchCollection
+-		private void FillTouchCollection (NSSet touches)
++		private void FillTouchCollection (NSSet touches, UIEvent evt)
+ 		{
+ 			if (touches.Count == 0)
+ 				return;
+ 
+-			var touchesArray = touches.ToArray<UITouch> ();
++			if (HostedInputDevices.PointerEnabled && touches.Count == 1 && touches.AnyObject is UITouch pointer &&
++                    HostedInputDevices.HandleIndirect(this, pointer, evt)) return;
++
++            var touchesArray = touches.ToArray<UITouch> ();
+ 			for (int i = 0; i < touchesArray.Length; ++i) {
+ 				var touch = touchesArray [i];
++                if (HostedInputDevices.HandleIndirect(this, touch, evt)) continue;
++                if (touch.Phase == UITouchPhase.Began) HostedInputDevices.UseTouchOrController();
+ 
+ 				//Get position touch
+ 				var location = touch.LocationInView (touch.View);

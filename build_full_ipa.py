@@ -54,7 +54,10 @@ def main():
     target.add_argument('--windows-kit', action='store_true', help='Produce a Windows x64 kit with a portable device host')
     parser.add_argument('--windows10-compat', action='store_true', help='Use the Windows 10 compatibility launcher with --windows-kit')
     target.add_argument('--update-only', action='store_true', help='Reuse the game resources already installed on the device')
+    parser.add_argument('--aot-profile', choices=('game','bcl','all'), default='game', help='iOS managed runtime compilation profile')
     args = parser.parse_args()
+    if args.windows_kit and args.aot_profile == 'all':
+        parser.error('Portable Windows kits support --aot-profile game or bcl')
     if args.windows10_compat and not args.windows_kit:
         parser.error('--windows10-compat requires --windows-kit')
     if args.windows_kit and args.build_simulator:
@@ -99,7 +102,7 @@ def main():
     env = {**os.environ, 'StarDuoIosSdkVersion': host.ios,
            'DOTNET_ROOT': str(dotnet.parent), 'STARDUO_DOTNET_ROOT': str(dotnet.parent),
            'DOTNET_CLI_TELEMETRY_OPTOUT': '1', 'DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE': 'true'}
-    report = {'startedUtc': datetime.now(timezone.utc).isoformat(), 'gameDirectory': str(game),
+    report = {'aotProfile': args.aot_profile, 'startedUtc': datetime.now(timezone.utc).isoformat(), 'gameDirectory': str(game),
               'steamOriginalSHA256': original_hash, 'preparedDependencies': str(deps),
               'frameworkAssembly': str(framework), 'frameworkSHA256': digest(framework),
               'freshMachineBootstrapTested': False, 'physicalDeviceTested': False, 'steps': []}
@@ -204,7 +207,7 @@ def main():
             # Device builds execute the owner's map and sprite loops as native code.
             optimize_device_core = rid == 'ios-arm64' and not args.windows_kit
             command = [dotnet, verb, ROOT / 'PcCoreHost/PcCoreHost.csproj', '-c', 'Release', '-r', rid,
-                '--nologo', '-p:PrecompilePcCore=true', '-p:UseStarDuoNativeUI=true', '-p:BundlePrivateRuntime=true',
+                '--nologo', '-p:StarDuoAotProfile=' + args.aot_profile, '-p:PrecompilePcCore=true', '-p:UseStarDuoNativeUI=true', '-p:BundlePrivateRuntime=true',
                 *(['-p:PortablePcHost=true'] if args.windows_kit else []),
                 '-p:ApplicationDisplayVersion=' + args.version,
                 '-p:ApplicationVersion=' + str(args.build_number),

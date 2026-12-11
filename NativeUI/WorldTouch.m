@@ -1,4 +1,5 @@
 #import "Bridge.h"
+#import "DeviceInput.h"
 #import "WorldDrag.h"
 #include <math.h>
 #include <stdlib.h>
@@ -90,6 +91,9 @@ void starduo_toolbar_layout(float x,float y,float w,float h,float step,int count
     }
     return self;
 }
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch {
+    return !starduo_is_pointer(touch);
+}
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)recognizer {
     return recognizer!=_pinch||(_mode!=3&&_mode!=7&&starduo_native_pointer_mode()==1);
 }
@@ -161,7 +165,9 @@ void starduo_toolbar_layout(float x,float y,float w,float h,float step,int count
     _holding=NO;
 }
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    for(UITouch *touch in touches)if(![_active containsObject:touch])[_active addObject:touch];
+    if (starduo_route_pointer(self.superview, touches, event)) return;
+    for (UITouch *touch in touches)
+        if (!starduo_is_pointer(touch) && ![_active containsObject:touch]) [_active addObject:touch];
     _maxDirectTouches=MAX(_maxDirectTouches,_active.count);
     BOOL started=!_primary&&!_suppressRemaining;
     if(started){
@@ -219,6 +225,7 @@ void starduo_toolbar_layout(float x,float y,float w,float h,float step,int count
     [NSRunLoop.mainRunLoop addTimer:_holdTimer forMode:NSRunLoopCommonModes];
 }
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if (starduo_route_pointer(self.superview, touches, event)) return;
     if(_pinching||!_primary||_suppressRemaining)return;
     _last=[_primary locationInView:self];
     if(_mode==6){
@@ -287,8 +294,12 @@ void starduo_toolbar_layout(float x,float y,float w,float h,float step,int count
     if(primaryEnded&&_mode==7&&_active.count>0)_suppressRemaining=YES;
     if(_active.count==0){_mode=0;_suppressRemaining=_dragging=NO;if(!_cameraActive)_pinching=NO;}
 }
-- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {[self finishTouches:touches cancelled:NO];}
-- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {[self finishTouches:touches cancelled:YES];}
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if (!starduo_route_pointer(self.superview, touches, event)) [self finishTouches:touches cancelled:NO];
+}
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if (!starduo_route_pointer(self.superview, touches, event)) [self finishTouches:touches cancelled:YES];
+}
 - (void)resetInput {
     if(_mode==1)starduo_native_action("world.preview_cancel",0);
     if(_mode==1&&_dragging&&!_suppressRemaining)starduo_native_action("world.drag_end",1);

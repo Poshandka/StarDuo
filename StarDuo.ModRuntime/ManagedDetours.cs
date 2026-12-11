@@ -23,9 +23,22 @@ public static class ManagedDetours
     // A mod can make an otherwise fixed ore icon depend on its stack. Retain
     // normal icon invalidation for the session once its drawing path is patched.
     private static volatile bool inventoryIconDrawingPatched;
+    internal static string? CapacityPatch, SelectorPatch, BoundsPatch;
     internal static volatile bool InventoryCapacityPatched;
     internal static volatile bool DebrisTargetPatched;
+    internal static volatile bool DebrisMotionPatched;
+    internal static string? MotionPatch;
     internal static volatile bool DebrisPositionPatched;
+    public static bool PositionReadUnmodified => !DebrisPositionPatched;
+    private sealed record SpriteHooks(Delegate Chain, Func<bool> Idle);
+    private static volatile SpriteHooks? spriteHooks;
+    private static volatile bool spriteHooksModified;
+
+    public static bool InactiveSpriteDrawHooks(Delegate chain)
+    {
+        var hooks = spriteHooks;
+        return hooks != null && ReferenceEquals(chain, hooks.Chain) && !spriteHooksModified && hooks.Idle();
+    }
     public static bool InventoryIconDrawingPatched => inventoryIconDrawingPatched;
 
     public static MethodBase OriginalSource(MethodBase method)
@@ -59,6 +72,12 @@ public static class ManagedDetours
         Console.WriteLine($"[StarDuo detour] {method.DeclaringType?.FullName}.{method.Name} -> {target.Name}");
         var callback = target.CreateDelegate(slot.FieldType);
         var owner = method.DeclaringType?.FullName;
+        if (owner is "SDVRadiance.SpriteDrawRecorder" or "SDVRadiance.LocationDrawHook")
+            spriteHooksModified = true;
+        if (owner == "Microsoft.Xna.Framework.Graphics.SpriteBatch" && method.Name == "Draw"
+            && method.GetParameters() is { Length: 9 } parameters && parameters[6].ParameterType == typeof(float)
+            && parameters[1].ParameterType.FullName == "Microsoft.Xna.Framework.Vector2")
+            spriteHooks = RecognizeSpriteHooks(callback, patchInfo);
         if (owner == "StardewValley.Debris" && method.Name == "updateChunks"
             || (owner is "StardewValley.Network.NetPosition" or "StardewValley.Network.NetWorldState"
                     or "StardewValley.Game1" or "xTile.Map") && method.Name is
@@ -69,7 +88,21 @@ public static class ManagedDetours
             || ((owner is "Netcode.NetVector2" or "xTile.Dimensions.Size"
                     || owner?.StartsWith("Netcode.NetFieldBase`", StringComparison.Ordinal) == true)
                 && method.Name is ("Get" or "get_Value" or "get_Width" or "get_Height")))
+        {
+            BoundsPatch ??= owner+"."+method.Name;
             DebrisPositionPatched = true;
+        }
+        if (owner == "StardewValley.Network.NetPosition" && method.Name is ("set_X" or "set_Y")
+            || owner == "StardewValley.Debris" && method.Name is ("get_chunkFinalYLevel" or "get_item")
+            || owner == "Netcode.AbstractNetSerializable" && method.Name == "get_Dirty"
+            || owner == "Microsoft.Xna.Framework.Vector2" && method.Name is ("op_Inequality" or ".ctor")
+            || (owner is ("Netcode.NetVector2" or "Netcode.NetFloat" or "Netcode.NetBool" or "Netcode.NetInt")
+                || owner?.StartsWith("Netcode.NetFieldBase`", StringComparison.Ordinal) == true)
+                && method.Name is ("Get" or "Set" or "get_Value" or "canShortcutSet"))
+        {
+            MotionPatch ??= owner + "." + method.Name;
+            DebrisMotionPatched = true;
+        }
         if (method.DeclaringType?.FullName is ("StardewValley.Item" or "StardewValley.Object") &&
             method.Name is ("drawInMenu" or "DrawMenuIcons" or "DrawIconBar" or "AdjustMenuDrawForRecipes"))
             inventoryIconDrawingPatched = true;
@@ -77,12 +110,19 @@ public static class ManagedDetours
             ("couldInventoryAcceptThisItem" or "isInventoryFull" or "canStackWith" or "maximumStackSize"
              or "get_Stack" or "get_QualifiedItemId" or "get_ItemId" or "get_TypeDefinitionId" or "get_Items"
              or "get_MaxItems" or "get_Item" or "get_Count"))
+        {
+            CapacityPatch ??= owner+"."+method.Name;
             InventoryCapacityPatched = true;
+        }
         if (method.DeclaringType?.Assembly.GetName().Name == "Stardew Valley" && method.Name is
             ("isEssentialItem" or "shouldControlThis" or "findBestPlayer" or "playerInRange" or "GetAppliedMagneticRadius"
              or "get_StandingPixel" or "get_IsTemporary" or "get_IsMultiplayer" or "getAllFarmers" or "updateChunks"
-             or "get_chunksMoveTowardPlayer" or "get_itemQuality" or "get_IsLocalPlayer"))
+             or "get_chunksMoveTowardPlayer" or "get_itemQuality" or "get_IsLocalPlayer" or "approximatePosition"
+             or "get_Position" or "get_UniqueMultiplayerID" or "get_Chunks" or "get_IsMasterGame" or "canBeTrashed"))
+        {
+            SelectorPatch ??= owner+"."+method.Name;
             DebrisTargetPatched = true;
+        }
         if (method.Name == "DrawTile" && method.DeclaringType.FullName == "xTile.Display.XnaDisplayDevice"
             && method.DeclaringType.GetField("__StarDuo_SoleTileFilter", Members) is { } recognized)
             recognized.SetValue(null, IsSoleMarkedTileFilter(patchInfo) ? callback : null);
@@ -101,5 +141,32 @@ public static class ManagedDetours
             return false;
         return prefix.Name == "Prefix" && prefix.DeclaringType?.FullName == "DynamicShader.Core.Patches.MapTileDrawPatches"
             && prefix.DeclaringType.GetField("__StarDuo_HasTileCandidates", Members)?.IsLiteral == true;
+    }
+
+    private static SpriteHooks? RecognizeSpriteHooks(Delegate chain, object? info)
+    {
+        if (info == null || spriteHooksModified) return null;
+        Array? Patches(string kind) => info.GetType().GetField(kind, Members)?.GetValue(info) as Array;
+        static MethodInfo? Method(object? patch) =>
+            patch?.GetType().GetProperty("PatchMethod", Members)?.GetValue(patch) as MethodInfo;
+        foreach (var kind in new[] { "postfixes", "transpilers", "innerprefixes", "innerpostfixes" })
+            if (Patches(kind) is not { Length: 0 }) return null;
+        if (Patches("prefixes") is not { Length: 3 } prefixes || Patches("finalizers") is not { Length: 1 } finals
+            || Method(finals.GetValue(0)) is not { Name: "Draw_Finalizer" } final
+            || final.DeclaringType?.FullName != "SDVRadiance.SpriteDrawRecorder") return null;
+        var module = final.Module;
+        var expected = new HashSet<string>(StringComparer.Ordinal) {
+            "SDVRadiance.SpriteDrawRecorder.DrawFloatScale_Prefix",
+            "SDVRadiance.LocationDrawHook.SpriteBatchDraw_Prefix",
+            "SDVRadiance.LocationDrawHook.SpriteBatchDrawAsAsked_Prefix"
+        };
+        foreach (var patch in prefixes)
+            if (Method(patch) is not { } prefix || prefix.Module != module
+                || !expected.Remove(prefix.DeclaringType?.FullName + "." + prefix.Name)) return null;
+        // The checked loader emits this predicate only for the pinned DLL. A new
+        // chain (including a foreign prefix) has a distinct delegate identity.
+        var idle = module.GetType("SDVRadiance.LocationDrawHook")?.GetMethod("__StarDuo_FloatDrawIdle", Members);
+        return idle is { IsStatic: true, ReturnType: { } result } && result == typeof(bool) && idle.GetParameters().Length == 0
+            ? new SpriteHooks(chain, idle.CreateDelegate<Func<bool>>()) : null;
     }
 }

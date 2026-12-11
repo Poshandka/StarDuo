@@ -14,17 +14,46 @@ typedef struct {
 } StarDuoEGLContext;
 static EGLDisplay display=EGL_NO_DISPLAY;
 static EGLConfig config;
+static BOOL discardDefaultDepth;
+
+static BOOL chooseConfig(BOOL withoutDepth) {
+    const EGLint format[]={EGL_SURFACE_TYPE,EGL_WINDOW_BIT|EGL_PBUFFER_BIT,EGL_RENDERABLE_TYPE,EGL_OPENGL_ES3_BIT,
+        EGL_RED_SIZE,8,EGL_GREEN_SIZE,8,EGL_BLUE_SIZE,8,EGL_ALPHA_SIZE,8,
+        EGL_DEPTH_SIZE,withoutDepth?0:24,EGL_STENCIL_SIZE,withoutDepth?0:8,EGL_NONE};
+    EGLint count=0;
+    if(!withoutDepth)return eglChooseConfig(display,format,&config,1,&count)&&count==1;
+    // EGL treats zero as a minimum. Only a matching pair of actual zero sizes is the trial.
+    if(!eglChooseConfig(display,format,NULL,0,&count)||count<1)return NO;
+    EGLConfig *choices=calloc((size_t)count,sizeof(*choices));
+    if(!choices)return NO;
+    BOOL found=NO;
+    if(eglChooseConfig(display,format,choices,count,&count)){
+        for(EGLint i=0;i<count;i++){
+            EGLint depth=-1,stencil=-1;
+            if(eglGetConfigAttrib(display,choices[i],EGL_DEPTH_SIZE,&depth) &&
+               eglGetConfigAttrib(display,choices[i],EGL_STENCIL_SIZE,&stencil) && depth==0 && stencil==0){
+                config=choices[i];found=YES;break;
+            }
+        }
+    }
+    free(choices);
+    return found;
+}
 static BOOL configure(void) {
-    if(display!=EGL_NO_DISPLAY)return YES;
+    if(display!=EGL_NO_DISPLAY && config)return YES;
     const EGLint attributes[]={EGL_PLATFORM_ANGLE_TYPE_ANGLE,EGL_PLATFORM_ANGLE_TYPE_METAL_ANGLE,EGL_NONE};
     PFNEGLGETPLATFORMDISPLAYEXTPROC getDisplay=(void *)eglGetProcAddress("eglGetPlatformDisplayEXT");
     if(!getDisplay)return NO;
     display=getDisplay(EGL_PLATFORM_ANGLE_ANGLE,EGL_DEFAULT_DISPLAY,attributes);
-    EGLint major,minor,count;
+    EGLint major,minor;
     if(display==EGL_NO_DISPLAY||!eglInitialize(display,&major,&minor))return NO;
-    const EGLint format[]={EGL_SURFACE_TYPE,EGL_WINDOW_BIT|EGL_PBUFFER_BIT,EGL_RENDERABLE_TYPE,EGL_OPENGL_ES3_BIT,
-        EGL_RED_SIZE,8,EGL_GREEN_SIZE,8,EGL_BLUE_SIZE,8,EGL_ALPHA_SIZE,8,EGL_DEPTH_SIZE,24,EGL_STENCIL_SIZE,8,EGL_NONE};
-    return eglChooseConfig(display,format,&config,1,&count)&&count==1;
+    NSUserDefaults *settings=[NSUserDefaults standardUserDefaults];
+    discardDefaultDepth=[settings boolForKey:@"StarDuo.GLDiscardDepthStencil"];
+    if([settings boolForKey:@"StarDuo.GLNoDepth"]){
+        if(chooseConfig(YES))return YES;
+        NSLog(@"[StarDuo] EGL config with zero depth/stencil unavailable; using 24/8");
+    }
+    return chooseConfig(NO);
 }
 void *starduo_gl_create(void *shared) {
     if(!configure())return NULL;
@@ -52,7 +81,19 @@ int starduo_gl_make_current(void *raw){
     StarDuoEGLContext *value=raw;
     return eglMakeCurrent(display,value->surface,value->surface,value->context);
 }
-int starduo_gl_swap(void *raw){return eglSwapBuffers(display,((StarDuoEGLContext *)raw)->surface);}
+int starduo_gl_swap(void *raw){
+    if(discardDefaultDepth){
+        GLint draw=0,read=0;
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&draw);
+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&read);
+        glBindFramebuffer(GL_FRAMEBUFFER,0);
+        const GLenum attachments[]={GL_DEPTH,GL_STENCIL};
+        glInvalidateFramebuffer(GL_FRAMEBUFFER,2,attachments);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER,(GLuint)draw);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER,(GLuint)read);
+    }
+    return eglSwapBuffers(display,((StarDuoEGLContext *)raw)->surface);
+}
 int starduo_gl_interval(int interval){return eglSwapInterval(display,interval);}
 int starduo_gl_error(void){return eglGetError();}
 void starduo_gl_destroy(void *raw){

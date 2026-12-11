@@ -74,6 +74,48 @@
    "off": "0"
   },
   {
+   "env": "DM_FRAME_CAP",
+   "kind": "choice",
+   "section": "游戏",
+   "label": "绘制帧率上限",
+   "note": "降低绘制帧率能明显减少发热和耗电，游戏内时间仍按每秒 60 次更新。",
+   "default": "60",
+   "options": [
+    [
+     "60",
+     "60 帧"
+    ],
+    [
+     "40",
+     "40 帧（120Hz 屏幕，其他屏幕按 30）"
+    ],
+    [
+     "30",
+     "30 帧（省电）"
+    ]
+   ]
+  },
+  {
+   "env": "DM_MENU_FPS",
+   "kind": "toggle",
+   "section": "游戏",
+   "label": "菜单与对话降帧",
+   "note": "打开背包、箱子、商店、对话时按 30 帧绘制，钓鱼小游戏不受影响。",
+   "default": "1",
+   "on": "1",
+   "off": "0"
+  },
+  {
+   "env": "DM_ASYNC_READBACK",
+   "kind": "toggle",
+   "section": "游戏",
+   "label": "副屏异步回读",
+   "note": "让副屏在图像准备好后更新，减少钓鱼、日历和文字渲染时的等待。",
+   "default": "0",
+   "on": "1",
+   "off": "0"
+  },
+  {
    "env": "DM_WORLD_BUDGET",
    "kind": "choice",
    "section": "游戏",
@@ -100,6 +142,69 @@
     [
      "original",
      "原始分辨率"
+    ]
+   ]
+  },
+  {
+   "env": "DM_KBM",
+   "kind": "toggle",
+   "section": "操作",
+   "label": "键盘鼠标支持",
+   "note": "支持外接键盘。iPad 还可用鼠标和触控板，关闭后点击按触屏处理。",
+   "default": "1",
+   "on": "1",
+   "off": "0"
+  },
+  {
+   "env": "DM_KBM_HIDE_TOUCH",
+   "kind": "toggle",
+   "section": "操作",
+   "label": "使用键鼠时隐藏触控按键",
+   "note": "触摸屏幕或操作手柄即可恢复。",
+   "default": "1",
+   "on": "1",
+   "off": "0"
+  },
+  {
+   "env": "DM_POINTER_HIDE",
+   "kind": "toggle",
+   "section": "操作",
+   "label": "隐藏系统指针",
+   "note": "游戏画面显示游戏光标，副屏保留系统指针。",
+   "default": "1",
+   "on": "1",
+   "off": "0"
+  },
+  {
+   "env": "DM_SCROLL_GAIN",
+   "kind": "range",
+   "section": "操作",
+   "label": "滚轮灵敏度",
+   "note": "适用于鼠标滚轮和触控板滚动。",
+   "default": "1.0",
+   "min": 0.25,
+   "max": 4.0,
+   "step": 0.25
+  },
+  {
+   "env": "DM_ESC_ALT",
+   "kind": "choice",
+   "section": "操作",
+   "label": "Esc 替代键",
+   "note": "反引号在文字输入时保留原义。",
+   "default": "cmd-period",
+   "options": [
+    [
+     "cmd-period",
+     "⌘ + 句号"
+    ],
+    [
+     "grave",
+     "⌘ + 句号或反引号（`）"
+    ],
+    [
+     "off",
+     "关闭"
     ]
    ]
   },

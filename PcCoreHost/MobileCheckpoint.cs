@@ -67,7 +67,7 @@ internal sealed class MobileCheckpoint(MobileWorld world, Func<bool>? coveredSta
     public void Register()=>instance=this;
     public void Update(bool presentationReady)
     {
-        if(Environment.GetEnvironmentVariable("STARDUO_RECOVERY_MODE")=="1")return;
+        if(LaunchSettings.Recovery)return;
         if(restoring!=null){
             if(advanceLoad!=null && Game1.currentLoader!=null && Game1.gameMode==Game1.loadingMode){
                 // Each completed stage normally waits a whole display frame. Keep
@@ -99,15 +99,15 @@ internal sealed class MobileCheckpoint(MobileWorld world, Func<bool>? coveredSta
             // The mobile launcher uses -1 until the player chooses an action.
             bool resume = ResumeSelection > 0;
 #endif
-            if (Environment.GetEnvironmentVariable("STARDUO_INTEGRATION_TEST") == "1")
-                resume = ResumeSelection != 0 && Environment.GetEnvironmentVariable("STARDUO_MOBILE_RESUME_TEST") == "1";
+            if (LaunchSettings.IntegrationTest)
+                resume = ResumeSelection != 0 && LaunchSettings.MobileResumeTest;
             if (retry || resume) TryResume(retry || ResumeSelection == PreviousSelection);
         }
     }
     internal void QueuePrevious()=>previousQueued=true;
     public bool Save(string reason)
     {
-        if(Environment.GetEnvironmentVariable("STARDUO_RECOVERY_MODE")=="1")return false;
+        if(LaunchSettings.Recovery)return false;
         if(Saving||blockSaving||IsRestoring)return false;
         if(!MobileWorld.Ready||Game1.IsMultiplayer||Game1.eventUp||Game1.currentMinigame!=null||Game1.player.health<=0||SaveGame.IsProcessing)
         {Status=-1;return false;}
@@ -262,7 +262,7 @@ internal sealed class MobileCheckpoint(MobileWorld world, Func<bool>? coveredSta
     }
     public bool TryResume(bool earlier=false)
     {
-        if(Environment.GetEnvironmentVariable("STARDUO_RECOVERY_MODE")=="1")return false;
+        if(LaunchSettings.Recovery)return false;
         usingPrevious=earlier;
         bool loadStarted=false;
         try

@@ -36,9 +36,14 @@ internal static class DebrisBoundsPreparation
         il.Emit(OpCodes.Ret);
         il.Append(busy);
         il.Emit(OpCodes.Ret);
+        PreparePositionRead(module, il.Body.Method);
 
         debris.Body.SimplifyMacros();
-        try { InsertBoundsCheck(debris); }
+        try
+        {
+            InsertBoundsCheck(debris);
+            SettledDebrisPreparation.Insert(debris);
+        }
         finally { debris.Body.OptimizeMacros(); }
     }
 
@@ -47,6 +52,56 @@ internal static class DebrisBoundsPreparation
         var method = new MethodDefinition(name, MethodAttributes.Assembly | MethodAttributes.HideBySig, type.Module.TypeSystem.Boolean);
         type.Methods.Add(method);
         return method.Body.GetILProcessor();
+    }
+
+    private static void PreparePositionRead(ModuleDefinition module, MethodDefinition idle)
+    {
+        // The exact Steam implementation checks host pause, then polls an instance
+        // queue via a second generic getter. Both can cancel interpolation.
+        if (module.Mvid != new Guid("e2d77e0c-417e-41ec-b5ab-ab6e915ce317")) return;
+        var position = module.GetType("StardewValley.Network.NetPosition")?.Methods
+            .SingleOrDefault(m => m.Name == "Get" && !m.HasParameters && m.HasBody);
+        var baseRead = idle.DeclaringType.Methods.SingleOrDefault(m => m.Name == "Get" && !m.HasParameters && m.HasBody);
+        var game = module.GetType("StardewValley.Game1");
+        var mode = game?.Fields.SingleOrDefault(f => f.Name == "multiplayerMode"
+            && f.IsStatic && f.FieldType.MetadataType == MetadataType.Byte);
+        var singlePlayer = game?.Fields.SingleOrDefault(f => f.Name == "singlePlayer" && f.IsLiteral);
+        var code = position?.Body.Instructions;
+        var nested = baseRead?.Body.Instructions;
+        if (mode == null || singlePlayer?.HasConstant != true || Convert.ToInt32(singlePlayer.Constant) != 0
+            || code is not { Count: 8 } || nested is not { Count: 12 }
+            || code[0].Operand is not MethodReference { Name: "get_HostPaused" }
+            || code[1].Operand != code[5] || code[3].Operand is not FieldReference { Name: "Field" } field
+            || code[4].Operand is not MethodReference { Name: "CancelInterpolation" } cancel
+            || code[6].Operand is not MethodReference { Name: "Get" } inherited
+            || inherited.DeclaringType.GetElementType().FullName != idle.DeclaringType.FullName
+            || nested[1].Operand is not MethodReference { Name: "get_Paused" }
+            || nested[2].Operand != nested[7] || nested[6].Operand is not MethodReference { Name: "CancelInterpolation" }
+            || nested[10].Operand is not MethodReference { Name: "Get" } value) return;
+
+        var processor = position!.Body.GetILProcessor();
+        var stock = code[5];
+        var start = processor.Create(OpCodes.Ldsfld, mode);
+        // The host-paused path falls straight into the original base read after
+        // cancellation. Neither a queued pause/resume nor a patched accessor may
+        // bypass the original poll, including a callback which mutates the position.
+        processor.InsertBefore(stock, processor.Create(OpCodes.Br, stock));
+        code[1].Operand = start;
+        processor.InsertBefore(stock, start);
+        void Add(Instruction i) => processor.InsertBefore(stock, i);
+        Add(processor.Create(OpCodes.Brtrue, stock));
+        Add(processor.Create(OpCodes.Call, module.ImportReference(typeof(ManagedDetours)
+            .GetProperty(nameof(ManagedDetours.PositionReadUnmodified))!.GetMethod!)));
+        Add(processor.Create(OpCodes.Brfalse, stock));
+        Add(processor.Create(OpCodes.Ldarg_0));
+        Add(processor.Create(OpCodes.Call, new MethodReference(idle.Name, module.TypeSystem.Boolean,
+            inherited.DeclaringType) { HasThis = true }));
+        Add(processor.Create(OpCodes.Brfalse, stock));
+        Add(processor.Create(OpCodes.Ldarg_0));
+        Add(processor.Create(OpCodes.Ldfld, field));
+        Add(processor.Create(OpCodes.Callvirt, new MethodReference(value.Name, value.ReturnType,
+            cancel.DeclaringType) { HasThis = true }));
+        Add(processor.Create(OpCodes.Ret));
     }
 
     private static void InsertBoundsCheck(MethodDefinition update)

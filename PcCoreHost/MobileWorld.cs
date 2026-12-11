@@ -64,6 +64,8 @@ internal sealed class MobileWorld
     private int testFrames,testMovingFrames,testStoppedFrames,testStoppedRun,testMaxStoppedRun,testBeginTick,testEndTick,testLastSampleTick;
     private float testDistance,testStartZoom,testEndZoom;
     private int swings,selections;
+    private const double MovementBetweenAttacks = .25;
+    private double combatTravelSeconds;
     private double planMilliseconds;
     private readonly Queue<string> recentInputs=new();
     private void Trace(string value){recentInputs.Enqueue(ticks+":"+value);while(recentInputs.Count>8)recentInputs.Dequeue();}
@@ -147,7 +149,7 @@ internal sealed class MobileWorld
         }
         if(name=="world.preview_cancel"){pressedLocation=null;showPress=false;return true;}
         if(name=="stardew_auto_combat")
-        {AutoCombat=argument!=0;NSUserDefaults.StandardUserDefaults.SetBool(AutoCombat,"StarDuo.PcAutoCombat");return true;}
+        {combatTravelSeconds=0;AutoCombat=argument!=0;NSUserDefaults.StandardUserDefaults.SetBool(AutoCombat,"StarDuo.PcAutoCombat");return true;}
         if(name.StartsWith("camera."))
         {
             if(name=="camera.cancel")
@@ -304,6 +306,7 @@ internal sealed class MobileWorld
             input.DPad.Down==ButtonState.Pressed||input.DPad.Left==ButtonState.Pressed||input.DPad.Right==ButtonState.Pressed;
         if(manual)Cancel();
         if(!CanNavigate){
+            combatTravelSeconds=0;
             if(Game1.eventUp && (target!=null || tapSearch!=null || pending || held || dragging))Cancel();
             else {ClearTapSearch();pending=showPress=false;GamePad.SetHostedAssistance(Vector2.Zero);}
             return;
@@ -361,8 +364,11 @@ internal sealed class MobileWorld
             nextActorPlan=clock+.3;
             Request(target with{Tile=actor.TilePoint});
         }
+        bool steering = manual || Walking || tapDestination != null || dragging;
+        if (!steering) combatTravelSeconds = 0;
         if(Game1.player.CanMove&&!Game1.player.UsingTool)
         {
+            if (steering) combatTravelSeconds += dt;
             if(!manual&&Walking)Follow(dt);
             else if(!manual&&target!=null)
             {
@@ -373,7 +379,9 @@ internal sealed class MobileWorld
                     if((Perform(action)||action.FromApproach)&&!held)target=null;
                 }
             }
-            if(AutoCombat && (target==null||target.Action==Intent.Walk) &&
+            // Give steering real, movable simulation time between native weapon animations.
+            if(AutoCombat && (!steering || combatTravelSeconds >= MovementBetweenAttacks) && tapDestination==null &&
+                (target==null||target.Action==Intent.Walk) &&
                 input.Buttons.A==ButtonState.Released&&input.Buttons.X==ButtonState.Released)
                 Fight();
         }
@@ -493,6 +501,9 @@ internal sealed class MobileWorld
     private static bool HoldsPlacement(Target target)=>target.Input is SObject {Stack:>0} item && ReferenceEquals(Game1.player.ActiveObject,item);
     private static bool CanPlaceNow(Target target)=>HoldsPlacement(target) &&
         Utility.playerCanPlaceItemHere(Game1.currentLocation,target.Input,target.Tile.X*64+32,target.Tile.Y*64+32,Game1.player);
+    private static bool IsDescent(StardewValley.Locations.MineShaft mine, Point tile) =>
+        MapTile(tile) && mine.getTileIndexAt(tile, "Buildings", "mine") is 173 or 174;
+
     private static Target Classify(Vector2 point,bool quiet)
     {
         var tile=TileAt(point);
@@ -521,6 +532,10 @@ internal sealed class MobileWorld
             if(relative.X>=0 && relative.X<80 && relative.Y>=0 && relative.Y<96)
                 return new(mailbox,Intent.Check);
         }
+        // MineShaft.checkAction dispatches descending ladders (173) and shafts (174)
+        // by tile sheet, even when no Action property exists. Prefer them over loot.
+        if (Game1.currentLocation is StardewValley.Locations.MineShaft mine && IsDescent(mine, tile))
+            return new(tile, Intent.Check, Subject:mine, AllowNearbyExit:false);
         // Chunks also represent sparks and tool animations. Only target real loot.
         Chunk? closest=null;float nearest=32*32;
         foreach(var debris in Game1.currentLocation.debris){
@@ -619,6 +634,9 @@ internal sealed class MobileWorld
     }
     private static bool Valid(Target value)
     {
+        if (value.Subject is StardewValley.Locations.MineShaft mine)
+            return ReferenceEquals(mine, Game1.currentLocation) && Game1.locationRequest == null &&
+                !Game1.fadeToBlack && IsDescent(mine, value.Tile);
         if(value.Subject is Event festival)return ReferenceEquals(Game1.CurrentEvent,festival) &&
             (value.Actor==null || festival.actors.Contains(value.Actor));
         if(value.Subject is Chunk chunk)return Game1.currentLocation.debris.Any(d=>Collectible(d)&&d.Chunks.Contains(chunk));
@@ -1123,10 +1141,7 @@ internal sealed class MobileWorld
         if(NeedsTool(value.Action))
         {
             int slot=FindTool(value.Action);if(slot<0){held=false;Mark(value,false);return true;}
-            if(farmer.CurrentToolIndex!=slot){farmer.CurrentToolIndex=slot;selections++;}
-            swing=value with{Tile=tile};swingLocation=Game1.currentLocation;swingTool=farmer.CurrentTool;
-            farmer.lastClick=Center(tile);farmer.BeginUsingTool();
-            if(farmer.canReleaseTool)farmer.EndUsingTool();swings++;
+            StartTool(value,tile,slot);
             return true;
         }
         if(value.Action==Intent.Seed&&value.Input is SObject seed)
@@ -1158,15 +1173,29 @@ internal sealed class MobileWorld
         __result=true;
         return false;
     }
+    private void StartTool(Target value, Point tile, int slot)
+    {
+        var farmer=Game1.player;
+        if(farmer.CurrentToolIndex!=slot){farmer.CurrentToolIndex=slot;selections++;}
+        swing=value with{Tile=tile};swingLocation=Game1.currentLocation;swingTool=farmer.CurrentTool;
+        farmer.lastClick=Center(tile);farmer.BeginUsingTool();
+        if(farmer.canReleaseTool)farmer.EndUsingTool();
+        swings++;
+    }
     private void Fight()
     {
-        if(!WorldInput||held||Game1.player.UsingTool||!Game1.player.CanMove)return;
+        if(!WorldInput || held && target?.Action!=Intent.Walk || Game1.player.UsingTool || !Game1.player.CanMove)return;
         var position=Game1.player.getStandingPosition();Monster? nearest=null;float distance=112*112;
         foreach(var npc in Game1.currentLocation.characters)
-            if(npc is Monster {Health:>0} monster)
+            if(npc is Monster {Health:>0} monster && Distance(Game1.player.TilePoint,monster.TilePoint)<=1)
             {float d=Vector2.DistanceSquared(position,monster.getStandingPosition());if(d<distance){nearest=monster;distance=d;}}
-        if(nearest==null||FindTool(Intent.Weapon)<0)return;
-        var walk=target;Perform(new(nearest.TilePoint,Intent.Weapon,nearest,nearest));target=walk;
+        if(nearest==null)return;
+        int slot=FindTool(Intent.Weapon);
+        if(slot<0)return;
+        var tile=nearest.TilePoint;var from=Game1.player.TilePoint;
+        if(tile!=from)Game1.player.faceDirection(tile.X>from.X?1:tile.X<from.X?3:tile.Y>from.Y?2:0);
+        StartTool(new(tile,Intent.Weapon,nearest,nearest),tile,slot);
+        combatTravelSeconds=0;
     }
     private void Mark(Target value,bool allowed)
     {
@@ -1228,6 +1257,9 @@ internal sealed class MobileWorld
     }
     public static void ControllerTool()
     {
+#if !MACOS_PC_CORE
+        if (HostedInputDevices.Active) return; // A physical click uses exactly the selected tool.
+#endif
         if(current==null||!WorldInput||Game1.player.UsingTool)return;
         current.Cancel();
         var request=Classify(Game1.player.GetToolLocation(true),false);
@@ -1248,8 +1280,16 @@ internal sealed class MobileWorld
             b.X==ButtonState.Pressed||b.Y==ButtonState.Pressed||b.Start==ButtonState.Pressed||b.Back==ButtonState.Pressed||
             b.LeftShoulder==ButtonState.Pressed||b.RightShoulder==ButtonState.Pressed||
             d.Up==ButtonState.Pressed||d.Down==ButtonState.Pressed||d.Left==ButtonState.Pressed||d.Right==ButtonState.Pressed)
+        {
+#if !MACOS_PC_CORE
+            HostedInputDevices.UseTouchOrController();
+#endif
             Game1.options.gamepadControls=true;
+        }
+#if !MACOS_PC_CORE
+        else if (HostedInputDevices.Active) PcCompanion.MaintainKeyboardMode();
+#endif
     }
-    private static T? ReadField<T>(object owner,string name)=>owner.GetType().GetField(name,System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.Public|System.Reflection.BindingFlags.NonPublic)?.GetValue(owner) is T value?value:default;
+    private static T? ReadField<T>(object owner,string name) => LaunchSettings.Read<T>(owner,name,false);
 }
 #endif

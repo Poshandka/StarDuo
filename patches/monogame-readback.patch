@@ -1,0 +1,30 @@
+--- a/MonoGame.Framework/Graphics/Texture2D.cs
++++ b/MonoGame.Framework/Graphics/Texture2D.cs
+@@ -248,9 +248,11 @@
+         {
+             Rectangle checkedRect;
+             ValidateParams(level, arraySlice, rect, data, startIndex, elementCount, out checkedRect);
+             if (HostedScaled) { HostedTransfer(checkedRect, data, startIndex, elementCount, false); return; }
+-            PlatformGetData(level, arraySlice, checkedRect, data, startIndex, elementCount);
++            long started = HostedTimeline.Start();
++            try { PlatformGetData(level, arraySlice, checkedRect, data, startIndex, elementCount); }
++            finally { HostedTimeline.Finish(HostedTimeline.Kind.SyncReadback, started, checkedRect.Width, checkedRect.Height); }
+         }
+ 
+         /// <summary>
+         /// Retrieves the contents of the texture
+--- a/MonoGame.Framework/Graphics/GraphicsDevice.cs
++++ b/MonoGame.Framework/Graphics/GraphicsDevice.cs
+@@ -1421,9 +1421,11 @@
+                 throw new ArgumentException(string.Format("elementCount is not the right size, " +
+                                             "elementCount * sizeof(T) is {0}, but data size is {1} bytes.",
+                                             elementCount * tSize, dataByteSize), "elementCount");
+ 
+-            PlatformGetBackBufferData(rect, data, startIndex, elementCount);
++            long began = HostedTimeline.Start();
++            try { PlatformGetBackBufferData(rect, data, startIndex, elementCount); }
++            finally { HostedTimeline.Finish(HostedTimeline.Kind.SyncReadback, began, width, height); }
+         }
+ 
+         private static int GetElementCountArray(PrimitiveType primitiveType, int primitiveCount)
+         {

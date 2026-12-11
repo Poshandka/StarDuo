@@ -20,7 +20,7 @@ typedef struct {
     GLuint buffer;
     GLsync fence;
     size_t bytes;
-    int width,height;
+    int width,height,flipRows;
     int64_t token;
 } StarDuoReadback;
 
@@ -41,7 +41,7 @@ void starduo_readback_destroy(void *raw) {
     }
     free(reader);
 }
-int starduo_readback_begin(void *raw,int x,int y,int width,int height,int64_t token) {
+int starduo_readback_begin(void *raw,int x,int y,int width,int height,int64_t token,int flipRows,int boundTarget) {
     StarDuoReadback *reader=raw;
     if(!reader||reader->context!=eglGetCurrentContext())return -2;
     if(reader->fence)return 0;
@@ -59,7 +59,15 @@ int starduo_readback_begin(void *raw,int x,int y,int width,int height,int64_t to
     }
     glPixelStorei(GL_PACK_ALIGNMENT,4);glPixelStorei(GL_PACK_ROW_LENGTH,0);
     glPixelStorei(GL_PACK_SKIP_ROWS,0);glPixelStorei(GL_PACK_SKIP_PIXELS,0);
+    GLint readFramebuffer=0,drawFramebuffer=0;
+    if(boundTarget){
+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&readFramebuffer);
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&drawFramebuffer);
+        if(readFramebuffer!=drawFramebuffer)glBindFramebuffer(GL_READ_FRAMEBUFFER,drawFramebuffer);
+    }
     glReadPixels(x,y,width,height,GL_RGBA,GL_UNSIGNED_BYTE,(void *)0);
+    if(boundTarget && readFramebuffer!=drawFramebuffer)glBindFramebuffer(GL_READ_FRAMEBUFFER,readFramebuffer);
+    reader->flipRows=flipRows;
     reader->fence=glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE,0);
     glPixelStorei(GL_PACK_ALIGNMENT,alignment);glPixelStorei(GL_PACK_ROW_LENGTH,rowLength);
     glPixelStorei(GL_PACK_SKIP_ROWS,skipRows);glPixelStorei(GL_PACK_SKIP_PIXELS,skipPixels);
@@ -80,7 +88,8 @@ int starduo_readback_poll(void *raw,void *output,int capacity,int64_t *token) {
     const uint8_t *source=glMapBufferRange(GL_PIXEL_PACK_BUFFER,0,reader->bytes,GL_MAP_READ_BIT);
     if(!source){glBindBuffer(GL_PIXEL_PACK_BUFFER,(GLuint)previous);return -6;}
     size_t rowBytes=(size_t)reader->width*4;
-    for(int y=0;y<reader->height;y++)
+    if(!reader->flipRows)memcpy(output,source,reader->bytes);
+    else for(int y=0;y<reader->height;y++)
         memcpy((uint8_t *)output+y*rowBytes,source+(reader->height-y-1)*rowBytes,rowBytes);
     GLboolean intact=glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
     glBindBuffer(GL_PIXEL_PACK_BUFFER,(GLuint)previous);

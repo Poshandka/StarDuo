@@ -1,0 +1,71 @@
+--- a/MonoGame.Framework/Graphics/Texture2D.cs
++++ b/MonoGame.Framework/Graphics/Texture2D.cs
+@@ -175,14 +175,16 @@
+         /// <param name="rect">Area to modify</param>
+         /// <param name="data">New data for the texture</param>
+         /// <param name="startIndex">Start position of data</param>
+         /// <param name="elementCount"></param>
++        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+         public void SetData<T>(int level, int arraySlice, Rectangle? rect, T[] data, int startIndex, int elementCount) where T : struct
+         {
+             Rectangle checkedRect;
+             ValidateParams(level, arraySlice, rect, data, startIndex, elementCount, out checkedRect);
+             if (HostedScaled) { HostedTransfer(checkedRect, data, startIndex, elementCount, true); return; }
+             PlatformSetData(level, arraySlice, checkedRect, data, startIndex, elementCount);
++            if (HostedTimeline.Enabled) HostedCompanionMetrics.RecordUpload(System.Reflection.Assembly.GetCallingAssembly(), (long)elementCount * ReflectionHelpers.SizeOf<T>.Get());
+         }
+ 
+         /// <summary>
+         /// Changes the pixels of the texture
+@@ -192,8 +194,9 @@
+         /// <param name="rect">Area to modify</param>
+         /// <param name="data">New data for the texture</param>
+         /// <param name="startIndex">Start position of data</param>
+         /// <param name="elementCount"></param>
++        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+         public void SetData<T>(int level, Rectangle? rect, T[] data, int startIndex, int elementCount) where T : struct 
+         {
+             Rectangle checkedRect;
+             ValidateParams(level, 0, rect, data, startIndex, elementCount, out checkedRect);
+@@ -201,8 +204,9 @@
+             if (rect.HasValue)
+                 PlatformSetData(level, 0, checkedRect, data, startIndex, elementCount);
+             else
+                 PlatformSetData(level, data, startIndex, elementCount);
++            if (HostedTimeline.Enabled) HostedCompanionMetrics.RecordUpload(System.Reflection.Assembly.GetCallingAssembly(), (long)elementCount * ReflectionHelpers.SizeOf<T>.Get());
+         }
+ 
+         /// <summary>
+         /// Changes the texture's pixels
+@@ -210,27 +214,31 @@
+         /// <typeparam name="T"></typeparam>
+         /// <param name="data">New data for the texture</param>
+         /// <param name="startIndex">Start position of data</param>
+         /// <param name="elementCount"></param>
++		[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+ 		public void SetData<T>(T[] data, int startIndex, int elementCount) where T : struct
+         {
+             Rectangle checkedRect;
+             ValidateParams(0, 0, null, data, startIndex, elementCount, out checkedRect);
+             if (HostedScaled) { HostedTransfer(checkedRect, data, startIndex, elementCount, true); return; }
+             PlatformSetData(0, data, startIndex, elementCount);
++            if (HostedTimeline.Enabled) HostedCompanionMetrics.RecordUpload(System.Reflection.Assembly.GetCallingAssembly(), (long)elementCount * ReflectionHelpers.SizeOf<T>.Get());
+         }
+ 
+ 		/// <summary>
+         /// Changes the texture's pixels
+         /// </summary>
+         /// <typeparam name="T">New data for the texture</typeparam>
+         /// <param name="data"></param>
++		[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+ 		public void SetData<T>(T[] data) where T : struct
+ 		{
+             Rectangle checkedRect;
+             ValidateParams(0, 0, null, data, 0, data.Length, out checkedRect);
+             if (HostedScaled) { HostedTransfer(checkedRect, data, 0, data.Length, true); return; }
+             PlatformSetData(0, data, 0, data.Length);
++            if (HostedTimeline.Enabled) HostedCompanionMetrics.RecordUpload(System.Reflection.Assembly.GetCallingAssembly(), (long)data.Length * ReflectionHelpers.SizeOf<T>.Get());
+         }
+ 
+         /// <summary>
+         /// Retrieves the contents of the texture

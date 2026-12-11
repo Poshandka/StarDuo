@@ -13,7 +13,7 @@ namespace Microsoft.Xna.Framework.Graphics
         public void SetHostedWorldSize(int logicalWidth, int logicalHeight)
         {
             if (!(this is RenderTarget2D) || Format != SurfaceFormat.Color || LevelCount != 1 ||
-                logicalWidth < ActualWidth || logicalHeight < ActualHeight)
+                logicalWidth <= 0 || logicalHeight <= 0)
                 throw new ArgumentException("Expected a single-level RGBA world render target.");
             width = logicalWidth;
             height = logicalHeight;

@@ -43,7 +43,7 @@ namespace Microsoft.Xna.Framework
             steeringFrame = Sequence;
             QualityDecision = Thermal != 0 || warmHold ? "hold-temperature" :
                 heldScene == sceneEpoch && activeSeconds < retryAfter ? "hold-probe" :
-                Math.Min(RequestedHz,NextHz) < 60 ? "recover-rate-first" : "observing";
+                Math.Min(RequestedHz,NextHz) < TargetHz ? "recover-rate-first" : "observing";
             RadianceBudgetMs = budget;
             return ActiveWorkMs;
         }
@@ -73,6 +73,7 @@ namespace Microsoft.Xna.Framework
         private static double lastCompletedAt;
         // Completion-to-completion wall time. A callback without a game frame has no sample.
         public static double DeliveredIntervalMs { get; private set; }
+        public static int TargetHz { get; internal set; } = 60;
         public static double StableFullSeconds => stableFullSeconds;
         private static void ResetDelivery()
         {
@@ -84,8 +85,14 @@ namespace Microsoft.Xna.Framework
         private static bool probeSoft, thermalStartSoft, priorWindowValid;
         private static int probeViewWidth, probeViewHeight, viewWidth, viewHeight;
         private static int thermalViewWidth, thermalViewHeight;
-        private static double thermalAge;
-        private enum WarmTrial { Idle, Request, Observe, Fallback }
+        private static double thermalAge, actuatorAge;
+        private static long worldRequest, previousPixels;
+        private static int worldViewWidth, worldViewHeight, thermalTier;
+        private enum Actuator { None, Radiance, World }
+        private static Actuator actuator;
+        public static string ThermalActuator => actuator == Actuator.Radiance ? "radiance" : actuator == Actuator.World ? "world" : "none";
+        internal static bool FairTrialPending => warmTrial == WarmTrial.AwaitWorld || warmTrial == WarmTrial.Request || warmTrial == WarmTrial.Observe;
+        private enum WarmTrial { Idle, AwaitWorld, Request, Observe, Fallback }
         private static WarmTrial warmTrial;
         private static readonly Point[] effectTargets = new Point[6];
         public static Point EffectTarget(int kind) => effectTargets[kind];
@@ -102,8 +109,25 @@ namespace Microsoft.Xna.Framework
             priorWindowValid = false;
             probeEpoch = -1;
             heldScene = -1;
-            if (warmTrial == WarmTrial.Request || warmTrial == WarmTrial.Observe)
-                FairFallback("fair-world-target-changed");
+            if (FairTrialPending && warmTrial != WarmTrial.AwaitWorld)
+            {
+                // A change of zoom/orientation invalidates this experiment. Only the
+                // requested lower target at the same logical viewport can acknowledge it.
+                if (actuator == Actuator.World && worldRequest == Graphics.HostedWorldBudget.RequestId && worldRequest == Graphics.HostedWorldBudget.AppliedId &&
+                    worldViewWidth == Graphics.HostedWorldBudget.LogicalWidth && worldViewHeight == Graphics.HostedWorldBudget.LogicalHeight &&
+                    Graphics.HostedWorldBudget.Fit(worldViewWidth,worldViewHeight,thermalTier) ==
+                        new Point(Graphics.HostedWorldBudget.PixelWidth,Graphics.HostedWorldBudget.PixelHeight) &&
+                    (long)Graphics.HostedWorldBudget.PixelWidth * Graphics.HostedWorldBudget.PixelHeight < previousPixels)
+                {
+                    ThermalStepConfirmed = true;
+                    warmTrial = WarmTrial.Observe;
+                }
+                else
+                {
+                    ThermalStepConfirmed = false;
+                    FairFallback("fair-world-target-changed");
+                }
+            }
             ResetDelivery();
             ProbeEvidence = "inconclusive-world-target-changed";
         }
@@ -138,6 +162,8 @@ namespace Microsoft.Xna.Framework
         internal static void SevereHeat(bool critical)
         {
             warmHold = true;
+            ThermalStepConfirmed = false;
+            actuator = Actuator.None;
             warmTrial = WarmTrial.Fallback;
             ThermalCutRequested = false;
             stableFullSeconds = 0;
@@ -147,6 +173,16 @@ namespace Microsoft.Xna.Framework
         // Returns whether the existing Fair cadence ceiling must be applied. The
         // independent request is acknowledged only by an actual lower effect size
         // at a fixed viewport, or by the effective soft path switching.
+        internal static void HoldHeatAtCap(bool warm)
+        {
+            if (!warm) { ObserveFair(false,0); return; }
+            // During the nominal cooldown the physical sensor can already read zero.
+            // Retain the quality hold without initiating a world-budget trial under a user cap.
+            warmHold = true;
+            ThermalCutRequested = false;
+            ThermalDecision = "thermal-hold-at-cap";
+        }
+
         internal static bool ObserveFair(bool warm, double elapsed)
         {
             warmHold = warm;
@@ -154,53 +190,85 @@ namespace Microsoft.Xna.Framework
             if (!warm)
             {
                 warmTrial = WarmTrial.Idle;
+                actuator = Actuator.None;
                 ThermalStepConfirmed = false;
-                thermalAge = 0;
+                thermalAge = actuatorAge = 0;
                 ThermalDecision = Thermal > 0 ? "thermal-not-yet-sustained" : "nominal";
                 return false;
             }
             if (warmTrial == WarmTrial.Fallback) return true;
-            if (!RadianceSteering || !RadianceVisible || !(scaleSteers || softSteers))
-                return FairFallback("fair-controller-unavailable");
-            bool effectiveStep = viewWidth == thermalViewWidth && viewHeight == thermalViewHeight &&
-                (RadianceActualScale < thermalStartScale - .015f || (!thermalStartSoft && SoftEffective));
-            if (warmTrial == WarmTrial.Observe && !effectiveStep)
-            {
-                ThermalStepConfirmed = false;
-                return FairFallback("fair-step-no-longer-effective");
-            }
-            if (warmTrial == WarmTrial.Request && effectiveStep)
-            {
-                ThermalStepConfirmed = true;
-                warmTrial = WarmTrial.Observe;
-            }
-            // Capacity is required to request the cut. Once its last effective rung has
-            // landed, only loss of control or expiry of the original window ends observation.
-            if (warmTrial != WarmTrial.Observe && !CanReduceQuality) return FairFallback("fair-quality-floor");
             if (Thermal == 0)
             {
-                // The mobile thermal policy releases its latch after 30 nominal seconds.
                 ThermalDecision = "cooling-hold-cadence";
-                return true;
+                return false;
             }
+            thermalAge += Math.Max(0, elapsed);
+            actuatorAge += Math.Max(0, elapsed);
+            if (thermalAge >= 25) return FairFallback("fair-window-expired");
             if (warmTrial == WarmTrial.Idle)
             {
-                thermalAge = 0;
+                if (Graphics.HostedWorldBudget.Holding || !CanReduceQuality) return TryThermalWorld("fair-no-effective-quality-step");
+                actuator = Actuator.Radiance;
+                actuatorAge = 0;
                 thermalStartScale = RadianceActualScale;
                 thermalStartSoft = SoftEffective;
                 thermalViewWidth = viewWidth;
                 thermalViewHeight = viewHeight;
                 warmTrial = WarmTrial.Request;
             }
-            thermalAge += Math.Max(0, elapsed);
-            if (warmTrial == WarmTrial.Request && thermalAge >= 7.5) return FairFallback("fair-step-not-applied");
-            if (thermalAge >= 25) return FairFallback("fair-persisted-after-step");
+            if (actuator == Actuator.World)
+            {
+                if (warmTrial == WarmTrial.AwaitWorld) return TryThermalWorld("fair-world-not-available");
+                if (warmTrial == WarmTrial.Request && (!Graphics.HostedWorldBudget.Pending || actuatorAge >= 7.5))
+                    return FairFallback("fair-world-step-not-applied");
+                ThermalDecision = ThermalStepConfirmed ? "fair-world-applied-observe" : "fair-request-world-step";
+                return false;
+            }
+            if (!RadianceSteering || !RadianceVisible || !(scaleSteers || softSteers))
+                return TryThermalWorld("fair-controller-unavailable");
+            bool effective = viewWidth == thermalViewWidth && viewHeight == thermalViewHeight &&
+                (RadianceActualScale < thermalStartScale - .015f || (!thermalStartSoft && SoftEffective));
+            if (warmTrial == WarmTrial.Observe && !effective)
+                return TryThermalWorld("fair-step-no-longer-effective");
+            if (effective)
+            {
+                warmTrial = WarmTrial.Observe;
+                ThermalStepConfirmed = true;
+            }
+            else if (!CanReduceQuality || actuatorAge >= 7.5)
+                return TryThermalWorld("fair-radiance-step-unavailable");
             ThermalCutRequested = warmTrial == WarmTrial.Request;
             ThermalDecision = ThermalCutRequested ? "fair-request-quality-step" : "fair-applied-observe";
             return false;
         }
+
+        private static bool TryThermalWorld(string unavailableReason)
+        {
+            ThermalStepConfirmed = false;
+            if (Graphics.HostedWorldBudget.Holding)
+            {
+                if (warmTrial != WarmTrial.AwaitWorld) actuatorAge = 0;
+                if (actuatorAge >= 7.5) return FairFallback("fair-prior-world-step-timeout");
+                actuator = Actuator.World;
+                warmTrial = WarmTrial.AwaitWorld;
+                ThermalDecision = "fair-wait-prior-world-step";
+                return false;
+            }
+            if (!Graphics.HostedWorldBudget.Request(false)) return FairFallback(unavailableReason);
+            actuator = Actuator.World;
+            worldRequest = Graphics.HostedWorldBudget.RequestId;
+            thermalTier = Graphics.HostedWorldBudget.Tier;
+            worldViewWidth = Graphics.HostedWorldBudget.LogicalWidth;
+            worldViewHeight = Graphics.HostedWorldBudget.LogicalHeight;
+            previousPixels = (long)Graphics.HostedWorldBudget.PixelWidth * Graphics.HostedWorldBudget.PixelHeight;
+            actuatorAge = 0;
+            warmTrial = WarmTrial.Request;
+            ThermalDecision = "fair-request-world-step";
+            return false;
+        }
         private static bool FairFallback(string reason)
         {
+            ThermalCutRequested = false;
             warmTrial = WarmTrial.Fallback;
             ThermalDecision = reason;
             return true;
@@ -210,8 +278,8 @@ namespace Microsoft.Xna.Framework
         {
             if (Thermal != 0 || warmHold) QualityDecision = "hold-temperature";
             else if (heldScene == sceneEpoch && activeSeconds < retryAfter) QualityDecision = "hold-probe";
-            else if (Graphics.HostedWorldBudget.DeferEffectRaise) QualityDecision = "recover-world-budget-first";
-            else if (RequestedHz != 60 || NextHz != 60 || stableFullSeconds < 4) QualityDecision = "recover-rate-first";
+            else if (Graphics.HostedWorldBudget.DeferEffectRaise && (TargetHz >= 60 || Graphics.HostedWorldBudget.Holding || Graphics.HostedWorldBudget.MemoryHold)) QualityDecision = "recover-world-budget-first";
+            else if (RequestedHz != TargetHz || NextHz != TargetHz || stableFullSeconds < 4) QualityDecision = "recover-rate-first";
             else { QualityDecision = "allow-one-quality-step"; return true; }
             return false;
         }
@@ -219,7 +287,7 @@ namespace Microsoft.Xna.Framework
         public static bool AllowRadianceCut(double work)
         {
             if (ThermalCutRequested) { QualityDecision = "thermal-step"; return true; }
-            if (Graphics.HostedWorldBudget.Holding) { QualityDecision = "observe-world-budget"; return false; }
+            if (Graphics.HostedWorldBudget.Holding || actuator == Actuator.World && FairTrialPending) { QualityDecision = "observe-world-budget"; return false; }
             if (warmTrial == WarmTrial.Observe || warmTrial == WarmTrial.Fallback)
             { QualityDecision = "hold-after-thermal-decision"; return false; }
             if (heldScene == sceneEpoch && (activeSeconds < retryAfter || RequestedHz <= 0 ||
@@ -272,7 +340,7 @@ namespace Microsoft.Xna.Framework
             }
             if (comparable && !changed && probeController > RadianceControllerScale + .01f)
             {
-                bool canUndo = Thermal == 0 && !warmHold && RequestedHz == 60 && NextHz == 60 && stableFullSeconds >= 4;
+                bool canUndo = Thermal == 0 && !warmHold && RequestedHz == TargetHz && NextHz == TargetHz && stableFullSeconds >= 4;
                 ProbeEvidence = canUndo ? "no-improvement-effective-target-unchanged" : "no-improvement-effective-target-held";
                 return canUndo ? 0 : -1;
             }
@@ -296,7 +364,8 @@ namespace Microsoft.Xna.Framework
             ThermalCutRequested = warmHold = scaleSteers = softSteers = ThermalStepConfirmed = false;
             scene = null; ScenePhase = "loading"; sceneEpoch++;
             warmTrial = WarmTrial.Idle;
-            thermalAge = 0;
+            thermalAge = actuatorAge = 0;
+            actuator = Actuator.None;
             ResetDelivery();
             RadianceWorldBasis = 1;
             Thermal = -1; probeEpoch = -1;
@@ -308,7 +377,7 @@ namespace Microsoft.Xna.Framework
             int updates, double update, double draw, double dispatch, double present, double extraUpdate, double completedAt)
         {
             Sequence++;
-            bool active = HostedFramePacing.GameplayActive && gap > 0 && gap <= .12;
+            bool active = (HostedFramePacing.GameplayActive || HostedFramePacing.MenuCapActive) && gap > 0 && gap <= .12;
             if (active) activeSeconds += gap;
             bool changed = requested != next || (NextHz != 0 && requested != NextHz);
             if (changed) cadenceEpoch++;
@@ -333,7 +402,7 @@ namespace Microsoft.Xna.Framework
                     bool missed = ms > 1250d / requested;
                     missedFraction += weight * ((missed ? 1 : 0) - missedFraction);
                     comparedSeconds += interval;
-                    if (!missed && requested == 60 && deliveryMs < 18 && missedFraction < .08 && Thermal == 0 && !warmHold)
+                    if (!missed && requested == TargetHz && deliveryMs < 1080d / TargetHz && missedFraction < .08 && Thermal == 0 && !warmHold)
                         stableFullSeconds += interval;
                     else stableFullSeconds = 0;
                 }

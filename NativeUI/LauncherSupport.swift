@@ -2,6 +2,18 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
+func pcLauncherSettings(_ settings: [Setting], for idiom: UIUserInterfaceIdiom) -> [Setting] {
+    guard idiom == .pad else { return settings }
+    return settings.map { row in
+        guard row.env == "DM_WORLD_BUDGET" else { return row }
+        let options = [["auto", "自动（至少 1080p）"], ["1080", "固定 1080p"], ["original", "原始分辨率"]]
+        return Setting(env: row.env, kind: row.kind, label: row.label,
+                       note: "世界画面短边至少 1080 像素，保持当前视野。自动模式会按负载调整光影和帧率。重启游戏后生效。",
+                       def: row.def, section: row.section, options: options, min: row.min, max: row.max,
+                       step: row.step, on: row.on, off: row.off)
+    }
+}
+
 struct PcLauncherLayout<Header: View, Rows: View>: View {
     let settingsDisabled: Bool
     @ViewBuilder let header: (Bool) -> Header

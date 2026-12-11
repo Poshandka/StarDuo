@@ -73,7 +73,21 @@
     <NativeReference Include="$(StarDuoDependencyRoot)/ANGLE-a92df08/libEGL.xcframework"><Kind>Framework</Kind></NativeReference>
     <NativeReference Include="$(StarDuoDependencyRoot)/ANGLE-a92df08/libGLESv2.xcframework"><Kind>Framework</Kind></NativeReference>
   </ItemGroup>
-  <PropertyGroup Condition="'$(PrecompilePcCore)' == 'true' and '$(PrecompileRuntimeBcl)' == 'true'">
+  <PropertyGroup>
+    <StarDuoAotProfile Condition="'$(StarDuoAotProfile)' == '' and '$(PrecompileRuntimeBcl)' == 'true'">all</StarDuoAotProfile>
+    <StarDuoAotProfile Condition="'$(StarDuoAotProfile)' == ''">game</StarDuoAotProfile>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="StarDuoAotProfile" Value="$(StarDuoAotProfile)" />
+  </ItemGroup>
+  <Target Name="ValidateStarDuoAotProfile" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(StarDuoAotProfile)' != 'game' and '$(StarDuoAotProfile)' != 'bcl' and '$(StarDuoAotProfile)' != 'all'" Text="Unknown StarDuo AOT profile: $(StarDuoAotProfile)" />
+    <Error Condition="'$(PortablePcHost)' == 'true' and '$(StarDuoAotProfile)' == 'all'" Text="Portable hosts support game and bcl. The all profile precompiles private game assemblies." />
+  </Target>
+  <PropertyGroup Condition="'$(StarDuoAotProfile)' == 'bcl'">
+    <MtouchInterpreter>$(MtouchInterpreter),-System.Private.CoreLib,-System.Linq,-System.Collections,-System.Text.Json</MtouchInterpreter>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(StarDuoAotProfile)' == 'all'">
     <MtouchInterpreter>-all</MtouchInterpreter>
   </PropertyGroup>
   <Target Name="RequirePrivateGameBuildRoot" BeforeTargets="PrepareForBuild" Condition="'$(PrecompilePcCore)' == 'true'">

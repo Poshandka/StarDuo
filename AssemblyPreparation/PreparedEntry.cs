@@ -66,7 +66,10 @@ internal static class PreparedEntry
         var unpatched = il.Create(OpCodes.Nop);
         bool tileDraw = method.FullName == "System.Void xTile.Display.XnaDisplayDevice::DrawTile(xTile.Tiles.Tile,xTile.Dimensions.Location,System.Single)"
             && module.Assembly.Name.Name == "xTile";
-        if (tileDraw) il.Append(unpatched);
+        bool floatSprite = module.Assembly.Name.Name == "MonoGame.Framework" && type.FullName == "Microsoft.Xna.Framework.Graphics.SpriteBatch"
+            && method.Name == "Draw" && method.Parameters.Count == 9 && method.Parameters[1].ParameterType.FullName == "Microsoft.Xna.Framework.Vector2"
+            && method.Parameters[6].ParameterType.MetadataType == MetadataType.Single;
+        if (tileDraw || floatSprite) il.Append(unpatched);
         if (!constructorPostfix)
         {
             EmitArguments(il, method);
@@ -74,6 +77,19 @@ internal static class PreparedEntry
         }
         il.Emit(OpCodes.Ret);
         il.Append(patched);
+        if (floatSprite)
+        {
+            var dispatch = il.Create(OpCodes.Nop);
+            var runtime = new TypeReference("StarDuo.ModRuntime", "ManagedDetours", module, attributeConstructor.DeclaringType.Scope);
+            var idle = new MethodReference("InactiveSpriteDrawHooks", module.TypeSystem.Boolean, runtime);
+            idle.Parameters.Add(new ParameterDefinition(module.ImportReference(typeof(Delegate))));
+            il.Emit(OpCodes.Dup);
+            il.Emit(OpCodes.Call, idle);
+            il.Emit(OpCodes.Brfalse, dispatch);
+            il.Emit(OpCodes.Pop);
+            il.Emit(OpCodes.Br, unpatched);
+            il.Append(dispatch);
+        }
         if (tileDraw)
         {
             var tile = module.GetType("xTile.Tiles.Tile");

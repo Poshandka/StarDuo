@@ -1,4 +1,5 @@
 #import "Bridge.h"
+#import "DeviceInput.h"
 #import <GameController/GameController.h>
 #include "dm_input.h"
 #include "front.h"
@@ -402,8 +403,12 @@ int starduo_inventory_image(const void *pixels,int width,int height,int64_t revi
     return starduo_set_preview(data,width,height,revision);
 }
 void starduo_native_image(const char *rawKey,const void *pixels,int width,int height,int64_t revision) {
-    if(!pixels||width<=0||height<=0)return;
     NSString *key=[NSString stringWithUTF8String:rawKey];
+    if(!pixels||width<=0||height<=0){
+        NSArray *pending=[requests[key] copy];[requests removeObjectForKey:key];
+        for(void (^finish)(NSData *,NSUInteger,NSUInteger) in pending)finish(nil,0,0);
+        return;
+    }
     NSData *data=[NSData dataWithBytes:pixels length:(NSUInteger)width*height*4];
     if([key isEqual:@"__preview"]){
         starduo_set_preview(data,width,height,revision);
@@ -454,6 +459,7 @@ void starduo_native_resume_failure(int loadingStarted, StarDuoLauncherStart retr
     if(DMCompanionRemote.shared.clientMode){[DMCompanionRemote.shared image:key completion:completion];return;}
     NSDictionary *image=images[key];
     if(image){completion(image[@"data"],[image[@"w"] unsignedIntegerValue],[image[@"h"] unsignedIntegerValue]);return;}
+    if(!imageCallback){completion(nil,0,0);return;}
     if(!requests[key])requests[key]=[NSMutableArray new];
     [requests[key] addObject:[completion copy]];
     if(requests[key].count==1&&imageCallback)imageCallback(key.UTF8String);
@@ -495,6 +501,36 @@ int front_controls_full_canvas(void){return !companionVisible;}
 BOOL dm_canvas_half_turn(UIViewController *owner){return NO; /* UIKit owns the complete canvas orientation in this host. */}
 CGFloat dm_canvas_rotation(UIViewController *owner){return 0; /* Embedded views inherit the root orientation exactly once. */}
 
+// UITextField owns text, selection and IME composition. Physical GCKeyboard
+// transitions are a separate stream for XNA bindings and never generate characters.
+@interface SDGameTextField : UITextField
+@property(nonatomic) BOOL changingMarkedText;
+@property(nonatomic,copy) void (^tabHandler)(void);
+@end
+
+@implementation SDGameTextField
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event { return NO; }
+- (void)setMarkedText:(NSString *)text selectedRange:(NSRange)range {
+    self.changingMarkedText = YES;
+    [super setMarkedText:text selectedRange:range];
+    self.changingMarkedText = NO;
+}
+- (void)unmarkText {
+    [super unmarkText];
+    if (starduoDeviceEvent && !self.changingMarkedText)
+        [self sendActionsForControlEvents:UIControlEventEditingChanged];
+}
+- (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
+    UIKey *key = presses.anyObject.key;
+    if (self.tabHandler && !self.markedTextRange && presses.count == 1 &&
+        key.keyCode == UIKeyboardHIDUsageKeyboardTab && !(key.modifierFlags & UIKeyModifierCommand)) {
+        self.tabHandler();
+        return;
+    }
+    [super pressesBegan:presses withEvent:event];
+}
+@end
+
 @interface StarDuoCanvasController:UIViewController<UITextFieldDelegate>
 @property(nonatomic,strong)UIViewController *game,*companion;
 @property(nonatomic,strong)UIView *pad;
@@ -507,10 +543,58 @@ CGFloat dm_canvas_rotation(UIViewController *owner){return 0; /* Embedded views 
 @property(nonatomic)BOOL portrait;
 @property(nonatomic)NSInteger menuState;
 @property(nonatomic)CGSize lastSize;
-@property(nonatomic,strong)UITextField *textInput;
+@property(nonatomic,strong)SDGameTextField *textInput;
+@property(nonatomic,copy)NSString *committedText;
+@property(nonatomic,strong)SDDeviceInput *devices;
+@property(nonatomic)BOOL hideDeviceControls;
 @property(nonatomic)int64_t textSession;
 @end
 @implementation StarDuoCanvasController
+- (BOOL)canBecomeFirstResponder {return self.devices && !self.textInput.isFirstResponder;}
+- (void)restoreGameFocus {
+    if (!self.devices || self.textSession || self.presentedViewController || !self.view.window.isKeyWindow) return;
+    [self.devices connectKeyboard];
+    if (!self.isFirstResponder) [self becomeFirstResponder];
+}
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    [self restoreGameFocus];
+}
+- (BOOL)acceptsGameEscape {
+    return self.devices && starduoDeviceEvent && self.isFirstResponder &&
+        self.viewIfLoaded.window.isKeyWindow && !self.presentedViewController &&
+        !self.textSession && !self.textInput.isFirstResponder &&
+        UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+}
+- (BOOL)canPerformAction:(SEL)action withSender:(id)sender {
+    if (action == @selector(starduoEscape:)) return [self acceptsGameEscape];
+    return [super canPerformAction:action withSender:sender];
+}
+- (void)starduoEscape:(UIKeyCommand *)command {
+    if ([self acceptsGameEscape]) starduoDeviceEvent(SDEscapeCommand, 0, 0, 0);
+}
+- (BOOL)ownsKeyPresses:(NSSet<UIPress *> *)presses {
+    if (!self.devices || self.textSession || !self.isFirstResponder) return NO;
+    for (UIPress *press in presses) {
+        if (!press.key || (press.key.modifierFlags & UIKeyModifierCommand) != 0) return NO;
+    }
+    return YES;
+}
+- (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
+    if (!self.textSession && self.isFirstResponder) [self.devices observePresses:presses down:YES];
+    if (![self ownsKeyPresses:presses]) [super pressesBegan:presses withEvent:event];
+}
+- (void)pressesChanged:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
+    if (![self ownsKeyPresses:presses]) [super pressesChanged:presses withEvent:event];
+}
+- (void)pressesEnded:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
+    [self.devices observePresses:presses down:NO];
+    if (![self ownsKeyPresses:presses]) [super pressesEnded:presses withEvent:event];
+}
+- (void)pressesCancelled:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
+    [self.devices observePresses:presses down:NO];
+    if (![self ownsKeyPresses:presses]) [super pressesCancelled:presses withEvent:event];
+}
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations{return starduo_game_orientation_mask();}
 - (BOOL)shouldAutorotate{return YES;}
 - (BOOL)prefersStatusBarHidden{return YES;}
@@ -518,6 +602,17 @@ CGFloat dm_canvas_rotation(UIViewController *owner){return 0; /* Embedded views 
     [super viewDidLoad];self.view.backgroundColor=UIColor.blackColor;
     [self addChildViewController:self.game];[self.view addSubview:self.game.view];[self.game didMoveToParentViewController:self];
     [self.game.view addSubview:starduo_world_touch_view(self.game.view.bounds)];
+    if (starduoDeviceEvent) {
+        self.devices = [[SDDeviceInput alloc] initWithOwner:self gameView:self.game.view];
+        // The focus system can handle Escape without sending a GCKeyboard edge.
+        UIKeyCommand *escape = [UIKeyCommand keyCommandWithInput:UIKeyInputEscape
+            modifierFlags:0 action:@selector(starduoEscape:)];
+        escape.wantsPriorityOverSystemBehavior = YES;
+        escape.discoverabilityTitle = @"返回或关闭菜单";
+        [self addKeyCommand:escape];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(restoreGameFocus)
+            name:UIApplicationDidBecomeActiveNotification object:nil];
+    }
     self.companion=(__bridge_transfer UIViewController *)starduo_companion_controller();
     self.companion.view.hidden=YES;
     [self addChildViewController:self.companion];[self.view addSubview:self.companion.view];[self.companion didMoveToParentViewController:self];
@@ -550,7 +645,15 @@ CGFloat dm_canvas_rotation(UIViewController *owner){return 0; /* Embedded views 
         self.mirrorBackTop,
         [self.mirrorBack.heightAnchor constraintGreaterThanOrEqualToConstant:44]
     ]];
-    self.textInput=[[UITextField alloc]initWithFrame:CGRectMake(0,-100,1,1)];
+    self.textInput=[[SDGameTextField alloc]initWithFrame:CGRectMake(0,-100,1,1)];
+    if (self.devices) {
+        self.textInput.textColor = self.textInput.tintColor = UIColor.clearColor;
+        __weak StarDuoCanvasController *canvas = self;
+        self.textInput.tabHandler = ^{
+            [canvas textChanged];
+            action(@"native_text_tab", canvas.textSession);
+        };
+    }
     self.textInput.delegate=self;self.textInput.autocorrectionType=UITextAutocorrectionTypeNo;
     self.textInput.autocapitalizationType=UITextAutocapitalizationTypeNone;self.textInput.returnKeyType=UIReturnKeyDone;
     [self.textInput addTarget:self action:@selector(textChanged) forControlEvents:UIControlEventEditingChanged];
@@ -586,7 +689,15 @@ CGFloat dm_canvas_rotation(UIViewController *owner){return 0; /* Embedded views 
 - (void)suspend {
     dm_gamepad_reset();action(@"native_pointer_release",0);
 }
-- (void)textChanged {action([@"native_text/" stringByAppendingString:self.textInput.text?:@""],self.textSession);}
+- (void)textChanged {
+    NSString *text = self.textInput.text ?: @"";
+    if (self.devices) {
+        if (!self.textSession || self.textInput.changingMarkedText || self.textInput.markedTextRange ||
+            [self.committedText isEqualToString:text]) return;
+        self.committedText = text;
+    }
+    action([@"native_text/" stringByAppendingString:text],self.textSession);
+}
 - (void)finishText {[self.textInput resignFirstResponder];}
 - (void)textFieldDidEndEditing:(UITextField *)field {
     if(!self.textSession)return;
@@ -614,7 +725,15 @@ CGFloat dm_canvas_rotation(UIViewController *owner){return 0; /* Embedded views 
     [items addObjectsFromArray:@[[UIBarButtonItem flexibleSpaceItem],self.editingDone]];
     bar.items=items;
 }
-- (BOOL)textFieldShouldReturn:(UITextField *)field {[self finishText];return NO;}
+- (BOOL)textFieldShouldReturn:(UITextField *)field {
+    if (self.devices && GCKeyboard.coalescedKeyboard) {
+        if (field.markedTextRange || self.textInput.changingMarkedText) return NO;
+        [self textChanged];
+        action(@"native_text_return", self.textSession);
+    }
+    [self finishText];
+    return NO;
+}
 static UIAction *farmAction(NSString *title, NSString *command, NSString *stateKey, BOOL enabled) {
     UIAction *item=[UIAction actionWithTitle:title image:nil identifier:nil handler:^(UIAction *sender) {
         dm_gamepad_reset();
@@ -689,6 +808,8 @@ static UIMenu *farmHelpersMenu(void) {
     if(!CGSizeEqualToSize(size,self.lastSize)){NSLog(@"StarDuo canvas %@ portrait=%d",NSStringFromCGSize(size),portrait);self.lastSize=size;}
     self.portrait=portrait;CGFloat split=portrait?floor(size.height*.5):size.height;
     self.game.view.frame=CGRectMake(0,0,size.width,split);
+    // Give the hardware input method a visible, noninteractive candidate anchor.
+    if (self.devices) self.textInput.frame = CGRectMake(floor(size.width / 2), MAX(0, split - 64), 2, 24);
     hudLandscape=size.width>size.height;
     phoneLandscape=!supportsPortrait && hudLandscape;
     CGRect gameBounds=self.game.view.bounds;
@@ -709,7 +830,8 @@ static UIMenu *farmHelpersMenu(void) {
         }
         hudSafeUnit=unit;
     }
-    self.pad.hidden=!portrait && [NSUserDefaults.standardUserDefaults boolForKey:@"StarDuo.HideLandscapePad"];
+    self.pad.hidden=self.hideDeviceControls || (!portrait && [NSUserDefaults.standardUserDefaults boolForKey:@"StarDuo.HideLandscapePad"]);
+    self.settings.hidden=self.hideDeviceControls;
     [self refreshMenu];
     UIWindow *window=self.view.window;
     toolbarBottomFraction=0;
@@ -740,7 +862,7 @@ static UIMenu *farmHelpersMenu(void) {
 - (void)layoutHudActions {
     UIView *game=self.game.view;
     CGSize size=game.bounds.size;
-    BOOL valid=hudActions.halfWidth>0 && size.width>0 && size.height>0;
+    BOOL valid=!self.hideDeviceControls && hudActions.halfWidth>0 && size.width>0 && size.height>0;
     self.journalButton.hidden=!valid||!hudActionsVisible||!hudActions.hasQuest;
     self.gameMenuButton.hidden=!valid||!hudActionsVisible;
     if(!valid)return;
@@ -896,13 +1018,24 @@ void starduo_native_attach(void *rawController) {
     }
     if(game.parentViewController){[game willMoveToParentViewController:nil];[game.view removeFromSuperview];[game removeFromParentViewController];}
     StarDuoCanvasController *root=[StarDuoCanvasController new];root.game=game;rootController=root;
-    window.rootViewController=root;[window makeKeyAndVisible];
+    window.rootViewController=root;[window makeKeyAndVisible];[root restoreGameFocus];
 }
 void dm_gamepad_layout_editor(void){if(rootController)starduo_controls_editor((__bridge void *)rootController,((StarDuoCanvasController *)rootController).portrait);}
+void starduo_device_controls(int hide) {
+    StarDuoCanvasController *root=(StarDuoCanvasController *)rootController;
+    if (root.hideDeviceControls == (hide != 0)) return;
+    root.hideDeviceControls = hide != 0;
+    [root.view setNeedsLayout];
+}
 void starduo_native_keyboard_focus(int64_t session,const char *text) {
     StarDuoCanvasController *root=(StarDuoCanvasController *)rootController;if(!root)return;
-    if(session==0){root.textSession=0;[root.textInput resignFirstResponder];keyboardVisible=NO;return;}
+    if(session==0){
+        root.textSession=0;[root.textInput resignFirstResponder];keyboardVisible=NO;
+        [root restoreGameFocus];return;
+    }
     if(root.textSession==session)return;
-    root.textSession=session;root.textInput.text=[NSString stringWithUTF8String:text];
+    root.textSession=session;
+    root.committedText=[NSString stringWithUTF8String:text];
+    root.textInput.text=root.committedText;
     keyboardVisible=YES;[root.textInput becomeFirstResponder];
 }

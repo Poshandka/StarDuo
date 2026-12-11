@@ -392,37 +392,8 @@ static void PrepareDebrisTargets(ModuleDefinition module, TypeDefinition debris)
     var position = debris.Methods.SingleOrDefault(m => m.Name == "approximatePosition" && m.Parameters.Count == 0 && m.HasBody);
     if (update == null || position == null) return;
     var center = update.Body.Instructions.SingleOrDefault(i => i.Operand is MethodReference m && m.FullName == position.FullName);
-    var expires = debris.Fields.SingleOrDefault(f => f.Name == "timeBeforeReturnToDroppingPlayer" && f.FieldType.MetadataType == MetadataType.Int32);
-    if (center == null || expires == null) return;
-    update.Body.SimplifyMacros();
-    var readOwner = center.Next?.Next?.Next?.Next;
-    var native = readOwner?.Next?.Next;
-    var startPhysics = update.Body.Instructions.FirstOrDefault(i => i.Operand is FieldReference { Name: "chunks" }
-        && i.Next?.Operand is MethodReference { Name: "get_Count" } && i.Next.Next?.OpCode == OpCodes.Ldc_I4
-        && Equals(i.Next.Next.Operand, 1) && i.Next.Next.Next?.OpCode == OpCodes.Sub);
-    var loop = startPhysics?.Previous?.Previous?.Previous;
-    if (readOwner?.Operand is MethodReference { Name: "get_Value", DeclaringType.Name: "NetFarmerRef" }
-        && readOwner.Next.OpCode == OpCodes.Stloc && readOwner.Next.Operand is VariableDefinition farmer
-        && native?.Next?.Operand is MethodReference { Name: "isEssentialItem" }
-        && loop?.OpCode == OpCodes.Ldc_I4 && Equals(loop.Operand, 0) && loop.Next.OpCode == OpCodes.Stloc)
-    {
-        var il = update.Body.GetILProcessor();
-        // Timers have advanced, position was read and the previous collector was
-        // resolved. Only bypass the player search. Keep the game's entire chunk
-        // loop, extrapolation, collision, sinking, effects and removal unchanged.
-        void Before(Instruction i) => il.InsertBefore(native, i);
-        Before(il.Create(OpCodes.Ldloc, farmer));
-        Before(il.Create(OpCodes.Brtrue, native));
-        Before(il.Create(OpCodes.Ldarg_0));
-        Before(il.Create(OpCodes.Ldfld, expires));
-        Before(il.Create(OpCodes.Ldc_I4_0));
-        Before(il.Create(OpCodes.Bgt, native));
-        Before(il.Create(OpCodes.Ldarg_0));
-        Before(il.Create(OpCodes.Ldarg_2));
-        Before(il.Create(OpCodes.Call, module.ImportReference(typeof(DebrisCapacity).GetMethod(nameof(DebrisCapacity.HasNoCollector))!)));
-        Before(il.Create(OpCodes.Brtrue, loop));
-    }
-    update.Body.OptimizeMacros();
+    if (center == null) return;
+    PrepareSingleCollector(module, debris, update, center);
 
     // The shrink list enumerator skips null slots. Count exactly those elements
     // during the original traversal, in the same order; Count itself otherwise
@@ -445,6 +416,74 @@ static void PrepareDebrisTargets(ModuleDefinition module, TypeDefinition debris)
     count.Previous.OpCode = OpCodes.Nop; count.Previous.Operand = null;
     count.OpCode = OpCodes.Ldloc; count.Operand = size;
     position.Body.OptimizeMacros();
+}
+
+// Only the ordinary, unowned search reads this centre a second time. Keep
+// the original essential-item branch, grace timer and native per-chunk predicate.
+static void PrepareSingleCollector(ModuleDefinition module, TypeDefinition debris, MethodDefinition update, Instruction center)
+{
+    var finder = debris.Methods.SingleOrDefault(m => m.Name == "findBestPlayer" && m.Parameters.Count == 1);
+    var range = debris.Methods.SingleOrDefault(m => m.Name == "playerInRange" && m.Parameters.Count == 2);
+    if (finder == null || !finder.HasBody || range == null || finder.ReturnType.FullName != "StardewValley.Farmer") return;
+    // Mirror the native nearest-distance test even for non-finite coordinates.
+    var read = finder.Body.Instructions.FirstOrDefault(i => i.Operand is MethodReference { Name: "get_Position", DeclaringType.FullName: "StardewValley.Character" });
+    if (read?.Operand is not MethodReference playerPosition ||
+        read.Next?.Next?.Operand is not MethodReference { Name:"op_Subtraction", DeclaringType.FullName:"Microsoft.Xna.Framework.Vector2" } subtract ||
+        read.Next.Next.Next?.Next?.Next?.Operand is not MethodReference { Name:"LengthSquared", ReturnType.MetadataType:MetadataType.Single } squared ||
+        !finder.Body.Instructions.Any(i => i.OpCode==OpCodes.Ldc_R4 && Equals(i.Operand,float.MaxValue))) return;
+    var body = update.Body;
+    body.SimplifyMacros();
+    try
+    {
+        var calls = body.Instructions.Where(i => i.Operand is MethodReference m && m.FullName == finder.FullName).ToArray();
+        if (calls.Length != 2 || center.Next?.Operand is not VariableDefinition position ||
+            position.VariableType.FullName != range.Parameters[0].ParameterType.FullName) return;
+        var call = calls[1];
+        var entry = call.Previous?.Previous;
+        var store = call.Next;
+        if (entry?.OpCode != OpCodes.Ldarg || entry.Operand != body.ThisParameter ||
+            call.Previous.OpCode != OpCodes.Ldarg || call.Previous.Operand != update.Parameters[1] ||
+            store.OpCode != OpCodes.Stloc || store.Operand is not VariableDefinition farmer ||
+            farmer.VariableType.FullName != finder.ReturnType.FullName) return;
+
+        var il = body.GetILProcessor();
+        // Keep the original instruction as the entry label for all branches.
+        entry.OpCode = OpCodes.Nop;
+        entry.Operand = null;
+        var anchor = call.Previous;
+        var original = il.Create(OpCodes.Ldarg_0);
+        var outside = il.Create(OpCodes.Ldnull);
+        void Add(Instruction ins) => il.InsertBefore(anchor, ins);
+        Add(il.Create(OpCodes.Ldarg_0));
+        Add(il.Create(OpCodes.Ldarg_2));
+        Add(il.Create(OpCodes.Call, module.ImportReference(typeof(DebrisCapacity).GetMethod(nameof(DebrisCapacity.GetSingleFarmer))!)));
+        Add(il.Create(OpCodes.Castclass, finder.ReturnType));
+        Add(il.Create(OpCodes.Stloc, farmer));
+        Add(il.Create(OpCodes.Ldloc, farmer));
+        Add(il.Create(OpCodes.Brfalse, original));
+        Add(il.Create(OpCodes.Ldarg_0));
+        Add(il.Create(OpCodes.Ldloc, position));
+        Add(il.Create(OpCodes.Ldloc, farmer));
+        Add(il.Create(OpCodes.Call, range));
+        Add(il.Create(OpCodes.Brfalse, outside));
+        var difference = new VariableDefinition(position.VariableType);
+        body.Variables.Add(difference);
+        Add(il.Create(OpCodes.Ldloc, farmer));
+        Add(il.Create(OpCodes.Callvirt, playerPosition));
+        Add(il.Create(OpCodes.Ldloc, position));
+        Add(il.Create(OpCodes.Call, subtract));
+        Add(il.Create(OpCodes.Stloc, difference));
+        Add(il.Create(OpCodes.Ldloca, difference));
+        Add(il.Create(OpCodes.Call, squared));
+        Add(il.Create(OpCodes.Ldc_R4, float.MaxValue));
+        Add(il.Create(OpCodes.Bge_Un, outside));
+        Add(il.Create(OpCodes.Ldloc, farmer));
+        Add(il.Create(OpCodes.Br, store));
+        Add(outside);
+        Add(il.Create(OpCodes.Br, store));
+        Add(original);
+    }
+    finally { body.OptimizeMacros(); }
 }
 
 static void OptimizeEmptyLocationQueries(ModuleDefinition module, TypeDefinition location)

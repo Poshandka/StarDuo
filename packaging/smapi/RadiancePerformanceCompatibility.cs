@@ -232,7 +232,9 @@ public static class RadiancePerformanceCompatibility
             waterFill = OperatingSystem.IsIOS() && Verified(module) ? RewriteFarWaterFill(module) : skipped;
             status = status.Append(waterFill).ToArray();
         }
-        AppDomain.CurrentDomain.SetData("StarDuo.Optimization."+id,status);
-        return pacing == "applied" || screen == "applied" || waterFill == "applied";
+        string mineLighting = OperatingSystem.IsIOS() && Verified(module) ? MineLightingCompatibility.Rewrite(module, dynamic) : skipped;
+        if (dynamic) status = status.Append("not-applicable").ToArray();
+        AppDomain.CurrentDomain.SetData("StarDuo.Optimization."+id,status.Append(mineLighting).ToArray());
+        return pacing == "applied" || screen == "applied" || waterFill == "applied" || mineLighting == "applied";
     }
 }

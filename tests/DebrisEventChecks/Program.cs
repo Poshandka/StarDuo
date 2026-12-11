@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Reflection;
 using System.Runtime.Loader;
+using Microsoft.Xna.Framework;
 using Netcode;
 using StardewValley;
 using StardewValley.Network;
@@ -83,6 +84,41 @@ internal static class Checks
         events.Fire(true);
         Check(seen.SequenceEqual([true, false]) && incoming.Count == 0, "Reentrant event was lost");
         ExpectIdle(true);
+        // Drive the actual coordinate accessor. A due callback can change the
+        // coordinate synchronously, even on the first read of a stationary drop.
+        Game1.netWorldState ??= new NetRoot<NetWorldState>(new NetWorldState());
+        var world = Game1.netWorldState.Value;
+        var originalMode = Game1.multiplayerMode;
+        bool originalPause = world.IsPaused;
+        var initialPoint = new Vector2(7, 19);
+        var changedPoint = new Vector2(31, 47);
+        void MoveOnPause(bool paused) { if (paused) position.Field.Set(changedPoint); }
+        events.onEvent += MoveOnPause;
+        try
+        {
+            foreach (byte mode in new byte[] { 0, 1, 2 })
+            {
+                Game1.multiplayerMode = mode;
+                world.IsPaused = false;
+                position.Field.Set(initialPoint);
+                Check(position.Get() == initialPoint, "Idle position was stale");
+                seen.Clear();
+                Queue(true, root.Clock.GetLocalTick() + 1);
+                Check(position.Get() == initialPoint && incoming.Count == 1 && seen.Count == 0, "Future pause was consumed early");
+                root.TickTree();
+                Check(position.Get() == changedPoint && seen.SequenceEqual([true]), "Position read missed a pause callback's movement");
+                world.IsPaused = true;
+                Queue(false, 0);
+                Check(position.Get() == changedPoint && seen.SequenceEqual([true, false]) && incoming.Count == 0,
+                    "Host pause prevented delivery of a queued resume");
+            }
+        }
+        finally
+        {
+            events.onEvent -= MoveOnPause;
+            Game1.multiplayerMode = originalMode;
+            world.IsPaused = originalPause;
+        }
         Console.WriteLine($"Passed native event order, future delivery, pause/resume and reentrancy. Position guard present: {idle != null}.");
     }
 }

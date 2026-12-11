@@ -6,6 +6,18 @@ namespace Microsoft.Xna.Framework
     public sealed class HostedFramePacing
     {
         public static bool GameplayActive { get; set; }
+        public static int UserFrameCap { get; set; } = 60;
+        public static bool ReduceMenuRate { get; set; } = true;
+        private static long menuSince = -1;
+        internal static bool MenuCapActive { get; private set; }
+
+        public static void ObserveMenu(bool eligible, long milliseconds)
+        {
+            if (!eligible || !ReduceMenuRate) menuSince = -1;
+            else if (menuSince < 0) menuSince = milliseconds;
+            MenuCapActive = menuSince >= 0 && milliseconds - menuSince >= 250;
+        }
+
         internal bool SupportsForty { get; set; }
 
         private double window, busy, singleUpdateBusy;
@@ -14,13 +26,14 @@ namespace Microsoft.Xna.Framework
         private double retryFortyBudget, retrySixtyAfter;
         private int longGaps, unevenWindows;
         private bool temperatureLimited;
-        private double qualityWindow;
+        private double qualityWindow, worldRaiseHeadroom;
+        private bool worldWindowSpike;
         internal string Reason { get; private set; } = "full-rate";
 
         internal void Reset()
         {
             rate = 60;
-            qualityWindow = 0;
+            qualityWindow = worldRaiseHeadroom = 0;
             HostedFrameMetrics.WantsQualityTrial = false;
             Reason = "full-rate";
             temperatureLimited = false;
@@ -34,6 +47,7 @@ namespace Microsoft.Xna.Framework
         private void ClearWindow()
         {
             window = busy = singleUpdateBusy = 0;
+            worldWindowSpike = false;
             frames = draws = late = longGaps = overSixtyBudget = overFortyBudget = 0;
         }
 
@@ -42,6 +56,19 @@ namespace Microsoft.Xna.Framework
         {
             Graphics.HostedWorldBudget.Elapse(elapsed);
             bool warm = Graphics.HostedDynamicShader.WarmFrameLimit;
+            int userCap = UserFrameCap == 40 ? (SupportsForty ? 40 : 30) : UserFrameCap == 30 ? 30 : 60;
+            int cap = Math.Min(fullRate, MenuCapActive ? 30 : userCap);
+            HostedFrameMetrics.TargetHz = cap;
+            if (cap < fullRate)
+            {
+                Reset();
+                if (thermalInterval > 0) HostedFrameMetrics.SevereHeat(thermalInterval >= 45);
+                else HostedFrameMetrics.HoldHeatAtCap(warm);
+                int thermalCap = thermalInterval >= 45 ? 20 : thermalInterval > 0 || warm ? 30 : fullRate;
+                temperatureLimited = thermalInterval > 0 || warm;
+                Reason = MenuCapActive && userCap > 30 ? "menu-cap" : "user-cap";
+                return Math.Min(cap, thermalCap);
+            }
             if (thermalInterval > 0 || !GameplayActive || !fixedStep || fullRate != 60)
             {
                 Reset();
@@ -61,7 +88,7 @@ namespace Microsoft.Xna.Framework
             // Forty is an even cadence on a 120 Hz panel. Keep the simulation
             // ticking at 60 and let the existing workload checks fall back to 30.
             bool fairCeiling = HostedFrameMetrics.ObserveFair(warm, elapsed);
-            bool qualityAvailable = HostedFrameMetrics.CanReduceQuality;
+            bool qualityAvailable = !warm && HostedFrameMetrics.CanReduceQuality;
             int ceiling = fairCeiling ? (SupportsForty ? 40 : 30) : fullRate;
             if (rate > ceiling)
             {
@@ -84,6 +111,7 @@ namespace Microsoft.Xna.Framework
                 frames++;
                 if (drew) draws++;
                 if (!drew || elapsed > (rate == 40 ? 1.25 : 1.40) / rate) late++;
+                worldWindowSpike |= !drew || elapsed > step * 2;
                 if (elapsed > step * 2.5) longGaps++;
                 if (oneUpdateCost > step) overSixtyBudget++;
                 if (work > middle) overFortyBudget++;
@@ -97,6 +125,10 @@ namespace Microsoft.Xna.Framework
                     pressure = overloaded ? pressure + 1 : 0;
                     bool regular = delivered <= 1.08 / rate && late * 10 <= frames;
                     bool canDrawSixty = regular && singleUpdateBusy / Math.Max(1, draws) < step * .84 && overSixtyBudget * 10 <= frames;
+                    // Reserve headroom for bursts of pickups, explosives and uploads before buying more pixels.
+                    worldRaiseHeadroom = rate == fullRate && !warm && HostedFrameMetrics.Thermal == 0 &&
+                        regular && !worldWindowSpike && singleUpdateBusy / Math.Max(1,draws) < step * .70
+                        ? worldRaiseHeadroom + window : 0;
                     fullHeadroom = canDrawSixty ? fullHeadroom + 1 : 0;
                     // At 30 Hz a late callback can cost an entire extra refresh. If that
                     // cadence is already uneven, use a bounded trial to measure headroom.
@@ -111,7 +143,9 @@ namespace Microsoft.Xna.Framework
                         qualityWindow += window;
                     else if (regular) qualityWindow = 0;
                     HostedFrameMetrics.WantsQualityTrial = rate == 60 && qualityAvailable && !Graphics.HostedWorldBudget.Holding && pressure >= 2 && qualityWindow < 6;
-                    if (HostedFrameMetrics.WantsQualityTrial)
+                    if (warm && HostedFrameMetrics.FairTrialPending && rate == fullRate && pressure >= 2 && late * 2 < frames)
+                        Reason = "observing-thermal-step";
+                    else if (HostedFrameMetrics.WantsQualityTrial)
                         Reason = "quality-trial";
                     else if (rate == 60 && pressure >= 2 && !warm && Graphics.HostedWorldBudget.Holding)
                         Reason = "observing-world-budget";
@@ -150,15 +184,16 @@ namespace Microsoft.Xna.Framework
                     {
                         if (next < rate) retrySixtyAfter = 12;
                         Reason = next > rate ? "headroom-recovery" : qualityAvailable && rate == 60 ? "load-after-quality-trial" : "sustained-load";
-                        qualityWindow = 0;
+                        qualityWindow = worldRaiseHeadroom = 0;
                         rate = next;
                         unevenWindows = 0;
                         pressure = headroom = fullHeadroom = 0;
                     }
                     else if (rate == fullRate && !overloaded)
                     {
-                        bool restore=fullHeadroom>=12 && !warm && HostedFrameMetrics.Thermal==0 && HostedFrameMetrics.StableFullSeconds>=6 &&
+                        bool restore=worldRaiseHeadroom>=45 && fullHeadroom>=12 && !warm && HostedFrameMetrics.Thermal==0 && HostedFrameMetrics.StableFullSeconds>=6 &&
                             Graphics.HostedWorldBudget.Request(true);
+                        if (restore) worldRaiseHeadroom=0;
                         Reason=restore?"restore-world-budget":"full-rate";
                     }
                     ClearWindow();
@@ -167,6 +202,7 @@ namespace Microsoft.Xna.Framework
             else
             {
                 // Loading, pausing or changing displays is not sustained rendering pressure.
+                worldRaiseHeadroom = 0;
                 unevenWindows = 0;
                 pressure = headroom = fullHeadroom = 0;
                 ClearWindow();

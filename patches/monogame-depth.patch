@@ -1,0 +1,39 @@
+--- a/MonoGame.Framework/Platform/Graphics/States/DepthStencilState.OpenGL.cs
++++ b/MonoGame.Framework/Platform/Graphics/States/DepthStencilState.OpenGL.cs
+@@ -7,10 +7,24 @@
+ namespace Microsoft.Xna.Framework.Graphics
+ {
+     public partial class DepthStencilState
+     {
++        private static int recordedDefaultDepth;
+         internal void PlatformApplyState(GraphicsDevice device, bool force = false)
+         {
++            if (HostedTimeline.Enabled && recordedDefaultDepth == 0 && device.RenderTargetCount == 0 && !device.IsClearState(this) &&
++                (DepthBufferEnable || StencilEnable) && System.Threading.Interlocked.Exchange(ref recordedDefaultDepth, 1) == 0)
++            {
++                string caller = "unknown";
++                foreach (var frame in new System.Diagnostics.StackTrace(false).GetFrames())
++                {
++                    var assembly = frame.GetMethod()?.DeclaringType?.Assembly;
++                    if (assembly != null && assembly != typeof(DepthStencilState).Assembly)
++                    { caller = assembly.GetName().Name; break; }
++                }
++                System.Console.WriteLine("[StarDuo depth] default framebuffer: depth=" + DepthBufferEnable + " stencil=" + StencilEnable + " caller=" + caller);
++                HostedTimeline.Add(HostedTimeline.Kind.DefaultDepth, HostedTimeline.NameId(caller), DepthBufferEnable ? 1 : 0, StencilEnable ? 1 : 0);
++            }
+             if (force || this.DepthBufferEnable != device._lastDepthStencilState.DepthBufferEnable)
+             {
+                 if (!DepthBufferEnable)
+                 {
+--- a/MonoGame.Framework/Platform/Graphics/GraphicsDevice.OpenGL.cs
++++ b/MonoGame.Framework/Platform/Graphics/GraphicsDevice.OpenGL.cs
+@@ -353,8 +353,9 @@
+             for (int i = 0; i < _bufferBindingInfos.Length; i++)
+                 _bufferBindingInfos[i] = new BufferBindingInfo(null, IntPtr.Zero, 0, -1);
+         }
+         
++        internal bool IsClearState(DepthStencilState state) { return ReferenceEquals(clearDepthStencilState,state); }
+         private DepthStencilState clearDepthStencilState = new DepthStencilState { StencilEnable = true };
+ 
+         private void PlatformClear(ClearOptions options, Vector4 color, float depth, int stencil)
+         {

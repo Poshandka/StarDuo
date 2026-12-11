@@ -16,22 +16,28 @@ internal static class MobileCamera
     private const long WorldTextureBytes=2L*1920*1080*4;
     private static int preferredTier=-2;
     private static Point lastHud;
-    private static bool Budgeted => preferredTier>=0 || preferredTier==-1;
-    private static int ReadBudget()
+    private static void ConfigureWorldBudget()
     {
-        var value=Foundation.NSUserDefaults.StandardUserDefaults.StringForKey("launcher.DM_WORLD_BUDGET")
-            ??Environment.GetEnvironmentVariable("DM_WORLD_BUDGET");
-        return value switch { "720"=>0, "900"=>1, "1080"=>2, "original"=>-3, _=>-1 };
+        if (preferredTier != -2) return;
+        bool tablet = UIKit.UIDevice.CurrentDevice.UserInterfaceIdiom == UIKit.UIUserInterfaceIdiom.Pad;
+        HostedWorldBudget.FullHdMinimum = tablet;
+        var value = Foundation.NSUserDefaults.StandardUserDefaults.StringForKey("launcher.DM_WORLD_BUDGET")
+            ?? Environment.GetEnvironmentVariable("DM_WORLD_BUDGET");
+        preferredTier = value switch { "720" when !tablet => 0, "900" when !tablet => 1, "1080" => 2, "original" => -3, _ => -1 };
+        HostedWorldBudget.Automatic = preferredTier == -1;
     }
-    private static Point TargetSize(int width,int height) => Budgeted
-        ? HostedWorldBudget.Fit(width,height,preferredTier<0?HostedWorldBudget.Tier:preferredTier) : new Point(width,height);
+
+    private static Point TargetSize(int width, int height)
+    {
+        ConfigureWorldBudget();
+        return HostedWorldBudget.Fit(width, height, preferredTier == -1 ? HostedWorldBudget.Tier : preferredTier);
+    }
 
     private static void ApplyWorldBudget()
     {
         if(!installed || Game1.game1 is not { takingMapScreenshot:false } game || GameRunner.instance.gameInstances.Count!=1 ||
             game.screen is not { IsDisposed:false } world || game.uiScreen is not { IsDisposed:false } hud)return;
-        if(preferredTier==-2)preferredTier=ReadBudget();
-        HostedWorldBudget.Automatic=preferredTier==-1;
+        ConfigureWorldBudget();
         var device=world.GraphicsDevice;
         if(device.RenderTargetCount!=0 || !MobileWorld.WorldInput || Game1.activeClickableMenu!=null)return;
         var wanted=TargetSize(world.Width,world.Height);
@@ -41,13 +47,13 @@ internal static class MobileCamera
             ResizeWorldBuffer(game,device,new Point(window.Width,window.Height),world.Width,world.Height);
             world=game.screen;
         }
-        if(HostedWorldBudget.LogicalWidth!=world.Width || HostedWorldBudget.LogicalHeight!=world.Height ||
-            HostedWorldBudget.PixelWidth!=world.ActualWidth || HostedWorldBudget.PixelHeight!=world.ActualHeight ||
-            lastHud.X!=hud.ActualWidth || lastHud.Y!=hud.ActualHeight)
+        bool changed=HostedWorldBudget.LogicalWidth!=world.Width || HostedWorldBudget.LogicalHeight!=world.Height ||
+            HostedWorldBudget.PixelWidth!=world.ActualWidth || HostedWorldBudget.PixelHeight!=world.ActualHeight;
+        if(changed || lastHud.X!=hud.ActualWidth || lastHud.Y!=hud.ActualHeight)
         {
             lastHud=new Point(hud.ActualWidth,hud.ActualHeight);
             HostedWorldBudget.SetGeometry(world.Width,world.Height,world.ActualWidth,world.ActualHeight);
-            HostedFrameMetrics.WorldBudgetChanged();
+            if(changed)HostedFrameMetrics.WorldBudgetChanged();
             HostedTimeline.Add(HostedTimeline.Kind.WorldTargets,world.Width,world.Height,0);
             HostedTimeline.Add(HostedTimeline.Kind.WorldTargets,world.ActualWidth,world.ActualHeight,1);
             HostedTimeline.Add(HostedTimeline.Kind.WorldTargets,lastHud.X,lastHud.Y,2);
@@ -99,7 +105,7 @@ internal static class MobileCamera
     internal static void Update()
     {
         ApplyWorldBudget();
-        if(spare is not null && (!MobileWorld.WorldInput || Stopwatch.GetTimestamp()>=spareExpiry))
+        if(spare is not null && (HostedWorldBudget.MemoryHold || !MobileWorld.WorldInput || Stopwatch.GetTimestamp()>=spareExpiry))
             ReleaseSpare();
         if(location!=null && (!ReferenceEquals(location,Game1.currentLocation) ||
             committing && Math.Abs(Game1.options.zoomLevel-presentedZoom)<.0001f))Clear();
@@ -189,7 +195,7 @@ internal static class MobileCamera
         }
 
         long bytes=(long)current.ActualWidth*current.ActualHeight*4;
-        if(ScreenField is not null && !current.IsContentLost && bytes+(long)size.X*size.Y*4<=WorldTextureBytes)
+        if(!HostedWorldBudget.MemoryHold && ScreenField is not null && !current.IsContentLost && bytes+(long)size.X*size.Y*4<=WorldTextureBytes)
         {
             // The stock property setter disposes the previous target. Transfer
             // ownership first so the next pinch can reuse this world buffer.

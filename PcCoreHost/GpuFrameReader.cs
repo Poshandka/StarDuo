@@ -17,7 +17,7 @@ internal sealed class GpuFrameReader : IDisposable
     public object Diagnostic=>new {pending,queued,completed,contextChanges,errors,pixels=pixels.Length,
         issueMilliseconds=queued==0?0:issueMilliseconds/queued,copyMilliseconds=completed==0?0:copyMilliseconds/completed,
         maxIssueMilliseconds,maxCopyMilliseconds,polls};
-    public bool Begin(Rectangle crop,int backBufferHeight,long token)
+    public bool Begin(Rectangle crop,int surfaceHeight,long token, bool topOrigin = true, bool flipRows = true, bool boundTarget = false)
     {
         if(pending||disabled)return false;
         if(reader==IntPtr.Zero)reader=Create();
@@ -25,7 +25,10 @@ internal sealed class GpuFrameReader : IDisposable
         int length=checked(crop.Width*crop.Height);
         if(pixels.Length!=length)pixels=new Color[length];
         long start=Stopwatch.GetTimestamp();
-        int result=BeginNative(reader,crop.X,backBufferHeight-crop.Bottom,crop.Width,crop.Height,token);
+        int result=BeginNative(reader,crop.X,topOrigin ? surfaceHeight-crop.Bottom : crop.Y,crop.Width,crop.Height,token,flipRows ? 1 : 0,boundTarget ? 1 : 0);
+#if !MACOS_PC_CORE
+        if (HostedTimeline.Enabled) HostedTimeline.Finish(HostedTimeline.Kind.ReadbackIssue,start,crop.Width,crop.Height);
+#endif
         double elapsed=Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         if(result==1){queued++;issueMilliseconds+=elapsed;maxIssueMilliseconds=Math.Max(maxIssueMilliseconds,elapsed);pending=true;return true;}
         HandleFailure(result);return false;
@@ -37,6 +40,9 @@ internal sealed class GpuFrameReader : IDisposable
         fixed(Color* output=pixels)result=PollNative(reader,(IntPtr)output,checked(pixels.Length*4),out token);
         polls++;double elapsed=Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         if(result==0)return false;
+#if !MACOS_PC_CORE
+        if(result==1 && HostedTimeline.Enabled) HostedTimeline.Finish(HostedTimeline.Kind.ReadbackReady,start,pixels.Length,token);
+#endif
         pending=false;
         if(result==1){completed++;copyMilliseconds+=elapsed;maxCopyMilliseconds=Math.Max(maxCopyMilliseconds,elapsed);return true;}
         HandleFailure(result);return false;
@@ -53,7 +59,7 @@ internal sealed class GpuFrameReader : IDisposable
         reader=IntPtr.Zero;pending=disabled=false;pixels=[];
     }
     [DllImport("__Internal",EntryPoint="starduo_readback_create")] private static extern IntPtr Create();
-    [DllImport("__Internal",EntryPoint="starduo_readback_begin")] private static extern int BeginNative(IntPtr reader,int x,int y,int width,int height,long token);
+    [DllImport("__Internal",EntryPoint="starduo_readback_begin")] private static extern int BeginNative(IntPtr reader,int x,int y,int width,int height,long token,int flipRows,int boundTarget);
     [DllImport("__Internal",EntryPoint="starduo_readback_poll")] private static extern int PollNative(IntPtr reader,IntPtr output,int bytes,out long token);
     [DllImport("__Internal",EntryPoint="starduo_readback_destroy")] private static extern void Destroy(IntPtr reader);
 }

@@ -50,6 +50,12 @@ def prepare_sources(downloads, deps, env):
     apply_patch(framework, 'monogame-audio-voices.patch', env)
     shutil.copyfile(ROOT/'packaging/monogame/HostedTimeline.cs', framework/'MonoGame.Framework/HostedTimeline.cs')
     apply_patch(framework, 'monogame-world-target.patch', env)
+    apply_patch(framework, 'monogame-readback.patch', env)
+    apply_patch(framework, 'monogame-depth.patch', env)
+    apply_patch(framework, 'monogame-uploads.patch', env)
+    apply_patch(framework, 'monogame-input.patch', env)
+    shutil.copyfile(ROOT/'packaging/monogame/HostedInputDevices.cs', framework/'MonoGame.Framework/HostedInputDevices.cs')
+    shutil.copyfile(ROOT/'packaging/monogame/HostedCompanionMetrics.cs', framework/'MonoGame.Framework/HostedCompanionMetrics.cs')
     shutil.copyfile(ROOT/'packaging/monogame/HostedWorldTarget.cs', framework/'MonoGame.Framework/Graphics/HostedWorldTarget.cs')
     shutil.copyfile(ROOT/'packaging/monogame/HostedWorldBudget.cs', framework/'MonoGame.Framework/Graphics/HostedWorldBudget.cs')
     shutil.copyfile(ROOT/'packaging/monogame/HostedDynamicShader.cs', framework/'MonoGame.Framework/Graphics/HostedDynamicShader.cs')
@@ -69,6 +75,7 @@ def prepare_sources(downloads, deps, env):
     shutil.copyfile(ROOT/'packaging/smapi/RadianceWeatherCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/RadianceWeatherCompatibility.cs')
     shutil.copyfile(ROOT/'packaging/smapi/RadiancePerformanceCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/RadiancePerformanceCompatibility.cs')
     shutil.copyfile(ROOT/'packaging/smapi/RadianceScreenSpaceCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/RadianceScreenSpaceCompatibility.cs')
+    shutil.copyfile(ROOT/'packaging/smapi/MineLightingCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/MineLightingCompatibility.cs')
     shutil.copyfile(ROOT/'AssemblyPreparation/PreparedEntry.cs', smapi/'src/SMAPI/Framework/ModLoading/PreparedEntry.cs')
     unzip(downloads['harmony'],deps/'harmony',prefix=False,keep=['lib/net6.0/0Harmony.dll'])
     unzip(downloads['angle'],deps/'ANGLE-a92df08',prefix=False)
@@ -155,7 +162,15 @@ def main():
                         help='Build the Windows 10 x64 compatibility kit with --windows-kit')
     parser.add_argument('--icon', type=Path, help='Use this artwork for the current build')
     parser.add_argument('--cache',type=Path,default=Path.home()/'Library/Caches/StarDuoBuilder')
+    parser.add_argument('--build-report', type=Path, help='Keep a private copy of the iOS build verification JSON')
+    parser.add_argument('--aot-profile', choices=('game','bcl','all'), default='game', help='iOS managed runtime compilation profile')
     args = parser.parse_args()
+    if args.windows_kit and args.aot_profile == 'all':
+        parser.error('Portable Windows kits support --aot-profile game or bcl')
+    if args.desktop and args.build_report:
+        parser.error('--build-report applies to the iOS host')
+    if args.desktop and args.aot_profile != 'game':
+        parser.error('--aot-profile applies to iOS hosts')
     if args.windows10_compat and not args.windows_kit:
         parser.error('--windows10-compat requires --windows-kit')
     if sys.version_info < (3, 12):
@@ -187,6 +202,9 @@ def main():
         name = f'Stardew-{version}.ipa'
     cache = args.cache.expanduser().resolve()
     output = (args.output or Path.home()/'Downloads'/name).expanduser().resolve()
+    report_out = args.build_report.expanduser().resolve() if args.build_report else None
+    if report_out and (report_out == output or report_out.exists() or report_out.is_relative_to(ROOT) or report_out.is_relative_to(game.parent)):
+        parser.error('Choose a new private report file outside the source and Steam folders')
     if output.suffix.lower() != Path(name).suffix or output.exists():
         parser.error('Choose a new output path ending in ' + Path(name).suffix)
     if any(path.is_relative_to(folder) for path in (cache,output) for folder in (ROOT,game.parent)):
@@ -223,7 +241,7 @@ def main():
                   else 'Compiling for iPhone and iPad, then checking the IPA', flush=True)
             result = work/'Delivery'/name
             run([sys.executable,ROOT/'build_full_ipa.py','--game',game,'--dependencies',deps,'--dotnet',dotnet,
-                 '--ui-source',sources[0],'--work-dir',work,'--output',result,
+                 '--aot-profile',args.aot_profile,'--ui-source',sources[0],'--work-dir',work,'--output',result,
                  *(['--windows-kit'] if args.windows_kit else ['--update-only'] if args.update_only else []),
                  *(['--windows10-compat'] if args.windows10_compat else [])],cwd=ROOT,env=env)
             if args.windows_kit:
@@ -232,6 +250,9 @@ def main():
                 extend_windows_kit(result,complete,run_dir/'desktop',dotnet,game,cache,env,
                                    windows10_compat=args.windows10_compat)
                 result=complete
+        if report_out:
+            report_out.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+            deliver(work/'full-build-verification.json',report_out)
         deliver(result,output)
     except BaseException:
         print(f'Local build logs: {run_dir}/build.log and {work}/Logs',file=sys.stderr)

@@ -99,8 +99,21 @@ internal sealed class MobileShader
             rewrite.Invoke(renderer,[batch,0,groundRule]);
     }
 
+    internal static bool AsyncCompanionReadback { get; private set; }
+    private static long nextSettingsCheck;
+    private static string? Setting(string key) =>
+        NSUserDefaults.StandardUserDefaults.StringForKey("launcher." + key) ?? Environment.GetEnvironmentVariable(key);
+
     internal static void UpdateThermal(Game game,bool suspended)
     {
+        long now = Environment.TickCount64;
+        if (now >= nextSettingsCheck)
+        {
+            nextSettingsCheck = now + 2000;
+            HostedFramePacing.UserFrameCap = Setting("DM_FRAME_CAP") switch { "40" => 40, "30" => 30, _ => 60 };
+            AsyncCompanionReadback = Setting("DM_ASYNC_READBACK") == "1";
+            HostedFramePacing.ReduceMenuRate = Setting("DM_MENU_FPS") != "0";
+        }
         if(suspended || !game.IsActive || !MobileWorld.Ready)
         {
             nextTemperatureCheck=0;
@@ -109,7 +122,6 @@ internal sealed class MobileShader
             HostedDynamicShader.WarmFrameLimit=false;
             return;
         }
-        long now=Environment.TickCount64;
         if(now>=nextTemperatureCheck)
         {
             var thermal = NSProcessInfo.ProcessInfo.ThermalState;
@@ -118,8 +130,7 @@ internal sealed class MobileShader
             HostedDynamicShader.MinimumDrawIntervalMilliseconds=budget.MinimumDrawMilliseconds;
             // A loaded but temporarily inactive/manual Radiance controller cannot
             // acknowledge a heat request. Keep the host fallback available.
-            HostedDynamicShader.WarmFrameLimit=budget.WarmFrameLimit && (Current != null || HostedFrameMetrics.RadianceVisible ||
-                AppDomain.CurrentDomain.GetData("StarDuo.Optimization.phuicmt.SDVRadiance") != null);
+            HostedDynamicShader.WarmFrameLimit=budget.WarmFrameLimit;
             nextTemperatureCheck=now+2000;
         }
     }
