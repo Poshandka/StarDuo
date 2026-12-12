@@ -134,6 +134,7 @@ def main():
         prepared.mkdir()
         instrumented = prepared / 'instrumented.dll'
         run('prepare-original-game', [dotnet, preparation, 'instrument', inputs / 'Stardew Valley.dll', instrumented])
+        report['debrisSites'] = json.loads((logs / 'prepare-original-game.log').read_text())['debrisSites']
         serializers = work / 'Serializers'
         run('generate-save-serializers', [sys.executable, ROOT / 'prepare_xml_startup.py', '--game-inputs', inputs, '--output', serializers])
         xml_serializers = serializers / 'bin/Release/net10.0/StarDuo.GameXmlSerializers.dll'

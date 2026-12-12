@@ -1258,7 +1258,15 @@ internal sealed class MobileWorld
     public static void ControllerTool()
     {
 #if !MACOS_PC_CORE
-        if (HostedInputDevices.Active) return; // A physical click uses exactly the selected tool.
+        if (HostedInputDevices.Active)
+        {
+            // Keep native tool selection, reach, charging and object removal.
+            // Do not turn a world click into a touch action or a synthetic swing.
+            if (HostedInputDevices.HardwarePointerActive && WorldInput && Game1.activeClickableMenu == null &&
+                MobileCamera.AlignMousePress(Game1.input.GetMouseState(),primary:true))
+                Game1.wasMouseVisibleThisFrame = true;
+            return;
+        }
 #endif
         if(current==null||!WorldInput||Game1.player.UsingTool)return;
         current.Cancel();
@@ -1281,15 +1289,23 @@ internal sealed class MobileWorld
             b.LeftShoulder==ButtonState.Pressed||b.RightShoulder==ButtonState.Pressed||
             d.Up==ButtonState.Pressed||d.Down==ButtonState.Pressed||d.Left==ButtonState.Pressed||d.Right==ButtonState.Pressed)
         {
-#if !MACOS_PC_CORE
-            HostedInputDevices.UseTouchOrController();
-#endif
+            // The hosted sample has already arbitrated held vs. fresh input.
             Game1.options.gamepadControls=true;
         }
 #if !MACOS_PC_CORE
         else if (HostedInputDevices.Active) PcCompanion.MaintainKeyboardMode();
 #endif
     }
+#if !MACOS_PC_CORE
+    // This is the mouse state actually accepted by the game, including any
+    // SMAPI filtering or delay. A keyboard/action-button press must not aim.
+    public static void HardwareAction(MouseState __1)
+    {
+        if (HostedInputDevices.HardwarePointerActive && WorldInput && Game1.activeClickableMenu==null &&
+            MobileCamera.AlignMousePress(__1))
+            Game1.wasMouseVisibleThisFrame=true;
+    }
+#endif
     private static T? ReadField<T>(object owner,string name) => LaunchSettings.Read<T>(owner,name,false);
 }
 #endif

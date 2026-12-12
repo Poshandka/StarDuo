@@ -12,12 +12,16 @@ internal sealed partial class PcCompanion
     {
         internal readonly GpuFrameReader Reader = new();
         internal RenderTarget2D? Surface;
-        internal Action<Color[], int>? Deliver;
+        internal ImageLease Lease;
+        internal bool Busy => Lease.Busy;
         internal Rectangle Region;
-        internal Action? Abandon;
+        internal long Started;
+        internal Func<Color[],int,int,bool>? Deliver;
+        internal Func<int,int>? SliceBytes;
+        internal Action<int,bool>? Abandon;
         internal RenderTarget2D Target(GraphicsDevice device, int width, int height)
         {
-            if (Reader.Pending) throw new InvalidOperationException("Readback still owns the surface");
+            if (Busy || Reader.Pending) throw new InvalidOperationException("Readback still owns the surface");
             if (Surface == null || Surface.Width != width || Surface.Height != height || Surface.GraphicsDevice != device)
             {
                 Surface?.Dispose();
@@ -26,31 +30,106 @@ internal sealed partial class PcCompanion
             }
             return Surface;
         }
-        internal void Retire()
+        internal void Clear()
         {
-            if (Deliver == null) return;
-            bool ready = Reader.TryRead(out _);
-            if (!ready && Reader.Pending) return;
-            var deliver = Deliver;
-            var abandon = Abandon;
+            Lease = default;
             Deliver = null;
+            SliceBytes = null;
             Abandon = null;
-            if (ready) deliver(Reader.Pixels, Region.Width);
-            else abandon?.Invoke();
+        }
+        internal void Retire(PcCompanion owner, ref ImageCompletionBudget budget)
+        {
+            if (!Busy) return;
+            int bytes = Region.Width * Region.Height * 4;
+            if (!Lease.Copied)
+            {
+                if (!budget.CanSpend(bytes,Stopwatch.GetTimestamp())) return;
+                if (!Reader.TryRead(out _))
+                {
+                    if (Reader.Pending) return;
+                    owner.Fallback("fence");
+                    try { Abandon?.Invoke(Lease.Index,Lease.Valid(owner.imageEpoch)); }
+                    finally { Clear(); }
+                    return;
+                }
+                Lease.Copied = true;
+                budget.Copied += bytes;
+            }
+            // No publication from a previous page, rotation or application session.
+            // A stale keyed image must still release the native request.
+            while (Busy)
+            {
+                if (this != owner.orientationRead && (!owner.AsyncImages || !Lease.Valid(owner.imageEpoch)))
+                {
+                    budget.Discarded += Lease.Count - Lease.Index;
+                    try { Abandon?.Invoke(Lease.Index, Lease.Valid(owner.imageEpoch)); }
+                    finally { Clear(); }
+                    return;
+                }
+                int size = SliceBytes?.Invoke(Lease.Index) ?? bytes;
+                if (!budget.CanSpend(size,Stopwatch.GetTimestamp())) return;
+                if (Deliver!(Reader.Pixels,Region.Width,Lease.Index))
+                {
+                    budget.Published += size;
+                    budget.Slices++;
+                    if (HostedTimeline.Enabled) imageStats.MaxLatencyMs = Math.Max(imageStats.MaxLatencyMs,Stopwatch.GetElapsedTime(Started).TotalMilliseconds);
+                }
+                else budget.Discarded++;
+                Lease.Advance();
+            }
+            Clear();
         }
         public void Dispose()
         {
             Reader.Dispose();
             Surface?.Dispose();
             Surface = null;
-            Deliver = null;
-            Abandon = null;
+            Clear();
         }
     }
 
     private readonly ReadStream fishRead = new(), calendarRead = new(), mapRead = new(), labelRead = new(), headRead = new(), orientationRead = new();
     private static readonly bool verifyReadback = Environment.GetEnvironmentVariable("STARDUO_PREVIEW_VERIFY") == "1";
     private bool orientationStarted, orientationFailed, imageModeWasOn;
+    private ReadStream[]? images;
+    private int nextImage, lastImageWidth, lastImageHeight;
+    private string? imageFailure;
+    private sealed class CompletionStats
+    {
+        public int Frames { get; set; }
+        public int Issues { get; set; }
+        public int Slices { get; set; }
+        public int Discarded { get; set; }
+        public int DeferredFrames { get; set; }
+        public int PeakStreams { get; set; }
+        public int PeakRequests { get; set; }
+        public long CopyBytes { get; set; }
+        public long PublishBytes { get; set; }
+        public double TotalMs { get; set; }
+        public double MaxMs { get; set; }
+        public double MaxLatencyMs { get; set; }
+        public Dictionary<string,int> Failures { get; } = new();
+    }
+    private static CompletionStats imageStats = new();
+    internal static object TakeImageStats()
+    {
+        var stats = imageStats;
+        imageStats = new();
+        var c = instance;
+        return new { requested=MobileShader.AsyncCompanionReadback, active=c?.ReadyToIssue == true,
+            reason=c?.imageFailure ?? (!MobileShader.AsyncCompanionReadback ? "off" :
+                c == null ? "unattached" : c.orientationRead.Busy ? "verifying" : "enabled"),
+            pending=c?.images?.Count(x => x.Busy) ?? 0, completion=stats };
+    }
+    private void Fallback(string reason)
+    {
+        if (HostedTimeline.Enabled) imageStats.Failures[reason] = imageStats.Failures.GetValueOrDefault(reason) + 1;
+        if (!orientationFailed) Console.WriteLine("[StarDuo readback] " + reason + "; reverting to synchronous images");
+        imageFailure ??= reason;
+        orientationFailed = true;
+        previewPage = -1;
+        dirty = true;
+    }
     private string? displayedCalendar;
     private long lastFishingIssue;
     private int imageEpoch;
@@ -65,10 +144,18 @@ internal sealed partial class PcCompanion
     private void BeginImageFrame()
     {
         bool enabled = MobileShader.AsyncCompanionReadback;
-        if (!enabled && !imageModeWasOn && fishRead.Deliver == null && calendarRead.Deliver == null &&
-            mapRead.Deliver == null && labelRead.Deliver == null && headRead.Deliver == null && orientationRead.Deliver == null) return;
+        if (!enabled && !imageModeWasOn && (images == null || !Array.Exists(images,static s => s.Busy))) return;
+        images ??= [orientationRead,fishRead,calendarRead,mapRead,labelRead,headRead];
         if (enabled != imageModeWasOn) { imageEpoch++; imageModeWasOn = enabled; displayedCalendar = null; }
         int clients = (localVisible ? 1 : 0) | (remoteVisible ? 2 : 0);
+        var viewport = GraphicsDevice.Viewport;
+        if (lastImageWidth != viewport.Width || lastImageHeight != viewport.Height)
+        {
+            lastImageWidth = viewport.Width;
+            lastImageHeight = viewport.Height;
+            imageEpoch++;
+            displayedCalendar = null;
+        }
         if (lastImagePage != page || lastImageClients != clients || lastImageMenu != Game1.activeClickableMenu
             || lastImageFarmer != Game1.player || lastImageLocation != Game1.currentLocation)
         {
@@ -79,8 +166,41 @@ internal sealed partial class PcCompanion
             lastImagePage = page;
             lastImageClients = clients;
         }
-        orientationRead.Retire();
-        fishRead.Retire(); calendarRead.Retire(); mapRead.Retire(); labelRead.Retire(); headRead.Retire();
+        long start = Stopwatch.GetTimestamp();
+        var budget = new ImageCompletionBudget(start);
+        int busy = 0, deferred = 0, firstDeferred = -1;
+        for (int i = 0; i < images.Length; i++)
+        {
+            int index = (nextImage + i) % images.Length;
+            var stream = images[index];
+            if (!stream.Busy) continue;
+            busy++;
+            stream.Retire(this,ref budget);
+            if (stream.Busy && (stream.Lease.Copied || !budget.CanSpend(stream.Region.Width*stream.Region.Height*4,Stopwatch.GetTimestamp())))
+            {
+                deferred++;
+                if (firstDeferred < 0) firstDeferred = index;
+            }
+        }
+        nextImage = firstDeferred < 0 ? (nextImage+1)%images.Length : firstDeferred;
+        if (HostedTimeline.Enabled)
+        {
+            imageStats.PeakRequests = Math.Max(imageStats.PeakRequests,imageRequests.Count);
+            if (busy > 0)
+            {
+                double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                imageStats.Frames++;
+                imageStats.PeakStreams = Math.Max(imageStats.PeakStreams,busy);
+                imageStats.TotalMs += ms;
+                imageStats.MaxMs = Math.Max(imageStats.MaxMs,ms);
+                imageStats.CopyBytes += budget.Copied;
+                imageStats.PublishBytes += budget.Published;
+                imageStats.Slices += budget.Slices;
+                imageStats.Discarded += budget.Discarded;
+                if (deferred > 0) imageStats.DeferredFrames++;
+                HostedTimeline.Finish(HostedTimeline.Kind.ImageCompletion,start,budget.Published,busy);
+            }
+        }
         if (!visible || !AsyncImages)
         {
             ReleaseIdle(fishRead); ReleaseIdle(calendarRead); ReleaseIdle(mapRead); ReleaseIdle(labelRead); ReleaseIdle(headRead);
@@ -94,7 +214,7 @@ internal sealed partial class PcCompanion
 
     private static void ReleaseIdle(ReadStream stream)
     {
-        if (stream.Surface != null && stream.Deliver == null) stream.Dispose();
+        if (stream.Surface != null && !stream.Busy) stream.Dispose();
     }
 
     private void VerifyOrientation()
@@ -109,46 +229,49 @@ internal sealed partial class PcCompanion
         Render(target, () => batch!.Draw(rows, new Rectangle(0, 0, 3, 5), Color.White), afterDraw: () =>
             Issue(orientationRead, rect, (pixels, _) =>
             {
-                orientationFailed = !pixels.AsSpan().SequenceEqual(reference);
+                if (!pixels.AsSpan().SequenceEqual(reference)) Fallback("orientation");
                 Console.WriteLine("[StarDuo readback] RT crop/row reference: " + (orientationFailed ? "failed; using synchronous images" : "matched"));
             }));
         target.GetData(0, rect, reference, 0, reference.Length);
     }
 
-    private void Issue(ReadStream stream, Rectangle rect, Action<Color[], int> deliver, Action? retry = null)
+    private void Issue(ReadStream stream, Rectangle rect, Action<Color[],int> deliver, Action<int,bool>? retry = null)
+        => IssueSlices(stream,rect,1,null,(pixels,stride,_) => { deliver(pixels,stride); return true; },retry);
+
+    private void IssueSlices(ReadStream stream, Rectangle rect, int count, Func<int,int>? size,
+        Func<Color[],int,int,bool> deliver, Action<int,bool>? retry = null)
     {
+        stream.Lease.Begin(imageEpoch,count);
+        stream.Started = Stopwatch.GetTimestamp();
         stream.Region = rect;
+        stream.SliceBytes = size;
         stream.Deliver = deliver;
-        stream.Abandon = () =>
+        stream.Abandon = retry;
+        if (HostedTimeline.Enabled) imageStats.Issues++;
+        // No lease may survive an issue failure. The synchronous path will redraw next time.
+        if (!stream.Reader.Begin(rect, stream.Surface!.Height, 0, topOrigin:false, flipRows:false, boundTarget:true))
         {
-            // In particular, a lost EGL context no longer owns a readable texture.
-            // Let the original synchronous renderer rebuild current pixels on the next draw.
-            if (!orientationFailed) Console.WriteLine("[StarDuo readback] fence unavailable; using synchronous images");
-            orientationFailed = true;
-            previewPage = -1;
-            dirty = true;
-            retry?.Invoke();
-        };
-        // Pinned GLES Texture2D.PlatformGetData passes rect.Y to glReadPixels and keeps raw rows.
-        // A rejected issue has no pending fence; Retire performs the same recovery as a failed poll.
-        stream.Reader.Begin(rect, stream.Surface!.Height, 0, topOrigin:false, flipRows:false, boundTarget:true);
+            Fallback("issue");
+            try { retry?.Invoke(0,true); }
+            finally { stream.Clear(); }
+        }
     }
 
-    private bool ReadyToIssue => AsyncImages && orientationRead.Deliver == null;
+    private bool ReadyToIssue => AsyncImages && !orientationRead.Busy;
     private void Preview(ReadStream stream, int kind, int width, int height, Action draw, Matrix? transform = null, Func<bool>? valid = null, Action? delivered = null)
     {
-        if (stream.Deliver != null || !ReadyToIssue) return;
+        if (stream.Busy || !ReadyToIssue) return;
         var target = stream.Target(GraphicsDevice, width, height);
-        int epoch = imageEpoch;
-        Render(target, draw, transform, () => Issue(stream, target.Bounds, (pixels, stride) =>
+        Render(target, draw, transform, () => IssueSlices(stream, target.Bounds, 1, null, (pixels, stride, _) =>
         {
-            if (!visible || epoch != imageEpoch || valid?.Invoke() == false) return;
+            if (!visible || valid?.Invoke() == false) return false;
             long next = revision + 1;
             SendPixels("__preview", pixels, stride, height, next);
             delivered?.Invoke();
             previewPage = kind;
             revision = next;
             dirty = true;
+            return true;
         }));
     }
 
@@ -173,7 +296,7 @@ internal sealed partial class PcCompanion
             && imageRequests.TryPeek(out var raw))
         {
             bool label = IsLabel(raw), head = IsHead(raw);
-            if (label && labelRead.Deliver != null || head && headRead.Deliver != null || !label && !head && staticSent) break;
+            if (label && labelRead.Busy || head && headRead.Busy || !label && !head && staticSent) break;
             if (label)
             {
                 if (labels?.Exists(entry => entry.Label.Key == raw) == true) { imageRequests.TryDequeue(out _); requests++; continue; }
@@ -204,7 +327,11 @@ internal sealed partial class PcCompanion
                     {
                         if (requestedEpoch == imageEpoch) SendPixels(headKey,pixels,stride,rect.Height,0);
                         else NativeImage(headKey,IntPtr.Zero,0,0,0);
-                    }, () => imageRequests.Enqueue(headKey)));
+                    }, (_,current) =>
+                    {
+                        if (current) imageRequests.Enqueue(headKey);
+                        else NativeImage(headKey,IntPtr.Zero,0,0,0);
+                    }));
             }
             else
             {
@@ -228,19 +355,23 @@ internal sealed partial class PcCompanion
                     batch!.Begin(samplerState:SamplerState.PointClamp, rasterizerState:labelClip, transformMatrix:Matrix.CreateTranslation(rect.X,rect.Y,0));
                     try { DrawLabel(label); } finally { batch.End(); }
                 }
-            }, () => Issue(labelRead, region, (pixels, stride) =>
-            {
-                foreach (var (label, rect) in labels)
+            }, () => IssueSlices(labelRead, region, labels.Count, i => labels[i].Rect.Width*labels[i].Rect.Height*4,
+                (pixels, stride, index) =>
                 {
+                    var (label, rect) = labels[index];
                     var slice = new Color[rect.Width * rect.Height];
-                    for (int row = 0; row < rect.Height; row++)
-                        Array.Copy(pixels, (rect.Y + row) * stride + rect.X, slice, row * rect.Width, rect.Width);
-                    SendPixels(label.Key, slice, rect.Width, rect.Height, 0);
-                }
-            }, () =>
-            {
-                foreach (var entry in labels) imageRequests.Enqueue(entry.Label.Key);
-            }));
+                    ImageLease.Slice(pixels,stride,rect.X,rect.Y,rect.Width,rect.Height,slice);
+                    SendPixels(label.Key,slice,rect.Width,rect.Height,0);
+                    return true;
+                }, (first,current) =>
+                {
+                    for (int i=first; i<labels.Count; i++)
+                    {
+                        string key = labels[i].Label.Key;
+                        if (current) imageRequests.Enqueue(key);
+                        else NativeImage(key,IntPtr.Zero,0,0,0);
+                    }
+                }));
         }
         HostedTimeline.Finish(HostedTimeline.Kind.CompanionImages, start, requests);
     }

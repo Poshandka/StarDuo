@@ -26,11 +26,13 @@ private let controllerGroups = [
 struct ControllerMappingEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var targets = controllerDefaults
+    @State private var deadZone = 18.0
     @State private var path: [Int] = []
     @State private var confirmingReset = false
     @State private var visible = false
 
     private func refresh() {
+        deadZone = Double(starduo_controller_dead_zone())
         targets = controllerKeys.indices.map { Int(starduo_controller_target(Int32($0))) }
     }
 
@@ -42,6 +44,19 @@ struct ControllerMappingEditor: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
+                Section {
+                    LabeledContent("摇杆死区", value: "\(Int(deadZone))%")
+                    Slider(value: $deadZone, in: 13...40, step: 1) { Text("摇杆死区") }
+                        .onChange(of: deadZone) { _, percent in
+                            if Int32(percent) != starduo_controller_dead_zone() {
+                                starduo_set_controller_dead_zone(Int32(percent))
+                            }
+                        }
+                        .accessibilityIdentifier("controller.deadZone")
+                    Button("恢复默认死区") { deadZone = 18 }.disabled(deadZone == 18)
+                } footer: {
+                    Text("仅影响实体手柄。松手后角色仍在移动时，可调大死区。屏幕摇杆的慢走范围保持不变。")
+                }
                 ForEach(controllerGroups.indices, id: \.self) { group in
                     Section {
                         ForEach(controllerGroups[group].1, id: \.self) { source in

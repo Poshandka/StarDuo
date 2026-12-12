@@ -85,7 +85,9 @@
     <Error Condition="'$(PortablePcHost)' == 'true' and '$(StarDuoAotProfile)' == 'all'" Text="Portable hosts support game and bcl. The all profile precompiles private game assemblies." />
   </Target>
   <PropertyGroup Condition="'$(StarDuoAotProfile)' == 'bcl'">
-    <MtouchInterpreter>$(MtouchInterpreter),-System.Private.CoreLib,-System.Linq,-System.Collections,-System.Text.Json</MtouchInterpreter>
+    <!-- The iOS interpreter must retain shared generic dispatch for runtime
+         Mod and game types. Keep the opt-in AOT set isolated from that path. -->
+    <MtouchInterpreter>$(MtouchInterpreter),-System.Linq,-System.Collections</MtouchInterpreter>
   </PropertyGroup>
   <PropertyGroup Condition="'$(StarDuoAotProfile)' == 'all'">
     <MtouchInterpreter>-all</MtouchInterpreter>

@@ -1,6 +1,7 @@
 #if PRECOMPILED_PC_CORE
 using System.Reflection;
 using StarDuo.ModRuntime;
+using Skip = StarDuo.ModRuntime.DebrisCapacity.Skip;
 using StardewValley;
 using StardewValley.Locations;
 using StardewValley.Network;
@@ -17,17 +18,21 @@ internal static class DebrisBounds
 
     internal static bool TryGetRestingTile(object debris, object value, object location, out int x, out int y)
     {
+        static bool Miss(Skip cause) { DebrisCapacity.SkipNative(cause); return false; }
         x = y = 0;
         if (value is not Chunk chunk || chunk.bounces <= 2 || chunk.GetType() != typeof(Chunk)
-            || debris is not Debris drop || drop.GetType() != typeof(Debris) || drop.movingFinalYLevel
-            || location is not GameLocation map || map.debris.Count < 64
+            || debris is not Debris drop || drop.GetType() != typeof(Debris) || drop.movingFinalYLevel)
+            return Miss(Skip.RestingBounce);
+        if (location is not GameLocation map || map.debris.Count < 64
             || (map.GetType() != typeof(MineShaft) && map.GetType() != typeof(Desert))
-            || !ReferenceEquals(map, Game1.currentLocation) || Game1.IsMultiplayer || Game1.HostPaused || idle == null
+            || !ReferenceEquals(map, Game1.currentLocation)) return Miss(Skip.RestingMap);
+        if (Game1.IsMultiplayer || Game1.HostPaused || idle == null
             || chunk.position?.GetType() != typeof(NetPosition) || chunk.position.Field.GetType() != typeof(Netcode.NetVector2)
-            || !idle(chunk.position) || drop.debrisType.Value is not (Debris.DebrisType.OBJECT or Debris.DebrisType.RESOURCE)
+            || !idle(chunk.position)) return Miss(Skip.RestingNetwork);
+        if (drop.debrisType.Value is not (Debris.DebrisType.OBJECT or Debris.DebrisType.RESOURCE)
             || (drop.item is { } item && item.GetType() != typeof(StardewValley.Object))
-            || drop.floppingFish.Value || drop.isSinking.Value
-            || chunk.xVelocity.Value != 0f || chunk.yVelocity.Value != 0f) return false;
+            || drop.floppingFish.Value || drop.isSinking.Value) return Miss(Skip.RestingSpecial);
+        if (chunk.xVelocity.Value != 0f || chunk.yVelocity.Value != 0f) return Miss(Skip.RestingMotion);
 
         // In the ordinary non-magnetic branch, both same-value stores are inert
         // and a completed bounce cannot apply gravity or enter the sinking path.
@@ -35,7 +40,7 @@ internal static class DebrisBounds
         // or eligibility result across a native call or a simulation step.
         var point = chunk.position.Field.Get();
         if (!(point.X > 0f && point.X < float.PositiveInfinity && point.Y > 0f && point.Y < float.PositiveInfinity))
-            return false;
+            return Miss(Skip.RestingCoordinates);
         x = (int)((point.X + 32f) / 64f);
         y = (int)((point.Y + 32f) / 64f);
         return true;

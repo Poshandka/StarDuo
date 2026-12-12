@@ -18,7 +18,24 @@ public static class MineLightingCompatibility
         return location is MineShaft || location?.NameOrUniqueName is "Mine" or "SkullCave";
     }
 
-    public static bool EnabledHere(bool configured) => configured && !UseGameLighting();
+    // Set by the performance recorder before gameplay. Only count actual guards
+    // taken in a mine, separately from successful IL preparation.
+    private static int[]? hits;
+    private static bool checkedRecording;
+    public static bool EnabledHere(bool configured) => configured && !SkipRadiance();
+    public static bool SkipDynamic() => Skip(0);
+    public static bool SkipRadiance() => Skip(1);
+    private static bool Skip(int index)
+    {
+        if (!UseGameLighting()) return false;
+        if (!checkedRecording)
+        {
+            hits = AppDomain.CurrentDomain.GetData("StarDuo.MineLightingHits") as int[];
+            checkedRecording = true;
+        }
+        if (hits != null) hits[index]++;
+        return true;
+    }
 
     internal static string Rewrite(ModuleDefinition module, bool dynamic)
     {
@@ -146,7 +163,7 @@ public static class MineLightingCompatibility
     {
         var il = method.Body.GetILProcessor();
         var first = method.Body.Instructions[0];
-        var check = method.Module.ImportReference(typeof(MineLightingCompatibility).GetMethod(nameof(UseGameLighting))!);
+        var check = method.Module.ImportReference(typeof(MineLightingCompatibility).GetMethod(result ? nameof(SkipRadiance) : nameof(SkipDynamic))!);
         // Fall through to the original first instruction even if it starts a protected region.
         var resume = il.Create(OpCodes.Nop);
         il.InsertBefore(first, il.Create(OpCodes.Call, check));

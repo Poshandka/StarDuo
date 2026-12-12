@@ -21,6 +21,17 @@ AssemblyLoadContext.Default.Resolving += (context, name) =>
     return null;
 };
 Checks.Run(baseline);
+#if CHECK_DEBRIS_PATHS
+if (!baseline)
+{
+    try { PathChecks.Run(); }
+    catch (Exception e)
+    {
+        Console.Error.WriteLine(e);
+        Environment.ExitCode = 1;
+    }
+}
+#endif
 
 internal static class Checks
 {

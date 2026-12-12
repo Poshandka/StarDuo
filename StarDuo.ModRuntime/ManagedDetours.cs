@@ -29,7 +29,7 @@ public static class ManagedDetours
     internal static volatile bool DebrisMotionPatched;
     internal static string? MotionPatch;
     internal static volatile bool DebrisPositionPatched;
-    public static bool PositionReadUnmodified => !DebrisPositionPatched;
+    public static bool PositionReadUnmodified => !DebrisPositionPatched && DebrisCapacity.PositionEnabled;
     private sealed record SpriteHooks(Delegate Chain, Func<bool> Idle);
     private static volatile SpriteHooks? spriteHooks;
     private static volatile bool spriteHooksModified;

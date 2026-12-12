@@ -160,6 +160,11 @@ if (args[0] is "instrument" or "render-hooks" or "xml-hooks" or "smapi-hooks")
         PrepareDialogueText(module,dialogue);
     if (selectedHooks is null && module.GetType("StardewValley.Options") is { } options)
         PrepareTabletUiScale(module, options);
+    if (selectedHooks is null && module.GetType("StardewValley.Game1") is { } game)
+    {
+        ToolbarHoverPreparation.Prepare(game);
+        MenuTextPreparation.Prepare(game);
+    }
     if (selectedHooks is null && module.GetType("StardewValley.SaveGame") is { } saveGame)
         PrepareCheckpointSpawn(module, saveGame);
     if (selectedHooks is null && module.GetType("StardewValley.GameLocation") is { } location)
@@ -284,7 +289,22 @@ if (args[0] == "render-hooks")
 else
     assembly.Write(temporary);
 File.Move(temporary, target, overwrite: true);
-Console.WriteLine(JsonSerializer.Serialize(new { Source = source, Target = target, Prepared = prepared, Skipped = skipped }, new JsonSerializerOptions { WriteIndented = true }));
+// Check the rewritten call sites themselves, including wrapped original bodies.
+object? debrisSites = null;
+if (args[0] == "instrument" && assembly.Name.Name == "Stardew Valley")
+{
+    int Sites(string type, Type owner, string name) => module.GetType(type)?.Methods.Where(m => m.HasBody)
+        .Sum(m => m.Body.Instructions.Count(i => i.OpCode == OpCodes.Call && i.Operand is MethodReference call
+            && call.DeclaringType.FullName == owner.FullName && call.Name == name)) ?? 0;
+    debrisSites = new {
+        capacity = Sites("StardewValley.Farmer",typeof(DebrisCapacity),nameof(DebrisCapacity.KnownFull)),
+        collector = Sites("StardewValley.Debris",typeof(DebrisCapacity),nameof(DebrisCapacity.GetSingleFarmer)),
+        bounds = Sites("StardewValley.Debris",typeof(DebrisCapacity),nameof(DebrisCapacity.CheckChunkBounds)),
+        resting = Sites("StardewValley.Debris",typeof(DebrisCapacity),nameof(DebrisCapacity.TryGetRestingTile)),
+        position = Sites("StardewValley.Network.NetPosition",typeof(ManagedDetours),"get_PositionReadUnmodified")
+    };
+}
+Console.WriteLine(JsonSerializer.Serialize(new { Source = source, Target = target, Prepared = prepared, Skipped = skipped, debrisSites }, new JsonSerializerOptions { WriteIndented = true }));
 return 0;
 
 static void PrepareMovieInvitation(ModuleDefinition module, TypeDefinition npc)

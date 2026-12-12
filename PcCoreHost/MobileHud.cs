@@ -45,6 +45,7 @@ internal static class MobileHud
     private readonly record struct ChestRegions(UnitRect Top,UnitRect Bag,UnitRect Controls,int Active);
     private static ChestRegions lastChestRegions;
     private static Func<bool>? isChestOverlayModal,isChestOverlayActive;
+    internal static bool ChestOverlayModal => isChestOverlayModal?.Invoke()==true;
     private static bool checkedChestApi;
     [StructLayout(LayoutKind.Sequential)]
     private readonly record struct Layout(float X,float Journal,float Menu,float W,float H,int HasJournal,
@@ -60,6 +61,7 @@ internal static class MobileHud
     private static string? pending;
     private static GameLocation? pendingLocation;
     private static int pendingTicks;
+    private static int deferredDismiss;
     private static IClickableMenu? backdrop;
     private static Rectangle backdropBounds,backdropViewport;
     private static IClickableMenu? leaf;
@@ -84,12 +86,27 @@ internal static class MobileHud
     {
         var operand=typeof(T).GetField("operand")!;
         var replacement=typeof(MobileHud).GetMethod(nameof(DrawToolbarFrame))!;
+        var tooltip=typeof(MobileHud).GetMethod(nameof(DrawToolbarTooltip))!;
+        var stockTooltip=typeof(IClickableMenu).GetMethod(nameof(IClickableMenu.drawToolTip),
+            tooltip.GetParameters().Select(p=>p.ParameterType).ToArray());
         foreach(var ins in instructions){
+            if(stockTooltip!=null && Equals(operand.GetValue(ins),stockTooltip))operand.SetValue(ins,tooltip);
             if(operand.GetValue(ins) is MethodInfo m && m.DeclaringType==typeof(IClickableMenu) && m.Name==nameof(IClickableMenu.drawTextureBox)
                 && m.GetParameters().Length==replacement.GetParameters().Length)operand.SetValue(ins,replacement);
             yield return ins;
         }
     }
+    public static void DrawToolbarTooltip(SpriteBatch batch, string description, string title, Item item, bool holding,
+        int healOverride, int currency, string? extraItem, int extraAmount, CraftingRecipe? recipe,
+        int craftableCount, IList<Item>? containers)
+    {
+        // The stock tooltip positions itself at the actual screen cursor. Only
+        // the slot artwork and its highlights belong in the toolbar transform.
+        EndToolbar();
+        IClickableMenu.drawToolTip(batch,description,title,item,holding,healOverride,currency,extraItem,extraAmount,
+            recipe,craftableCount,containers);
+    }
+
     public static void DrawToolbarFrame(SpriteBatch b,Texture2D texture,Rectangle source,int x,int y,int width,int height,
         Color color,float pixelScale,bool shadow,float depth)
     {
@@ -146,6 +163,18 @@ internal static class MobileHud
         x = (int)MathF.Floor((x - ToolbarOffset.X) / ToolbarScale);
         y = (int)MathF.Floor((y - ToolbarOffset.Y) / ToolbarScale);
     }
+    internal static bool HasToolbarHover(object menu) =>
+        HostedInputDevices.HasActiveHover && menu?.GetType() == typeof(Toolbar) &&
+        Game1.activeClickableMenu == null && !Game1.dialogueUp && MobileWorld.WorldInput &&
+        !Game1.options.gamepadControls && Game1.mouseCursorTransparency > 0;
+
+    public static void ToolbarHover(Toolbar __instance, ref int x, ref int y)
+    {
+        if (__instance.GetType() == typeof(Toolbar))
+            UseCurrentHover(ref x, ref y);
+        ToolbarPointer(ref x, ref y);
+    }
+
     internal static void EndToolbar()
     {
         if(toolbarBatch!=null){
@@ -553,6 +582,13 @@ internal static class MobileHud
         typeof(StarDuo.ModRuntime.DialogueTextScale))]
     internal static void Update(MobileWorld world)
     {
+        if (deferredDismiss!=0 && !HostedInputDevices.HasPendingPointerInput)
+        {
+            int token=deferredDismiss;
+            deferredDismiss=0;
+            if (!HostedInputDevices.Active && Mouse.GetState().LeftButton==ButtonState.Released)
+                Dismiss(token);
+        }
         StarDuo.ModRuntime.DialogueTextScale.Factor=PhoneLandscape()!=0 && PcCompanion.DrawDialogue()?1.2f:1f;
         if(pending==null)return;
         if(!Available || pendingLocation!=Game1.currentLocation || --pendingTicks<=0){pending=null;pendingLocation=null;return;}
@@ -605,7 +641,8 @@ internal static class MobileHud
             foreach(var tab in gm.tabs)Include(tab);
             if(gm.currentTab>=0&&gm.currentTab<gm.pages.Count && gm.pages[gm.currentTab].allClickableComponents is {} controls)
                 foreach(var component in controls)
-                    if(component!=null && component.bounds.Intersects(new Rectangle(0,0,Game1.uiViewport.Width,Game1.uiViewport.Height)))Include(component);
+                    if(component?.visible==true && component.bounds.Intersects(viewport) &&
+                        !box.Contains(component.bounds))Include(component);
         }
         if(menu is ShopMenu shop){
             Include(shop.upArrow);Include(shop.downArrow);Include(shop.scrollBar);
@@ -725,9 +762,29 @@ internal static class MobileHud
     }
     internal static int DirectTaps {get;private set;}
     internal static int DirectScrolls {get;private set;}
+    // The game's input snapshot can trail a delivered hover by one update.
+    // Replace only the previous position in the stock tooltip hit test. A
+    // click, a mod-supplied coordinate and the world's input keep their timing.
+    private static void UseCurrentHover(ref int x, ref int y)
+    {
+        if (!HostedInputDevices.GetHoverMovement(out var previous, out var current)) return;
+        float scale = Game1.options.uiScale;
+        if (x != (int)(previous.X / scale) || y != (int)(previous.Y / scale)) return;
+        x = (int)(current.X / scale);
+        y = (int)(current.Y / scale);
+    }
+
+    public static void ShopHover(ShopMenu __instance, ref int x, ref int y)
+    {
+        if (__instance.GetType() == typeof(ShopMenu) && ReferenceEquals(__instance, Game1.activeClickableMenu))
+            UseCurrentHover(ref x, ref y);
+    }
+
     public static void MenuHover(ref int x,ref int y)
     {
         if(!HostedInputDevices.Active && TouchMenu!=null&&TouchMenu==Game1.activeClickableMenu){x=finger.X;y=finger.Y;}
+        else if(Game1.activeClickableMenu is GameMenu gm && gm.GetCurrentPage()?.GetType()==typeof(InventoryPage))
+            UseCurrentHover(ref x, ref y);
     }
     private static IClickableMenu? Page(IClickableMenu? target)=>target is GameMenu gm?gm.GetCurrentPage():target;
     internal static void Touch(string phase,long data)
@@ -737,6 +794,7 @@ internal static class MobileHud
             (int)MathF.Round(Project((data&65535)*backdropViewport.Height/65535f,backdropViewport.Height,1/backdropScale)));
         if(PcModSettings.IsTuner(leaf)){TouchTuner(phase,p);return;}
         if(phase=="menu.touch.begin"){
+            deferredDismiss=0;
             TouchMenu=backdrop;gestureMenu=leaf;gesturePage=Page(leaf);finger=origin=p;scrollY=p.Y;
             draggedRing=null;
             Game1.setMousePosition(p.X,p.Y,true);
@@ -800,9 +858,18 @@ internal static class MobileHud
     internal static void Dismiss(long token)
     {
         if(token!=generation||backdrop==null||!ReferenceEquals(Game1.activeClickableMenu,backdrop)||
-            backdrop.GetChildMenu()!=null||Game1.player.CursorSlotItem!=null||
+            backdrop.GetChildMenu()!=null||
             (backdrop is ItemGrabMenu chest && (chest.heldItem!=null||isChestOverlayModal?.Invoke()==true))||
-            (backdrop is GameMenu && GameMenu.forcePreventClose)||!backdrop.readyToClose())return;
+            (backdrop is GameMenu && GameMenu.forcePreventClose))return;
+        // A touch placement was queued for the next game update. Do not
+        // return the stack before that tap has had a chance to merge it.
+        if(HardwareMenuInput.HasInterruptedDrag && HostedInputDevices.HasPendingPointerInput)
+        {
+            deferredDismiss=generation;
+            return;
+        }
+        if(Game1.player.CursorSlotItem!=null && !HardwareMenuInput.ReturnForClose(backdrop))return;
+        if(!backdrop.readyToClose())return;
         backdrop.exitThisMenu();
         SyncMenuBounds();
     }

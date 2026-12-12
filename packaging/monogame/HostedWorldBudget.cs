@@ -5,7 +5,25 @@ namespace Microsoft.Xna.Framework.Graphics
     public static class HostedWorldBudget
     {
         public static bool Automatic { get; set; }
-        public static bool FullHdMinimum { get; set; }
+        public static bool FullHdMinimum { get; private set; }
+        public static string Selection { get; private set; } = "auto";
+
+        // Set once, before the first world target. Both form factors use the
+        // same budget. Only explicit HD mode may upsample a small viewport.
+        public static int Configure(string value)
+        {
+            FullHdMinimum = value == "hd";
+            Automatic = false;
+            Selection = value;
+            switch (value)
+            {
+                case "720": return 0;
+                case "900": return 1;
+                case "1080": case "hd": return 2;
+                case "original": return -3;
+                default: Selection = "auto"; Automatic = true; return -1;
+            }
+        }
         public static int Tier { get; private set; } = 2;
         private static double now, settleUntil, nextRaise, appliedBy;
         private static int priorTier, requestedWidth, requestedHeight;

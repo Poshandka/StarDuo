@@ -12,12 +12,17 @@ static NSString *const xboxGameLabels[B_N]={
 };
 static uint8_t controllerTargets[B_N];
 static BOOL leftNeedsCenter, rightNeedsCenter;
+static NSString *const controllerDeadZoneKey=@"Stardew.PhysicalStickDeadZone";
+static int controllerDeadZone=18;
+static BOOL leftActive, rightActive;
 static unsigned mappingEditors;
 static uint64_t blockedUntilRelease;
 
 static void loadControllerMapping(void) {
     static dispatch_once_t once;
     dispatch_once(&once,^{
+        NSInteger percent=[NSUserDefaults.standardUserDefaults integerForKey:controllerDeadZoneKey];
+        if(percent>=13 && percent<=40)controllerDeadZone=(int)percent;
         memcpy(controllerTargets,xboxTargets,sizeof controllerTargets);
         NSData *saved=[NSUserDefaults.standardUserDefaults dataForKey:controllerMappingKey];
         if(saved.length!=B_N)return;
@@ -81,13 +86,52 @@ void starduo_controller_restore(void) {
     saveControllerMappingAndUnlock();
 }
 
+int starduo_controller_dead_zone(void) {
+    loadControllerMapping();
+    pthread_mutex_lock(&g_mu);
+    int value=controllerDeadZone;
+    pthread_mutex_unlock(&g_mu);
+    return value;
+}
+
+void starduo_set_controller_dead_zone(int percent) {
+    if(percent<13 || percent>40)return;
+    loadControllerMapping();
+    pthread_mutex_lock(&g_mu);
+    controllerDeadZone=percent;
+    leftActive=rightActive=NO;
+    pthread_mutex_unlock(&g_mu);
+    [NSUserDefaults.standardUserDefaults setInteger:percent forKey:controllerDeadZoneKey];
+    publish();
+}
+
+// Work on physical axes only, before merging with the on-screen controls.
+// Keep the original magnitude for walk/run and a smaller release radius.
+static BOOL physicalDeflection(int32_t x,int32_t y,BOOL active) {
+    int radius=MAX(4000,(controllerDeadZone-(active?3:0))*32767/100);
+    return (int64_t)x*x+(int64_t)y*y>(int64_t)radius*radius;
+}
+static void filterPhysicalStick(int32_t *x,int32_t *y,BOOL *active,BOOL *needsCenter) {
+    if(*needsCenter){
+        *needsCenter=physicalDeflection(*x,*y,NO);
+        *active=NO;
+    } else *active=physicalDeflection(*x,*y,*active);
+    if(!*active)*x=*y=0;
+}
+
+// A connection snapshot or a remapping transition is not a fresh input.
+static void suppressConnectedInputsLocked(void) {
+    blockedUntilRelease|=g_pad_btn;
+    leftActive=rightActive=NO;
+    leftNeedsCenter=physicalDeflection(g_pad_lx,g_pad_ly,NO);
+    rightNeedsCenter=physicalDeflection(g_pad_rx,g_pad_ry,NO);
+}
+
 void starduo_controller_editor_visible(bool visible) {
     loadControllerMapping();
     pthread_mutex_lock(&g_mu);
     if(visible)mappingEditors++;else if(mappingEditors)mappingEditors--;
-    blockedUntilRelease|=g_pad_btn;
-    leftNeedsCenter=tilted(g_pad_lx,g_pad_ly);
-    rightNeedsCenter=tilted(g_pad_rx,g_pad_ry);
+    suppressConnectedInputsLocked();
     pthread_mutex_unlock(&g_mu);
     publish();
 }
@@ -107,8 +151,8 @@ static uint64_t mappedControllerLocked(int32_t *lx,int32_t *ly,int32_t *rx,int32
         *lx=*ly=*rx=*ry=0;
         return 0;
     }
-    if(leftNeedsCenter){leftNeedsCenter=tilted(*lx,*ly);*lx=*ly=0;}
-    if(rightNeedsCenter){rightNeedsCenter=tilted(*rx,*ry);*rx=*ry=0;}
+    filterPhysicalStick(lx,ly,&leftActive,&leftNeedsCenter);
+    filterPhysicalStick(rx,ry,&rightActive,&rightNeedsCenter);
     blockedUntilRelease&=g_pad_btn;
     return mapPadButtons(g_pad_btn&~blockedUntilRelease,controllerTargets);
 }

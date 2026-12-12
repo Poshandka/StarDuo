@@ -19,12 +19,9 @@ internal static class MobileCamera
     private static void ConfigureWorldBudget()
     {
         if (preferredTier != -2) return;
-        bool tablet = UIKit.UIDevice.CurrentDevice.UserInterfaceIdiom == UIKit.UIUserInterfaceIdiom.Pad;
-        HostedWorldBudget.FullHdMinimum = tablet;
         var value = Foundation.NSUserDefaults.StandardUserDefaults.StringForKey("launcher.DM_WORLD_BUDGET")
             ?? Environment.GetEnvironmentVariable("DM_WORLD_BUDGET");
-        preferredTier = value switch { "720" when !tablet => 0, "900" when !tablet => 1, "1080" => 2, "original" => -3, _ => -1 };
-        HostedWorldBudget.Automatic = preferredTier == -1;
+        preferredTier = HostedWorldBudget.Configure(value);
     }
 
     private static Point TargetSize(int width, int height)
@@ -222,6 +219,19 @@ internal static class MobileCamera
     }
 
     internal static float VisibleZoom(float renderZoom)=>Presenting?Math.Max(renderZoom,presentedZoom):renderZoom;
+
+    internal static bool AlignMousePress(Microsoft.Xna.Framework.Input.MouseState? action=null,bool primary=false)
+    {
+        // The desktop game divides the raw sample by zoom; DynamicShader then
+        // maps that position to the ground. Undo only our extra crop here.
+        float scale=Game1.options.zoomLevel;
+        float displayed=VisibleZoom(scale);
+        if (displayed<=scale || Game1.game1.screen is not { } scene)
+            return Microsoft.Xna.Framework.Input.HostedInputDevices.AlignWorldPress(ref Game1.oldMouseState,action:action,primary:primary);
+        float ratio=scale/displayed;
+        Vector2 origin=Crop(scene.Width,scene.Height,ratio)*scale;
+        return Microsoft.Xna.Framework.Input.HostedInputDevices.AlignWorldPress(ref Game1.oldMouseState,ratio,origin.X,origin.Y,action,primary);
+    }
 
     internal static Vector2 WorldPoint(Vector2 unit)
     {

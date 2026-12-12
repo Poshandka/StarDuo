@@ -8,17 +8,47 @@ namespace Microsoft.Xna.Framework
         public static bool GameplayActive { get; set; }
         public static int UserFrameCap { get; set; } = 60;
         public static bool ReduceMenuRate { get; set; } = true;
-        private static long menuSince = -1;
+        private static long menuSince = -1, pointerUntil;
+        private static bool menuPointerActive, resting;
+        private static long quietSince = -1;
         internal static bool MenuCapActive { get; private set; }
 
-        public static void ObserveMenu(bool eligible, long milliseconds)
+        public static void ObserveMenu(bool eligible, long milliseconds, bool pointerActivity = false, bool canRest = false)
         {
-            if (!eligible || !ReduceMenuRate) menuSince = -1;
-            else if (menuSince < 0) menuSince = milliseconds;
-            MenuCapActive = menuSince >= 0 && milliseconds - menuSince >= 250;
+            if (!eligible || !ReduceMenuRate || !canRest || pointerActivity)
+                quietSince = -1;
+            else if (quietSince < 0)
+                quietSince = milliseconds;
+            resting = quietSince >= 0 && milliseconds - quietSince >= 10000;
+            if (!eligible || !ReduceMenuRate)
+            {
+                menuSince = -1;
+                pointerUntil = 0;
+                MenuCapActive = menuPointerActive = false;
+                return;
+            }
+            if (menuSince < 0) menuSince = milliseconds;
+            if (pointerActivity) pointerUntil = milliseconds + 1000;
+            menuPointerActive = milliseconds < pointerUntil;
+            MenuCapActive = !menuPointerActive && milliseconds - menuSince >= 250;
         }
 
         internal bool SupportsForty { get; set; }
+
+        private int UserLimit => UserFrameCap == 40 ? (SupportsForty ? 40 : 30) : UserFrameCap == 30 ? 30 : 60;
+
+        // Called on the UIKit queue after filtering/coalescing. Ask for the
+        // higher cadence now, without ticking the game from an input callback.
+        internal int WakeMenu(int fullRate, int thermalInterval, long milliseconds)
+        {
+            if (!MenuCapActive || !ReduceMenuRate || GameplayActive ||
+                thermalInterval > 0 || Graphics.HostedDynamicShader.WarmFrameLimit ||
+                HostedFrameMetrics.Thermal >= 2) return 0;
+            int target = Math.Min(fullRate, UserLimit);
+            if (target <= (resting ? 20 : 30)) return 0;
+            ObserveMenu(true, milliseconds, true);
+            return target;
+        }
 
         private double window, busy, singleUpdateBusy;
         private int frames, draws, late, overSixtyBudget, overFortyBudget, pressure, headroom, fullHeadroom;
@@ -56,17 +86,23 @@ namespace Microsoft.Xna.Framework
         {
             Graphics.HostedWorldBudget.Elapse(elapsed);
             bool warm = Graphics.HostedDynamicShader.WarmFrameLimit;
-            int userCap = UserFrameCap == 40 ? (SupportsForty ? 40 : 30) : UserFrameCap == 30 ? 30 : 60;
-            int cap = Math.Min(fullRate, MenuCapActive ? 30 : userCap);
+            int userCap = UserLimit;
+            int menuLimit = resting ? 20 : 30;
+            int cap = Math.Min(fullRate, MenuCapActive ? menuLimit : userCap);
             HostedFrameMetrics.TargetHz = cap;
-            if (cap < fullRate)
+            // An interactive menu still uses the capped-menu thermal path.
+            // Passing through the outside-world return would bypass the warm limit.
+            if (cap < fullRate || menuPointerActive)
             {
                 Reset();
                 if (thermalInterval > 0) HostedFrameMetrics.SevereHeat(thermalInterval >= 45);
                 else HostedFrameMetrics.HoldHeatAtCap(warm);
                 int thermalCap = thermalInterval >= 45 ? 20 : thermalInterval > 0 || warm ? 30 : fullRate;
                 temperatureLimited = thermalInterval > 0 || warm;
-                Reason = MenuCapActive && userCap > 30 ? "menu-cap" : "user-cap";
+                Reason = menuPointerActive && thermalInterval > 0 ? (thermalInterval >= 45 ? "thermal-critical" : "thermal-serious")
+                    : menuPointerActive && warm && cap > 30 ? "thermal-fair"
+                    : MenuCapActive && userCap > menuLimit ? "menu-cap"
+                    : menuPointerActive && cap == fullRate ? "menu-input" : "user-cap";
                 return Math.Min(cap, thermalCap);
             }
             if (thermalInterval > 0 || !GameplayActive || !fixedStep || fullRate != 60)

@@ -16,7 +16,7 @@ internal static class Program
     }
     static void Main(string[] args)
     {
-        if (args.Length != 1) throw new ArgumentException("Choose world, rotation, timeout, fixed, settling, radiance, recovery or memory.");
+        if (args.Length != 1) throw new ArgumentException("Choose a frame budget check (e.g. stable, tablet, world or recovery).");
         HostedFrameMetrics.Reset();
         HostedFramePacing.GameplayActive = true;
         HostedFrameMetrics.Thermal = 1;
@@ -24,6 +24,157 @@ internal static class Program
         PublishGeometry();
         switch (args[0])
         {
+            case "images":
+            {
+                long start = System.Diagnostics.Stopwatch.Frequency;
+                int limit = ImageCompletionBudget.ByteLimit;
+                var budget = new ImageCompletionBudget(start);
+                Check(budget.CanSpend(4*limit,start),"large calendar must progress");
+                budget.Copied = 4*limit;
+                Check(!budget.CanSpend(4,start),"large map split before upload");
+                var lease = new ImageLease();
+                lease.Begin(12,3);
+                bool rejected = false;
+                try { lease.Begin(12,1); } catch (InvalidOperationException) { rejected = true; }
+                Check(rejected && lease.Busy,"in-flight cannot overwrite");
+                lease.Copied = true;
+                lease.Advance();
+                Check(lease.Busy && lease.Index == 1 && lease.Valid(12),"unconsumed slices retain reader");
+                Check(!lease.Valid(13),"changed epoch rejects remaining labels");
+                var image = new int[4];
+                ImageLease.Slice(new[]{1,2,3,4,5,6,7,8,9},3,1,1,2,2,image);
+                Check(image[0]==5 && image[1]==6 && image[2]==8 && image[3]==9,"strided pixels");
+                budget = new ImageCompletionBudget(start);
+                budget.Published = 12;
+                Check(!budget.CanSpend(16,start+start/500),"elapsed time bound");
+                Check(budget.CanSpend(limit-12,start) && !budget.CanSpend(limit-11,start),"payload bound");
+                lease.Advance(); lease.Advance(); lease.Begin(13,1);
+                Check(lease.Index == 0 && !lease.Copied,"reusable only after delivery");
+                break;
+            }
+            case "transfer":
+            {
+                var preview = new TransferPreview();
+                Check(preview.NeedsCheck(0,0,0,false), "first empty destination");
+                Check(!preview.NeedsCheck(0,0,49,false), "unchanged target");
+                Check(preview.NeedsCheck(0,0,50,false), "bounded preview");
+                Check(preview.NeedsCheck(1,0,51,false), "moved to another slot");
+                Check(preview.NeedsCheck(1,1,52,false), "inventory resized");
+                Check(!preview.NeedsCheck(-1,1,53,false), "outside");
+                Check(preview.NeedsCheck(1,1,54,false), "reentry");
+                Check(preview.NeedsCheck(1,1,54,true), "release must observe stack changes");
+                Check(!preview.NeedsCheck(-1,1,54,true), "release outside");
+                break;
+            }
+            case "tokens":
+            {
+                var split = new System.Text.RegularExpressions.Regex(@"[a-z]+|.");
+                var different = new System.Text.RegularExpressions.Regex(@".");
+                const string text = "石头 + axe 斧头\n铜 2";
+                void Verify(System.Text.RegularExpressions.Regex regex, string input)
+                {
+                    var expected = regex.Matches(input).GetEnumerator();
+                    var actual = StarDuo.ModRuntime.MenuText.Enumerate(regex, input);
+                    while (expected.MoveNext())
+                        Check(actual.MoveNext() && expected.Current.ToString() == actual.Current.ToString(), "token order");
+                    Check(!actual.MoveNext(), "unexpected menu text");
+                }
+                Verify(split, text);
+                StarDuo.ModRuntime.MenuText.SetActive(true);
+                Verify(split, text);
+                var first = StarDuo.ModRuntime.MenuText.Enumerate(split, text);
+                Check(first.MoveNext() && first.Current is string, "using cached token values");
+                Verify(split, new string(text.AsSpan()));
+                Verify(different, text);
+                Verify(split, "");
+                Verify(split, new string('木', 513));
+                for (int n = 0; n < 25; n++) Verify(split, text+n);
+                Check(first.MoveNext() && first.Current.ToString()=="头", "independent enumerators survive eviction");
+                StarDuo.ModRuntime.MenuText.SetActive(false);
+                var stock = StarDuo.ModRuntime.MenuText.Enumerate(split, text);
+                Check(stock.MoveNext() && stock.Current is System.Text.RegularExpressions.Match, "menu released");
+                break;
+            }
+            case "wake":
+            {
+                var menu = new HostedFramePacing();
+                HostedFramePacing.GameplayActive=false;
+                HostedFrameMetrics.Thermal=0;
+                HostedFramePacing.ObserveMenu(true,100);
+                Check(menu.WakeMenu(60,0,200)==0, "initially at full rate");
+                HostedFramePacing.ObserveMenu(true,350);
+                Check(menu.WakeMenu(60,31,356)==0 && menu.WakeMenu(60,47,360)==0,"thermal limit");
+                HostedFrameMetrics.Thermal=2;
+                Check(menu.WakeMenu(60,0,361)==0,"serious on previous sample");
+                HostedFrameMetrics.Thermal=1;
+                HostedDynamicShader.WarmFrameLimit=true;
+                Check(menu.WakeMenu(60,0,362)==0,"warm guard");
+                HostedDynamicShader.WarmFrameLimit=false;
+                HostedFramePacing.UserFrameCap=30;
+                Check(menu.WakeMenu(60,0,363)==0,"user limit");
+                HostedFramePacing.UserFrameCap=40;
+                Check(menu.WakeMenu(60,0,364)==0,"unsupported 40");
+                menu.SupportsForty=true;
+                Check(menu.WakeMenu(60,0,365)==40 && !HostedFramePacing.MenuCapActive,"wake at 40");
+                Check(menu.WakeMenu(60,0,366)==0,"one wake");
+                HostedFramePacing.ObserveMenu(true,1365);
+                HostedFramePacing.UserFrameCap=60;
+                Check(menu.WakeMenu(60,0,1370)==60,"wake at 60");
+                HostedFramePacing.ObserveMenu(false,1400);
+                Check(menu.WakeMenu(60,0,1600)==0,"closed");
+                break;
+            }
+            case "idle":
+            {
+                var menu = new HostedFramePacing();
+                HostedFramePacing.GameplayActive=false;
+                int Rate(long now, bool quiet=true, bool activity=false, int heat=0)
+                {
+                    HostedFramePacing.ObserveMenu(true,now,activity,quiet);
+                    return menu.Observe(60,true,heat,1d/60,.005,0,true);
+                }
+                Check(Rate(0)==60 && Rate(9999)==30 && Rate(10000)==20,"long idle");
+                Check(menu.Reason=="menu-cap" && menu.WakeMenu(60,0,10001)==60,"wake from deep idle");
+                Check(Rate(11001)==30 && Rate(21001)==20,"restart idle delay");
+                Check(Rate(21002,false)==30 && Rate(40100,false)==30,"child, key or new page");
+                Check(Rate(40101)==30 && Rate(50200)==20 && Rate(50201,true,true)==60,"input ends idle");
+                HostedFramePacing.UserFrameCap=30;
+                Check(Rate(52000)==30 && Rate(62000)==20 && menu.WakeMenu(60,0,62001)==30,"user ceiling");
+                Check(Rate(63000,true,false,47)==20 && menu.WakeMenu(60,47,63500)==0,"critical");
+                HostedFramePacing.ReduceMenuRate=false;
+                HostedFramePacing.UserFrameCap=60;
+                Check(Rate(75100)==60 && Rate(90000)==60,"disabled");
+                break;
+            }
+            case "menu":
+            {
+                var menu = new HostedFramePacing();
+                HostedFramePacing.GameplayActive=false;
+                int Rate(long now, bool pointer=false, int heat=0)
+                {
+                    HostedFramePacing.ObserveMenu(true,now,pointer);
+                    return menu.Observe(60,true,heat,1d/60,.006,0,true);
+                }
+                Check(Rate(100)==60 && Rate(350)==30,"static menu");
+                Check(Rate(400,true)==60 && menu.Reason=="menu-input","wake immediately");
+                Check(Rate(1320,true)==60 && Rate(2319)==60 && Rate(2320)==30,"one second from last input");
+                Check(Rate(2350,true,31)==30 && Rate(2400,true,47)==20,"serious and critical");
+                HostedDynamicShader.WarmFrameLimit=true;
+                Check(Rate(2500,true)==30,"warm menu cannot bypass thermal limit");
+                HostedDynamicShader.WarmFrameLimit=false;
+                HostedFramePacing.UserFrameCap=40;
+                Check(Rate(2600,true)==30,"40 fallback");
+                menu.SupportsForty=true;
+                Check(Rate(2700,true)==40 && Rate(3700)==30,"40 on compatible display");
+                HostedFramePacing.UserFrameCap=30;
+                Check(Rate(3800,true)==30,"user cap");
+                HostedFramePacing.UserFrameCap=60;
+                HostedFramePacing.ObserveMenu(false,3900);
+                Check(Rate(3950)==60 && Rate(4200)==30,"do not carry old activity to another menu");
+                HostedFramePacing.ReduceMenuRate=false;
+                Check(Rate(4300)==60 && Rate(6000)==60,"menu reduction disabled");
+                break;
+            }
             case "caps":
             {
                 var limited = new HostedFramePacing();
@@ -88,8 +239,30 @@ internal static class Program
                 Check(HostedCompanionMetrics.TakeIO(out reads,out us).Count==0 && reads==0,"window reset");
                 break;
             }
+            case "stable":
+                foreach (var (name, tier, shortEdge) in new[] { ("720",0,720), ("900",1,900), ("1080",2,1080) })
+                {
+                    Check(HostedWorldBudget.Configure(name)==tier && !HostedWorldBudget.Automatic,"fixed selection");
+                    Check(HostedWorldBudget.Fit(2400,1800,tier)==new Point(shortEdge*4/3,shortEdge),"4:3 budget");
+                    Check(HostedWorldBudget.Fit(1800,2400,tier)==new Point(shortEdge,shortEdge*4/3),"portrait");
+                    Check(HostedWorldBudget.Fit(2560,1080,tier).X<=shortEdge*16/9,"phone long edge");
+                    Check(!HostedWorldBudget.Request(false),"changed fixed budget");
+                }
+                Check(HostedWorldBudget.Configure("original")==-3 && HostedWorldBudget.Fit(800,600,-3)==new Point(800,600),"native");
+                foreach (var name in new[] { "auto","unrecognized",null })
+                    Check(HostedWorldBudget.Configure(name)==-1 && HostedWorldBudget.Automatic && !HostedWorldBudget.FullHdMinimum,"adaptive selection");
+                PublishGeometry(2400,1800);
+                foreach (int tier in new[]{1,0})
+                {
+                    Check(HostedWorldBudget.Request(false) && HostedWorldBudget.Tier==tier && HostedWorldBudget.Pending,"single step");
+                    PublishGeometry(2400,1800);
+                    Check(!HostedWorldBudget.Pending && HostedWorldBudget.Holding && !HostedWorldBudget.Request(true),"confirmed hold");
+                    HostedWorldBudget.Elapse(2); HostedWorldBudget.Elapse(2);
+                }
+                Check(!HostedWorldBudget.Request(false) && !HostedWorldBudget.Request(true),"floor or cooldown");
+                break;
             case "tablet":
-                HostedWorldBudget.FullHdMinimum = true;
+                Check(HostedWorldBudget.Configure("hd")==2 && !HostedWorldBudget.Automatic && HostedWorldBudget.FullHdMinimum,"HD selection");
                 foreach (int tier in new[] { 0, 1, 2 })
                 {
                     Check(HostedWorldBudget.Fit(3227,2224,tier)==new Point(1567,1080),"landscape floor");

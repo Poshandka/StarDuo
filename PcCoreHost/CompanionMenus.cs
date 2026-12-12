@@ -1,6 +1,9 @@
 #if PRECOMPILED_PC_CORE
 using System.Reflection;
 using Microsoft.Xna.Framework;
+#if !MACOS_PC_CORE
+using Microsoft.Xna.Framework.Input;
+#endif
 using StardewValley;
 using StardewValley.Menus;
 using StardewValley.Objects;
@@ -61,7 +64,19 @@ internal static class CompanionMenus
         try { CloseOriginal(frame.Menu,true); }
         finally { SetRaw(replacement); }
     }
-    public static void UpdatePrefix(GameTime __0,out Frame? __state)=>__state=Begin(true,__0);
+    public static void UpdatePrefix(GameTime __0,out Frame? __state)
+    {
+#if !MACOS_PC_CORE
+        // Game1.Update clears this timer *after* _update. Clear just the short
+        // release before UpdateChatBox sees it. Do not suppress the button,
+        // the user's chat keys, an existing text session, or the emote wheel.
+        if (Game1.rightStickHoldTime > 0 && HostedInputDevices.IsStickChatRelease(
+                Game1.rightStickHoldTime, Game1.emoteMenuShowTime,
+                Game1.input.GetGamePadState().IsButtonDown(Buttons.RightStick)))
+            Game1.rightStickHoldTime = 0;
+#endif
+        __state=Begin(true,__0);
+    }
     public static void DrawPrefix(out Frame? __state)=>__state=ShowsWorldDialogue?null:Begin(false);
     public static void TimePrefix(out Frame? __state)=>__state=Begin(false);
     public static Exception? FinishFrame(Exception? __exception,Frame? __state)

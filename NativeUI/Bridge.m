@@ -509,6 +509,9 @@ CGFloat dm_canvas_rotation(UIViewController *owner){return 0; /* Embedded views 
 @end
 
 @implementation SDGameTextField
+// This proxy is only for a selected in-game text box, never a focus target
+// for UIKit controller navigation.
+- (BOOL)canBecomeFocused { return NO; }
 - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event { return NO; }
 - (void)setMarkedText:(NSString *)text selectedRange:(NSRange)range {
     self.changingMarkedText = YES;
@@ -554,6 +557,7 @@ CGFloat dm_canvas_rotation(UIViewController *owner){return 0; /* Embedded views 
 - (void)restoreGameFocus {
     if (!self.devices || self.textSession || self.presentedViewController || !self.view.window.isKeyWindow) return;
     [self.devices connectKeyboard];
+    [self.devices refreshPointer];
     if (!self.isFirstResponder) [self becomeFirstResponder];
 }
 - (void)viewDidAppear:(BOOL)animated {
@@ -601,9 +605,10 @@ CGFloat dm_canvas_rotation(UIViewController *owner){return 0; /* Embedded views 
 - (void)viewDidLoad {
     [super viewDidLoad];self.view.backgroundColor=UIColor.blackColor;
     [self addChildViewController:self.game];[self.view addSubview:self.game.view];[self.game didMoveToParentViewController:self];
-    [self.game.view addSubview:starduo_world_touch_view(self.game.view.bounds)];
+    UIView *touchView=starduo_world_touch_view(self.game.view.bounds);
+    [self.game.view addSubview:touchView];
     if (starduoDeviceEvent) {
-        self.devices = [[SDDeviceInput alloc] initWithOwner:self gameView:self.game.view];
+        self.devices = [[SDDeviceInput alloc] initWithOwner:self gameView:self.game.view touchView:touchView];
         // The focus system can handle Escape without sending a GCKeyboard edge.
         UIKeyCommand *escape = [UIKeyCommand keyCommandWithInput:UIKeyInputEscape
             modifierFlags:0 action:@selector(starduoEscape:)];
@@ -697,6 +702,9 @@ CGFloat dm_canvas_rotation(UIViewController *owner){return 0; /* Embedded views 
         self.committedText = text;
     }
     action([@"native_text/" stringByAppendingString:text],self.textSession);
+}
+- (BOOL)textFieldShouldBeginEditing:(UITextField *)field {
+    return field != self.textInput || self.textSession != 0;
 }
 - (void)finishText {[self.textInput resignFirstResponder];}
 - (void)textFieldDidEndEditing:(UITextField *)field {
@@ -807,7 +815,9 @@ static UIMenu *farmHelpersMenu(void) {
     BOOL portrait=supportsPortrait && size.height>size.width;
     if(!CGSizeEqualToSize(size,self.lastSize)){NSLog(@"StarDuo canvas %@ portrait=%d",NSStringFromCGSize(size),portrait);self.lastSize=size;}
     self.portrait=portrait;CGFloat split=portrait?floor(size.height*.5):size.height;
+    BOOL resized=!CGSizeEqualToSize(self.game.view.bounds.size,CGSizeMake(size.width,split));
     self.game.view.frame=CGRectMake(0,0,size.width,split);
+    if (resized) [self.devices refreshPointer];
     // Give the hardware input method a visible, noninteractive candidate anchor.
     if (self.devices) self.textInput.frame = CGRectMake(floor(size.width / 2), MAX(0, split - 64), 2, 24);
     hudLandscape=size.width>size.height;
@@ -1026,6 +1036,7 @@ void starduo_device_controls(int hide) {
     if (root.hideDeviceControls == (hide != 0)) return;
     root.hideDeviceControls = hide != 0;
     [root.view setNeedsLayout];
+    [root.devices refreshPointer];
 }
 void starduo_native_keyboard_focus(int64_t session,const char *text) {
     StarDuoCanvasController *root=(StarDuoCanvasController *)rootController;if(!root)return;

@@ -9,4 +9,13 @@
     <Reference Include="Stardew Valley" HintPath="$(GameInputDir)/Stardew Valley.dll" Private="false" />
     <Reference Include="MonoGame.Framework" HintPath="$(GameInputDir)/MonoGame.Framework.dll" Private="false" />
   </ItemGroup>
+  <PropertyGroup Condition="'$(CheckDebrisPaths)' == 'true'">
+    <DefineConstants>$(DefineConstants);PRECOMPILED_PC_CORE;CHECK_DEBRIS_PATHS</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(CheckDebrisPaths)' == 'true'">
+    <Compile Include="../../PcCoreHost/DebrisBounds.cs" />
+    <Compile Include="../../PcCoreHost/DebrisInventory.cs" />
+    <Reference Include="xTile" HintPath="$(GameInputDir)/xTile.dll" Private="false" />
+    <Reference Include="StarDuo.ModRuntime" HintPath="$(PreparedDir)/StarDuo.ModRuntime.dll" Private="false" />
+  </ItemGroup>
 </Project>

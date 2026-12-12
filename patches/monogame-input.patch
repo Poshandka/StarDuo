@@ -138,3 +138,77 @@ diff --git a/MonoGame.Framework/Platform/iOS/iOSGameView_Touch.cs b/MonoGame.Fra
  
  				//Get position touch
  				var location = touch.LocationInView (touch.View);
+diff --git a/MonoGame.Framework/Platform/Input/GamePad.Hosted.cs b/MonoGame.Framework/Platform/Input/GamePad.Hosted.cs
+--- a/MonoGame.Framework/Platform/Input/GamePad.Hosted.cs
++++ b/MonoGame.Framework/Platform/Input/GamePad.Hosted.cs
+@@ -11,6 +11,8 @@
+         private static bool hostedEnabled;
+         private static Vector2 hostedAssistance;
+         public static System.Func<GamePadState,GamePadState> HostedStateFilter {get;set;}
+-        public static GamePadState GetHostedManualState() => hostedState;
++        // Only the held channels are masked. Fresh controls stay responsive.
++        public static GamePadState GetHostedManualState() =>
++            HostedInputDevices.FilterPadState(hostedState);
+         public static void SetHostedAssistance(Vector2 left) => hostedAssistance = left;
+         public static int HostedPendingInputCount { get { lock (HostedSamples) return HostedSamples.Count; } }
+@@ -22,7 +24,7 @@
+         }
+         private static GamePadState GetHostedMovementState()
+         {
+-            var state = hostedState;
++            var state = GetHostedManualState();
+             if (state.ThumbSticks.Left.LengthSquared() > .01f ||
+                 state.IsButtonDown(Buttons.DPadUp) || state.IsButtonDown(Buttons.DPadDown) ||
+                 state.IsButtonDown(Buttons.DPadLeft) || state.IsButtonDown(Buttons.DPadRight) ||
+@@ -48,8 +50,13 @@
+         internal static void AdvanceHostedInput()
+         {
+             lock (HostedSamples)
+-                if (HostedSamples.First != null)
+-                { hostedState = HostedSamples.First.Value; HostedSamples.RemoveFirst(); }
++            {
++                if (HostedSamples.First == null) return;
++                hostedState = HostedSamples.First.Value; HostedSamples.RemoveFirst();
++            }
++            if (HostedInputDevices.ObservePad((uint)hostedState.Buttons._buttons,
++                hostedState.ThumbSticks.Left.LengthSquared(), hostedState.ThumbSticks.Right.LengthSquared()))
++                Mouse.CancelPointerInput();
+         }
+         internal static void ReleaseHostedInput()
+         {
+--- a/MonoGame.Framework/Platform/iOS/iOSGamePlatform.cs
++++ b/MonoGame.Framework/Platform/iOS/iOSGamePlatform.cs
+@@ -162,4 +162,14 @@
+             _fullRate = Math.Clamp((int)Math.Round(1.0 / Game.TargetElapsedTime.TotalSeconds), 1, Math.Min(60, panelRate));
+             RequestDisplayRate(_fullRate);
++            Input.HostedInputDevices.MenuInput = WakeMenu;
+             _displayLink.AddToRunLoop(NSRunLoop.Main, NSRunLoopMode.Common);
++        }
++
++        private void WakeMenu()
++        {
++            if (_requestedRate > 30 || !HostedFramePacing.MenuCapActive ||
++                _displayLink == null || !Game.IsActive || _mainWindow.Hidden || IsPlayingVideo) return;
++            int rate = _pacing.WakeMenu(_fullRate, HostedDynamicShader.MinimumDrawIntervalMilliseconds,
++                System.Environment.TickCount64);
++            if (rate != 0) RequestDisplayRate(rate);
+         }
+@@ -193,4 +203,5 @@
+         protected override void Dispose(bool disposing)
+         {
++            if (Input.HostedInputDevices.MenuInput == WakeMenu) Input.HostedInputDevices.MenuInput = null;
+             _displayLink?.Invalidate();
+             _displayLink?.Dispose();
+@@ -265,4 +276,5 @@
+             //        directly to NSTimer.CreateRepeatingTimer.
+             _viewController.View.MakeCurrent();
++            int callbackRate = _requestedRate;
+             double stamp = _displayLink.Timestamp;
+             double gap = stamp - _previousDisplayTime;
+@@ -295,5 +307,5 @@
+             int rate = _pacing.Observe(_fullRate, Game.IsFixedTimeStep, HostedDynamicShader.MinimumDrawIntervalMilliseconds,
+                 continuous ? gap : 0, work, extraUpdates / frequency, presented);
+-            HostedFrameMetrics.End(_requestedRate, rate, _pacing.Reason, presented, continuous ? gap : 0,
++            HostedFrameMetrics.End(callbackRate, rate, _pacing.Reason, presented, continuous ? gap : 0,
+                 Game.DisplayUpdates, Game.DisplayUpdateTicks / frequency, Game.DisplayDrawTicks / frequency,
+                 (dispatchEnd - tickEnd) / frequency, (end - dispatchEnd) / frequency, extraUpdates / frequency, end / frequency);

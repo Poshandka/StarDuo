@@ -76,6 +76,11 @@ pad_source = replace_once(pad_source,
     const uint64_t manual=mapPadButtons(g_touch_btn,xboxTargets)|physical;''')
 pad_source = replace_once(pad_source,'dm_companion_remote_input(g_touch_btn | g_pad_btn,','dm_companion_remote_input(manual,')
 pad_source = replace_once(pad_source,'dm_input_set(g_touch_btn | g_pad_btn | g_shake_btn,','dm_input_set(manual | g_shake_btn,')
+pad_source = replace_once(pad_source,'read_pad(GCExtendedGamepad *g)', 'read_pad(GCExtendedGamepad *g, BOOL connecting)')
+pad_source = replace_once(pad_source,'read_pad(g);', 'read_pad(g, NO);')
+pad_source = replace_once(pad_source,'read_pad(c.extendedGamepad);', 'read_pad(c.extendedGamepad, YES);')
+pad_source = replace_once(pad_source,'g_pad_ry = axis(g.rightThumbstick.yAxis.value);',
+    'g_pad_ry = axis(g.rightThumbstick.yAxis.value);\n    extern BOOL starduo_hardware_input_enabled(void);\n    if (connecting && !g_remote_phone && starduo_hardware_input_enabled()) suppressConnectedInputsLocked();')
 pad_source = replace_once(pad_source, '#include "haptics_apple.h"', 'extern void starduo_select_controller(GCController *);')
 pad_source = replace_once(pad_source, 'dm_haptics_apple_controller(0, g.controller)', 'starduo_select_controller(g.controller)')
 pad_source = replace_once(pad_source, 'dm_haptics_apple_controller(0, nil)', 'starduo_select_controller(nil)')
@@ -200,8 +205,8 @@ model_init = 'let model = LauncherModel(file.settings)'
 if launcher.count(model_init) != 1:
     raise ValueError('Cannot locate the launcher settings model')
 launcher = launcher.replace(model_init, '''let rows = UIDevice.current.userInterfaceIdiom == .pad ? file.settings :
-        file.settings.filter { $0.env != "DM_POINTER_HIDE" && $0.env != "DM_SCROLL_GAIN" }
-    let model = LauncherModel(pcLauncherSettings(rows, for: UIDevice.current.userInterfaceIdiom))''')
+        file.settings.filter { $0.env != "DM_POINTER_HIDE" && $0.env != "DM_SCROLL_GAIN" && $0.env != "DM_SCROLL_DIRECTION" }
+    let model = LauncherModel(rows)''')
 changes = {
     '"Set by an env file"': '"由配置文件指定"',
     '?? "Game")': '?? "Stardew")',
@@ -240,14 +245,17 @@ changes = {
     '@State private var showSecondScreen=false':
         '@State private var showSecondScreen = pcUITestSavedHost != nil || pcRemoteTestEnvironment["STARDUO_UI_TEST_OPEN_COMPANION"] == "1"',
     '@State private var showTouchControls=false':
-        '@State private var showTouchControls=false\n    @State private var showControllerMapping=false',
+        '@State private var showTouchControls=false\n    @State private var showControllerMapping=false\n    @State private var showKeyboardMapping=false',
     'Button{showTouchControls=true}label:{Label(companionText("Touch controls"),systemImage:"gamecontroller")}':
         '''Button{showTouchControls=true}label:{Label(companionText("Touch controls"),systemImage:"gamecontroller")}
+                        Button { showKeyboardMapping = true } label: {
+                            Label(UIDevice.current.userInterfaceIdiom == .pad ? "键盘与鼠标" : "键盘映射", systemImage: "keyboard")
+                        }.accessibilityIdentifier("launcher.keyboardMapping")
                         Button { showControllerMapping = true } label: {
                             Label("手柄按键映射", systemImage: "arrow.left.arrow.right")
                         }.accessibilityIdentifier("launcher.controllerMapping")''',
     '.sheet(isPresented:$showTouchControls){TouchControlsEditor()}':
-        '.sheet(isPresented:$showTouchControls){TouchControlsEditor()}\n        .sheet(isPresented: $showControllerMapping) { ControllerMappingEditor() }',
+        '.sheet(isPresented:$showTouchControls){TouchControlsEditor()}\n        .sheet(isPresented: $showControllerMapping) { ControllerMappingEditor() }\n        .sheet(isPresented: $showKeyboardMapping) { KeyboardMappingEditor() }',
     '.font(.title.weight(.bold)).multilineTextAlignment(.center)':
         '.font(.title.weight(.bold)).multilineTextAlignment(.center).lineLimit(1).minimumScaleFactor(0.6)',
     '.font(.callout).foregroundStyle(.secondary)\n                    playButton':
@@ -346,7 +354,7 @@ for before, after in {
 save_center_copy = out/'CloudSaves.swift'
 save_center_copy.write_text(save_text)
 swift = [save_center_copy if source == save_center else source for source in swift]
-swift += [launcher_copy, performance_copy, ROOT/'NativeUI/LauncherSupport.swift', ROOT/'NativeUI/FarmImport.swift', ROOT/'NativeUI/RemoteDisplay.swift', ROOT/'NativeUI/ControllerMapping.swift']
+swift += [launcher_copy, performance_copy, ROOT/'NativeUI/LauncherSupport.swift', ROOT/'NativeUI/FarmImport.swift', ROOT/'NativeUI/RemoteDisplay.swift', ROOT/'NativeUI/ControllerMapping.swift', ROOT/'NativeUI/KeyboardMapping.swift']
 remote_source=SOURCE/'dm/ios/Sources/StardewRemoteScreen.swift'
 remote_text=adapt_remote_ui.remote_controller(remote_source.read_text())
 remote_text=replace_once(remote_text, 'if status.text("role") != "client" { status.remote.browse(); status.refresh() }',

@@ -59,7 +59,27 @@ internal sealed partial class PcCompanion : DrawableGameComponent
 #endif
     private GameBitmapFont? bitmapFont;
     private SpriteFont? controlFont;
-    private readonly Dictionary<string,Point> controlTextSizes=new();
+    private readonly Dictionary<string,object> controlTextSizes=new();
+#if !MACOS_PC_CORE
+    private IClickableMenu? quietPage;
+
+    private IClickableMenu? QuietPage(IClickableMenu? menu)
+    {
+        if (!HostedFramePacing.ReduceMenuRate || visible || Game1.IsMultiplayer ||
+            !HostedInputDevices.Active || !HostedInputDevices.HardwarePointerActive ||
+            HostedInputDevices.TouchOwnsWorld || HostedInputDevices.Editing ||
+            HostedInputDevices.PointerInteracting || Keyboard.GetState()!=default(KeyboardState) ||
+            Game1.player.CursorSlotItem!=null || menu==null || menu.GetChildMenu()!=null) return null;
+
+        // Never extend the idle interval to an arbitrary Mod menu or a child.
+        if (menu is GameMenu gm && gm.GetType()==typeof(GameMenu) &&
+            (uint)gm.currentTab < (uint)gm.pages.Count &&
+            gm.pages[gm.currentTab] is InventoryPage inventory &&
+            inventory.GetType()==typeof(InventoryPage) && inventory.GetChildMenu()==null)
+            return inventory;
+        return menu is ShopMenu shop && shop.GetType()==typeof(ShopMenu) && shop.heldItem==null ? shop : null;
+    }
+#endif
     // Older paired phones still request the Switch shoulder and menu legends.
     private static readonly string[] ControlLabels=["A","B","X","Y","LB","RB","LT","RT","LS","RS","Menu","View","L","R","ZL","ZR","L3","R3","+","−"];
     private RenderTarget2D? atlas;
@@ -190,7 +210,12 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         {
             if(pair.Item1==typeof(DialogueBox) && CompanionMenus.RenderWorldDialogue)continue;
             var prefix=Activator.CreateInstance(patchType,[typeof(PcCompanion).GetMethod(pair.Item2,BindingFlags.Static|BindingFlags.Public)!]);
-            Install(pair.Item1.GetMethod("draw",[typeof(SpriteBatch)])!,prefix);
+            object? after=null;
+#if !MACOS_PC_CORE
+            if (pair.Item1==typeof(ItemGrabMenu))
+                after=Activator.CreateInstance(patchType,[typeof(HardwareMenuInput).GetMethod(nameof(HardwareMenuInput.DrawChestDrag))!]);
+#endif
+            Install(pair.Item1.GetMethod("draw",[typeof(SpriteBatch)])!,prefix,after);
         }
         void Prefix(MethodInfo original,MethodInfo handler,bool atLaunch=false)
             =>Install(original,Activator.CreateInstance(patchType,[handler]),atLaunch:atLaunch);
@@ -208,8 +233,15 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         if(MobileHud.Tablet){
             foreach (var name in new[] { nameof(Toolbar.isWithinBounds), nameof(Toolbar.receiveLeftClick),
                 nameof(Toolbar.receiveRightClick), nameof(Toolbar.performHoverAction) })
+            {
+                // The game checks the bounds before calling performHoverAction.
+                // Both checks should see the same accepted hover sample.
+                var handler = name is nameof(Toolbar.isWithinBounds) or nameof(Toolbar.performHoverAction)
+                    ? nameof(MobileHud.ToolbarHover) : nameof(MobileHud.ToolbarPointer);
                 Install(typeof(Toolbar).GetMethod(name, BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public)!,
-                    prefix:HudPatch(nameof(MobileHud.ToolbarPointer)));
+                    prefix:HudPatch(handler));
+            }
+            Install(typeof(ShopMenu).GetMethod(nameof(ShopMenu.performHoverAction))!,prefix:HudPatch(nameof(MobileHud.ShopHover)));
             var resize=typeof(MobileHud).GetMethod(nameof(MobileHud.TabletMenuResize))!.MakeGenericMethod(instructionType);
             Install(typeof(Game1).GetMethod(nameof(Game1.SetWindowSize))!,transpiler:Activator.CreateInstance(patchType,[resize]));
             Install(typeof(ItemGrabMenu).GetMethod(nameof(ItemGrabMenu.gameWindowSizeChanged))!,
@@ -246,6 +278,23 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         Prefix(typeof(Character).GetMethod(nameof(Character.GetToolLocation),[typeof(bool)])!,typeof(MobileWorld).GetMethod(nameof(MobileWorld.ToolLocation))!);
         Prefix(typeof(Game1).GetMethod(nameof(Game1.pressUseToolButton))!,typeof(MobileWorld).GetMethod(nameof(MobileWorld.ControllerTool))!);
         Prefix(typeof(Game1).GetMethod("UpdateControlInput",BindingFlags.Instance|BindingFlags.NonPublic)!,typeof(MobileWorld).GetMethod(nameof(MobileWorld.NativeInputMode))!,atLaunch:true);
+#if !MACOS_PC_CORE
+        // Game1._update selects either updateActiveMenu or UpdateControlInput.
+        // Use the stock menu's UI-mode scope, after SMAPI has sampled the mouse.
+        const BindingFlags inputFlags=BindingFlags.Static|BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public;
+        Prefix(typeof(Game1).GetMethod("drawMouseCursor",inputFlags)!,
+            typeof(PcCompanion).GetMethod(nameof(BeforeWorldCursor))!);
+        Prefix(typeof(Game1).GetMethod("updateActiveMenu",inputFlags)!,
+            typeof(HardwareMenuInput).GetMethod(nameof(HardwareMenuInput.BeforeInput))!);
+        Prefix(typeof(ItemGrabMenu).GetMethod(nameof(ItemGrabMenu.receiveLeftClick),[typeof(int),typeof(int),typeof(bool)])!,
+            typeof(HardwareMenuInput).GetMethod(nameof(HardwareMenuInput.BeforeChestClick))!);
+        Prefix(typeof(GameMenu).GetMethod(nameof(GameMenu.receiveKeyPress),[typeof(Keys)])!,
+            typeof(HardwareMenuInput).GetMethod(nameof(HardwareMenuInput.BeforeMenuKey))!);
+        Prefix(typeof(GameMenu).GetMethod(nameof(GameMenu.receiveLeftClick),[typeof(int),typeof(int),typeof(bool)])!,
+            typeof(HardwareMenuInput).GetMethod(nameof(HardwareMenuInput.BeforeMenuClick))!);
+        Prefix(typeof(Game1).GetMethod("pressActionButton",inputFlags)!,
+            typeof(MobileWorld).GetMethod(nameof(MobileWorld.HardwareAction))!);
+#endif
         var drawWorld=typeof(Game1).GetMethod("DrawWorld",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)!;
         Install(drawWorld,postfix:Activator.CreateInstance(patchType,[typeof(MobileWorld).GetMethod(nameof(MobileWorld.DrawWorldMarker))!]));
         Prefix(typeof(StardewValley.Program).GetMethod(nameof(StardewValley.Program.GetSavesFolder))!,typeof(MobileCheckpoint).GetMethod(nameof(MobileCheckpoint.SavesFolder))!,atLaunch:true);
@@ -321,6 +370,10 @@ internal sealed partial class PcCompanion : DrawableGameComponent
     {
         var owner=instance;if(owner==null)return;
         if(owner.suspended)return;owner.suspended=true;
+#if !MACOS_PC_CORE
+        owner.imageEpoch++;
+        owner.displayedCalendar=null;
+#endif
         owner.world.InterruptCamera();owner.world.Cancel();owner.furniture.CancelTouch();owner.roomResetRequested=true;owner.roomReferenceMatch=null;
 #if !MACOS_PC_CORE
         MobileCamera.ReleaseSpare();
@@ -419,11 +472,18 @@ internal sealed partial class PcCompanion : DrawableGameComponent
                 HostedCompanionMetrics.Mark(HostedCompanionMetrics.Interaction.Tool);
             observedTool = tool;
         }
-        HostedFramePacing.ObserveMenu(!suspended && Game.IsActive && MobileWorld.Ready
-            && Game1.activeClickableMenu is not null and not BobberBar && Game1.currentMinigame == null
-            && (Game1.keyboardDispatcher?.Subscriber as TextBox)?.Selected != true, Environment.TickCount64);
+        bool worldReady = !suspended && Game.IsActive && MobileWorld.Ready;
+        StarDuo.ModRuntime.MenuText.SetActive(worldReady &&
+            Game1.activeClickableMenu is GameMenu or ItemGrabMenu or ShopMenu);
+        bool mayReduce = worldReady && Game1.activeClickableMenu is not null and not BobberBar &&
+            Game1.currentMinigame == null && (Game1.keyboardDispatcher?.Subscriber as TextBox)?.Selected != true;
+        var pageAtRest = mayReduce ? QuietPage(Game1.activeClickableMenu) : null;
+        HostedFramePacing.ObserveMenu(mayReduce, Environment.TickCount64, HostedInputDevices.PointerInteracting,
+            pageAtRest != null && ReferenceEquals(pageAtRest,quietPage));
+        quietPage = pageAtRest;
         MobileShader.FindLoadedShader();
         MobileShader.UpdateThermal(Game,suspended);
+        HardwareMenuInput.ValidateMenu();
         MobileHud.Update(world);
 #endif
         if(heldFishing!=null&&(!visible||!ReferenceEquals(heldFishing,Game1.activeClickableMenu)))
@@ -661,6 +721,9 @@ internal sealed partial class PcCompanion : DrawableGameComponent
             int x=(int)(argument&0xffff),y=(int)((argument>>16)&0xffff);
             if(menu is ItemGrabMenu storage && (storage.context as Chest??storage.sourceItem as Chest) is Chest box)
             {
+#if !MACOS_PC_CORE
+                HardwareMenuInput.CancelChest(storage);
+#endif
                 var items=box.GetItemsForPlayer();
                 if(name=="menu_take")
                 {
@@ -954,11 +1017,12 @@ internal sealed partial class PcCompanion : DrawableGameComponent
             foreach(string label in ControlLabels)
             {
                 var measured=controlFont.MeasureString(label=="−"?"-":label);
-                controlTextSizes[label]=new Point((int)Math.Ceiling(measured.X)+4,(int)Math.Ceiling(measured.Y)+8);
+                controlTextSizes["stardew.font.control."+label+".w"]=(int)Math.Ceiling(measured.X)+4;
+                controlTextSizes["stardew.font.control."+label+".h"]=(int)Math.Ceiling(measured.Y)+8;
             }
         }
         foreach(var label in controlTextSizes)
-        {Put("font.control."+label.Key+".w",label.Value.X);Put("font.control."+label.Key+".h",label.Value.Y);}
+            state[label.Key]=label.Value;
         Put("multiplayer_mode",Game1.multiplayerMode);
         state["host.lan.state"]=Game1.server?.connected()==true?3:Ready&&Game1.multiplayerMode==1?5:Game1.server!=null?2:Game1.client!=null?4:0;
         state["host.lan.count"]=Ready?Game1.getOnlineFarmers().Count():0;
@@ -1247,7 +1311,7 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         bool delayed = AsyncImages;
         if (delayed)
         {
-            if (!ReadyToIssue || fishRead.Deliver != null || Stopwatch.GetElapsedTime(lastFishingIssue).TotalSeconds < 1d/15) return;
+            if (!ReadyToIssue || fishRead.Busy || Stopwatch.GetElapsedTime(lastFishingIssue).TotalSeconds < 1d/15) return;
             lastFishingIssue = Stopwatch.GetTimestamp();
         }
 #endif
