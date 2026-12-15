@@ -8,6 +8,7 @@
 // Only the game canvas owns this view. The original controls and companion
 // retain their source, layout, hit regions, and input handling.
 extern int starduo_native_pointer_mode(void);
+extern BOOL starduo_moving_item(void);
 extern void starduo_native_action(const char *name,int64_t argument);
 extern NSDictionary *starduo_native_world_test_state(void);
 static CGRect toolbarFirst;
@@ -282,7 +283,11 @@ void starduo_toolbar_layout(float x,float y,float w,float h,float step,int count
             // drag target, or brake a flick, without issuing another world target.
             BOOL brake=cancelled||sd_drag_quick_release(&_dragHistory,_last,_primary.timestamp);
             if(_testMode&&!cancelled){if(brake)_quickReleases++;else _settledReleases++;}
-            starduo_native_action("world.drag_end",brake?1:0);
+            // Only the explicit Move It tool needs the actual lift position.
+            // A cancelled gesture or an off-canvas release must never place.
+            if(!cancelled && starduo_moving_item() && CGRectContainsPoint(self.bounds,_last))
+                [self send:"world.move_release" point:_last];
+            else starduo_native_action("world.drag_end",brake?1:0);
         }else if(!_suppressRemaining&&!cancelled) {
             if(_mode==2)starduo_native_action("native_dialogue_button",0);
             else if(!_holding)[self send:"world.tap" point:_last];

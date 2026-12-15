@@ -12,6 +12,7 @@ from adapt_remote_ui import replace_once
 ROOT = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--device', action='store_true')
+parser.add_argument('--mono-gc-trace', action='store_true', help='Link the Mono iOS host profiler hooks for isolated QA runs')
 parser.add_argument('--dependencies', type=Path, required=True)
 parser.add_argument('--ui-source', type=Path)
 parser.add_argument('--output-root', type=Path)
@@ -30,6 +31,8 @@ generated.mkdir(exist_ok=True)
 sdk_path = subprocess.check_output(['xcrun', '--sdk', sdk, '--show-sdk-path'], text=True).strip()
 includes = [generated, SOURCE / 'dm/host', SOURCE / 'dm/ios/Sources', ROOT / 'NativeUI', WORK / 'ANGLE-a92df08/include']
 clang = ['xcrun', '--sdk', sdk, 'clang', '-target', triple, '-isysroot', sdk_path, '-fobjc-arc', '-fblocks', '-O2']
+if device and args.mono_gc_trace:
+    clang.append('-DSTARDUO_MONO_GC_TRACE=1')
 for directory in includes: clang.extend(['-I', str(directory)])
 objects = []
 # The save format identity is independent of the app update version. A PC-only

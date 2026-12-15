@@ -49,10 +49,15 @@ def tool_output(executable, *args, env=None, cwd=None):
 def check_xcode(host):
     version = re.search(r'^Xcode (\d+\.\d+)', tool_output('xcodebuild', '-version'), re.M)
     sdk = tool_output('xcrun', '--sdk', 'iphoneos', '--show-sdk-version')
+    # 27.3 ships a newer native SDK. Keep the .NET target and public inputs pinned to 27.2.
+    if (host.arch == 'arm64' and host.xcode == host.ios == '27.2' and host.ios_pack == '27.2.10000'
+            and version and version[1] == '27.3' and sdk.split('.')[:2] == ['27', '3']):
+        return version[1]
     if not version or version[1] != host.xcode or sdk.split('.')[:2] != host.ios.split('.'):
         edition = ' Universal' if host.arch == 'x64' else ''
         raise ValueError(f'Select Xcode {host.xcode}{edition} with the iPhoneOS {host.ios} SDK. '
                          'To select it for this build, set DEVELOPER_DIR to its Contents/Developer directory.')
+    return version[1]
 
 
 @contextmanager

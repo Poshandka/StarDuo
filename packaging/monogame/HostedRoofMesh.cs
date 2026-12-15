@@ -55,13 +55,37 @@ namespace Microsoft.Xna.Framework.Graphics
             => left == right && centerY > 0f && strength > 0f && magnify > 0f
                 ? 1f + HostedDynamicShader.ScaleForRow(left, centerY, strength, magnify) : 0f;
 
+        // The four corner rows use the original X values. A tile is not
+        // necessarily axis-aligned and the edge lifts need not agree.
+        public static void ProjectBuildingQuad(ref Vector3 tl, ref Vector3 tr, ref Vector3 bl, ref Vector3 br,
+            float split, in Vector4 depths, int roof, float left, float right, float padX, float padTop,
+            float centerX, float centerY, float strength, float magnify, bool encodeDepth)
+        {
+            float front = roof >= 0 ? FacadeScale(left, right, centerY, strength, magnify) : 0f;
+            void Project(ref Vector3 point, float depth)
+            {
+                float row = (point.X < split ? left : right) - depth;
+                ProjectPoint(ref point, row, front, padX, padTop, centerX, centerY, strength, magnify, encodeDepth);
+            }
+            Project(ref tl, depths.X);
+            Project(ref tr, depths.Y);
+            Project(ref bl, depths.Z);
+            Project(ref br, depths.W);
+        }
+
         public static void ProjectBuildingCorner(ref Vector3 point, float row, int roof, float left, float right,
             float padX, float padTop, float centerX, float centerY, float strength, float magnify, bool encodeDepth)
+        {
+            float front = roof >= 0 ? FacadeScale(left, right, centerY, strength, magnify) : 0f;
+            ProjectPoint(ref point, row, front, padX, padTop, centerX, centerY, strength, magnify, encodeDepth);
+        }
+
+        private static void ProjectPoint(ref Vector3 point, float row, float front, float padX, float padTop,
+            float centerX, float centerY, float strength, float magnify, bool encodeDepth)
         {
             point.X -= padX;
             point.Y -= padTop;
             float scale = HostedDynamicShader.ScaleForRow(row, centerY, strength, magnify);
-            float front = roof >= 0 ? FacadeScale(left, right, centerY, strength, magnify) : 0f;
             HostedDynamicShader.ApplyScales(ref point, scale, front, centerX, centerY, magnify, encodeDepth);
         }
 

@@ -37,6 +37,26 @@ internal static class SettledDebrisPreparation
             || removalStore.Previous.OpCode != OpCodes.Ldc_I4 || !Equals(removalStore.Previous.Operand, 0)
             || body.IndexOf(entry) >= body.IndexOf(removalStore) || body.IndexOf(removalStore) >= body.IndexOf(xStore)) return;
 
+        var rotation = body.SingleOrDefault(i => i.OpCode == OpCodes.Stfld &&
+            i.Operand is FieldReference { Name: "rotationVelocity", DeclaringType.Name: "Chunk" } &&
+            i.Previous?.OpCode == OpCodes.Ldc_R4 && Equals(i.Previous.Operand, 0f))?.Previous.Previous;
+        var location = update.Module.GetType("StardewValley.GameLocation");
+        var dirty = location.Fields.SingleOrDefault(f => f.Name == "_mapPathDirty" &&
+            !f.IsStatic && f.FieldType.MetadataType == MetadataType.Boolean);
+        var inspect = rotation?.OpCode == OpCodes.Ldloc && rotation.Operand == chunk && dirty != null
+            && body.IndexOf(rotation) > body.IndexOf(wall);
+        if (!inspect) return;
+        // A dirty map path can run live reloading and layout callbacks. Never
+        // elide the normal calls when the path needs to be resolved.
+        var loaded = new MethodDefinition("__StarDuo_MapDirty",
+            MethodAttributes.Assembly | MethodAttributes.HideBySig, update.Module.TypeSystem.Boolean);
+        location.Methods.Add(loaded);
+        var getter = loaded.Body.GetILProcessor();
+        getter.Emit(OpCodes.Ldarg_0);
+        getter.Emit(OpCodes.Ldfld, dirty!);
+        getter.Emit(OpCodes.Ret);
+        var clear = new VariableDefinition(update.Module.TypeSystem.Boolean);
+        update.Body.Variables.Add(clear);
         var il = update.Body.GetILProcessor();
         var native = il.Create(OpCodes.Ldloc, chunk);
         // Retain the existing entry label, including the non-hovering branch.
@@ -49,11 +69,16 @@ internal static class SettledDebrisPreparation
         Add(il.Create(OpCodes.Ldarg_2));
         Add(il.Create(OpCodes.Ldloca, x));
         Add(il.Create(OpCodes.Ldloca, y));
+        Add(il.Create(OpCodes.Ldarg_2));
+        Add(il.Create(OpCodes.Call, loaded));
+        Add(il.Create(OpCodes.Ldloca, clear));
         Add(il.Create(OpCodes.Call, update.Module.ImportReference(typeof(DebrisCapacity)
             .GetMethod(nameof(DebrisCapacity.TryGetRestingTile))!)));
         Add(il.Create(OpCodes.Brfalse, native));
         Add(il.Create(OpCodes.Ldc_I4_0));
         Add(il.Create(OpCodes.Stloc, removed));
+        Add(il.Create(OpCodes.Ldloc, clear));
+        Add(il.Create(OpCodes.Brtrue, rotation!));
         Add(il.Create(OpCodes.Br, wall));
         Add(native);
     }

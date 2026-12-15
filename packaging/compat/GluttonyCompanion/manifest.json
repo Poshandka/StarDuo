@@ -1,0 +1,13 @@
+{
+  "Name": "暴食戒指 · StarDuo 成长补充",
+  "Author": "StarDuo",
+  "Version": "1.0.0",
+  "Description": "非官方可选扩展。单人模式在皮埃尔处购买初始戒指，佩戴后通过进食不同食物升级。摘下时移除加成。",
+  "UniqueID": "StarDuo.GluttonyCompanion",
+  "EntryDll": "GluttonyCompanion.dll",
+  "MinimumApiVersion": "4.5.2",
+  "Dependencies": [
+    { "UniqueID": "AlphaMeece.GluttonyRing" },
+    { "UniqueID": "AlphaMeece.CP.GluttonyRing" }
+  ]
+}

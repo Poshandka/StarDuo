@@ -1,0 +1,305 @@
+using Microsoft.Xna.Framework;
+using Microsoft.Xna.Framework.Graphics;
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+using StarDuo.ModRuntime;
+using SDVRadiance;
+using System.Runtime.CompilerServices;
+using MethodInfo = System.Reflection.MethodInfo;
+using Assembly = System.Reflection.Assembly;
+
+internal static class DrawHookChecks
+{
+    private record Patch(MethodInfo PatchMethod);
+    private sealed class Info(Patch[] before, Patch last)
+    {
+        public Patch[] prefixes = before, finalizers = [last];
+        public Patch[] postfixes = [], transpilers = [], innerprefixes = [], innerpostfixes = [];
+    }
+    private sealed class CustomTexture : Texture2D { }
+    private static Patch Hook(Type type, string name) => new(type.GetMethod(name)!);
+
+    // Exercise the real generated managed entry and its exception-safe
+    // fallback, rather than just invoking a copy of the selection logic.
+    private static Type Build(bool tile, bool forward = false, bool destination = false)
+    {
+        string name = tile ? "xTile" : "MonoGame.Framework";
+        using var dll = AssemblyDefinition.CreateAssembly(new(name, new Version(1,0)), name, ModuleKind.Dll);
+        var m = dll.MainModule;
+        TypeDefinition Add(string ns, string id)
+        {
+            var type = new TypeDefinition(ns, id, TypeAttributes.Public, m.TypeSystem.Object);
+            m.Types.Add(type);
+            return type;
+        }
+        var owner = tile ? Add("xTile.Display", "XnaDisplayDevice") : Add("Microsoft.Xna.Framework.Graphics", "SpriteBatch");
+        var tileType = tile ? Add("xTile.Tiles", "Tile") : null;
+        var offset = tile ? Add("xTile.Dimensions", "Location") : null;
+        var texture = m.ImportReference(typeof(Texture2D));
+        var vec = m.ImportReference(typeof(Vector2));
+        var value = m.TypeSystem.Single;
+        foreach (bool vector in tile ? new[] { false } : forward ? new[] { true, false } : new[] { false, true })
+        {
+            TypeReference[] args = tile ? [tileType!, offset!, value] :
+                [texture, vec, value, value, value, vec, vector ? vec : value, value, value];
+            if (destination)
+            {
+                args = [texture, m.ImportReference(typeof(Rectangle)), m.ImportReference(typeof(Rectangle?)),
+                    value, value, vec, value, value];
+                if (!vector) args = args[..4];
+            }
+            var draw = new MethodDefinition(tile ? "DrawTile" : "Draw", MethodAttributes.Public, m.TypeSystem.Void);
+            owner.Methods.Add(draw);
+            draw.MetadataToken = new MetadataToken(TokenType.Method, (uint)owner.Methods.Count);
+            foreach (var t in args) draw.Parameters.Add(new ParameterDefinition(t));
+            var body = draw.Body.GetILProcessor();
+            if (forward && vector)
+            {
+                var sent = new FieldDefinition("ScaleSent", FieldAttributes.Static | FieldAttributes.Public, vec);
+                owner.Fields.Add(sent);
+                body.Emit(OpCodes.Ldarg_S, draw.Parameters[6]);
+                body.Emit(OpCodes.Stsfld, sent);
+            }
+            else if (forward)
+            {
+                var local = new VariableDefinition(vec);
+                draw.Body.Variables.Add(local);
+                body.Emit(OpCodes.Ldloca_S, local);
+                body.Emit(OpCodes.Ldarg_S, draw.Parameters[6]);
+                body.Emit(OpCodes.Ldarg_S, draw.Parameters[6]);
+                body.Emit(OpCodes.Call, m.ImportReference(typeof(Vector2).GetConstructor([typeof(float), typeof(float)])!));
+                body.Emit(OpCodes.Ldarg_0);
+                body.Emit(OpCodes.Ldarg_1);
+                body.Emit(OpCodes.Ldarg_2);
+                body.Emit(OpCodes.Ldarg_3);
+                for (int i = 3; i < 9; i++)
+                    if (i == 6) body.Emit(OpCodes.Ldloc_0);
+                    else body.Emit(OpCodes.Ldarg_S, draw.Parameters[i]);
+                body.Emit(OpCodes.Call, owner.Methods.First(m => m.Name == "Draw"));
+            }
+            body.Emit(OpCodes.Ret);
+            var hook = new MethodDefinition(vector ? "Vector" : "Scalar", MethodAttributes.Public | MethodAttributes.Static, m.TypeSystem.Void);
+            owner.Methods.Add(hook);
+            hook.Parameters.Add(new ParameterDefinition(owner));
+            foreach (var t in args) hook.Parameters.Add(new ParameterDefinition(t));
+            var il = hook.Body.GetILProcessor();
+            il.Emit(OpCodes.Ldstr, "hook");
+            il.Emit(OpCodes.Newobj, m.ImportReference(typeof(ApplicationException).GetConstructor([typeof(string)])!));
+            il.Emit(OpCodes.Throw);
+            PreparedEntry.Add(draw, m.ImportReference(typeof(OriginalBodyAttribute).GetConstructors().Single()),
+                m.ImportReference(typeof(CompilerGeneratedAttribute).GetConstructors().Single()));
+        }
+        using var stream = new MemoryStream();
+        dll.Write(stream);
+        return Assembly.Load(stream.ToArray()).GetType(owner.FullName)!;
+    }
+
+    private static bool Patched(MethodInfo method, object? first, float? scale = null)
+    {
+        var args = new object?[method.GetParameters().Length];
+        args[0] = first;
+        if (scale.HasValue) args[6] = scale.Value;
+        try { method.Invoke(RuntimeHelpers.GetUninitializedObject(method.DeclaringType!), args); return false; }
+        catch (System.Reflection.TargetInvocationException e) when (e.InnerException is ApplicationException { Message: "hook" })
+        { return true; }
+    }
+
+    internal static void Run(Action<bool, string> check)
+    {
+        var owner = Build(false);
+        var texture = new Texture2D();
+        var space = typeof(SpaceCore.Patches.SpriteBatchPatcher);
+        var recorder = typeof(SpriteDrawRecorder);
+        Info Chain(MethodInfo draw)
+        {
+            bool vector = draw.GetParameters()[6].ParameterType == typeof(Vector2);
+            var first = new List<Patch> {
+                Hook(recorder, vector ? "DrawVectorScale_Prefix" : "DrawFloatScale_Prefix"),
+                Hook(typeof(LocationDrawHook), "SpriteBatchDrawAsAsked_Prefix"),
+                Hook(typeof(LocationDrawHook), vector ? "SpriteBatchDrawVectorScale_Prefix" : "SpriteBatchDraw_Prefix"),
+                Hook(space, vector ? "Before_Draw_3" : "Before_Draw_4"),
+                new(typeof(PyTKLite.OvSpritebatchNew).GetMethods().Single(m =>
+                    m.Name == "Draw" && m.GetParameters().Length == 10 && m.GetParameters()[7].ParameterType == draw.GetParameters()[6].ParameterType))
+            };
+            if (vector) first.Add(Hook(typeof(SheetUpscaler), "DrawVectorScale_Prefix"));
+            return new Info(first.ToArray(), Hook(recorder, "Draw_Finalizer"));
+        }
+        foreach (var draw in owner.GetMethods().Where(m => m.Name == "Draw"))
+        {
+            bool vector = draw.GetParameters()[6].ParameterType == typeof(Vector2);
+            var callback = owner.GetMethod(vector ? "Vector" : "Scalar")!;
+            var info = Chain(draw);
+            var first = info.prefixes.ToList();
+            void Install() => ManagedDetours.InstallPatched(draw, callback, info);
+            Install();
+            check(!Patched(draw, texture), "plain, inactive draw");
+            check(Patched(draw, new CustomTexture()) && Patched(draw, null), "toolkit draw");
+            LocationDrawHook.Recording = true;
+            check(Patched(draw, texture), "live recorder");
+            LocationDrawHook.Recording = false;
+            SpaceCore.Patches.SpriteBatchPatcher.Overrides = true;
+            check(Patched(draw, texture), "live content override");
+            SpaceCore.Patches.SpriteBatchPatcher.Overrides = false;
+            check(!Patched(draw, texture), "idle again, no reinstallation");
+            info.postfixes = [first[0]];
+            Install();
+            check(Patched(draw, texture), "foreign postfix");
+            info.postfixes = [];
+            info.prefixes = [.. first, first[0]];
+            Install();
+            check(Patched(draw, texture), "duplicate or extra prefix");
+            info.prefixes = first.ToArray();
+            info.finalizers = [];
+            Install();
+            check(Patched(draw, texture), "missing guard finalizer");
+        }
+        var pair = Build(false, true);
+        var uniform = pair.GetMethods().Single(m => m.Name == "Draw" && m.GetParameters()[6].ParameterType == typeof(float));
+        var scaled = pair.GetMethods().Single(m => m.Name == "Draw" && m.GetParameters()[6].ParameterType == typeof(Vector2));
+        ManagedDetours.InstallPatched(uniform, pair.GetMethod("Scalar")!, Chain(uniform));
+        var infoPair = Chain(scaled);
+        void UpdateVector() => ManagedDetours.InstallPatched(scaled, pair.GetMethod("Vector")!, infoPair);
+        UpdateVector();
+        LocationDrawHook.Tests = 0;
+        check(!Patched(uniform, texture, 2.75f) && LocationDrawHook.Tests == 1 &&
+            (Vector2)pair.GetField("ScaleSent")!.GetValue(null)! == new Vector2(2.75f, 2.75f), "one guard, both scale axes");
+        LocationDrawHook.Watching = true;
+        check(Patched(uniform, texture), "vector pixel inspector remains active");
+        LocationDrawHook.Watching = false;
+        check(Patched(uniform, new CustomTexture()), "paired custom texture");
+        infoPair.prefixes = [.. infoPair.prefixes, infoPair.prefixes[0]];
+        UpdateVector();
+        check(Patched(uniform, texture), "new vector hook invalidates earlier pair");
+
+        owner = Build(false, destination: true);
+        foreach (var draw in owner.GetMethods().Where(m => m.Name == "Draw"))
+        {
+            bool full = draw.GetParameters().Length == 8;
+            var callback = owner.GetMethod(full ? "Vector" : "Scalar")!;
+            var info = new Info([
+                Hook(space, full ? "Before_Draw_1" : "Before_Draw_2"),
+                Hook(typeof(SheetUpscaler), full ? "DrawDestination_Prefix" : "DrawShortDestination_Watch"),
+                new(typeof(PyTKLite.OvSpritebatchNew).GetMethods().Single(m =>
+                    m.Name == "Draw" && m.GetParameters().Length == draw.GetParameters().Length + 1))
+            ], Hook(recorder, "Draw_Finalizer"));
+            if (full) info.prefixes = [.. info.prefixes, Hook(recorder, "DrawDestination_Prefix")];
+            else info.finalizers = [];
+            void Install() => ManagedDetours.InstallPatched(draw, callback, info);
+            Install();
+            check(!Patched(draw, texture), "idle destination");
+            check(Patched(draw, new CustomTexture()), "custom texture on destination");
+            LocationDrawHook.Watching = true;
+            check(Patched(draw, texture), "destination inspector");
+            LocationDrawHook.Watching = false;
+            if (full)
+            {
+                LocationDrawHook.Recording = true;
+                check(Patched(draw, texture), "destination recorder");
+                LocationDrawHook.Recording = false;
+            }
+            SpaceCore.Patches.SpriteBatchPatcher.Overrides = true;
+            check(Patched(draw, texture), "destination tilesheet override");
+            SpaceCore.Patches.SpriteBatchPatcher.Overrides = false;
+            check(!Patched(draw, texture), "destination override cleared");
+            info.finalizers = full ? [] : [Hook(recorder, "Draw_Finalizer")];
+            Install();
+            check(Patched(draw, texture), "wrong finalizer chain for destination");
+        }
+
+        owner = Build(true);
+        var method = owner.GetMethod("DrawTile")!;
+        var tileType = method.GetParameters()[0].ParameterType;
+        var tile = RuntimeHelpers.GetUninitializedObject(tileType);
+        var neighbors = typeof(MapTileNeighbours);
+        var filter = Hook(typeof(DynamicShader.Core.Patches.MapTileDrawPatches), "Prefix");
+        var tileInfo = new Info([Hook(neighbors, "DrawTile_Prefix"), filter], Hook(neighbors, "DrawTile_Finalizer"));
+        void Repatch() => ManagedDetours.InstallPatched(method, owner.GetMethod("Scalar")!, tileInfo);
+        Repatch();
+        check(!Patched(method, tile) && Patched(method, null), "ordinary tile only");
+        MapTileNeighbours.Busy = true;
+        check(Patched(method, tile), "tile inspection");
+        MapTileNeighbours.Busy = false;
+        tileType.GetField("__StarDuo_MayOcclude")!.SetValue(tile, true);
+        check(Patched(method, tile), "building occluder");
+        tileType.GetField("__StarDuo_MayOcclude")!.SetValue(tile, false);
+        tileType.GetField("__StarDuo_ShorePass")!.SetValue(null, true);
+        check(Patched(method, tile), "ocean shore pass");
+        tileType.GetField("__StarDuo_ShorePass")!.SetValue(null, false);
+        tileInfo.prefixes = [filter];
+        Repatch();
+        check(Patched(method, tile), "orphan finalizer");
+        tileInfo.finalizers = [];
+        Repatch();
+        check(!Patched(method, tile), "single marked filter still supported");
+    }
+}
+
+namespace Microsoft.Xna.Framework
+{
+    public readonly struct Rectangle { }
+}
+namespace SDVRadiance
+{
+    public static class LocationDrawHook
+    {
+        public static bool Recording, Watching;
+        public static int Tests;
+        public static bool __StarDuo_FloatDrawIdle() { Tests++; return !Recording; }
+        public static bool __StarDuo_VectorDrawIdle() => __StarDuo_FloatDrawIdle() && !Watching;
+        public static void SpriteBatchDrawAsAsked_Prefix() { }
+        public static void SpriteBatchDraw_Prefix() { }
+        public static void SpriteBatchDrawVectorScale_Prefix() { }
+    }
+    public static class SpriteDrawRecorder
+    {
+        public static void DrawDestination_Prefix() { }
+        public static void DrawFloatScale_Prefix() { }
+        public static void DrawVectorScale_Prefix() { }
+        public static void Draw_Finalizer() { }
+    }
+    public static class SheetUpscaler
+    {
+        public static bool __StarDuo_SheetsIdle() => !LocationDrawHook.Watching;
+        public static void DrawShortDestination_Watch() { }
+        public static void DrawDestination_Prefix() { }
+        public static void DrawVectorScale_Prefix() { }
+    }
+    public static class MapTileNeighbours
+    {
+        public static bool Busy;
+        public static bool __StarDuo_TileIdle() => !Busy;
+        public static void DrawTile_Prefix() { }
+        public static void DrawTile_Finalizer() { }
+    }
+}
+namespace DynamicShader.Core.Patches
+{
+    public static class MapTileDrawPatches
+    {
+        public const bool __StarDuo_HasTileCandidates = true;
+        public static void Prefix() { }
+    }
+}
+namespace SpaceCore.Patches
+{
+    public static class SpriteBatchPatcher
+    {
+        public static bool Overrides;
+        public static bool __StarDuo_NoOverrides() => !Overrides;
+        public static void Before_Draw_1() { }
+        public static void Before_Draw_2() { }
+        public static void Before_Draw_3() { }
+        public static void Before_Draw_4() { }
+    }
+}
+namespace PyTKLite
+{
+    public static class OvSpritebatchNew
+    {
+        public const bool __StarDuo_PlainSprite = true;
+        public static void Draw(int a, int b, Rectangle c, int d, int e) { }
+        public static void Draw(int a, int b, Rectangle c, int d, int e, int f, int g, int h, int i) { }
+        public static void Draw(int a, int b, int c, int d, int e, int f, int g, float h, int i, int j) { }
+        public static void Draw(int a, int b, int c, int d, int e, int f, int g, Vector2 h, int i, int j) { }
+    }
+}

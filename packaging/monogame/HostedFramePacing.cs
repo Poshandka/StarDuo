@@ -50,11 +50,15 @@ namespace Microsoft.Xna.Framework
             return target;
         }
 
-        private double window, busy, singleUpdateBusy;
-        private int frames, draws, late, overSixtyBudget, overFortyBudget, pressure, headroom, fullHeadroom;
-        private int rate;
-        private double retryFortyBudget, retrySixtyAfter;
+        private double window, extraBusy, singleUpdateBusy;
+        private int frames, draws, late, extraFrames, overSixtyBudget, overFortyBudget, pressure, headroom, fullHeadroom;
+        private int rate, steadyHeadroom, nearForty, cleanMiddleWindows, scene;
+        private const double FortyRecoveryBudget = .0235;
+        private double retryFortyBudget, retryFortyAfter, retrySixtyAfter;
         private int longGaps, unevenWindows;
+        internal const string CheckingSixty = "checking-sixty";
+        private double candidateSeconds, retryCredit = -1, peakTestCost;
+        private int testWindows, testedScene = -1, singleMissScene = -1;
         private bool temperatureLimited;
         private double qualityWindow, worldRaiseHeadroom;
         private bool worldWindowSpike;
@@ -63,22 +67,25 @@ namespace Microsoft.Xna.Framework
         internal void Reset()
         {
             rate = 60;
+            candidateSeconds = testWindows = 0;
+            retryCredit = -1;
             qualityWindow = worldRaiseHeadroom = 0;
             HostedFrameMetrics.WantsQualityTrial = false;
             Reason = "full-rate";
             temperatureLimited = false;
-            retryFortyBudget = .024;
-            retrySixtyAfter = 0;
+            scene = HostedFrameMetrics.SceneEpoch;
+            retryFortyBudget = FortyRecoveryBudget;
+            retryFortyAfter = retrySixtyAfter = 0;
             unevenWindows = 0;
-            pressure = headroom = fullHeadroom = 0;
+            pressure = headroom = fullHeadroom = steadyHeadroom = nearForty = cleanMiddleWindows = 0;
             ClearWindow();
         }
 
         private void ClearWindow()
         {
-            window = busy = singleUpdateBusy = 0;
+            window = extraBusy = singleUpdateBusy = peakTestCost = 0;
             worldWindowSpike = false;
-            frames = draws = late = longGaps = overSixtyBudget = overFortyBudget = 0;
+            frames = draws = late = extraFrames = longGaps = overSixtyBudget = overFortyBudget = 0;
         }
 
         internal int Observe(int fullRate, bool fixedStep, int thermalInterval, double elapsed, double work,
@@ -121,6 +128,34 @@ namespace Microsoft.Xna.Framework
             // not the cost of drawing at 60. Ordinary overload still steps down.
             if (rate == 0 || temperatureLimited && !warm) Reset();
             temperatureLimited = warm;
+            // The measured single-update cost only estimates the higher cadence.
+            // If the scene or a safety condition changes, end the test immediately.
+            bool safe = !warm && HostedFrameMetrics.Thermal == 0 && !Graphics.HostedWorldBudget.MemoryHold &&
+                !Graphics.HostedWorldBudget.Holding;
+            if (!safe || !SupportsForty || scene != HostedFrameMetrics.SceneEpoch || elapsed <= 0 || elapsed > .12)
+            {
+                candidateSeconds = 0;
+                retryCredit = -1;
+                if (testWindows != 0)
+                {
+                    testWindows = 0;
+                    rate = SupportsForty ? 40 : 30;
+                    Reason = "resume-forty";
+                    retrySixtyAfter = 12;
+                    ClearWindow();
+                }
+            }
+            if (scene != HostedFrameMetrics.SceneEpoch)
+            {
+                // A rejected 40 Hz trial belongs to the old scene. Keep the
+                // cooldown and current Hz, but require new delivery evidence.
+                scene = HostedFrameMetrics.SceneEpoch;
+                retryFortyBudget = FortyRecoveryBudget;
+                pressure = headroom = fullHeadroom = steadyHeadroom = nearForty = unevenWindows = 0;
+                qualityWindow = worldRaiseHeadroom = 0;
+                cleanMiddleWindows = 0;
+                ClearWindow();
+            }
             // Forty is an even cadence on a 120 Hz panel. Keep the simulation
             // ticking at 60 and let the existing workload checks fall back to 30.
             bool fairCeiling = HostedFrameMetrics.ObserveFair(warm, elapsed);
@@ -130,7 +165,7 @@ namespace Microsoft.Xna.Framework
             {
                 rate = ceiling;
                 Reason = "thermal-fair";
-                pressure = headroom = fullHeadroom = 0;
+                pressure = headroom = fullHeadroom = steadyHeadroom = nearForty = 0;
                 ClearWindow();
             }
             const double step = 1.0 / 60;
@@ -138,92 +173,203 @@ namespace Microsoft.Xna.Framework
             if (elapsed > 0 && elapsed <= .12)
             {
                 retrySixtyAfter = Math.Max(0, retrySixtyAfter - elapsed);
+                retryFortyAfter = Math.Max(0, retryFortyAfter - elapsed);
                 window += elapsed;
-                busy += work;
                 // The simulation keeps running at 60 Hz. A slower display callback
                 // can contain extra updates. A 60 Hz frame would only pay for one.
-                double oneUpdateCost = work - Math.Clamp(additionalUpdateSeconds, 0, work);
+                double extra = Math.Clamp(additionalUpdateSeconds, 0, work);
+                double oneUpdateCost = work - extra;
                 singleUpdateBusy += oneUpdateCost;
+                if (testWindows > 0 && oneUpdateCost > peakTestCost) peakTestCost = oneUpdateCost;
+                if (extra > 0) { extraBusy += extra; extraFrames++; }
                 frames++;
                 if (drew) draws++;
                 if (!drew || elapsed > (rate == 40 ? 1.25 : 1.40) / rate) late++;
                 worldWindowSpike |= !drew || elapsed > step * 2;
                 if (elapsed > step * 2.5) longGaps++;
                 if (oneUpdateCost > step) overSixtyBudget++;
-                if (work > middle) overFortyBudget++;
+                if ((rate == 40 ? work : oneUpdateCost + extra * .5) > middle) overFortyBudget++;
                 if (window >= .60)
                 {
                     // Callbacks can update the simulation without delivering a frame.
                     // Account for the time spent on those callbacks in the delivery window.
                     double delivered = draws > 0 ? window / draws : double.PositiveInfinity;
-                    double cost = draws > 0 ? busy / draws : double.PositiveInfinity;
-                    bool overloaded = delivered > 1.13 / rate && late * 5 >= frames;
+                    double sixtyCost = draws > 0 ? singleUpdateBusy / draws : double.PositiveInfinity;
+                    // At 40 Hz the 60 Hz simulation alternates between one and
+                    // two updates. Charge half the mean observed extra work.
+                    // Bursts of three or more steps still count conservatively.
+                    double fortyCost = sixtyCost + .5 * extraBusy / Math.Max(1, extraFrames);
+                    // A two-step 40 Hz callback can exceed 25 ms even while
+                    // alternating with a short one-step callback on time.
+                    // One slow window is not sufficient to reject that cadence.
+                    bool behindForty = rate == 40 && delivered >= .0315 && overFortyBudget * 2 >= frames;
+                    bool overloaded = delivered > 1.13 / rate && late * 5 >= frames || behindForty;
                     pressure = overloaded ? pressure + 1 : 0;
                     bool regular = delivered <= 1.08 / rate && late * 10 <= frames;
-                    bool canDrawSixty = regular && singleUpdateBusy / Math.Max(1, draws) < step * .84 && overSixtyBudget * 10 <= frames;
+                    bool complete = regular && draws == frames;
+                    bool canDrawSixty = complete && sixtyCost < step * .84 && overSixtyBudget * 10 <= frames;
+                    // After sustained clean 40 Hz delivery, test borderline
+                    // dual-lighting scenes with both budgets fixed. Judge
+                    // real draws, including skips, rather than trusting CPU time.
+                    if (testWindows > 0)
+                    {
+                        if (!complete || delivered > step * 1.045 || late * 12 > frames || !HostedFrameMetrics.DualLightingVisible)
+                        {
+                            // Always fail this trial. A single missed draw or a single
+                            // late delivery after a clean window can earn ONE new trial
+                            // after another minute of headroom. Discount the peak only
+                            // for retry eligibility, never for delivery or load metrics.
+                            bool skippedOnce = frames - draws == 1 && longGaps == 0 &&
+                                delivered <= step * 1.10 && late <= 3 && sixtyCost < step;
+                            bool stalledOnce = draws == frames && longGaps == 1 && late == 1 &&
+                                delivered <= step * 1.25 && singleUpdateBusy - peakTestCost < step * (draws - 1);
+                            if (testWindows < 4 && (skippedOnce || stalledOnce) &&
+                                overSixtyBudget * 6 <= frames && HostedFrameMetrics.DualLightingVisible &&
+                                scene != singleMissScene)
+                            {
+                                singleMissScene = scene;
+                                retryCredit = 0;
+                            }
+                            rate = 40;
+                            retrySixtyAfter = 12;
+                            Reason = "resume-forty";
+                            testWindows = 0;
+                        }
+                        else if (--testWindows == 0) Reason = "full-rate";
+                        pressure = 0;
+                        ClearWindow();
+                        return rate;
+                    }
+                    bool canProbe = rate == 40 && safe && SupportsForty && (scene != testedScene || retryCredit >= 0) &&
+                        HostedFrameMetrics.DualLightingVisible && complete && late == 0 &&
+                        sixtyCost < step * .95 && overSixtyBudget * 6 <= frames;
+                    if (canProbe && retryCredit >= 0) retryCredit += window;
+                    candidateSeconds = canProbe ? candidateSeconds + window : 0;
                     // Reserve headroom for bursts of pickups, explosives and uploads before buying more pixels.
                     worldRaiseHeadroom = rate == fullRate && !warm && HostedFrameMetrics.Thermal == 0 &&
                         regular && !worldWindowSpike && singleUpdateBusy / Math.Max(1,draws) < step * .70
                         ? worldRaiseHeadroom + window : 0;
                     fullHeadroom = canDrawSixty ? fullHeadroom + 1 : 0;
+                    // A near-budget scene needs longer, steadier evidence than
+                    // the normal recovery path. Do not lift thermal limits.
+                    steadyHeadroom = rate < fullRate && !warm && HostedFrameMetrics.Thermal == 0 &&
+                        complete && late == 0 && sixtyCost < step * .90 && overSixtyBudget * 20 <= frames
+                        ? steadyHeadroom + 1 : 0;
                     // At 30 Hz a late callback can cost an entire extra refresh. If that
                     // cadence is already uneven, use a bounded trial to measure headroom.
                     bool unevenThirty = rate == 30 && ceiling == fullRate && late * 8 >= frames
                         && draws == frames && singleUpdateBusy / draws < middle * .82;
                     unevenWindows = unevenThirty ? unevenWindows + 1 : 0;
                     int next = rate;
-                    // Give the existing quality controller one bounded trial (its
-                    // down-step takes 1.5s, then it observes the result for 3s).
-                    // A missed refresh alone is never reported as GPU execution.
+                    // Once a real middle-tier target has settled, try a lower
+                    // cadence before also spending the last resolution step.
+                    // Only do this for active dual lighting well over budget.
+                    // Persistent misses at the lower rate can still use 720.
+                    bool dualMiddle = Graphics.HostedWorldBudget.Automatic && Graphics.HostedWorldBudget.Tier == 1 &&
+                        Graphics.HostedWorldBudget.AppliedId > 0 &&
+                        Graphics.HostedWorldBudget.AppliedId == Graphics.HostedWorldBudget.RequestId &&
+                        HostedFrameMetrics.DualLightingVisible;
+                    bool keepMiddle = dualMiddle && rate == 60 && !warm && HostedFrameMetrics.Thermal == 0 &&
+                        !Graphics.HostedWorldBudget.MemoryHold &&
+                        draws == frames && sixtyCost >= .021 && delivered >= .022;
+                    bool canUseForty = SupportsForty && retryFortyAfter <= 0 &&
+                        fortyCost < middle && overFortyBudget * 4 <= frames;
+                    // Near the 60 Hz threshold a window can stop being overloaded
+                    // before it is regular enough to raise quality. Do not pool
+                    // isolated short misses into one six-second lighting trial.
+                    bool middleDelivery = dualMiddle && safe && rate == 60 && canUseForty &&
+                        draws == frames && longGaps == 0 && delivered < .022;
                     if (rate == fullRate && qualityAvailable && overloaded)
                         qualityWindow += window;
-                    else if (regular) qualityWindow = 0;
-                    HostedFrameMetrics.WantsQualityTrial = rate == 60 && qualityAvailable && !Graphics.HostedWorldBudget.Holding && pressure >= 2 && qualityWindow < 6;
+                    else if (regular || middleDelivery && !overloaded) qualityWindow = 0;
+                    bool tryEffects = rate == 60 && qualityAvailable && !Graphics.HostedWorldBudget.Holding &&
+                        pressure >= 2 && qualityWindow < 6;
+                    // Let the existing effect controller try a small deficit first.
+                    // Only protect 900 after three consecutive, fully drawn windows
+                    // show both a single-step overrun and a viable 40 Hz cadence.
+                    cleanMiddleWindows = middleDelivery && overloaded && sixtyCost >= step
+                        ? Math.Min(3, Math.Min(pressure, cleanMiddleWindows + 1)) : 0;
+                    // A lighter location can restore 60 Hz. On the way back,
+                    // don't spend both lighting and world resolution for the
+                    // same 40 Hz we can already deliver at the middle target.
+                    // Require sustained misses, single-step work over budget
+                    // and credible 40 Hz delivery, including skipped draws.
+                    bool protectMiddle = dualMiddle && safe && rate == 60 && pressure >= 2 && canUseForty &&
+                        (delivered >= .022 || cleanMiddleWindows == 3 && !tryEffects) &&
+                        sixtyCost >= step && draws * 10 >= frames * 9;
+                    HostedFrameMetrics.WantsQualityTrial = !protectMiddle && tryEffects;
                     if (warm && HostedFrameMetrics.FairTrialPending && rate == fullRate && pressure >= 2 && late * 2 < frames)
                         Reason = "observing-thermal-step";
+                    else if (protectMiddle)
+                        next = 40;
                     else if (HostedFrameMetrics.WantsQualityTrial)
                         Reason = "quality-trial";
                     else if (rate == 60 && pressure >= 2 && !warm && Graphics.HostedWorldBudget.Holding)
                         Reason = "observing-world-budget";
-                    else if (rate == 60 && pressure >= 3 && !warm && Graphics.HostedWorldBudget.Request(false))
+                    else if (pressure >= 3 && !warm && (rate == 60 ? !keepMiddle : dualMiddle) &&
+                        Graphics.HostedWorldBudget.Request(false))
                     {
                         Reason = "reduce-world-budget";
-                        pressure = 0;
+                        pressure = headroom = nearForty = 0;
                     }
                     else if (rate == 60 && pressure >= 2 && (pressure>=3 || !Graphics.HostedWorldBudget.Automatic || warm))
                     {
-                        bool canUseForty = SupportsForty && cost < middle && overFortyBudget * 4 <= frames;
                         // If halving is the only viable lower tier, tolerate isolated missed
                         // refreshes while the display is delivering 40+ mostly timely frames.
                         bool keepFullRate = delivered <= middle && longGaps * 10 <= frames;
                         if (canUseForty) next = 40;
                         else if (!keepFullRate) next = 30;
                     }
-                    else if (unevenWindows >= 3 && retrySixtyAfter <= 0)
-                        next = fullRate;
-                    else if (rate < ceiling && fullHeadroom >= 3 && retrySixtyAfter <= 0)
+                    else if (unevenWindows >= 3 && retrySixtyAfter <= 0 && !warm)
+                    {
+                        if (!SupportsForty || sixtyCost < step * .90) next = fullRate;
+                        else if (retryFortyAfter <= 0 && fortyCost < retryFortyBudget) next = 40;
+                    }
+                    else if (rate < ceiling && (fullHeadroom >= 3 || steadyHeadroom >= 9) && retrySixtyAfter <= 0)
                         next = ceiling;
-                    else if (rate == 40 && (pressure >= 2 || delivered >= .0315 && overFortyBudget * 2 >= frames))
+                    else if (candidateSeconds >= 12 && (scene != testedScene || retryCredit >= 60) &&
+                        retrySixtyAfter <= 0 && ceiling == fullRate)
+                    {
+                        next = fullRate;
+                        testWindows = 4;
+                        testedScene = scene;
+                    }
+                    else if (rate == 40 && (pressure >= 2 ||
+                        behindForty && (warm || HostedFrameMetrics.Thermal != 0 || Graphics.HostedWorldBudget.MemoryHold ||
+                            delivered >= .040 && late * 2 >= frames)))
                     {
                         // A display may decline 40 Hz. Retry only after the scene gets cheaper.
-                        retryFortyBudget = Math.Min(.024, cost * .90);
+                        retryFortyBudget = Math.Min(FortyRecoveryBudget, fortyCost * .90);
+                        retryFortyAfter = 12;
                         next = 30;
                     }
                     else if (rate == 30 && SupportsForty)
                     {
-                        bool canDrawForty = regular && cost < retryFortyBudget && overFortyBudget * 10 <= frames;
+                        bool canDrawForty = complete && retryFortyAfter <= 0 && fortyCost < retryFortyBudget &&
+                            overFortyBudget * 10 <= frames;
                         headroom = canDrawForty ? headroom + 1 : 0;
-                        if (headroom >= 4) next = 40;
+                        // A borderline case needs six clean seconds, and must
+                        // not override a failed trial, heat or memory pressure.
+                        nearForty = complete && late == 0 && !warm && HostedFrameMetrics.Thermal == 0 &&
+                            !Graphics.HostedWorldBudget.MemoryHold && !Graphics.HostedWorldBudget.Holding &&
+                            retryFortyAfter <= 0 && retryFortyBudget == FortyRecoveryBudget &&
+                            extraFrames > 0 && fortyCost < .0245 && overFortyBudget * 4 <= frames
+                            ? nearForty + 1 : 0;
+                        if (headroom >= 4 || nearForty >= 10) next = 40;
                     }
                     next = Math.Min(next, ceiling);
                     if (next != rate)
                     {
                         if (next < rate) retrySixtyAfter = 12;
-                        Reason = next > rate ? "headroom-recovery" : qualityAvailable && rate == 60 ? "load-after-quality-trial" : "sustained-load";
+                        candidateSeconds = 0;
+                        retryCredit = -1;
+                        Reason = protectMiddle ? "protect-middle-at-forty" :
+                            testWindows > 0 ? CheckingSixty : next > rate ? "headroom-recovery" :
+                            qualityAvailable && rate == 60 ? "load-after-quality-trial" : "sustained-load";
                         qualityWindow = worldRaiseHeadroom = 0;
                         rate = next;
                         unevenWindows = 0;
-                        pressure = headroom = fullHeadroom = 0;
+                        pressure = headroom = fullHeadroom = steadyHeadroom = nearForty = 0;
                     }
                     else if (rate == fullRate && !overloaded)
                     {
@@ -238,9 +384,10 @@ namespace Microsoft.Xna.Framework
             else
             {
                 // Loading, pausing or changing displays is not sustained rendering pressure.
-                worldRaiseHeadroom = 0;
+                qualityWindow = worldRaiseHeadroom = 0;
+                cleanMiddleWindows = 0;
                 unevenWindows = 0;
-                pressure = headroom = fullHeadroom = 0;
+                pressure = headroom = fullHeadroom = steadyHeadroom = nearForty = 0;
                 ClearWindow();
             }
             return rate;

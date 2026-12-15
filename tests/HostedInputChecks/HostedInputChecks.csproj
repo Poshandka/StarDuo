@@ -7,6 +7,8 @@
     <Compile Include="../../packaging/monogame/HostedInputDevices.cs" />
     <Compile Include="../../packaging/monogame/HostedTimeline.cs" />
     <Compile Include="../../packaging/monogame/HostedCompanionMetrics.cs" />
+    <Compile Include="../../PcCoreHost/MoveItPad.cs" />
+    <Compile Include="$(MonoGameSource)/Input/Buttons.cs" />
     <Compile Include="$(MonoGameSource)/Input/Keys.cs;$(MonoGameSource)/Input/KeyState.cs;$(MonoGameSource)/Input/KeyboardState.cs" />
     <Compile Include="$(MonoGameSource)/Input/ButtonState.cs;$(MonoGameSource)/Input/MouseState.cs" />
     <Using Include="System.Drawing.Point" Alias="Point" />

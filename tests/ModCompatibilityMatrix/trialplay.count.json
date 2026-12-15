@@ -1,0 +1,55 @@
+{
+  "trialplaycalc": [
+    "sophie.Calcifer"
+  ],
+  "trialplayfix": [
+    "Zamiel.ShiftToolbarWhenPaused",
+    "siliconmodding.NPCTokens",
+    "binarynova.instanttoolupgrades"
+  ],
+  "trialplayfield": [
+    "Brogio.AutoPetter",
+    "leroymilo.CatalogueFramework",
+    "Goldenrevolver.DropItHotkey",
+    "renny.infinitejunimocartlives",
+    "Goldenrevolver.JustRelax",
+    "holythesea.LightSwitch",
+    "pheaux.mannequinroulette",
+    "Poplinp.MysteryBoxCrusher",
+    "irocendar.PetRename",
+    "steventhorne.QuickHeal"
+  ],
+  "trialplayevents": [
+    "JonathanFeenstra.SmartSpin",
+    "Pillow.SpousesHaveStandards",
+    "BarleyZP.StopOfferingMyStuff",
+    "Zamiel.SwapRings",
+    "TheShwamp.TheQueenOfSauceReminder",
+    "TheShwamp.TravelingCartReminder",
+    "tylergibbs2.ColdPets",
+    "AlphaMeece.GluttonyRing",
+    "steventhorne.QuickHorse"
+  ],
+  "trialplayocean": [
+    "Hana.AdoptWithKrobus",
+    "JohnPeters.AutoGrabberVacuum",
+    "Rainnsoft.AutomateSpinningWheel",
+    "Patap.CursorTeleport",
+    "BlueSight.EmptyYourHands",
+    "JohnPeters.FairiesIsCrows",
+    "ch20youk.fastforward",
+    "ichortower.GrandpasStardrop",
+    "JohnPeters.GuntherTellsYou",
+    "MindMeltMax.HayCollection",
+    "TheFluffyRobot.RelaxingWeekends",
+    "Artinity.SaloonWarpTotem"
+  ],
+  "trialplaywater": [
+    "philosquare.SkipFishingMinigame2",
+    "JohnPeters.SpeedBobber",
+    "GrumpyCrouton.WastelessWatering",
+    "JohnPeters.HorseRenamer",
+    "f4iTh.ShowCatchQuality",
+    "Mustafa.StopSoundsWhenAltTabbed"
+  ]
+}

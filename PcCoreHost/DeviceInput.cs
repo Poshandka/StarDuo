@@ -123,7 +123,8 @@ internal sealed partial class PcCompanion
             active && HostedInputDevices.PointerEnabled ? MobileHud.HasToolbarHover : null;
         if (active)
         {
-            world.Cancel();
+            world.CancelMoveIt();
+            world.CancelPointerWalk();
             MobileHud.TouchMenu = null;
             MaintainKeyboardMode();
         }

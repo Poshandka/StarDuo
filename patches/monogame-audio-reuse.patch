@@ -1,0 +1,171 @@
+--- a/MonoGame.Framework/Platform/Audio/OpenALSoundController.cs
++++ b/MonoGame.Framework/Platform/Audio/OpenALSoundController.cs
+@@ -96,7 +96,7 @@
+         private static OggStreamer _oggstreamer;
+ #endif
+         private static OpenALSoundEffectInstanceManager _openALSoundEffectInstanceManager;
+-        private List<int> availableSourcesCollection;
++        private HostedVoicePool availableSourcesCollection;
+         private List<int> inUseSourcesCollection;
+         bool _isDisposed;
+         public bool SupportsIma4 { get; private set; }
+@@ -130,7 +130,8 @@
+             {
+                 Filter = Efx.GenFilter();
+             }
+-            availableSourcesCollection = new List<int>(allSourcesArray);
++            availableSourcesCollection = new HostedVoicePool(allSourcesArray,
++                Environment.GetEnvironmentVariable("STARDUO_AUDIO_LEGACY_RECYCLE") != "1");
+ 			inUseSourcesCollection = new List<int>();
+ 		}
+
+@@ -443,9 +444,8 @@
+                     throw new InstancePlayLimitException();
+                 }
+
+-                sourceNumber = availableSourcesCollection[last];
++                sourceNumber = availableSourcesCollection.Take();
+                 inUseSourcesCollection.Add(sourceNumber);
+-                availableSourcesCollection.RemoveAt(last);
+                 Microsoft.Xna.Framework.HostedTimeline.Add(Microsoft.Xna.Framework.HostedTimeline.Kind.AudioVoice, sourceNumber, last, 1);
+             }
+
+@@ -454,14 +454,16 @@
+
+         public void RecycleSource(int sourceId)
+         {
++            long beginRelease = HostedTimeline.Start();
+             AL.Source(sourceId, ALSourcei.Buffer, 0);
++            if (beginRelease != 0) HostedTimeline.EndSourceStage(beginRelease, sourceId, HostedTimeline.SourceStage.Unbind);
+             ALHelper.CheckError("Failed to free source from buffers.");
+
+             lock (availableSourcesCollection)
+             {
+                 if (inUseSourcesCollection.Remove(sourceId))
+                 {
+-                    availableSourcesCollection.Add(sourceId);
++                    availableSourcesCollection.Return(sourceId);
+                     Microsoft.Xna.Framework.HostedTimeline.Add(Microsoft.Xna.Framework.HostedTimeline.Kind.AudioVoice, sourceId, availableSourcesCollection.Count, 0);
+                 }
+             }
+--- a/MonoGame.Framework/Platform/Audio/SoundEffectInstance.OAL.cs
++++ b/MonoGame.Framework/Platform/Audio/SoundEffectInstance.OAL.cs
+@@ -164,4 +164,5 @@
+         private void PlatformPlay()
+         {
++            long phase = HostedTimeline.Start();
+             if (!HasBufferIds)
+             {
+@@ -186,5 +187,7 @@
+             SourceId = 0;
+             HasSourceId = false;
++            if (phase != 0) HostedTimeline.EndSourceStage(phase, 0, HostedTimeline.SourceStage.Prepare);
+             SourceId = controller.ReserveSource();
++            phase = HostedTimeline.Start();
+             HasSourceId = true;
+ 
+@@ -207,9 +210,17 @@
+             AL.Source(SourceId, ALSourcef.Gain, _alVolume);
+             ALHelper.CheckError("Failed to set source volume.");
++            if (phase != 0) phase = HostedTimeline.EndSourceStage(phase, SourceId, HostedTimeline.SourceStage.Properties);
+             // Looping
+             AL.Source(SourceId, ALSourcei.Buffer, 0);
++            if (phase != 0) phase = HostedTimeline.EndSourceStage(phase, SourceId, HostedTimeline.SourceStage.Detach);
+ 
+             River.SetSpring(_effect.Spring);
++            if (phase != 0)
++            {
++                HostedTimeline.EndSourceStage(phase, SourceId, HostedTimeline.SourceStage.Bind);
++                HostedTimeline.RecordEffectBuffer(SourceId, BufferIds[0], _isPooled, _isXAct);
++            }
+             QueueBuffers();
++            phase = HostedTimeline.Start();
+ 
+ 			// Pitch
+@@ -219,6 +230,8 @@
+             ApplyReverb ();
+             ApplyFilter ();
++            if (phase != 0) phase = HostedTimeline.EndSourceStage(phase, SourceId, HostedTimeline.SourceStage.Effects);
+ 
+             AL.SourcePlay(SourceId);
++            if (phase != 0) HostedTimeline.EndSourceStage(phase, SourceId, HostedTimeline.SourceStage.Start);
+             ALHelper.CheckError("Failed to play source.");
+ 
+@@ -263,4 +276,5 @@
+                 if (HasSourceId && AL.IsSource(SourceId))
+                 {
++                    long phase = HostedTimeline.Start();
+                     // ARTHUR 6/24/2021: It seems that sound sources aren't properly resetting their values, causing sounds to be distorted (pitched incorrectly) when recycled.
+                     AL.Source(SourceId, ALSourceb.Looping, false);
+@@ -268,6 +282,8 @@
+                     AL.Source(SourceId, ALSourcef.Pitch, 1.0F);
+                     AL.Source(SourceId, ALSourcef.Gain, 1.0F);
++                    if (phase != 0) phase = HostedTimeline.EndSourceStage(phase, SourceId, HostedTimeline.SourceStage.Reset);
+ 
+                     AL.SourceStop(SourceId);
++                    if (phase != 0) HostedTimeline.EndSourceStage(phase, SourceId, HostedTimeline.SourceStage.Stop);
+                     ALHelper.CheckError("Failed to stop source.");
+ 
+@@ -475,4 +491,5 @@
+         private unsafe bool QueueBuffer(int bufferId)
+         {
++            long phase = HostedTimeline.Start();
+             int springLength = _effect.Spring.Length;
+ 
+@@ -536,4 +553,5 @@
+             if (_filterEnabled)
+                 FilterBuffer();
++            if (phase != 0) phase = HostedTimeline.EndSourceStage(phase, SourceId, HostedTimeline.SourceStage.ReadFilter);
+ 
+             fixed (byte* bufferPtr = BufferData)
+@@ -541,6 +559,8 @@
+                 AL.alBufferData((uint)bufferId, (int)_effect.SpringFormat, (IntPtr)bufferPtr, DefaultBufferSize, _effect.Spring.SampleRate);
+             }
++            if (phase != 0) phase = HostedTimeline.EndSourceStage(phase, SourceId, HostedTimeline.SourceStage.Upload);
+ 
+             AL.SourceQueueBuffers(SourceId, 1, new int[1] { bufferId });
++            if (phase != 0) HostedTimeline.EndSourceStage(phase, SourceId, HostedTimeline.SourceStage.Enqueue);
+ 
+             return true;
+@@ -691,4 +711,5 @@
+         private void UnqueueProcessedBuffers()
+         {
++            long phase = HostedTimeline.Start();
+             int processed;
+             AL.GetSource(SourceId, ALGetSourcei.BuffersProcessed, out processed);
+@@ -700,4 +721,5 @@
+                 ALHelper.CheckError("Failed to unqueue buffers.");
+             }
++            if (phase != 0) HostedTimeline.EndSourceStage(phase, SourceId, HostedTimeline.SourceStage.Unqueue);
+         }
+ 
+@@ -716,5 +738,11 @@
+                 if (alState == ALSourceState.Stopped)
+                 {
++                    long phase = HostedTimeline.Start();
+                     AL.SourcePlay(SourceId);
++                    if (phase != 0)
++                    {
++                        HostedTimeline.EndSourceStage(phase, SourceId, HostedTimeline.SourceStage.Replay);
++                        HostedTimeline.Add(HostedTimeline.Kind.EffectReplay, SourceId, BufferFinished ? 1 : 0, BufferHead);
++                    }
+                     ALHelper.CheckError("Failed to play.");
+                 }
+--- a/MonoGame.Framework/Audio/SoundEffectInstancePool.cs
++++ b/MonoGame.Framework/Audio/SoundEffectInstancePool.cs
+@@ -81,8 +81,11 @@
+             if (count > 0)
+             {
+-                // Grab the item at the end of the list so the remove doesn't copy all
+-                // the list items down one slot.
+-                inst = _pooledInstances[count - 1];
+-                _pooledInstances.RemoveAt(count - 1);
++#if IOS
++                int slot = HostedVoicePool.EffectSlot(count, forXAct);
++#else
++                int slot = count - 1;
++#endif
++                inst = _pooledInstances[slot];
++                _pooledInstances.RemoveAt(slot);
+ 
+                 // Reset used instance to the "default" state.

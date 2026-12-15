@@ -1,0 +1,173 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace StarDuo.ModLibrary;
+
+public sealed partial class ModLibrary
+{
+    // Called by the two background manager refresh paths, never by the draw
+    // loop. Recheck files on each refresh, including a replacement in Files.
+    private IEnumerable<ModState> InspectPackages(IReadOnlyList<ModState> states)
+    {
+        var enabled = states.Where(s => s.Package.Enabled && !s.Package.PendingDelete)
+            .ToDictionary(s => s.Package.UniqueID, s => s.Package, StringComparer.OrdinalIgnoreCase);
+        bool flooded = enabled.TryGetValue("jibb.minecarts", out var carts) && carts.Version == "4.6.0"
+            && enabled.TryGetValue("Jessebot.Tsunami", out var water) && water.Version == "1.0.0"
+            && !AdaptedCarts(Path.Combine(packages, carts.Key));
+        var firstLoad = new Dictionary<string, ModPackage>(StringComparer.OrdinalIgnoreCase);
+        var conflicts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var checkedStates = new List<ModState>(states.Count);
+        foreach (var state in states)
+        {
+            var p = state.Package;
+            if (p.PendingDelete) { checkedStates.Add(state); continue; }
+            var warnings = new List<string>();
+            bool Is(string id) => p.UniqueID.Equals(id, StringComparison.OrdinalIgnoreCase);
+            if (flooded && (Is("jibb.minecarts") || Is("Jessebot.Tsunami")))
+                warnings.Add("矿车与洪水地图可能冲突。小镇和社区中心站可能被淹，请停用其中一个或使用矿车适配副本。");
+            if (Is("Digus.AdvancedCasksMod") && p.Version == "2.0.1")
+            {
+                if (!enabled.ContainsKey("DIGUS.CustomCaskMod") || !enabled.ContainsKey("Digus.AdvancedCasksForCustomCaskMod"))
+                    warnings.Add("高级酒桶需要一起启用 Custom Cask Mod 和配套的 CCM 内容包。");
+                else if (!enabled.ContainsKey("StarDuo.CaskStart") && enabled["DIGUS.CustomCaskMod"].Version == "1.6.3"
+                     && enabled["Digus.AdvancedCasksForCustomCaskMod"].Version == "2.0.1")
+                    warnings.Add("快速读档可能早于酒桶注册。如缺少配方，可使用 CaskStart。");
+            }
+            if (Is("alja.CCCB") && p.Version == "3.1.0" &&
+                !enabled.Values.Any(x => string.Equals(x.ContentPackFor, p.UniqueID, StringComparison.OrdinalIgnoreCase)))
+                warnings.Add("需要启用收集包内容，例如同版 Pure Vanilla。");
+            try
+            {
+                string folder = Path.Combine(packages, p.Key);
+                if (Is("ofts.jojaExp") && p.Version == "1.1.0")
+                {
+                    foreach (string name in new[] { "objects.png", "JPad.png", "menu.png" })
+                        if (!LocalFile(folder, "assets/" + name))
+                        {
+                            warnings.Add("缺少商店贴图 assets/" + name + "，请使用作者完整发行包。");
+                            break;
+                        }
+                }
+                if (string.Equals(p.ContentPackFor, "Pathoschild.ContentPatcher", StringComparison.OrdinalIgnoreCase)
+                    && MissingAsset(folder, p.Enabled ? TrackLoad : null) is { } missing)
+                    warnings.Add("未找到内容包文件 " + missing + "，请检查原压缩包。");
+
+                // A possible conflict, never grounds for automatic removal.
+                // Keep only the first example per pack, even in large libraries.
+                void TrackLoad(string target)
+                {
+                    if (firstLoad.TryAdd(target, p)) return;
+                    var first = firstLoad[target];
+                    if (Is(first.UniqueID)) return;
+                    string Warning(ModPackage other) => "可能与 " + other.UniqueID + " 冲突。两个包都完整加载 " +
+                        target + "，如画面或数据缺失，可只启用一个后重试。";
+                    conflicts.TryAdd(p.UniqueID, Warning(first));
+                    conflicts.TryAdd(first.UniqueID, Warning(p));
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or ArgumentException)
+            {
+                // CP supports syntax/extensions not necessarily understood by
+                // this lightweight pass. Its loader remains authoritative.
+            }
+            checkedStates.Add(warnings.Count == 0 ? state : state with { PackageWarning = string.Join("\n", warnings) });
+        }
+        foreach (var state in checkedStates)
+        {
+            if (!conflicts.TryGetValue(state.Package.UniqueID, out var warning)) yield return state;
+            else yield return state with { PackageWarning = state.PackageWarning.Length == 0
+                ? warning : state.PackageWarning + "\n" + warning };
+        }
+    }
+
+    // Recognise just the verified local adaptation. An altered pack remains a
+    // possible conflict, never a reason to silently disable a player's Mod.
+    private static bool AdaptedCarts(string root)
+    {
+        bool Matches(string name, string hash)
+        {
+            string path = Path.Combine(root, "code", name + ".json");
+            if (!File.Exists(path) || new FileInfo(path).Length > 256 * 1024) return false;
+            return Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))).Equals(hash, StringComparison.OrdinalIgnoreCase);
+        }
+        try
+        {
+            return Matches("destinations", "7fd0d89d2d5cf1e9d3fbf52ff0a87d627dfc684cdaa4a2a665954a8f5cc3f00a")
+                && Matches("mapedits", "3b43bf60366d7ec553903a8c9eb1856f0d3faac8c3bc1a8beca896850976a875")
+                && Matches("lighting", "68e77812e49205a7c0617577d5ce70976ed7f1e1deb565c9ce49a27e1259fbe1");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    private static string? MissingAsset(string folder, Action<string>? trackLoad)
+    {
+        string path = Path.Combine(folder, "content.json");
+        if (!LocalFile(folder, "content.json")) return "content.json";
+        if (!File.Exists(path) || new FileInfo(path).Length > 512 * 1024) return null;
+        using var doc = ReadManifest(path);
+        if (!Property(doc.RootElement, "Changes", out var changes) || changes.ValueKind != JsonValueKind.Array) return null;
+        int count = 0;
+        foreach (var patch in changes.EnumerateArray())
+        {
+            if (++count > 128) break;
+            if (Property(patch, "When", out _) || Property(patch, "Enabled", out _) ||
+                String(patch, "Action") is not ("EditImage" or "EditMap" or "Load" or "Include") ||
+                String(patch, "FromFile") is not { Length: > 0 and <= 240 } file) continue;
+            file = file.Replace('\\', '/');
+            if (file.IndexOfAny(new[] { '{','}',':','*','?',',','\0' }) >= 0 || file.Any(char.IsControl) ||
+                file.Split('/').Any(part => part is "" or ".." or ".") || !Path.HasExtension(file)) continue;
+            if (!LocalFile(folder, file)) return file;
+            // Only static, unconditional, whole-asset Load requests. In
+            // particular, multiple EditImage overlays can coexist.
+            if (trackLoad is not null && String(patch, "Action") == "Load" &&
+                !Property(patch, "Priority", out _) && !Property(patch, "TargetLocale", out _) &&
+                String(patch, "Target") is { Length: > 0 and <= 200 } target &&
+                target.IndexOfAny(new[] { '{', '}', '*', '?', ',' }) < 0 && !target.Any(char.IsControl))
+            {
+                string name = target.Trim().Replace((char)92, '/');
+                if (name.Length > 0) trackLoad(name);
+            }
+        }
+        return null;
+    }
+
+    private static bool LocalFile(string folder, string relative)
+    {
+        // Leave ambiguous paths and links to SMAPI. Its lookup can also
+        // resolve case differences on case-sensitive volumes.
+        if (File.Exists(Path.Combine(folder, relative))) return true;
+        string path = folder;
+        foreach (string name in relative.Split('/'))
+        {
+            if (!Directory.Exists(path)) return false;
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) return true;
+            string? next = Directory.EnumerateFileSystemEntries(path)
+                .FirstOrDefault(f => string.Equals(Path.GetFileName(f), name, StringComparison.OrdinalIgnoreCase));
+            if (next == null) return false;
+            path = next;
+        }
+        return File.Exists(path);
+    }
+
+    // A recovery action uses the same dependency closure as the normal UI.
+    // Require another confirmation if anything in that closure has changed.
+    public ModPackage[] PreviewDisable(string id)
+    {
+        lock (transaction)
+        {
+            var next = BuildSelection(false, new[] { id });
+            return entries.Where((p, i) => p.Enabled && !next[i].Enabled).ToArray();
+        }
+    }
+
+    public void DisableConfirmed(string id, IReadOnlyList<ModPackage> preview)
+    {
+        lock (transaction)
+        {
+            var affected = PreviewDisable(id);
+            if (affected.Length == 0 || !affected.SequenceEqual(preview))
+                throw new InvalidOperationException("勾选已变化，请重新确认要停用的 Mod。");
+            SetEnabled(id, false);
+        }
+    }
+}

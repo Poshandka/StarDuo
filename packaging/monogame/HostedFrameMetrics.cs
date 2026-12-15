@@ -30,11 +30,21 @@ namespace Microsoft.Xna.Framework
         public static bool WantsQualityTrial { get; internal set; }
         public static bool MissedDeadlineTrial() => ThermalCutRequested || WantsQualityTrial;
         public static string ProbeEvidence { get; private set; } = "none";
-        private static long qualityFrame = -10, steeringFrame = -10;
+        private static long qualityFrame = -10, steeringFrame = -10, depthFrame = -10;
         private static int cadenceEpoch, probeEpoch = -1, heldScene = -1;
+        private static int heldCadence = -1;
+        private static bool probeAtForty;
         private static double activeSeconds, retryAfter, heldWork;
         public static bool RadianceVisible => Sequence - qualityFrame <= 1;
+        internal static bool DualLightingVisible => RadianceVisible && Sequence - depthFrame <= 1 &&
+            effectTargets[3].Y > 0 && effectTargets[5].Y > 0;
         internal static bool RadianceSteering => Sequence - steeringFrame <= 1;
+        private static bool PacedDual => TargetHz == 60 && RequestedHz == 40 && NextHz == 40 &&
+            Thermal == 0 && !warmHold && !Graphics.HostedWorldBudget.MemoryHold && DualLightingVisible;
+        // An inconclusive probe keeps its existing scene-wide hold. A measured
+        // work saving without a delivery gain is scoped to this 40 Hz cadence.
+        private static bool HoldingProbe => heldScene == sceneEpoch &&
+            (heldCadence < 0 || heldCadence == cadenceEpoch && PacedDual);
 
         // The supported SMAPI Mod binds these delegates once. Its original controller
         // still owns both the render scale and its optional low-resolution soft effects.
@@ -42,7 +52,7 @@ namespace Microsoft.Xna.Framework
         {
             steeringFrame = Sequence;
             QualityDecision = Thermal != 0 || warmHold ? "hold-temperature" :
-                heldScene == sceneEpoch && activeSeconds < retryAfter ? "hold-probe" :
+                HoldingProbe && activeSeconds < retryAfter ? "hold-probe" :
                 Math.Min(RequestedHz,NextHz) < TargetHz ? "recover-rate-first" : "observing";
             RadianceBudgetMs = budget;
             return ActiveWorkMs;
@@ -67,8 +77,9 @@ namespace Microsoft.Xna.Framework
         public static string ScenePhase { get; private set; } = "loading";
         private static bool scaleSteers, softSteers, warmHold;
         private static int sceneEpoch, probeScene, probeHeat;
+        internal static int SceneEpoch => sceneEpoch;
         private static object scene;
-        private static double deliveryMs, missedFraction, stableFullSeconds, comparedSeconds;
+        private static double deliveryMs, missedFraction, stableFullSeconds, comparedSeconds, missedPeriods;
         private static double probeSeconds, priorDelivery, priorMissed;
         private static double lastCompletedAt;
         // Completion-to-completion wall time. A callback without a game frame has no sample.
@@ -78,7 +89,7 @@ namespace Microsoft.Xna.Framework
         private static void ResetDelivery()
         {
             lastCompletedAt = DeliveredIntervalMs = 0;
-            deliveryMs = missedFraction = comparedSeconds = stableFullSeconds = 0;
+            deliveryMs = missedFraction = comparedSeconds = stableFullSeconds = missedPeriods = 0;
         }
         private static float probeActual, probeController, thermalStartScale;
         public static bool ThermalStepConfirmed { get; private set; }
@@ -98,6 +109,9 @@ namespace Microsoft.Xna.Framework
         public static Point EffectTarget(int kind) => effectTargets[kind];
         public static void SetEffectTarget(int kind,int width,int height)
         {
+            // A cached size survives location changes and disabled effects.
+            // The verified depth pass calls this even when it reuses its RT.
+            if (kind == 3) depthFrame = Sequence;
             if (kind < 3 || kind > 5 || effectTargets[kind].X == width && effectTargets[kind].Y == height) return;
             effectTargets[kind] = new Point(width,height);
             HostedTimeline.Add(HostedTimeline.Kind.WorldTargets,width,height,kind);
@@ -277,7 +291,7 @@ namespace Microsoft.Xna.Framework
         public static bool AllowRadianceRaise()
         {
             if (Thermal != 0 || warmHold) QualityDecision = "hold-temperature";
-            else if (heldScene == sceneEpoch && activeSeconds < retryAfter) QualityDecision = "hold-probe";
+            else if (HoldingProbe && activeSeconds < retryAfter) QualityDecision = "hold-probe";
             else if (Graphics.HostedWorldBudget.DeferEffectRaise && (TargetHz >= 60 || Graphics.HostedWorldBudget.Holding || Graphics.HostedWorldBudget.MemoryHold)) QualityDecision = "recover-world-budget-first";
             else if (RequestedHz != TargetHz || NextHz != TargetHz || stableFullSeconds < 4) QualityDecision = "recover-rate-first";
             else { QualityDecision = "allow-one-quality-step"; return true; }
@@ -290,7 +304,21 @@ namespace Microsoft.Xna.Framework
             if (Graphics.HostedWorldBudget.Holding || actuator == Actuator.World && FairTrialPending) { QualityDecision = "observe-world-budget"; return false; }
             if (warmTrial == WarmTrial.Observe || warmTrial == WarmTrial.Fallback)
             { QualityDecision = "hold-after-thermal-decision"; return false; }
-            if (heldScene == sceneEpoch && (activeSeconds < retryAfter || RequestedHz <= 0 ||
+            if (Reason == HostedFramePacing.CheckingSixty && Thermal == 0 && !warmHold && !Graphics.HostedWorldBudget.MemoryHold)
+            { QualityDecision = "observe-rate-trial"; return false; }
+            // Radiance targets 16.7 ms even after the host deliberately
+            // requested 30/40 Hz. Give the new cadence time to settle, then
+            // only spend another quality step if delivery actually falls short.
+            // During the host's initial Fair observation, a steady 40/30 Hz
+            // dual-lighting scene still meets its deadline. Don't spend load
+            // steps against 16.7 ms before the explicit thermal request above.
+            bool awaitingFair = Thermal == 1 && warmTrial == WarmTrial.Idle && TargetHz == 60 &&
+                RequestedHz == NextHz && comparedSeconds >= 1.5 && HostedFramePacing.GameplayActive && DualLightingVisible;
+            if ((NextHz == 30 || NextHz == 40) && (Thermal == 0 || awaitingFair) && !warmHold && !Graphics.HostedWorldBudget.MemoryHold &&
+                (RequestedHz != NextHz || comparedSeconds < 1.5 || missedPeriods < 2 ||
+                 deliveryMs <= 1080d / NextHz && missedFraction < .10))
+            { QualityDecision = awaitingFair ? "hold-paced-before-fair" : "hold-delivered-cadence"; return false; }
+            if (HoldingProbe && (activeSeconds < retryAfter || RequestedHz <= 0 ||
                 work <= Math.Max(heldWork * 1.15, 1050d / RequestedHz)))
             { QualityDecision = "hold-probe"; return false; }
             QualityDecision = "load-step";
@@ -301,6 +329,7 @@ namespace Microsoft.Xna.Framework
         {
             priorWindowValid = comparedSeconds >= 1 && RequestedHz > 0 && RadianceVisible;
             probeEpoch = cadenceEpoch;
+            probeAtForty = PacedDual;
             probeScene = sceneEpoch;
             probeHeat = Thermal;
             probeSeconds = activeSeconds;
@@ -314,6 +343,14 @@ namespace Microsoft.Xna.Framework
             ProbeEvidence = "measuring-applied-step";
         }
 
+        private static void HoldProbe(double before, double after, int cadence)
+        {
+            heldScene = sceneEpoch;
+            heldCadence = cadence;
+            heldWork = Math.Max(before, after);
+            retryAfter = activeSeconds + 12;
+        }
+
         // -1 = insufficient evidence, 0 = a requested step changed no effective
         // setting, 1 = observed benefit. Flat CPU or capped FPS cannot disprove
         // a GPU saving; this host has no continuous GPU completion measurement.
@@ -325,19 +362,23 @@ namespace Microsoft.Xna.Framework
             bool changed = RadianceActualScale < probeActual - .01f || (!probeSoft && SoftEffective);
             if (comparable && changed)
             {
+                bool deliveryGain = priorMissed - missedFraction >= .10 && priorDelivery - deliveryMs >= 1;
                 if (before - after >= Math.Max(.4, before * .02))
-                { ProbeEvidence = "improved-active-work"; return 1; }
-                if (priorMissed - missedFraction >= .10 && priorDelivery - deliveryMs >= 1)
+                {
+                    // Keep the measured improvement and the Mod's success
+                    // bookkeeping. Small shifts in CPU work at an already
+                    // reduced rate must not authorize a cascade of cuts.
+                    bool hold = !deliveryGain && probeAtForty && PacedDual;
+                    if (hold) HoldProbe(before, after, cadenceEpoch);
+                    ProbeEvidence = hold ? "improved-work-hold-at-forty" : "improved-active-work";
+                    return 1;
+                }
+                if (deliveryGain)
                 { ProbeEvidence = "improved-frame-delivery"; return 1; }
             }
             // Display-rate changes invalidate the comparison, but the trial still spent
             // a quality step in this scene. Preserve its retry deadline across tier changes.
-            if (probeScene == sceneEpoch)
-            {
-                heldScene = sceneEpoch;
-                heldWork = Math.Max(before, after);
-                retryAfter = activeSeconds + 12;
-            }
+            if (probeScene == sceneEpoch) HoldProbe(before, after, -1);
             if (comparable && !changed && probeController > RadianceControllerScale + .01f)
             {
                 bool canUndo = Thermal == 0 && !warmHold && RequestedHz == TargetHz && NextHz == TargetHz && stableFullSeconds >= 4;
@@ -359,7 +400,7 @@ namespace Microsoft.Xna.Framework
             heldScene = -1;
             WantsQualityTrial = false;
             ActiveWorkMs = RadianceBudgetMs = 0;
-            qualityFrame = steeringFrame = -10;
+            depthFrame = qualityFrame = steeringFrame = -10;
             ProbeEvidence = "none";
             ThermalCutRequested = warmHold = scaleSteers = softSteers = ThermalStepConfirmed = false;
             scene = null; ScenePhase = "loading"; sceneEpoch++;
@@ -402,6 +443,12 @@ namespace Microsoft.Xna.Framework
                     bool missed = ms > 1250d / requested;
                     missedFraction += weight * ((missed ? 1 : 0) - missedFraction);
                     comparedSeconds += interval;
+                    // A one-off stall biases the time-weighted mean even after
+                    // delivery recovers. Require a net shortfall of two display
+                    // periods, counting at most half a period per late callback.
+                    // On-time delivery pays this down. Thermal cuts bypass it.
+                    if (requested == 30 || requested == 40)
+                        missedPeriods = Math.Clamp(missedPeriods + Math.Min(.5, interval * requested - 1.05), 0, 3);
                     if (!missed && requested == TargetHz && deliveryMs < 1080d / TargetHz && missedFraction < .08 && Thermal == 0 && !warmHold)
                         stableFullSeconds += interval;
                     else stableFullSeconds = 0;

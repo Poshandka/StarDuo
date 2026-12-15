@@ -117,6 +117,33 @@ internal static class RadianceWeatherCompatibility
             instruction.Previous?.Operand is FieldReference field && field.FullName == watched.FullName
             && instruction.Operand is MethodReference { Name: "get_HasValue" }).Operand;
 
+        // These are the same live conditions used below. A tile prefix and
+        // finalizer both clear _tile, so nested draws must also see a null
+        // tile before the pair can be treated as having no effect.
+        var sheetsIdle = SpriteDrawCompatibility.Predicate(sheets, "__StarDuo_SheetsIdle");
+        var check = sheetsIdle.Body.GetILProcessor();
+        var busy = check.Create(OpCodes.Ldc_I4_0);
+        check.Emit(OpCodes.Ldsfld, enabled);
+        check.Emit(OpCodes.Brtrue_S, busy);
+        check.Emit(OpCodes.Ldsfld, recording);
+        check.Emit(OpCodes.Brtrue_S, busy);
+        check.Emit(OpCodes.Ldsflda, watched);
+        check.Emit(OpCodes.Call, hasValue);
+        check.Emit(OpCodes.Ldc_I4_0);
+        check.Emit(OpCodes.Ceq);
+        check.Emit(OpCodes.Ret);
+        check.Append(busy);
+        check.Emit(OpCodes.Ret);
+
+        check = SpriteDrawCompatibility.Predicate(neighbours, "__StarDuo_TileIdle").Body.GetILProcessor();
+        busy = check.Create(OpCodes.Ldc_I4_0);
+        check.Emit(OpCodes.Ldsfld, neighbours.Fields.Single(field => field.Name == "_tile"));
+        check.Emit(OpCodes.Brtrue_S, busy);
+        check.Emit(OpCodes.Call, sheetsIdle);
+        check.Emit(OpCodes.Ret);
+        check.Append(busy);
+        check.Emit(OpCodes.Ret);
+
         foreach (var hook in new[] { vector, sheets.Methods.Single(method => method.Name == "DrawDestination_Prefix"),
                     neighbours.Methods.Single(method => method.Name == "DrawTile_Prefix") })
         {

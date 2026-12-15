@@ -13,7 +13,7 @@ using xTile.Tiles;
 
 namespace StardewModdingAPI.Framework.ModLoading;
 
-/// <summary>Fits DynamicShader's tile geometry to Rurals of Italy's repainted exteriors.</summary>
+/// <summary>Fits DynamicShader's tile geometry to verified desert artwork and repainted exteriors.</summary>
 public static class PhoneBuildingRoofs
 {
     private const string PackId = "Latteholn.RuralsOfItaly";
@@ -45,12 +45,102 @@ public static class PhoneBuildingRoofs
         _ => new(.50f, .08f, .50f)
     };
 
-    /// <summary>Adapts the resolved building rectangles when their visible tiles come from the enabled pack.</summary>
-    public static void Apply(IList? buildings, GameLocation location, bool roofsEnabled, Dictionary<TileSheet, int> sheetIds)
+    private static readonly ConditionalWeakTable<xTile.Map, OasisGround> oasisGrounds = new();
+
+    /// <summary>Bind a ground profile to the resolved map, including reloads by content packs.</summary>
+    public static OasisGround? BindOasis(GameLocation? location, xTile.Map? map, bool useTerrain)
     {
-        if (!roofsEnabled || buildings is not { Count: > 0 } || !location.IsOutdoors) return;
+        if (map == null || location?.Name is not ("Desert" or "DesertFestival")) return null;
+        if (!HasOasis(location, map))
+        {
+            oasisGrounds.Remove(map);
+            return null;
+        }
+        if (oasisGrounds.TryGetValue(map, out var prior) && prior.UseTerrain == useTerrain)
+            return prior;
+        // A terrain setting change also invalidates the mod's solved grid.
+        var current = new OasisGround(useTerrain);
+        oasisGrounds.AddOrUpdate(map, current);
+        return current;
+    }
+
+    /// <summary>Called only inside DynamicShader's normal, player-following camera pass.</summary>
+    public static void FollowOasis(GameLocation location, float strength, ref int x, ref int y)
+    {
+        if (location?.Name is not ("Desert" or "DesertFestival") ||
+            !Game1.viewportClampArea.IsEmpty ||
+            location.Map is not { } map || !oasisGrounds.TryGetValue(map, out var ground)) return;
+        var foot = Game1.player.StandingPixel;
+        ground.Follow(Game1.viewport.Width, Game1.viewport.Height, strength, foot.X, foot.Y, Game1.viewport.X, ref x, ref y);
+    }
+
+    /// <summary>Use the same optical axis when drawing the world and mapping input back to ground.</summary>
+    public static void FocusOasis(int width, int height, bool expandView, ref float center, ref float magnify)
+    {
+        if (expandView || !(magnify > 1f) || Game1.currentLocation is not { Name: "Desert" or "DesertFestival" } location ||
+            Game1.viewportFreeze || !Game1.viewportClampArea.IsEmpty ||
+            Game1.eventUp || Game1.CurrentEvent != null || Game1.farmEvent != null ||
+            location.forceViewportPlayerFollow || Game1.isViewportOnCustomPath() ||
+            location.Map is not { } map || !oasisGrounds.TryGetValue(map, out var ground)) return;
+        var view = Game1.viewport;
+        if (width != view.Width || height != view.Height) return;
+        ground.ApplyLens(view.X, view.Y, width, height, ref center, ref magnify);
+    }
+
+    /// <summary>The festival uses stamps instead of the regular shop's roof profile.</summary>
+    private static bool HasOasis(GameLocation? location, xTile.Map? map)
+    {
+        int height = location?.Name switch { "Desert" => 60, "DesertFestival" => 72, _ => 0 };
+        if (height == 0 || map == null) return false;
+        var baseLayer = map.GetLayer("Back");
+        var wall = map.GetLayer("Buildings");
+        var roof = map.GetLayer("AlwaysFront");
+        bool Matches(Layer? layer) => layer is { LayerWidth: 50 } && layer.LayerHeight == height;
+        if (!Matches(baseLayer) || !Matches(wall) || !Matches(roof)) return false;
+
+        var sheet = map.GetTileSheet("desert-new");
+        if (sheet?.ImageSource is not ("Maps/DesertTiles" or "DesertTiles")) return false;
+        bool Part(Layer layer, int x, int y, int index) =>
+            layer.Tiles[x, y] is StaticTile tile && tile.TileSheet == sheet && tile.TileIndex == index;
+        // Use the shared tower, both corners, lintel and footing. Never key
+        // this on a location name or a mod version alone.
+        return Part(roof, 5, 41, 194) && Part(roof, 8, 43, 229) &&
+               Part(roof, 3, 45, 256) && Part(roof, 10, 45, 263) &&
+               Part(wall, 3, 47, 288) && Part(wall, 10, 49, 327) &&
+               Part(wall, 6, 48, 307) && Part(wall, 5, 51, 354) && Part(wall, 9, 51, 358);
+    }
+
+    // The resolver and texture bindings both consume this per-map list.
+    // Never mutate the shared catalog or the player's mod on disk.
+    private static void FitDesertCliffs(GameLocation location, Dictionary<TileSheet, int> sheetIds, IList semantics)
+    {
+        if (location.Name is not ("Desert" or "DesertFestival")) return;
+        var sheet = location.Map?.GetTileSheet("desert-extended");
+        if (sheet is not { SheetWidth: 3, SheetHeight: 11, ImageSource: "DesertTiles_Extended" or "Maps/DesertTiles_Extended" }
+            || !sheetIds.TryGetValue(sheet, out int slot) || slot <= 0 || slot >= semantics.Count
+            || semantics[slot] is not { } rule) return;
+        var type = rule.GetType();
+        const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+        if (type.GetField("Family")?.GetValue(rule) is not "DesertTiles_Extended"
+            || type.GetField("Columns")?.GetValue(rule) is not 3
+            || type.GetField("_fill", fields)?.GetValue(rule) is not sbyte fill
+            || OasisGround.CliffSurface(type.GetField("_offsets", fields)?.GetValue(rule) as sbyte[]) is not { } surface)
+            return;
+        var local = Activator.CreateInstance(type, "DesertTiles_Extended", 3, surface, fill);
+        var parts = type.GetProperty("BuildingTiles");
+        if (local == null || parts?.CanWrite != true) return;
+        parts.SetValue(local, parts.GetValue(rule));
+        semantics[slot] = local;
+    }
+
+    /// <summary>Adapt the local terrain and building rules before solving the map.</summary>
+    public static void Apply(IList? buildings, GameLocation location, bool roofsEnabled, Dictionary<TileSheet, int> sheetIds,
+        IList semantics)
+    {
         try
         {
+            FitDesertCliffs(location, sheetIds, semantics);
+            if (!roofsEnabled || buildings is not { Count: > 0 } || !location.IsOutdoors) return;
             var pack = SCore.Instance?.GetLoadedContentPack(PackId);
             if (pack is null || pack.Manifest.Version.ToString() != "1.0.2") return;
             ReadPaintedTiles(pack);

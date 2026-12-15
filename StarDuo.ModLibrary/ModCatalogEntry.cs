@@ -46,10 +46,19 @@ public sealed record ModCatalogEntry(ModState State, string Name, ModRuntimeView
             var package = state.Package;
             var dependencies = InspectDependencies(package, Installed, Observed, selectedAtLaunch.Contains);
             var runtime = ModDiagnosticView.Describe(package, launch, Observed, selectedAtLaunch.Contains);
+            string WithChecks(string message) => state.PackageWarning.Length == 0 ? message
+                : message.Length == 0 ? state.PackageWarning : message + "\n" + state.PackageWarning;
             return new ModCatalogEntry(state, DisplayName(package), runtime,
-                dependencies.Names, dependencies.Report, dependencies.Warning);
+                dependencies.Names, WithChecks(dependencies.Report), WithChecks(dependencies.Warning));
         }).OrderBy(entry => entry.Name, StringComparer.CurrentCultureIgnoreCase)
           .ThenBy(entry => entry.Package.UniqueID, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    private static Version? Release(string value)
+    {
+        if (value.Length == 0 || value.Any(c => c != '.' && (c < '0' || c > '9'))) return null;
+        return Version.TryParse(value.Contains('.') ? value : value + ".0", out var v)
+            ? new Version(v.Major, v.Minor, Math.Max(0, v.Build), Math.Max(0, v.Revision)) : null;
     }
 
     internal static (string Names, string Report, string Warning) InspectDependencies(ModPackage package,
@@ -58,6 +67,21 @@ public sealed record ModCatalogEntry(ModState State, string Name, ModRuntimeView
         var names = new List<string>();
         var report = new List<string>();
         var warnings = new List<string>();
+        if (ModCompanion.For(package) is { } companion)
+        {
+            var pack = installed(companion.Id);
+            string note = pack switch
+            {
+                null => "请导入作者发行包中的配套内容",
+                { PendingDelete: true } => "待删除",
+                _ when !companion.Matches(pack) => "组合未验证，建议核对作者配套版本 " + companion.Version,
+                { Enabled: false } => "已停用，请一并启用",
+                _ => ""
+            };
+            names.Add(companion.Id);
+            report.Add("配套内容 " + companion.Id + "：" + (note.Length > 0 ? note : "已启用 " + pack!.Version));
+            if (note.Length > 0) warnings.Add(companion.Id + "（" + note + "）");
+        }
         foreach (string id in ModDiagnosticView.RequiredIDs(package))
         {
             var dependency = installed(id);
@@ -70,16 +94,21 @@ public sealed record ModCatalogEntry(ModState State, string Name, ModRuntimeView
             else if (dependency is not null) status = "已安装 " + dependency.Version;
             else if (!selectedAtLaunch(id) && observed(id) is { } external) status = "启动时发现 " + external.Version;
             else status = problem = "未安装";
-            string? minimum = package.Dependencies.FirstOrDefault(d => d.UniqueID.Equals(id, StringComparison.OrdinalIgnoreCase))?.MinimumVersion;
-            if (string.Equals(id, package.ContentPackFor, StringComparison.OrdinalIgnoreCase))
-                minimum ??= package.ContentPackMinimumVersion;
-            // SMAPI handles unofficial/prerelease ordering. Plain release numbers
-            // can be diagnosed in the manager even before the first game launch.
-            if (problem is null && minimum is not null && dependency is not null &&
-                Version.TryParse(dependency.Version, out var have) && Version.TryParse(minimum, out var need) &&
-                new Version(have.Major, have.Minor, Math.Max(0, have.Build), Math.Max(0, have.Revision)) <
-                new Version(need.Major, need.Minor, Math.Max(0, need.Build), Math.Max(0, need.Revision)))
-                status = problem = "版本过低，已安装 " + dependency.Version;
+            // A parent may have two constraints. Only compare plain releases;
+            // prerelease/unofficial ordering belongs to SMAPI.
+            string? minimum = null;
+            Version? need = null;
+            void Require(string? value)
+            {
+                if (string.IsNullOrWhiteSpace(value)) return;
+                minimum ??= value;
+                if (Release(value) is { } v && (need is null || v > need)) (minimum, need) = (value, v);
+            }
+            foreach (var spec in package.Dependencies)
+                if (spec.IsRequired && spec.UniqueID.Equals(id, StringComparison.OrdinalIgnoreCase)) Require(spec.MinimumVersion);
+            if (id.Equals(package.ContentPackFor, StringComparison.OrdinalIgnoreCase)) Require(package.ContentPackMinimumVersion);
+            if (problem is null && need is not null && dependency is not null && Release(dependency.Version) is { } have && have < need)
+                status = problem = "版本过低，已安装 " + dependency.Version + "，至少需要 " + minimum;
             report.Add(id + (minimum is null ? "" : " ≥ " + minimum) + "：" + status);
             if (problem is not null) warnings.Add(name + "（" + problem + "）");
         }

@@ -1,14 +1,20 @@
-# StarDuo 2.2.7
+# StarDuo 2.2.8
 
-Build 236 · [Changes](RELEASES/2.2.7.md) · [GitHub release](https://github.com/Poshandka/StarDuo/releases/tag/v2.2.7)
+Build 257 · [Release notes in Chinese](RELEASES/2.2.8.md) · [GitHub release](https://github.com/Poshandka/StarDuo/releases/tag/v2.2.8)
 
-[Project source ZIP](https://github.com/Poshandka/StarDuo/releases/download/v2.2.7/StarDuo-2.2.7-source.zip) · [Windows x64 offline kit](https://github.com/Poshandka/StarDuo/releases/download/v2.2.7/StarDuo-2.2.7-Windows-x64.zip) · [Windows 10 x64 compatibility kit](https://github.com/Poshandka/StarDuo/releases/download/v2.2.7/StarDuo-2.2.7-Windows10-x64.zip) · [简体中文](README.md) · [2.2.7 release notes](RELEASES/2.2.7.md) · [Mac build guide (Chinese)](docs/BUILD.zh-CN.md) · [Windows guide (Chinese)](docs/WINDOWS.zh-CN.md) · [Version 1.0](https://github.com/Poshandka/StarDuo/releases/tag/v1.0)
+[Project source ZIP](https://github.com/Poshandka/StarDuo/releases/download/v2.2.8/StarDuo-2.2.8-source.zip) · [Windows x64 offline kit](https://github.com/Poshandka/StarDuo/releases/download/v2.2.8/StarDuo-2.2.8-Windows-x64.zip) · [Windows 10 x64 compatibility kit](https://github.com/Poshandka/StarDuo/releases/download/v2.2.8/StarDuo-2.2.8-Windows10-x64.zip) · [简体中文](README.md) · [2.2.8 release notes](RELEASES/2.2.8.md) · [Mac build guide (Chinese)](docs/BUILD.zh-CN.md) · [Windows guide (Chinese)](docs/WINDOWS.zh-CN.md) · [Version 1.0](https://github.com/Poshandka/StarDuo/releases/tag/v1.0)
 
 Play Stardew Valley on an iPad or unfolded Duo in portrait with the farm on top, a touch screen below and controls on either side of it. A standard iPhone can play the game in landscape or serve as a second screen for an iPad, Mac or Windows PC on the same local network.
 
-StarDuo 2.2.7 uses the **Steam 1.6.15.24356** PC game core. Build a complete unsigned IPA or a desktop game on your own computer using your copy of the game. The mobile app appears as **Stardew**. [Current source build number](APP_BUILD)
+StarDuo 2.2.8 uses the **Steam 1.6.15.24356** PC game core. Build a complete unsigned IPA or a desktop game on your own computer using your copy of the game. The mobile app appears as **Stardew**. [Current source build number](APP_BUILD)
 
-Build 236 includes external keyboard support on iPhone and iPad, plus mouse and trackpad support on iPad. Use Esc to close menus or hover over an item to see its description. [Keyboard and mouse](#keyboard-and-mouse) · [Frame rate and companion settings (Chinese)](docs/PERFORMANCE-228.zh-CN.md)
+**New in 2.2.8**　Shorter pauses on entering the beach and town with DynamicShader, separate Move Items controls for Let's Move It, and imports from the Cinderbox desktop Mods folder. Both Windows kits have been updated.
+
+StarDuo includes external keyboard support on iPhone and iPad, plus mouse and trackpad support on iPad. Use Esc to close menus or hover over an item to see its description. [Keyboard and mouse](#keyboard-and-mouse) · [Frame rate and companion settings (Chinese)](docs/PERFORMANCE-228.zh-CN.md)
+
+The script optimization setting (游戏 → 提前优化脚本) defaults to automatic. When Mods and SDV-Radiance are enabled at app startup, the runtime optimizes scripts on first use to reduce mid-game stalls. Startup may take longer. Choose always on or off to override. Quit and reopen the app after changing this option or Mod selection.
+
+iPhone and iPad builds produced from source on Mac use concurrent major garbage collection to reduce long pauses with many Mods. To compare with the previous collector, prefix the build command with `EnableSGenConc=false`. Existing offline Windows templates are unchanged.
 
 ## Build a complete IPA
 
@@ -16,13 +22,13 @@ In your Steam library, right-click Stardew Valley and choose **Properties → In
 
 ### Intel and Apple silicon Macs
 
-Install a native Python 3.12 or later. On Intel, install **Xcode 26.3 Universal** with the iPhoneOS 26.2 SDK. On Apple silicon, use **Xcode 27.2** with the iPhoneOS 27.2 SDK. Open Xcode once to finish setup. Download and extract the project source ZIP, then open Terminal in the folder containing `starduo.py`. Both architectures compile the game core and second-screen interface locally. [Apple developer downloads](https://developer.apple.com/download/all/)
+Install a native Python 3.12 or later. On Intel, install **Xcode 26.3 Universal** with the iPhoneOS 26.2 SDK. On Apple silicon, use **Xcode 27.2 or 27.3** with its matching iPhoneOS SDK. Open Xcode once to finish setup. Download and extract the project source ZIP, then open Terminal in the folder containing `starduo.py`. Both architectures compile the game core and second-screen interface locally. [Apple developer downloads](https://developer.apple.com/download/all/)
 
 ```sh
 python3 starduo.py "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"
 ```
 
-The result is `~/Downloads/Stardew-2.2.7.ipa`, including the game assets. Sign it before installing. The first build downloads public dependencies and later builds reuse the cache. If the device already has separately imported game assets, add `--update-only` on the Mac to build a smaller update and install it with the same signing identity and app identifier. Devices using assets bundled inside the app can be updated with another complete IPA. [Mac build and icon instructions (Chinese)](docs/BUILD.zh-CN.md)
+The result is `~/Downloads/Stardew-2.2.8.ipa`, including the game assets. Sign it before installing. The first build downloads public dependencies and later builds reuse the cache. If the device already has separately imported game assets, add `--update-only` on the Mac to build a smaller update and install it with the same signing identity and app identifier. Devices using assets bundled inside the app can be updated with another complete IPA. [Mac build and icon instructions (Chinese)](docs/BUILD.zh-CN.md)
 
 <a id="windows-11-x64"></a>
 
@@ -30,7 +36,7 @@ The result is `~/Downloads/Stardew-2.2.7.ipa`, including the game assets. Sign i
 
 For a CET startup error on older Windows 10 x64, use the Windows 10 compatibility kit linked above. Verification on a Windows 10 device is pending.
 
-For build 236, download the **Windows x64 offline kit** for 2.2.7. It includes the tools to build an IPA from your own supported Windows Steam installation. [Download the kit](https://github.com/Poshandka/StarDuo/releases/download/v2.2.7/StarDuo-2.2.7-Windows-x64.zip) · [Rebuild the kit from source](docs/BUILD.zh-CN.md)
+For build 257, download the **Windows x64 offline kit** for 2.2.8. It includes the tools to build an IPA from your own supported Windows Steam installation. [Download the kit](https://github.com/Poshandka/StarDuo/releases/download/v2.2.8/StarDuo-2.2.8-Windows-x64.zip) · [Rebuild the kit from source](docs/BUILD.zh-CN.md)
 
 Extract the complete kit and open PowerShell in the folder containing `starduo.cmd`.
 
@@ -38,7 +44,7 @@ Extract the complete kit and open PowerShell in the folder containing `starduo.c
 .\starduo.cmd "D:\SteamLibrary\steamapps\common\Stardew Valley"
 ```
 
-The result is `output\Stardew-2.2.7.ipa`. The kit includes the x64 runtime and matching iOS template. It checks 11 game program files and 3,561 assets and can run entirely offline. Repeated runs keep earlier outputs. Sign the IPA before installing it on a device. [Windows instructions (Chinese)](docs/WINDOWS.zh-CN.md)
+The result is `output\Stardew-2.2.8.ipa`. The kit includes the x64 runtime and matching iOS template. It checks 11 game program files and 3,561 assets and can run entirely offline. Repeated runs keep earlier outputs. Sign the IPA before installing it on a device. [Windows instructions (Chinese)](docs/WINDOWS.zh-CN.md)
 
 ## Build the desktop game
 
@@ -46,8 +52,8 @@ Both desktop games can be built directly from source. Replace the example path w
 
 | Platform | Run in the project directory | Extract and open |
 | --- | --- | --- |
-| Intel or Apple silicon Mac | `python3 starduo.py --desktop "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"` | `Stardew-2.2.7-Mac.zip` in Downloads → `Stardew.app` |
-| Windows 11 x64 | `.\starduo.cmd --desktop "D:\SteamLibrary\steamapps\common\Stardew Valley"` | `output\Stardew-2.2.7-Windows-x64.zip` → `Stardew\Stardew.exe` |
+| Intel or Apple silicon Mac | `python3 starduo.py --desktop "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"` | `Stardew-2.2.8-Mac.zip` in Downloads → `Stardew.app` |
+| Windows 11 x64 | `.\starduo.cmd --desktop "D:\SteamLibrary\steamapps\common\Stardew Valley"` | `output\Stardew-2.2.8-Windows-x64.zip` → `Stardew\Stardew.exe` |
 
 The desktop game uses SMAPI to load the iPhone companion. Keep the extracted game folder together.
 
@@ -58,6 +64,8 @@ Use WASD to move, E or Esc to toggle the menu, and the number row through minus 
 Click to transfer items in ordinary chests, or drag to the opposite inventory. Green indicates available space, red indicates a full destination. Drag back to the original slot to cancel. Leaving a shop row stops repeat purchases even if you move back immediately. With menu power saving on, iPad pointer activity restores the configured frame rate within thermal limits. After about one idle second, menus return to 30 FPS. In single-player, an untouched stock inventory or shop with a mouse pointer and no companion screen draws at 20 FPS after 10 seconds. The simulation keeps its normal pace.
 
 Tap a ladder to approach it and go down one floor. Shafts still ask for confirmation. Verified builds of DynamicShader 1.1.0 and SDV-Radiance 2.5.1 use the original lighting in the Mines, Skull Cavern and both entrance halls. Your configured effects resume outside.
+
+With DynamicShader perspective and terrain enabled, StarDuo levels the Oasis storefront and the sand by the door in the Desert and at the Desert Festival. The player camera adjusts at map edges and frames the scene a little tighter when a wide view would expose the edge of the map. Your zoom, perspective strength, depth of field and shadow settings stay unchanged. The “Keep Field of View” setting uses the mod’s own camera. The corrections require a matching shop layout and tiles.
 
 ## Playing with two screens
 
@@ -74,6 +82,35 @@ Tap a ladder to approach it and go down one floor. Shafts still ask for confirma
 | Bundled frameworks | The Mac source build prepares Content Patcher 2.9.1, SpaceCore 1.28.4 and Generic Mod Config Menu 1.16.0. On Windows, add `--with-frameworks` to the first build to download these optional packages for subsequent offline builds. Freshly seeded frameworks start disabled. Importing or enabling a mod selects its required dependencies and content-pack framework, including transitive dependencies. Optional dependencies can be enabled manually. Additional frameworks can be imported. |
 | iPad game UI | From build 209, inventory, shops, quests, the HUD and mods that use the game's menus have a slightly smaller default size. The reduction reaches 10% in full-screen landscape and tapers in portrait split view and small windows. You can adjust UI scale in the game options independently of world zoom. |
 | Touch shortcuts | Import and enable VirtualKeyboard 1.1.0 in the app settings. After restarting, tap the keyboard at the top left to show or hide your shortcuts. The game remembers your choice. iPad uses larger icons and letter keys. Tap Add to bind a key, or Edit to move and delete keys. With Chests Anywhere, tap the background outside the chest and inventory panels to close storage. [Author’s download page](https://github.com/SourceZh/VirtualKeyboard/releases/tag/V1.1.0) |
+
+### Moving objects
+
+Import and enable [Let's Move It #20943](https://www.nexusmods.com/stardewvalley/mods/20943) 0.7.1, then restart. Use the 2.2.8 Windows kit for these controls.
+
+- **Touch** — In a single-player game, open Control settings → Move items → Start moving. The second screen also has More → Move items. Both shortcuts appear when the mod loads. Drag an item and release on a green tile. You can also tap the item, tap its destination to preview, then tap that destination again to place. Turn on repeat to select another object right away.
+- **Box selection** — Drag a rectangle or tap two opposite corners. Move the selection by dragging it or by tapping the destination twice. Check the preview first. Selections can cover up to 2,048 tiles.
+- **Copy** — Keeps the original. The Mod decides which properties are copied. Use move to keep chest contents or a running machine intact. A copy of an ordinary machine that requires extra supplies, such as a furnace, stays empty so its output is never fed back in as a new input. Use selection history to pick a previously selected area on the same map.
+- **Controller** — Press both sticks together to enter or exit. Move with the left stick or D-pad. Press A to pick or place, B to cancel, LB to toggle box selection, RB to toggle copy, Y to toggle repeat and X to undo.
+- **Undo** — In Move items, Undo last move restores the previous positions of one or more ordinary objects, chests or machines on the same map. Each item must still be at its destination and its original tile must be available. Copies cannot be undone.
+- **iPad keyboard and mouse** — With the Mod defaults, hold left Option or Alt and left-click to select. Release the modifier and left-click to place. Esc cancels. Right Option toggles the selection history.
+
+Touch and controller support single-player moves on the same map. These controls never force a placement or move characters. The initial settings follow the Mod. Temporary switches leave the desktop configuration unchanged.
+
+### Checking mods and recovering from startup failures
+
+The mod manager flags missing dependencies, some missing files and known conflicts. Conditional or token-based assets are checked by the game at runtime. A clean list does not guarantee compatibility.
+
+In build 242, batch imports show version differences for duplicate IDs and keep installed files and selections. If two active Content Patcher packs unconditionally load the same whole asset, the manager flags a possible conflict. Try each separately and restart to compare.
+
+Selecting Skill Rings 2.2.10, Boomerangs 2.2, Diagonal Sprinkler 1.0.0 or Craftable Diagonal Floors 0.9.1 also selects the matching content pack if installed. Import missing companions from the author's release. Opening the app alone keeps your selections for these packs.
+
+If one selected mod has a clear load failure and still matches the recorded version, recovery offers a shortcut to review and disable it. The failure may be unrelated to the interruption. You can undo the last disable action while the catalog and selections are unchanged.
+
+If startup fails, open the mod details in diagnostics and recovery. Choose Disable to review dependent mods before confirming. The files stay on your device and the change takes effect on restart. Back up your farm and test on a copy before disabling mods that add items or maps.
+
+### Importing desktop mods from Cinderbox
+
+Choose the `StardewValley/desktop/Mods` folder from [Cinderbox](https://github.com/Ekyso/Cinderbox/wiki) or a ZIP containing those extracted PC mods. When importing a profile backup, Stardew skips game files, saves, the mobile profile and Android components. Existing IDs keep their installed version and selection. Restart and check the actual load state in Mod management. APK files and Android libraries cannot run on iOS. Use the separate save importer for a farm from `desktop/Saves`.
 
 ## Manage saves and mods in Files
 
@@ -94,7 +131,7 @@ The import copies your last overnight save. The original stays in place. If the 
 
 **Use an iPhone as a second screen.** Connect both devices to the same local network. Enter the game on the iPad, or press **F8** in the Mac or Windows game to display the pairing code. On the iPhone, open Stardew, choose **Second screen**, select the host and enter the six-digit code when prompted. Choose the saved host on later visits. Both screens control the same farmer.
 
-**Play on a farm together.** Each player launches the game. One hosts a farm through the game’s co-op menu and the other joins with a separate farmer. An earlier PC-core build was checked with a Mac host app and a Duo simulator taking turns hosting. Both ends saw two players. Farm co-op between the 2.2.7 Mac app and a physical iOS device, including rejoining after locking the device, still awaits verification.
+**Play on a farm together.** Each player launches the game. One hosts a farm through the game’s co-op menu and the other joins with a separate farmer. An earlier PC-core build was checked with a Mac host app and a Duo simulator taking turns hosting. Both ends saw two players. Farm co-op between the 2.2.8 Mac app and a physical iOS device, including rejoining after locking the device, still awaits verification.
 
 ## Devices and verification
 
@@ -103,7 +140,7 @@ The import copies your last overnight save. The original stays in place. If the 
 | iPhone | The app targets iOS 18.0 or later. Standard iPhones use landscape for both the game and second-screen mode. |
 | iPad | The app targets iPadOS 18.0 or later. Landscape uses the whole screen. Portrait divides it equally between the game and the touch panel. An iPad can also host an iPhone second screen. |
 | iPhone Duo | Uses the same IPA. The unfolded device supports the half-and-half portrait layout and landscape. The unfolded layout has been checked in a Duo simulator. |
-| Mac | Intel Macs build the IPA with Xcode 26.3 Universal on Sequoia 15.6 or later in the 15.x series, or on Tahoe 26.x. Apple silicon Macs use Xcode 27.2. The desktop app targets macOS 12.0 or later. Running the Steam x64 game on Apple silicon requires Rosetta. |
+| Mac | Intel Macs build the IPA with Xcode 26.3 Universal on Sequoia 15.6 or later in the 15.x series, or on Tahoe 26.x. Apple silicon Macs use Xcode 27.2 or 27.3. The desktop app targets macOS 12.0 or later. Running the Steam x64 game on Apple silicon requires Rosetta. |
 | Windows | Windows 11 x64 on Intel or AMD. Build the Windows game from source or generate an IPA using the matching offline kit. |
 
 The iPhone 12 and iPad (10th generation) are examples that meet the OS requirement. Apple lists other compatible models in its support guides. [iOS 18 models](https://support.apple.com/en-us/104985) · [iPadOS 18 models](https://support.apple.com/en-us/104986)

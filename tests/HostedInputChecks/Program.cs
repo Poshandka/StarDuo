@@ -17,6 +17,7 @@ internal static class Program
     {
         Devices.Configure(true, true, 1, "cmd-period");
         Devices.Editing = false;
+        Devices.PreviewBeforePrimary = null;
         Devices.TakeCounts();
         mouse = default;
         run();
@@ -54,6 +55,38 @@ internal static class Program
 
     private static void Main()
     {
+        Test("Move It captures the chord, never repeats A or B, then drains release", () =>
+        {
+            var pad = new MoveItPad();
+            MoveItPad.Command Key(Buttons key, bool active) => pad.Sample(key, 0, 0, .016, active, out _, out _);
+            Check(Key(Buttons.LeftStick, false) == MoveItPad.Command.None && !pad.Captured, "single stick");
+            Check(Key(MoveItPad.Shortcut, false) == MoveItPad.Command.Toggle && pad.Captured, "enter");
+            Check(Key(MoveItPad.Shortcut, true) == MoveItPad.Command.None, "held chord");
+            Check(Key(Buttons.A, true) == MoveItPad.Command.Select, "select");
+            Check(Key(Buttons.A, true) == MoveItPad.Command.None, "held confirm");
+            Check(Key(Buttons.A | Buttons.B, true) == MoveItPad.Command.Cancel, "cancel wins");
+            Check(Key(Buttons.B, false) == MoveItPad.Command.None && pad.Captured, "B cannot open a menu");
+            Check(Key(0, false) == MoveItPad.Command.None && !pad.Captured, "release");
+            Check(Key(Buttons.X, true) == MoveItPad.Command.Undo && Key(Buttons.X, true) == MoveItPad.Command.None, "one undo");
+            Check(Key(Buttons.Y, true) == MoveItPad.Command.ToggleRepeat, "repeat toggle");
+            Check(Key(Buttons.LeftShoulder, true) == MoveItPad.Command.Multi &&
+                Key(Buttons.LeftShoulder, true) == MoveItPad.Command.None, "LB toggles box once");
+            Check(Key(Buttons.RightShoulder, true) == MoveItPad.Command.Copy &&
+                Key(Buttons.RightShoulder, true) == MoveItPad.Command.None, "RB toggles copy once");
+            Check(Key(0, false) == MoveItPad.Command.None && Key(Buttons.LeftShoulder, false) == MoveItPad.Command.None &&
+                Key(Buttons.RightShoulder, false) == MoveItPad.Command.None && !pad.Captured, "outside move mode shoulders stay free");
+        });
+        Test("Move It targets the grid on stick or pad without catch-up after a stall", () =>
+        {
+            var pad = new MoveItPad();
+            Check(pad.Sample(0, .2f, 0, .1, true, out _, out _) == MoveItPad.Command.None, "dead zone");
+            Check(pad.Sample(0, .5f, .95f, .1, true, out int x, out int y) == MoveItPad.Command.Move && x == 0 && y == -1, "up");
+            Check(pad.Sample(0, 0, 1, .2, true, out _, out _) == MoveItPad.Command.None, "initial delay");
+            Check(pad.Sample(0, 0, 1, 1, true, out x, out y) == MoveItPad.Command.Move && y == -1, "one step");
+            Check(pad.Sample(0, 0, 1, .01, true, out _, out _) == MoveItPad.Command.None, "no burst");
+            Check(pad.Sample(Buttons.DPadLeft, 0, 1, 0, true, out x, out y) == MoveItPad.Command.Move && x == -1 && y == 0, "D-pad");
+        });
+
         Test("USB keyboard usage ranges", () =>
         {
             for (int i = 0; i < 26; i++) Check(Devices.FromUsage(4 + i) == Keys.A + i, "letter");
@@ -706,6 +739,52 @@ internal static class Program
             Check(!Devices.AlignWorldPress(ref old,action:mouse,primary:true), "no primary from keyboard");
             Devices.UseTouchOrController();
             Check(!Devices.AlignWorldPress(ref old,action:accepted,primary:true), "cancel on handoff");
+        });
+        Test("world mouse hands off to fingers without a phantom click or W release", () =>
+        {
+            Devices.ChangeKey(26,true);
+            Devices.Pointer(99,18,1,false); Devices.Pointer(99,18,0,false);
+            Check(Tick().IsKeyDown(Keys.W) && Devices.MouseOwnsWorld && Devices.PrimaryPressed, "attack");
+            Check(Tick().IsKeyDown(Keys.W) && Devices.PrimaryReleased, "walking");
+            Devices.Pointer(5,11,2,false); Tick();
+            var old=default(MouseState);
+            Check(Devices.SecondaryPressed && Devices.AlignWorldPress(ref old,action:mouse), "block");
+            old=mouse;
+            Tick();
+            Check(!Devices.SecondaryPressed && !Devices.AlignWorldPress(ref old,action:mouse), "held block");
+            Devices.UseTouchOrController();
+            Tick();
+            Check(!Devices.MouseOwnsWorld && mouse.RightButton==ButtonState.Released, "touch");
+        });
+        Test("Option selects with the new cursor tile before a rapid click", () =>
+        {
+            Devices.Pointer(140,208,1|Devices.OptionModifier,false);
+            Devices.Pointer(140,208,0,false);
+            Check(Tick().IsKeyDown(Keys.LeftAlt) && !Devices.PrimaryPressed &&
+                mouse.X==140 && mouse.Y==208 && mouse.LeftButton==ButtonState.Released, "prime");
+            Check(Tick().IsKeyDown(Keys.LeftAlt) && Devices.PrimaryPressed, "select");
+            Check(Tick().IsKeyUp(Keys.LeftAlt) && Devices.PrimaryReleased, "released");
+            Devices.PreviewBeforePrimary=()=>true;
+            Devices.Pointer(215,43,1,false); Devices.Pointer(215,43,0,false);
+            Tick(); Check(!Devices.PrimaryPressed && mouse.X==215 && mouse.Y==43, "target");
+            Check(Tick().IsKeyUp(Keys.LeftAlt) && Devices.PrimaryPressed, "place");
+            Tick(); Check(Devices.PrimaryReleased, "released target");
+            Devices.Pointer(215,43,1,false); Tick(); Check(Devices.PrimaryPressed, "same tile");
+        });
+        Test("Option chords preserve sides and do not survive input cancellation", () =>
+        {
+            Devices.ChangeKey(230,true);
+            Devices.Pointer(120,100,1|Devices.OptionModifier,false);
+            var frame=Tick();
+            Check(frame.IsKeyDown(Keys.RightAlt) && frame.IsKeyUp(Keys.LeftAlt) && Devices.PrimaryPressed, "right Alt");
+            Devices.Pointer(120,100,0,false); Devices.ChangeKey(230,false); Tick();
+            Devices.ChangeKey(226,true); Devices.Pointer(35,37,1,false); Devices.ChangeKey(226,false);
+            Check(Tick().IsKeyDown(Keys.LeftAlt) && !Devices.PrimaryPressed, "physical Option");
+            Check(Tick().IsKeyDown(Keys.LeftAlt) && Devices.PrimaryPressed, "quick release");
+            Devices.Pointer(35,37,0,false); Tick();
+            Devices.Pointer(54,55,1|Devices.OptionModifier,false); Tick();
+            Devices.UseTouchOrController();
+            Check(Tick().IsKeyUp(Keys.LeftAlt) && !Devices.PrimaryPressed && mouse.LeftButton==ButtonState.Released, "cancel");
         });
         Test("wheel detents ignore acceleration and trackpad reversals start clean", () =>
         {

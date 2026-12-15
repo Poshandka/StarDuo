@@ -135,7 +135,9 @@ static int Run(string[] arguments)
         foreach (string name in dependencies)
         {
             string installed = Path.Combine(app, name);
-            if (name == "xTile.dll" && root.TryGetProperty("prepareTileDraw", out var tileDraw) && tileDraw.GetBoolean())
+            if (name == "StardewValley.GameData.dll" && root.TryGetProperty("preparePlantableRule", out var garden) && garden.GetBoolean())
+                Tool(["data-hooks", Path.Combine(input, name), installed], Path.Combine(work, "plantable-rule.log"));
+            else if (name == "xTile.dll" && root.TryGetProperty("prepareTileDraw", out var tileDraw) && tileDraw.GetBoolean())
                 Tool(["render-hooks", Path.Combine(input, name), installed], Path.Combine(work, "tile-rendering.log"));
             else
                 File.Copy(Path.Combine(input, name), installed);

@@ -9,7 +9,7 @@ namespace Microsoft.Xna.Framework
     public static class HostedTimeline
     {
         public enum Kind { Update, FrameGap, Scene, AtlasDraw, AtlasRead, CompanionBuild, StatePublish, NativeSlots, StreamQueue,
-            AudioRestart, AudioRefill, CueStart, CueSubmit, AssetRead, WaveRead, OggWait, WorldTargets, WorldBudget, AudioVoice, CueLock, CompanionImages, SyncReadback, DefaultDepth, ReadbackIssue, ReadbackReady, ImageCompletion }
+            AudioRestart, AudioRefill, CueStart, CueSubmit, AssetRead, WaveRead, OggWait, WorldTargets, WorldBudget, AudioVoice, CueLock, CompanionImages, SyncReadback, DefaultDepth, ReadbackIssue, ReadbackReady, ImageCompletion, AudioPhase, EffectReplay, EffectBuffer }
 
         public readonly struct Entry
         {
@@ -31,6 +31,26 @@ namespace Microsoft.Xna.Framework
             uint hash = 2166136261;
             if (name != null) foreach (char c in name) hash = unchecked((hash ^ c) * 16777619);
             return hash;
+        }
+        // Only the primary buffer for each play. Pair with AudioVoice releases
+        // to distinguish source reuse from reuse of the instance's AL buffers.
+        internal static void RecordEffectBuffer(int source, int firstBuffer, bool pooled, bool xact)
+        {
+            Add(Kind.EffectBuffer, source, firstBuffer, (pooled ? 1 : 0) | (xact ? 2 : 0));
+        }
+        // Trace slow driver calls only. Phase numbers are stable on disk.
+        internal enum SourceStage
+        {
+            Properties=1, Detach=2, Bind=3, Effects=4, Start=5, Reset=6, Stop=7, Unbind=8,
+            Prepare=9, ReadFilter=10, Upload=11, Enqueue=12, Unqueue=13, Replay=14
+        }
+        internal static long EndSourceStage(long started, int voice, SourceStage stage)
+        {
+            long now = Stopwatch.GetTimestamp();
+            long us = Microseconds(now - started);
+            if (us < 250) return now;
+            Add(Kind.AudioPhase, voice, (int)stage, us);
+            return Stopwatch.GetTimestamp();
         }
         public static long Start() => enabled ? Stopwatch.GetTimestamp() : 0;
         public readonly struct Scope : IDisposable

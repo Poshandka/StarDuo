@@ -143,7 +143,10 @@ def main():
         run('wire-save-serializers', [dotnet, preparation, 'prepared-xml', instrumented, prepared / 'Stardew Valley.dll'])
         prepared_framework = prepared / 'MonoGame.Framework.dll'
         run('prepare-rendering-framework', [dotnet, preparation, 'render-hooks', framework, prepared_framework])
+        report['audioSites'] = json.loads((logs / 'prepare-rendering-framework.log').read_text())['audioSites']
         # Both host references and the installed runtime use this private staging copy.
+        run('prepare-garden-pot-rules', [dotnet, preparation, 'data-hooks', game / 'StardewValley.GameData.dll',
+                                          inputs / 'StardewValley.GameData.dll'])
         run('prepare-tile-rendering', [dotnet, preparation, 'render-hooks', game / 'xTile.dll', inputs / 'xTile.dll'])
         run('extract-public-signing-identity', [dotnet, preparation, 'public-key', inputs / 'TextCopy.dll', inputs / 'TextCopy.publickey'])
         prepared_hash = digest(prepared / 'Stardew Valley.dll')
@@ -202,6 +205,8 @@ def main():
                 '--ui-source', ui, '--output-root', work / 'NativeUI']
             if rid == 'ios-arm64':
                 native_command.append('--device')
+                if not args.windows_kit:
+                    native_command.append('--mono-gc-trace')
             run('build-native-ui-' + rid, native_command)
             build_root = work / 'Builds' / rid
             verb = 'build' if rid.startswith('iossimulator-') else 'publish'

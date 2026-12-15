@@ -4,6 +4,7 @@ using Foundation;
 using UIKit;
 using UniformTypeIdentifiers;
 using Library = StarDuo.ModLibrary.ModLibrary;
+using Duplicate = StarDuo.ModLibrary.ModImportDuplicate;
 
 namespace StarDuo.ModManagement;
 
@@ -43,10 +44,10 @@ internal static class ModImportPicker
                     {
                         // Files opens folders when tapped. A directory grant lets the player
                         // explicitly check ZIPs and folders together, including on iPad.
-                        var candidates = contents.Where(item => !item.Attributes.HasFlag(FileAttributes.ReparsePoint)).ToArray();
+                        var candidates = contents.Items.Where(item => !item.Attributes.HasFlag(FileAttributes.ReparsePoint)).ToArray();
                         if (candidates.Length == 0) throw new InvalidDataException("请选择原始模组文件夹或 ZIP。");
                         int[]? indices = candidates.Length == 1 ? [0]
-                            : await ModGroupPicker.Choose(owner, picker, parent.LastPathComponent, candidates);
+                            : await ModGroupPicker.Choose(owner, picker, contents.Prefix ?? parent.LastPathComponent, candidates);
                         if (indices is null) { closed("已取消导入模组。", false); return; }
                         var children = new List<NSUrl>(indices.Length);
                         try
@@ -54,7 +55,7 @@ internal static class ModImportPicker
                             foreach (int index in indices)
                             {
                                 var child = candidates[index];
-                                children.Add(parent.Append(child.Name, child.Attributes.HasFlag(FileAttributes.Directory))
+                                children.Add(parent.Append(contents.Relative(child.Name), child.Attributes.HasFlag(FileAttributes.Directory))
                                     ?? throw new IOException("无法打开所选项目。"));
                             }
                             await selected(children.ToArray());
@@ -78,7 +79,7 @@ internal static class ModImportPicker
     internal static string Import(Library library, NSUrl[] urls)
     {
         int count = 0;
-        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var existing = new List<Duplicate>();
         var failures = new List<string>();
         void TryImport(string? name, Action import)
         {
@@ -99,6 +100,8 @@ internal static class ModImportPicker
             TryImport(url.LastPathComponent, () =>
             {
                 bool folder = IsDirectory(url);
+                if (!folder && string.Equals(Path.GetExtension(url.LastPathComponent), ".apk", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException(StarDuo.ModLibrary.DesktopModSource.AndroidPackage);
                 if (!folder && string.Equals(url.LastPathComponent, "manifest.json", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("请选择包含 manifest.json 的整个模组文件夹。");
                 var children = folder ? Read(url, NSFileCoordinatorReadingOptions.WithoutChanges, CollectionItems) : null;
@@ -109,26 +112,36 @@ internal static class ModImportPicker
                 }
 
                 // Finish listing the parent before coordinating each child under the same grant.
-                foreach (var child in children)
+                foreach (var child in children.Items)
                 {
                     TryImport(child.Name, () =>
                     {
                         if (child.Attributes.HasFlag(FileAttributes.ReparsePoint))
                             throw new InvalidDataException("请选择原始模组文件夹或 ZIP。");
                         bool directory = child.Attributes.HasFlag(FileAttributes.Directory);
-                        using var item = url.Append(child.Name, directory) ?? throw new IOException("无法打开所选项目。");
+                        using var item = url.Append(children.Relative(child.Name), directory) ?? throw new IOException("无法打开所选项目。");
                         count += Install(library, item, directory, existing);
                     });
                 }
             });
         }
         string summary = $"已导入 {count} 个模组";
-        if (existing.Count > 0) summary += $"，{existing.Count} 个已安装，保留原版本和勾选";
+        string details = "";
+        if (existing.Count > 0)
+        {
+            // Prefer version conflicts over identical copies when space is limited.
+            var rows = existing.DistinctBy(item => (item.Installed.Key, item.IncomingVersion))
+                .OrderBy(item => item.SameVersion).ToArray();
+            int same = rows.Count(item => item.SameVersion);
+            summary += $"，已跳过同版本 {same} 项、不同版本 {rows.Length - same} 项。原文件和勾选保留";
+            details = "\n" + string.Join("\n", rows.Take(4));
+            if (rows.Length > 4) details += $"\n另有 {rows.Length - 4} 项。";
+        }
         if (failures.Count > 0)
-            throw new InvalidDataException($"{summary}，{failures.Count} 项未导入。\n" + string.Join("\n", failures));
-        if (count == 0) return summary + "。";
+            throw new InvalidDataException($"{summary}。{failures.Count} 项未导入。\n" + string.Join("\n", failures) + details);
+        if (count == 0) return summary + "。" + details;
         return summary + (NSUserDefaults.StandardUserDefaults.BoolForKey("StarDuo.LoadMods")
-            ? "。下次进入游戏时加载已勾选项。" : "。请在 App 设置打开「启用模组」后再开始游戏。");
+            ? "。下次进入游戏时加载已勾选项。" : "。请在 App 设置打开「启用模组」后再开始游戏。") + details;
     }
 
     private static bool IsDirectory(NSUrl url) => Read(url, NSFileCoordinatorReadingOptions.WithoutChanges, path =>
@@ -138,33 +151,44 @@ internal static class ModImportPicker
         return attributes.HasFlag(FileAttributes.Directory);
     });
 
-    // A mod's own manifest takes precedence over any ZIPs it ships as assets.
-    private static List<(string Name, FileAttributes Attributes)>? CollectionItems(string path)
+    private sealed record Collection(string? Prefix, List<(string Name, FileAttributes Attributes)> Items)
     {
+        public string Relative(string name) => Prefix == null ? name : Prefix + "/" + name;
+    }
+
+    // A mod's own manifest takes precedence over any ZIPs it ships as assets.
+    private static Collection? CollectionItems(string path)
+    {
+        string? prefix = StarDuo.ModLibrary.DesktopModSource.FolderPrefix(path);
+        if (prefix != null) path = Path.Combine(path, prefix);
         var items = new List<(string Name, FileAttributes Attributes)>();
         foreach (var entry in new DirectoryInfo(path).EnumerateFileSystemInfos())
         {
             if (entry.Name.StartsWith('.') || entry.Name == "__MACOSX") continue;
             bool directory = entry.Attributes.HasFlag(FileAttributes.Directory);
-            if (!directory && entry.Name.Equals("manifest.json", StringComparison.OrdinalIgnoreCase)) return null;
+            if (!directory && entry.Name.Equals("manifest.json", StringComparison.OrdinalIgnoreCase))
+            {
+                if (prefix != null) throw new InvalidDataException("请选择包含 manifest.json 的单个模组目录。");
+                return null;
+            }
             if (!directory && !entry.Extension.Equals(".zip", StringComparison.OrdinalIgnoreCase)) continue;
             items.Add((entry.Name, entry.Attributes));
         }
         if (items.Count == 0) throw new InvalidDataException("没有找到 SMAPI 的 manifest.json。请选择完整的模组包。");
         items.Sort((a, b) => StringComparer.Ordinal.Compare(a.Name, b.Name));
-        return items;
+        return new Collection(prefix, items);
     }
 
-    private static int Install(Library library, NSUrl url, bool folder, HashSet<string> existing)
+    private static int Install(Library library, NSUrl url, bool folder, List<Duplicate> existing)
     {
         // ForUploading gives the reader a temporary zipped snapshot of a directory on disk.
         var options = folder ? NSFileCoordinatorReadingOptions.ForUploading : NSFileCoordinatorReadingOptions.WithoutChanges;
         return Read(url, options, path =>
         {
             using var archive = File.OpenRead(path);
-            var skipped = new List<StarDuo.ModLibrary.ModPackage>();
-            int count = library.ImportMissing(archive, skipped).Count;
-            foreach (var package in skipped) existing.Add(package.UniqueID);
+            var skipped = new List<Duplicate>();
+            int count = library.ImportMissingWithDetails(archive, skipped).Count;
+            existing.AddRange(skipped);
             return count;
         });
     }

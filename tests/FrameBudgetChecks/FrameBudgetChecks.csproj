@@ -13,6 +13,7 @@
     <Compile Include="../../PcCoreHost/ForegroundWindow.cs" />
     <Compile Include="../../PcCoreHost/ImageCompletion.cs" />
     <Compile Include="../../packaging/monogame/HostedTimeline.cs" />
+    <Compile Include="../../packaging/monogame/HostedVoicePool.cs" />
     <Compile Include="../../packaging/monogame/HostedCompanionMetrics.cs" />
   </ItemGroup>
 </Project>

@@ -73,7 +73,17 @@ internal static class MobileHud
     internal static Vector2 ToolbarOffset {get;private set;}
     internal static readonly bool Tablet = UIKit.UIDevice.CurrentDevice.UserInterfaceIdiom == UIKit.UIUserInterfaceIdiom.Pad;
     private const int GaugeBottomInset=16; // Game1.drawHUD ends the energy frame this far above its safe-area anchor.
-    private static int toolbarCanvasHeight;
+    private static int toolbarCanvasHeight, bottomToolbarInset;
+    // RenderingHud precedes the game's toolbar. Use the last actual frame
+    // bounds in UI coordinates. The stock inset is enough for a top toolbar.
+    internal static int MoveItHintInset()
+    {
+        const int standard=140;
+        int height=Game1.uiViewport.Height;
+        if (bottomToolbarInset<=0 || height!=toolbarCanvasHeight) return standard;
+        int line=Math.Max(32,Game1.smallFont.LineSpacing);
+        return Math.Max(standard,Math.Min(height-line,bottomToolbarInset+line+12));
+    }
     private static SpriteBatch? toolbarBatch;
     private static Matrix? toolbarMatrix;
 
@@ -81,6 +91,7 @@ internal static class MobileHud
     {
         ToolbarScale=1;ToolbarOffset=Vector2.Zero;
         toolbarCanvasHeight=Game1.uiViewport.Height;
+        bottomToolbarInset=0;
     }
     public static IEnumerable<T> ToolbarFrame<T>(IEnumerable<T> instructions) where T:class
     {
@@ -148,6 +159,7 @@ internal static class MobileHud
             }
             ToolbarScale=factor;
             ToolbarOffset=new Vector2(MathF.Round(dx),MathF.Round(dy));
+            if (bottom) bottomToolbarInset=toolbarCanvasHeight-(int)MathF.Floor(y*factor+ToolbarOffset.Y);
             toolbarMatrix=b.HostedHudTransform;
             b.HostedHudTransform=Matrix.CreateScale(factor,factor,1)*Matrix.CreateTranslation(ToolbarOffset.X,ToolbarOffset.Y,0)
                 *(toolbarMatrix??Matrix.Identity);

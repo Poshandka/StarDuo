@@ -28,7 +28,12 @@ index dc9205508ec42adbac12c96f995d18e1704a54dd..9ecd267094ff50a791193c0ae2bdd2c8
 diff --git a/src/SMAPI/Constants.cs b/src/SMAPI/Constants.cs
 --- a/src/SMAPI/Constants.cs
 +++ b/src/SMAPI/Constants.cs
-@@ -92,13 +92,21 @@
+@@ -89,16 +89,25 @@
+-    public static string DataPath { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "StardewValley");
++    public static string DataPath { get; } = Path.Combine(AppContext.GetData("StarDuo.IsolatedAppData") is string root && Path.IsPathFullyQualified(root)
++        ? root : Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "StardewValley");
+
+     /// <summary>The directory path in which error logs should be stored.</summary>
      public static string LogDir { get; } = Path.Combine(Constants.DataPath, "ErrorLogs");
  
      /// <summary>The directory path where all saves are stored.</summary>
@@ -53,7 +58,7 @@ diff --git a/src/SMAPI/Constants.cs b/src/SMAPI/Constants.cs
  
      /****
      ** Internal
-@@ -342,6 +350,10 @@
+@@ -342,6 +351,10 @@
  
          string gamePath = EarlyConstants.GamePath;
  
@@ -64,15 +69,24 @@ diff --git a/src/SMAPI/Constants.cs b/src/SMAPI/Constants.cs
          // most platforms
          if (EarlyConstants.Platform != GamePlatform.Mac)
              return Path.Combine(gamePath, "Content");
-@@ -405,7 +417,7 @@
-         {
+diff --git a/src/SMAPI/Framework/ContentManagers/GameContentManager.cs b/src/SMAPI/Framework/ContentManagers/GameContentManager.cs
+--- a/src/SMAPI/Framework/ContentManagers/GameContentManager.cs
++++ b/src/SMAPI/Framework/ContentManagers/GameContentManager.cs
+@@ -238,6 +238,14 @@ internal class GameContentManager : BaseContentManager
              try
              {
--                folder = new DirectoryInfo(Path.Combine(Constants.SavesPath, $"{saveName}_{saveId}"));
-+                folder = new DirectoryInfo(Path.Combine(Constants.StandardSavesPath, $"{saveName}_{saveId}"));
-                 if (folder.Exists)
-                     return folder;
+                 editor.ApplyEdit(asset);
++                if (OperatingSystem.IsIOS() && asset.Data is IDictionary<string, StardewValley.GameData.Machines.MachineData> machines
++                    && editor.OnBehalfOf?.Manifest is { } pack && mod.Manifest.UniqueID == "Pathoschild.ContentPatcher"
++                    && info.NameWithoutLocale.IsEquivalentTo("Data/Machines"))
++                {
++                    int repaired = GrainsKegCompatibility.Apply(pack.UniqueID, pack.Version.ToString(), machines);
++                    if (repaired > 0)
++                        this.Monitor.Log($"      Matched {repaired} Grains Overhull keg inputs by item ID.", LogLevel.Trace);
++                }
+                 this.Monitor.Log($"{mod.DisplayName} edited {info.Name}{this.GetOnBehalfOfLabel(editor.OnBehalfOf)}.");
              }
+             catch (Exception ex)
 diff --git a/src/SMAPI/Framework/ContentManagers/ModContentManager.cs b/src/SMAPI/Framework/ContentManagers/ModContentManager.cs
 index 503fd9845cfab89221eb5e629f07b4b9adb2c2b3..0313dcc15c574af126531bd55ff40d8ca4f03b22 100644
 --- a/src/SMAPI/Framework/ContentManagers/ModContentManager.cs
@@ -106,6 +120,18 @@ index 503fd9845cfab89221eb5e629f07b4b9adb2c2b3..0313dcc15c574af126531bd55ff40d8c
              rawPixels = SKPMColor.PreMultiply(bitmap.Pixels);
              width = bitmap.Width;
              height = bitmap.Height;
+@@ -343,6 +365,11 @@
+             foreach (string extension in ModContentManager.LocalTilesheetExtensions)
+             {
+                 FileInfo result = new(file.FullName + extension);
++                // On a case-sensitive iOS volume the extensionless name isn't
++                // indexed. Retry the full relative name via SMAPI's own lookup
++                // only on a miss. Exact spellings and extension order still win.
++                if (OperatingSystem.IsIOS() && !result.Exists)
++                    result = this.FileLookup.GetFile(path + extension);
+                 if (result.Exists)
+                 {
+                     file = result;
 diff --git a/src/SMAPI/Framework/Logging/LogManager.cs b/src/SMAPI/Framework/Logging/LogManager.cs
 index 59edad2..48a2369 100644
 --- a/src/SMAPI/Framework/Logging/LogManager.cs
@@ -407,10 +433,9 @@ index e89eb3d7d57013e35117d617b10306021aa16524..eb084a8246449a6f825af1ddb6bafef7
  
          harmony.Patch(
 diff --git a/src/SMAPI/Framework/ModLoading/AssemblyLoader.cs b/src/SMAPI/Framework/ModLoading/AssemblyLoader.cs
-index ff2b08db52b789d204b076abd9642a2cb0fc242f..0b4042fcf385783880a7cd4db17a8a184bb5aca8 100644
 --- a/src/SMAPI/Framework/ModLoading/AssemblyLoader.cs
 +++ b/src/SMAPI/Framework/ModLoading/AssemblyLoader.cs
-@@ -143,7 +143,25 @@ internal class AssemblyLoader : IDisposable
+@@ -143,7 +143,42 @@
                  continue;
  
              // rewrite assembly
@@ -423,21 +448,47 @@ index ff2b08db52b789d204b076abd9642a2cb0fc242f..0b4042fcf385783880a7cd4db17a8a18
 +            if (usingSourceSymbols)
 +                this.Monitor.Log("      Using original Steam method symbols for SpaceCore.", LogLevel.Trace);
 +            changed |= usingSourceSymbols;
-+            bool usingHostedPatches = HostedPatchCompatibility.Prepare(mod.Manifest.UniqueID, assembly.Definition.MainModule);
++            bool usingHostedPatches = HostedPatchCompatibility.Prepare(mod.Manifest.UniqueID, mod.Manifest.Version.ToString(), assembly.Definition.MainModule);
 +            if (usingHostedPatches)
 +                this.Monitor.Log("      Using iOS-compatible patch entry points.", LogLevel.Trace);
 +            changed |= usingHostedPatches;
++            if (OperatingSystem.IsIOS() && ArtisanQualityCompatibility.TryApply(mod.Manifest.UniqueID, mod.Manifest.Version.ToString(), assembly.Definition.MainModule))
++            {
++                changed = true;
++                this.Monitor.Log("      Scheduling Artisan Products Copy Quality 1.1.1 after normal Data/Machines edits.", LogLevel.Trace);
++            }
 +            bool usingWeatherOptimization = RadianceWeatherCompatibility.TryApply(mod.Manifest.UniqueID, assembly.Definition.MainModule);
 +            if (usingWeatherOptimization)
 +                this.Monitor.Log("      Using iOS weather draw limits for SDV-Radiance 2.5.1.", LogLevel.Trace);
 +            changed |= usingWeatherOptimization;
 +            changed |= RadiancePerformanceCompatibility.Report(mod.Manifest.UniqueID, mod.Manifest.Version.ToString(),
 +                mod.Manifest.EntryDll, assembly.Definition.MainModule, dynamicApplied, usingWeatherOptimization);
-+            changed |= this.RewriteAssembly(mod, assembly.Definition, loggedMessages, logPrefix: "      ");
++            var paths = HostedModPaths.Create(assembly.Definition.MainModule, this.RewriteMods && OperatingSystem.IsIOS());
++            int managedTargets = paths == null ? 0 : HostedHarmonyCompatibility.Prepare(assembly.Definition.MainModule);
++            if (managedTargets > 0)
++            {
++                changed = true;
++                this.Monitor.Log($"      Prepared {managedTargets} local Harmony entry points in {assembly.File.Name}.", LogLevel.Trace);
++            }
++            changed |= this.RewriteAssembly(mod, assembly.Definition, loggedMessages, paths, logPrefix: "      ");
++            if (paths != null && paths.Finish(changed))
++            {
++                changed = true;
++                this.Monitor.Log($"      iOS Mod API in {assembly.File.Name}: {paths.AssemblyPaths} assembly, {paths.ResourcePaths} resource, {paths.DesktopCalls} desktop.", LogLevel.Trace);
++            }
  
              // detect broken assembly reference
              foreach (AssemblyNameReference reference in assembly.Definition.MainModule.AssemblyReferences)
-@@ -286,6 +304,9 @@ internal class AssemblyLoader : IDisposable
+@@ -170,6 +205,8 @@
+                 assembly.Definition.Write(outAssemblyStream, new WriterParameters { WriteSymbols = true, SymbolStream = outSymbolStream, SymbolWriterProvider = this.SymbolWriterProvider });
+                 byte[] bytes = outAssemblyStream.ToArray();
+                 lastAssembly = Assembly.Load(bytes, outSymbolStream.ToArray());
++                if (paths != null)
++                    HostedModPaths.Register(lastAssembly, assembly.File.FullName);
+             }
+             else
+             {
+@@ -286,6 +323,9 @@
                  readStream.Position = 0;
                  assembly = this.TrackForDisposal(AssemblyDefinition.ReadAssembly(readStream, new ReaderParameters(ReadingMode.Immediate) { AssemblyResolver = assemblyResolver, InMemory = true }));
              }
@@ -447,6 +498,28 @@ index ff2b08db52b789d204b076abd9642a2cb0fc242f..0b4042fcf385783880a7cd4db17a8a18
          }
          finally
          {
+@@ -320,10 +360,11 @@
+     /// <param name="mod">The mod for which the assembly is being loaded.</param>
+     /// <param name="assembly">The assembly to rewrite.</param>
+     /// <param name="loggedMessages">The messages that have already been logged for this mod.</param>
++    /// <param name="paths">Optional desktop resource path compatibility for iOS.</param>
+     /// <param name="logPrefix">A string to prefix to log messages.</param>
+     /// <returns>Returns whether the assembly was modified.</returns>
+     /// <exception cref="IncompatibleInstructionException">An incompatible CIL instruction was found while rewriting the assembly.</exception>
+-    private bool RewriteAssembly(IModMetadata mod, AssemblyDefinition assembly, HashSet<string> loggedMessages, string logPrefix)
++    private bool RewriteAssembly(IModMetadata mod, AssemblyDefinition assembly, HashSet<string> loggedMessages, HostedModPaths? paths, string logPrefix)
+     {
+         ModuleDefinition module = assembly.MainModule;
+         string filename = $"{assembly.Name.Name}.dll";
+@@ -396,6 +437,7 @@
+-                bool rewritten = false;
++                bool rewritten = paths?.BeforeValidation(instruction) ?? false;
+                 foreach (IInstructionHandler handler in handlers)
+                     rewritten |= handler.Handle(module, cil, instruction);
++                paths?.Inspect(instruction);
+                 return rewritten;
+             }
+         );
 diff --git a/src/SMAPI/Framework/SModHooks.cs b/src/SMAPI/Framework/SModHooks.cs
 --- a/src/SMAPI/Framework/SModHooks.cs
 +++ b/src/SMAPI/Framework/SModHooks.cs
@@ -490,3 +563,26 @@ diff --git a/src/SMAPI/Framework/Rendering/SDisplayDevice.cs b/src/SMAPI/Framewo
 
      /// <inheritdoc />
      protected override void DrawImpl(Tile tile, Location location, float layerDepth, Texture2D tileSheetTexture)
+diff --git a/src/SMAPI/Framework/ContentManagers/BaseContentManager.cs b/src/SMAPI/Framework/ContentManagers/BaseContentManager.cs
+--- a/src/SMAPI/Framework/ContentManagers/BaseContentManager.cs
++++ b/src/SMAPI/Framework/ContentManagers/BaseContentManager.cs
+@@ -133,6 +133,19 @@
+     /// <inheritdoc />
+     public sealed override T Load<T>(string assetName, LanguageCode language)
+     {
++        // SpaceCore requests this data for every candidate stack. Follow the
++        // same per-screen resolution as LoadLocalized, including .zh-CN and
++        // _international. Never keep the resolved key or asset across calls.
++        if (assetName == "spacechase0.SpaceCore/ObjectExtensionData" && OperatingSystem.IsIOS()
++            && this.GetType() == typeof(GameContentManager) && !this.IsDisposed)
++        {
++            string? key = assetName;
++            if (this.TryLocalizeKeys && language != LanguageCode.en)
++                this.Coordinator.LocalizedAssetNames.Value.TryGetValue(assetName, out key);
++            if (key is not null && this.LoadedAssets.TryGetValue(key, out var cached) && cached is T live)
++                return live;
++        }
++
+         IAssetName parsedAssetName = this.Coordinator.ParseAssetName(this.PrenormalizeRawAssetName(assetName), allowLocales: this.TryLocalizeKeys);
+         return this.LoadLocalized<T>(parsedAssetName, language, true);
+     }

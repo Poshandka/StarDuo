@@ -3,6 +3,15 @@
 
 SDInputCallback starduoDeviceEvent;
 static BOOL pointerEnabled, hideSystemPointer;
+// Some adapters report a button mask on a touch without IndirectPointer.
+// Keep that single contact on the pointer path through its maskless release.
+static __weak UITouch *maskedContact;
+static void recognizeMaskedContact(UIEvent *event) {
+    if (!pointerEnabled || !(event.buttonMask & (UIEventButtonMaskPrimary | UIEventButtonMaskSecondary)) ||
+        event.allTouches.count != 1) return;
+    UITouch *touch = event.allTouches.anyObject;
+    if (touch.phase == UITouchPhaseBegan && touch.type == UITouchTypeDirect) maskedContact = touch;
+}
 void starduo_device_input(SDInputCallback callback, int pointer, int hidePointer) {
     starduoDeviceEvent = callback;
     pointerEnabled = callback && pointer && UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad;
@@ -10,7 +19,7 @@ void starduo_device_input(SDInputCallback callback, int pointer, int hidePointer
 }
 
 BOOL starduo_is_pointer(UITouch *touch) {
-    return pointerEnabled && touch.type == UITouchTypeIndirectPointer;
+    return pointerEnabled && touch && (touch.type == UITouchTypeIndirectPointer || touch == maskedContact);
 }
 BOOL starduo_hardware_input_enabled(void) {
     return starduoDeviceEvent != NULL;
@@ -46,6 +55,7 @@ static void trackButtonOwner(UITouchPhase phase, unsigned buttons) {
 // conversion as iOSGameView and keep mixed direct/indirect contact sets separate.
 BOOL starduo_route_pointer(UIView *canvas, NSSet<UITouch *> *touches, UIEvent *event) {
     if (!pointerEnabled) return NO;
+    recognizeMaskedContact(event);
     BOOL onlyPointer = YES;
     for (UITouch *touch in touches) {
         if (!starduo_is_pointer(touch)) { onlyPointer = NO; continue; }
@@ -53,15 +63,17 @@ BOOL starduo_route_pointer(UIView *canvas, NSSet<UITouch *> *touches, UIEvent *e
         BOOL up = touch.phase == UITouchPhaseEnded || touch.phase == UITouchPhaseCancelled;
         UIEventButtonMask mask = event.buttonMask & (UIEventButtonMaskPrimary | UIEventButtonMaskSecondary);
         trackButtonOwner(touch.phase, (unsigned)mask);
-        // Bit 2 carries the modifier at the click, even if the keyboard and
+        // Retain Shift and Option at the click, even if the keyboard and
         // pointer callbacks arrive on opposite sides of a simulation tick.
         int buttons = (int)mask;
         if (!up && mask && (event.modifierFlags & UIKeyModifierShift)) buttons |= 4;
+        if (!up && mask && (event.modifierFlags & UIKeyModifierAlternate)) buttons |= 32;
         // HostedInputDevices.ContinuingContact distinguishes a maskless move
         // from a real release. An explicit end or cancellation always wins.
         if (touch.phase == UITouchPhaseMoved || touch.phase == UITouchPhaseStationary) buttons |= 8;
         // A cancelled drag must never drop the item on the slot below it.
         starduoDeviceEvent(SDPointer, touch.phase == UITouchPhaseCancelled ? 16 : up ? 0 : buttons, p.x, p.y);
+        if (up && touch == maskedContact) maskedContact = nil;
     }
     return onlyPointer;
 }
@@ -118,8 +130,12 @@ BOOL starduo_route_pointer(UIView *canvas, NSSet<UITouch *> *touches, UIEvent *e
     }
     return self;
 }
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveEvent:(UIEvent *)event {
+    recognizeMaskedContact(event);
+    return YES;
+}
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch {
-    if (touch.type != UITouchTypeIndirectPointer && starduoDeviceEvent) starduoDeviceEvent(SDTouch, 0, 0, 0);
+    if (!starduo_is_pointer(touch) && starduoDeviceEvent) starduoDeviceEvent(SDTouch, 0, 0, 0);
     return NO;
 }
 - (void)hover:(UIHoverGestureRecognizer *)gesture {

@@ -48,7 +48,10 @@ def prepare_sources(downloads, deps, env):
     apply_patch(framework, 'monogame-ios.patch', env)
     apply_patch(framework, 'monogame-performance.patch', env)
     apply_patch(framework, 'monogame-audio-voices.patch', env)
+    apply_patch(framework, 'monogame-audio-reuse.patch', env)
+    shutil.copyfile(ROOT/'packaging/monogame/HostedVoicePool.cs', framework/'MonoGame.Framework/Audio/HostedVoicePool.cs')
     shutil.copyfile(ROOT/'packaging/monogame/HostedTimeline.cs', framework/'MonoGame.Framework/HostedTimeline.cs')
+    shutil.copyfile(ROOT/'packaging/monogame/HostedVorbisEffect.cs', framework/'MonoGame.Framework/Audio/HostedVorbisEffect.cs')
     apply_patch(framework, 'monogame-world-target.patch', env)
     apply_patch(framework, 'monogame-readback.patch', env)
     apply_patch(framework, 'monogame-depth.patch', env)
@@ -59,7 +62,10 @@ def prepare_sources(downloads, deps, env):
     shutil.copyfile(ROOT/'packaging/monogame/HostedWorldTarget.cs', framework/'MonoGame.Framework/Graphics/HostedWorldTarget.cs')
     shutil.copyfile(ROOT/'packaging/monogame/HostedWorldBudget.cs', framework/'MonoGame.Framework/Graphics/HostedWorldBudget.cs')
     shutil.copyfile(ROOT/'packaging/monogame/HostedDynamicShader.cs', framework/'MonoGame.Framework/Graphics/HostedDynamicShader.cs')
+    shutil.copyfile(ROOT/'packaging/monogame/HostedDepthCapture.cs', framework/'MonoGame.Framework/Graphics/HostedDepthCapture.cs')
+    shutil.copyfile(ROOT/'packaging/monogame/HostedTileRows.cs', framework/'MonoGame.Framework/Graphics/HostedTileRows.cs')
     shutil.copyfile(ROOT/'packaging/monogame/HostedRoofMesh.cs', framework/'MonoGame.Framework/Graphics/HostedRoofMesh.cs')
+    shutil.copyfile(ROOT/'packaging/monogame/HostedLightingKernels.cs', framework/'MonoGame.Framework/Graphics/HostedLightingKernels.cs')
     shutil.copyfile(ROOT/'packaging/monogame/HostedFramePacing.cs', framework/'MonoGame.Framework/HostedFramePacing.cs')
     shutil.copyfile(ROOT/'packaging/monogame/HostedFrameMetrics.cs', framework/'MonoGame.Framework/HostedFrameMetrics.cs')
     smapi = deps/'SMAPI-source-4.5.2'
@@ -67,10 +73,19 @@ def prepare_sources(downloads, deps, env):
     apply_patch(smapi, 'smapi-ios.patch', env)
     shutil.copyfile(ROOT/'StarDuo.ModLibrary/LightingModules.cs', smapi/'src/SMAPI/Framework/ModLoading/LightingModules.cs')
     shutil.copyfile(ROOT/'packaging/smapi/PhoneDynamicShader.cs', smapi/'src/SMAPI/Framework/ModLoading/PhoneDynamicShader.cs')
+    shutil.copyfile(ROOT/'packaging/smapi/LightingKernelCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/LightingKernelCompatibility.cs')
     shutil.copyfile(ROOT/'packaging/smapi/PhoneBuildingRoofs.cs', smapi/'src/SMAPI/Framework/ModLoading/PhoneBuildingRoofs.cs')
+    shutil.copyfile(ROOT/'packaging/smapi/OasisGround.cs', smapi/'src/SMAPI/Framework/ModLoading/OasisGround.cs')
     shutil.copyfile(ROOT/'packaging/smapi/PhoneBuildingProjection.cs', smapi/'src/SMAPI/Framework/ModLoading/PhoneBuildingProjection.cs')
     shutil.copyfile(ROOT/'packaging/smapi/SpaceCoreCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/SpaceCoreCompatibility.cs')
     shutil.copyfile(ROOT/'packaging/smapi/HostedPatchCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/HostedPatchCompatibility.cs')
+    shutil.copyfile(ROOT/'packaging/smapi/ArtisanQualityCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/ArtisanQualityCompatibility.cs')
+    shutil.copyfile(ROOT/'packaging/smapi/GrainsKegCompatibility.cs', smapi/'src/SMAPI/Framework/ContentManagers/GrainsKegCompatibility.cs')
+    shutil.copyfile(ROOT/'packaging/smapi/SpriteDrawCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/SpriteDrawCompatibility.cs')
+    shutil.copyfile(ROOT/'packaging/smapi/HostedMovePreview.cs', smapi/'src/SMAPI/Framework/ModLoading/HostedMovePreview.cs')
+    shutil.copyfile(ROOT/'packaging/smapi/HostedModPaths.cs', smapi/'src/SMAPI/Framework/ModLoading/HostedModPaths.cs')
+    shutil.copyfile(ROOT/'packaging/smapi/HostedDesktopApi.cs', smapi/'src/SMAPI/Framework/ModLoading/HostedDesktopApi.cs')
+    shutil.copyfile(ROOT/'packaging/smapi/HostedHarmonyCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/HostedHarmonyCompatibility.cs')
     shutil.copyfile(ROOT/'packaging/smapi/VirtualKeyboardCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/VirtualKeyboardCompatibility.cs')
     shutil.copyfile(ROOT/'packaging/smapi/RadianceWeatherCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/RadianceWeatherCompatibility.cs')
     shutil.copyfile(ROOT/'packaging/smapi/RadiancePerformanceCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/RadiancePerformanceCompatibility.cs')
@@ -209,8 +224,7 @@ def main():
         parser.error('Choose a new output path ending in ' + Path(name).suffix)
     if any(path.is_relative_to(folder) for path in (cache,output) for folder in (ROOT,game.parent)):
         parser.error('Keep the build cache and output outside the source and Steam folders')
-    if not args.desktop:
-        check_xcode(host)
+    native_xcode = None if args.desktop else check_xcode(host)
     cache.mkdir(mode=0o700,parents=True,exist_ok=True)
     dotnet, node, env = setup(cache, desktop=args.desktop, host=host)
     names = ['ui','monogame','stb-read','stb-write','nvorbis','smapi','harmony','angle','xnb','lz4-lz4.c','lz4-lz4.h','lz4-LICENSE']
@@ -240,10 +254,15 @@ def main():
             print('Compiling the iOS host and checking the Windows kit' if args.windows_kit
                   else 'Compiling for iPhone and iPad, then checking the IPA', flush=True)
             result = work/'Delivery'/name
+            ios_env = env
+            if native_xcode == '27.3' and host.ios == '27.2':
+                # check_xcode has verified this exact native pair. Only apply to this iOS build.
+                print('Using Xcode and iPhoneOS 27.3 with pinned .NET iOS 27.2 bindings', flush=True)
+                ios_env = {**env, 'ValidateXcodeVersion': 'false'}
             run([sys.executable,ROOT/'build_full_ipa.py','--game',game,'--dependencies',deps,'--dotnet',dotnet,
                  '--aot-profile',args.aot_profile,'--ui-source',sources[0],'--work-dir',work,'--output',result,
                  *(['--windows-kit'] if args.windows_kit else ['--update-only'] if args.update_only else []),
-                 *(['--windows10-compat'] if args.windows10_compat else [])],cwd=ROOT,env=env)
+                 *(['--windows10-compat'] if args.windows10_compat else [])],cwd=ROOT,env=ios_env)
             if args.windows_kit:
                 from desktop_build import extend_windows_kit
                 complete=run_dir/'windows-complete.zip'

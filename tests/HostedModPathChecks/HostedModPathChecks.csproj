@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Mono.Cecil" Version="0.11.6" />
+    <Compile Include="../../packaging/smapi/HostedModPaths.cs" Link="HostedModPaths.cs" />
+    <Compile Include="../../packaging/smapi/HostedMovePreview.cs" Link="HostedMovePreview.cs" />
+    <Compile Include="../../packaging/smapi/OasisGround.cs" Link="OasisGround.cs" />
+    <Compile Include="../../packaging/smapi/LightingKernelCompatibility.cs" Link="LightingKernelCompatibility.cs" />
+    <Compile Include="../../packaging/monogame/HostedLightingKernels.cs" Link="HostedLightingKernels.cs" />
+    <Compile Include="../../packaging/smapi/RadianceScreenSpaceCompatibility.cs" Link="RadianceScreenSpaceCompatibility.cs" />
+    <Compile Include="../../packaging/smapi/SpriteDrawCompatibility.cs" Link="SpriteDrawCompatibility.cs" />
+    <Compile Include="../../packaging/monogame/HostedDepthCapture.cs" Link="HostedDepthCapture.cs" />
+    <Compile Include="../../packaging/monogame/HostedTileRows.cs" Link="HostedTileRows.cs" />
+    <Compile Include="../../StarDuo.ModLibrary/LightingModules.cs" Link="LightingModules.cs" />
+    <Compile Include="../../packaging/smapi/HostedDesktopApi.cs" Link="HostedDesktopApi.cs" />
+    <Compile Include="../../packaging/smapi/HostedHarmonyCompatibility.cs" Link="HostedHarmonyCompatibility.cs" />
+    <Compile Include="../../AssemblyPreparation/PreparedEntry.cs" Link="PreparedEntry.cs" />
+    <ProjectReference Include="../../StarDuo.ModRuntime/StarDuo.ModRuntime.csproj" />
+  </ItemGroup>
+</Project>

@@ -6,6 +6,9 @@ using Attr = Mono.Cecil.MethodAttributes;
 
 internal static class PreparedEntry
 {
+    private static readonly Guid Game = new("e2d77e0c-417e-41ec-b5ab-ab6e915ce317");
+    internal static bool SupportsDrops(ModuleDefinition module) => module.Mvid == Game;
+
     internal static void Add(MethodDefinition method, MethodReference attributeConstructor, MethodReference compilerGeneratedConstructor,
         MethodReference? nonInstancedConstructor = null, bool constructorPostfix = false)
     {
@@ -66,54 +69,58 @@ internal static class PreparedEntry
         var unpatched = il.Create(OpCodes.Nop);
         bool tileDraw = method.FullName == "System.Void xTile.Display.XnaDisplayDevice::DrawTile(xTile.Tiles.Tile,xTile.Dimensions.Location,System.Single)"
             && module.Assembly.Name.Name == "xTile";
-        bool floatSprite = module.Assembly.Name.Name == "MonoGame.Framework" && type.FullName == "Microsoft.Xna.Framework.Graphics.SpriteBatch"
-            && method.Name == "Draw" && method.Parameters.Count == 9 && method.Parameters[1].ParameterType.FullName == "Microsoft.Xna.Framework.Vector2"
-            && method.Parameters[6].ParameterType.MetadataType == MetadataType.Single;
-        if (tileDraw || floatSprite) il.Append(unpatched);
-        if (!constructorPostfix)
+        bool spriteDraw = module.Assembly.Name.Name == "MonoGame.Framework" && type.FullName == "Microsoft.Xna.Framework.Graphics.SpriteBatch"
+            && method.Name == "Draw" && method.Parameters.Count is 4 or 8 or 9
+            && method.Parameters[0].ParameterType.FullName == "Microsoft.Xna.Framework.Graphics.Texture2D"
+            && (method.Parameters.Count == 9
+                ? method.Parameters[1].ParameterType.FullName == "Microsoft.Xna.Framework.Vector2"
+                    && (method.Parameters[6].ParameterType.MetadataType == MetadataType.Single ||
+                        method.Parameters[6].ParameterType.FullName == "Microsoft.Xna.Framework.Vector2")
+                : method.Parameters[1].ParameterType.FullName == "Microsoft.Xna.Framework.Rectangle"
+                    && method.Parameters[2].ParameterType.FullName == "System.Nullable`1<Microsoft.Xna.Framework.Rectangle>");
+        if (tileDraw || spriteDraw) il.Append(unpatched);
+        if (!constructorPostfix && !EmitDropGetter(method, clone, il) && !EmitShortDropBody(method, clone, il))
         {
             EmitArguments(il, method);
             il.Emit(OpCodes.Call, clone);
         }
         il.Emit(OpCodes.Ret);
         il.Append(patched);
-        if (floatSprite)
+        if (tileDraw || spriteDraw)
         {
             var dispatch = il.Create(OpCodes.Nop);
             var runtime = new TypeReference("StarDuo.ModRuntime", "ManagedDetours", module, attributeConstructor.DeclaringType.Scope);
-            var idle = new MethodReference("InactiveSpriteDrawHooks", module.TypeSystem.Boolean, runtime);
+            if (spriteDraw && method.Parameters.Count == 9 && method.Parameters[6].ParameterType.MetadataType == MetadataType.Single)
+                TryForwardScale(method, clone, il, runtime);
+            var idle = new MethodReference(tileDraw ? "InactiveTileDrawHooks" : "InactiveSpriteDrawHooks",
+                module.TypeSystem.Boolean, runtime);
             idle.Parameters.Add(new ParameterDefinition(module.ImportReference(typeof(Delegate))));
+            if (tileDraw)
+            {
+                var tile = module.GetType("xTile.Tiles.Tile");
+                var candidate = new FieldDefinition("__StarDuo_MayOcclude", FieldAttributes.Public, module.TypeSystem.Boolean);
+                var shore = new FieldDefinition("__StarDuo_ShorePass", FieldAttributes.Public | FieldAttributes.Static, module.TypeSystem.Boolean);
+                tile.Fields.Add(candidate);
+                tile.Fields.Add(shore);
+                // Null, building occluders and the ocean pass always require
+                // the original chain, even when sheet smoothing is idle.
+                il.Emit(OpCodes.Ldarg_1);
+                il.Emit(OpCodes.Brfalse, dispatch);
+                il.Emit(OpCodes.Ldarg_1);
+                il.Emit(OpCodes.Ldfld, candidate);
+                il.Emit(OpCodes.Brtrue, dispatch);
+                il.Emit(OpCodes.Volatile);
+                il.Emit(OpCodes.Ldsfld, shore);
+                il.Emit(OpCodes.Brtrue, dispatch);
+            }
             il.Emit(OpCodes.Dup);
+            if (spriteDraw)
+            {
+                idle.Parameters.Add(new ParameterDefinition(module.TypeSystem.Object));
+                il.Emit(OpCodes.Ldarg_1);
+            }
             il.Emit(OpCodes.Call, idle);
             il.Emit(OpCodes.Brfalse, dispatch);
-            il.Emit(OpCodes.Pop);
-            il.Emit(OpCodes.Br, unpatched);
-            il.Append(dispatch);
-        }
-        if (tileDraw)
-        {
-            var tile = module.GetType("xTile.Tiles.Tile");
-            var candidate = new FieldDefinition("__StarDuo_MayOcclude", FieldAttributes.Public, module.TypeSystem.Boolean);
-            var shore = new FieldDefinition("__StarDuo_ShorePass", FieldAttributes.Public | FieldAttributes.Static, module.TypeSystem.Boolean);
-            var recognized = new FieldDefinition("__StarDuo_SoleTileFilter", FieldAttributes.Private | FieldAttributes.Static, delegateType);
-            tile.Fields.Add(candidate);
-            tile.Fields.Add(shore);
-            type.Fields.Add(recognized);
-            var dispatch = il.Create(OpCodes.Nop);
-            // The delegate identity changes on every repatch. Any other Harmony
-            // patch, ocean pass or marked tile must see the full original chain.
-            il.Emit(OpCodes.Dup);
-            il.Emit(OpCodes.Volatile);
-            il.Emit(OpCodes.Ldsfld, recognized);
-            il.Emit(OpCodes.Bne_Un, dispatch);
-            il.Emit(OpCodes.Ldarg_1);
-            il.Emit(OpCodes.Brfalse, dispatch);
-            il.Emit(OpCodes.Ldarg_1);
-            il.Emit(OpCodes.Ldfld, candidate);
-            il.Emit(OpCodes.Brtrue, dispatch);
-            il.Emit(OpCodes.Volatile);
-            il.Emit(OpCodes.Ldsfld, shore);
-            il.Emit(OpCodes.Brtrue, dispatch);
             il.Emit(OpCodes.Pop);
             il.Emit(OpCodes.Br, unpatched);
             il.Append(dispatch);
@@ -125,6 +132,139 @@ internal static class PreparedEntry
         attribute.ConstructorArguments.Add(new CustomAttributeArgument(module.TypeSystem.String, bodyName));
         attribute.ConstructorArguments.Add(new CustomAttributeArgument(module.TypeSystem.String, slotName));
         method.CustomAttributes.Add(attribute);
+    }
+
+    // Dense debris updates dispatch these tiny getters many times per chunk.
+    // Keep the volatile detour check and the separately callable original body;
+    // only fold the extra unpatched call. Retain every live field read, network
+    // getter and virtual dispatch (including queued pause and interpolation work).
+    // Inline only the exact game's small, argument-free, local-free bodies
+    // AFTER the detour check. All calls (including interpolation and legacy
+    // item-ID migration) still dispatch normally. Keep the original for Harmony.
+    private static bool EmitShortDropBody(MethodDefinition method, MethodDefinition clone, ILProcessor il)
+    {
+        if (method.HasParameters || method.IsStatic || !SupportsDrops(method.Module) ||
+            clone.Body.HasExceptionHandlers) return false;
+        var ops = clone.Body.Instructions;
+        if (method.DeclaringType.FullName == "StardewValley.ItemTypeDefinitions.ParsedItemData" &&
+            method.Name == "LoadTextureIfNeeded" && ops.Count >= 5 && ops[0].OpCode == OpCodes.Ldarg_0 &&
+            ops[1].OpCode == OpCodes.Ldfld && ops[1].Operand is FieldReference { Name:"LoadedTexture" } loaded &&
+            ops[2].OpCode == OpCodes.Brfalse_S && ops[2].Operand == ops[4] && ops[3].OpCode == OpCodes.Ret)
+        {
+            var cold = il.Create(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Ldfld, loaded);
+            il.Emit(OpCodes.Brfalse_S, cold);
+            il.Emit(OpCodes.Ret);
+            il.Append(cold);
+            il.Emit(OpCodes.Call, clone);
+            return true;
+        }
+        if (method.DeclaringType.FullName switch
+            {
+                "StardewValley.Chunk" => method.Name != "GetVisualPosition",
+                "StardewValley.Item" => method.Name is not ("get_QualifiedItemId" or "get_ItemId" or "get_Stack"),
+                _ => true
+            }) return false;
+        if (clone.Body.HasVariables || ops.Count > 24 || ops[^1].OpCode != OpCodes.Ret || ops.Any(i =>
+            i.Operand is not (null or FieldReference or MethodReference or float or Instruction))) return false;
+        var copy = ops.ToDictionary(i => i, _ => il.Create(OpCodes.Nop));
+        foreach (var op in ops)
+        {
+            var next = copy[op];
+            // PreparedEntry emits the shared final ret after this body.
+            next.OpCode = op == ops[^1] ? OpCodes.Nop : op.OpCode;
+            next.Operand = op.Operand is Instruction dest ? copy[dest] : op.Operand;
+            il.Append(next);
+        }
+        return true;
+    }
+
+    private static bool EmitDropGetter(MethodDefinition method, MethodDefinition clone, ILProcessor il)
+    {
+        if (!method.IsGetter || method.IsStatic || method.HasParameters ||
+            method.Module.Assembly.Name.Name != "Stardew Valley") return false;
+        bool selected = method.DeclaringType.FullName switch
+        {
+            "StardewValley.Debris" => method.Name is "get_Chunks" or "get_item" or "get_itemQuality"
+                or "get_chunksMoveTowardPlayer" or "get_chunkFinalYLevel" or "get_chunkFinalYTarget",
+            "StardewValley.Chunk" => method.Name is "get_alpha" or "get_scale" or "get_randomOffset",
+            "StardewValley.Network.NetPosition" => method.Name is "get_X" or "get_Y",
+            "StardewValley.Character" => method.Name is "get_Position" or "get_currentLocation",
+            "StardewValley.Farmer" => method.Name == "get_UniqueMultiplayerID" ||
+                SupportsDrops(method.Module) && method.Name is ("get_Items" or "get_MaxItems"),
+            "StardewValley.Item" => SupportsDrops(method.Module) && method.Name is ("get_IsRecipe" or "get_Quality"),
+            _ => false
+        };
+        if (!selected) return false;
+        var ops = clone.Body.Instructions;
+        if (clone.Body.HasExceptionHandlers || clone.Body.HasVariables || ops.Count is not (3 or 4)
+            || ops[0].OpCode != OpCodes.Ldarg_0 || ops[^1].OpCode != OpCodes.Ret) return false;
+        bool field = ops[1].OpCode == OpCodes.Ldfld && ops[1].Operand is FieldReference;
+        if (field && ops.Count == 4 && (ops[2].OpCode != OpCodes.Callvirt ||
+            ops[2].Operand is not MethodReference { Name: "get_Value", HasParameters: false })) return false;
+        if (!field && !(method.DeclaringType.FullName == "StardewValley.Network.NetPosition" &&
+            method.Name is ("get_X" or "get_Y") && ops.Count == 4 && ops[1].OpCode == OpCodes.Callvirt &&
+            ops[1].Operand is MethodReference { Name: "Get", HasParameters: false } &&
+            ops[2].OpCode == OpCodes.Ldfld && ops[2].Operand is FieldReference)) return false;
+        il.Emit(OpCodes.Ldarg_0);
+        for (int i = 1; i < ops.Count - 1; i++)
+            if (ops[i].Operand is FieldReference load) il.Emit(OpCodes.Ldfld, load);
+            else il.Emit(OpCodes.Callvirt, (MethodReference)ops[i].Operand);
+        return true;
+    }
+
+    // Only combine the two guards for the exact pure scalar -> vector
+    // forwarder. A different body, unprepared target or different pair of
+    // callbacks continues through both original dispatch points.
+    private static void TryForwardScale(MethodDefinition method, MethodDefinition clone, ILProcessor il, TypeReference runtime)
+    {
+        var body = clone.Body;
+        var ops = body.Instructions;
+        var type = method.DeclaringType;
+        var module = type.Module;
+        if (body.HasExceptionHandlers || body.Variables.Count != 1 || ops.Count != 16 ||
+            ops[0].OpCode != OpCodes.Ldloca_S || ops[0].Operand != body.Variables[0] ||
+            ops[3].OpCode != OpCodes.Call || ops[3].Operand is not MethodReference ctor ||
+            ctor.FullName != "System.Void Microsoft.Xna.Framework.Vector2::.ctor(System.Single,System.Single)" ||
+            ops[4].OpCode != OpCodes.Ldarg_0 || ops[5].OpCode != OpCodes.Ldarg_1 ||
+            ops[6].OpCode != OpCodes.Ldarg_2 || ops[7].OpCode != OpCodes.Ldarg_3 ||
+            ops[11].OpCode != OpCodes.Ldloc_0 || ops[14].OpCode != OpCodes.Call ||
+            ops[14].Operand is not MethodDefinition vector || vector.DeclaringType != type || vector.Name != "Draw" ||
+            vector.Parameters.Count != 9 || vector.Parameters[6].ParameterType.FullName != ctor.DeclaringType.FullName ||
+            ops[15].OpCode != OpCodes.Ret)
+            return;
+        bool Loads(int i, int arg) => ops[i].OpCode == OpCodes.Ldarg_S && ops[i].Operand == method.Parameters[arg];
+        if (!Loads(1,6) || !Loads(2,6) || !Loads(8,3) || !Loads(9,4) || !Loads(10,5) || !Loads(12,7) || !Loads(13,8))
+            return;
+        string suffix = vector.MetadataToken.ToInt32().ToString("x8");
+        var slot = type.Fields.FirstOrDefault(f => f.Name == "__StarDuo_Detour_" + suffix);
+        var original = type.Methods.FirstOrDefault(m => m.Name == "__StarDuo_Original_" + suffix);
+        if (slot == null || original == null) return;
+        var paired = new MethodReference("InactiveForwardedDraw", module.TypeSystem.Boolean, runtime);
+        var callback = module.ImportReference(typeof(Delegate));
+        paired.Parameters.Add(new ParameterDefinition(callback));
+        paired.Parameters.Add(new ParameterDefinition(callback));
+        paired.Parameters.Add(new ParameterDefinition(module.TypeSystem.Object));
+        var normal = il.Create(OpCodes.Nop);
+        il.Emit(OpCodes.Dup);
+        il.Emit(OpCodes.Volatile);
+        il.Emit(OpCodes.Ldsfld, slot);
+        il.Emit(OpCodes.Ldarg_1);
+        il.Emit(OpCodes.Call, paired);
+        il.Emit(OpCodes.Brfalse, normal);
+        il.Emit(OpCodes.Pop);
+        il.Emit(OpCodes.Ldarg_0);
+        foreach (var p in method.Parameters)
+        {
+            il.Emit(OpCodes.Ldarg, p);
+            if (p.Index != 6) continue;
+            il.Emit(OpCodes.Dup);
+            il.Emit(OpCodes.Newobj, ctor);
+        }
+        il.Emit(OpCodes.Call, original);
+        il.Emit(OpCodes.Ret);
+        il.Append(normal);
     }
 
     private static ILProcessor PrepareDispatch(MethodDefinition method, bool constructorPostfix)

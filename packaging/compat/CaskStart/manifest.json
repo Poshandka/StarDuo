@@ -1,0 +1,14 @@
+{
+  "Name": "StarDuo · 高级酒桶启动兼容",
+  "Author": "StarDuo",
+  "Version": "1.0.0",
+  "Description": "提前注册两种高级酒桶，支持从标题页快速载入。仅用于下列版本组合。",
+  "UniqueID": "StarDuo.CaskStart",
+  "EntryDll": "CaskStart.dll",
+  "MinimumApiVersion": "4.0.0",
+  "Dependencies": [
+    { "UniqueID": "DIGUS.CustomCaskMod", "MinimumVersion": "1.6.3" },
+    { "UniqueID": "Digus.AdvancedCasksMod", "MinimumVersion": "2.0.1" },
+    { "UniqueID": "Digus.AdvancedCasksForCustomCaskMod", "MinimumVersion": "2.0.1" }
+  ]
+}

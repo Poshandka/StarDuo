@@ -121,7 +121,10 @@ public static class MineLightingCompatibility
             && f.FieldType.MetadataType == MetadataType.Boolean);
         var depth = location?.Fields.SingleOrDefault(f => f.IsStatic && f.Name == "_drawDepth"
             && f.FieldType.MetadataType == MetadataType.Int32);
-        if (recording == null || depth == null || location!.Methods.Any(m => m.Name == "__StarDuo_FloatDrawIdle")) return;
+        var baseDepth = location?.Fields.SingleOrDefault(f => f.IsStatic && f.Name == "_baseDrawDepth"
+            && f.FieldType.MetadataType == MetadataType.Int32);
+        if (recording == null || depth == null || baseDepth == null ||
+            location!.Methods.Any(m => m.Name == "__StarDuo_FloatDrawIdle")) return;
         const MethodAttributes flags = MethodAttributes.Static | MethodAttributes.Assembly | MethodAttributes.HideBySig;
         var recordingNow = new MethodDefinition("__StarDuo_RecordingSprites", flags, module.TypeSystem.Boolean);
         recorder!.Methods.Add(recordingNow);
@@ -130,17 +133,34 @@ public static class MineLightingCompatibility
         il.Emit(OpCodes.Ret);
 
         // In this exact module the recorder prefix AND finalizer are inert when
-        // recording is false. Both location prefixes do no work at depth zero.
+        // recording is false. Both location prefixes return at depth zero
+        // or inside LocationDrawHook's base draw (including nested calls).
         // Consult the live fields on the calling thread, including nested batches.
         var idle = new MethodDefinition("__StarDuo_FloatDrawIdle", flags, module.TypeSystem.Boolean);
         location.Methods.Add(idle);
         il = idle.Body.GetILProcessor();
         var active = il.Create(OpCodes.Ldc_I4_0);
+        var checkRecorder = il.Create(OpCodes.Call, recordingNow);
         il.Emit(OpCodes.Ldsfld, depth);
-        il.Emit(OpCodes.Brtrue, active);
-        il.Emit(OpCodes.Call, recordingNow);
+        il.Emit(OpCodes.Brfalse_S, checkRecorder);
+        il.Emit(OpCodes.Ldsfld, baseDepth);
+        il.Emit(OpCodes.Ldc_I4_0);
+        il.Emit(OpCodes.Ble_S, active);
+        il.Append(checkRecorder);
         il.Emit(OpCodes.Ldc_I4_0);
         il.Emit(OpCodes.Ceq);
+        il.Emit(OpCodes.Ret);
+        il.Append(active);
+        il.Emit(OpCodes.Ret);
+
+        var sheets = module.GetType("SDVRadiance.SheetUpscaler")?.Methods
+            .SingleOrDefault(m => m.Name == "__StarDuo_SheetsIdle");
+        if (sheets == null) return;
+        il = SpriteDrawCompatibility.Predicate(location, "__StarDuo_VectorDrawIdle").Body.GetILProcessor();
+        active = il.Create(OpCodes.Ldc_I4_0);
+        il.Emit(OpCodes.Call, idle);
+        il.Emit(OpCodes.Brfalse_S, active);
+        il.Emit(OpCodes.Call, sheets);
         il.Emit(OpCodes.Ret);
         il.Append(active);
         il.Emit(OpCodes.Ret);

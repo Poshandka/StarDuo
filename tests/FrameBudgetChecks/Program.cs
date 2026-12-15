@@ -24,6 +24,624 @@ internal static class Program
         PublishGeometry();
         switch (args[0])
         {
+            case "voices":
+                VoiceChecks.CheckPool();
+                break;
+            case "dual-middle":
+            case "single-middle":
+            {
+                bool dual = args[0] == "dual-middle";
+                HostedFrameMetrics.Thermal = 0;
+                HostedFrameMetrics.SetEffectTarget(3, 800, 450);
+                if (dual) HostedFrameMetrics.SetRadianceQuality(.8f, .5f, 720, 405, false, "test");
+                var link = new HostedFramePacing { SupportsForty = true };
+                int rate = 60;
+                for (int i = 0; i < 240 && !HostedWorldBudget.Pending; ++i)
+                    rate = link.Observe(60, true, 0, .029, .028, .003, true);
+                Check(HostedWorldBudget.Pending && HostedWorldBudget.Tier == 1, "first step did not request 900");
+                PublishGeometry();
+                for (int i = 0; i < 285 && !HostedWorldBudget.Pending && rate == 60; ++i)
+                    rate = link.Observe(60, true, 0, .029, .028, .003, true);
+                if (!dual)
+                {
+                    Check(HostedWorldBudget.Pending && HostedWorldBudget.Tier == 0, "unrelated path blocked");
+                    break;
+                }
+                Check(rate == 30 && !HostedWorldBudget.Pending && HostedWorldBudget.Tier == 1, "waterfall to 720");
+                for (int i = 0; i < 360; i++)
+                    rate = link.Observe(60, true, 0, 1d / 30, .030, .005, true);
+                Check(rate == 30 && HostedWorldBudget.Tier == 1, "unnecessary second cut");
+                for (int i = 0; i < 100 && !HostedWorldBudget.Pending; i++)
+                    rate = link.Observe(60, true, 0, .051, .048, .010, true);
+                Check(HostedWorldBudget.Pending && HostedWorldBudget.Tier == 0, "missed slower cadence without fallback");
+                break;
+            }
+            case "return-middle":
+            case "return-middle-slow":
+            case "return-middle-memory":
+            case "return-middle-small-slip":
+            case "middle-intermittent":
+            case "middle-continuous":
+            case "middle-continuous-memory":
+            case "middle-continuous-hot":
+            case "middle-continuous-no-forty":
+            case "middle-continuous-gpu-unknown":
+            {
+                // Recover in the lighter scene, then walk into a busier one
+                // with both effects and a settled, automatic middle target.
+                HostedFrameMetrics.Thermal = 0;
+                var link = new HostedFramePacing { SupportsForty = true };
+                Check(HostedWorldBudget.Request(false), "no middle target");
+                PublishGeometry();
+                HostedWorldBudget.Elapse(2);
+                HostedWorldBudget.Elapse(2);
+                HostedFrameMetrics.SetRadianceControl(true, false);
+                int rate = 60;
+                double now = 0;
+                void Draw(double gap, double work, double extra = 0, bool drew = true)
+                {
+                    int requested = rate;
+                    HostedFrameMetrics.SetEffectTarget(3, 800, 450);
+                    HostedFrameMetrics.ReadRadianceWork(16.67);
+                    HostedFrameMetrics.SetRadianceQuality(.9f, .9f, 1440, 810, false, "test");
+                    rate = link.Observe(60, true, 0, gap, work + extra, extra, drew);
+                    HostedFrameMetrics.End(requested, rate, link.Reason, drew, gap, extra > 0 ? 2 : 1,
+                        .005 + extra, work - .005, 0, 0, extra, now += gap);
+                }
+                for (int i = 0; i < 400 && rate == 60; i++) Draw(.026, .022);
+                Check(rate == 40 && HostedWorldBudget.Tier == 1, "no initial forty");
+                HostedFrameMetrics.SetScene(new object(), "world");
+                Draw(.8, .8);
+                for (int i = 0; i < 1000 && rate == 40; i++) Draw(.025, .0154, i % 2 == 0 ? .005 : 0);
+                for (int i = 0; i < 240; i++) Draw(1d / 60, .0154);
+                Check(rate == 60 && link.Reason == "full-rate", "no successful recovery");
+                HostedFrameMetrics.SetScene(new object(), "world");
+                Draw(1.8, 1.8);
+                if (args[0].StartsWith("middle-", StringComparison.Ordinal))
+                {
+                    // Reproduce delivery on the edge of the overload threshold.
+                    // A 120 Hz display alternates two and three refresh gaps.
+                    // Preserve the ordinary lighting trial on a small miss.
+                    bool pulse = args[0] == "middle-intermittent";
+                    bool memory = args[0] == "middle-continuous-memory";
+                    bool hot = args[0] == "middle-continuous-hot";
+                    bool noForty = args[0] == "middle-continuous-no-forty";
+                    bool unknown = args[0] == "middle-continuous-gpu-unknown";
+                    if (memory) HostedWorldBudget.MemoryWarning();
+                    if (hot) HostedFrameMetrics.Thermal = 1;
+                    if (noForty) link.SupportsForty = false;
+                    bool sawTrial = false;
+                    for (int block = 0; block < 80 && rate == 60 && !HostedWorldBudget.Pending; block++)
+                    {
+                        // About 51 FPS under pressure, then 54 FPS. The latter
+                        // clears overload but is not enough to raise quality.
+                        bool busy = !pulse || block % 5 < 3;
+                        int count = busy ? 31 : 33;
+                        for (int i = 0; i < count && rate == 60 && !HostedWorldBudget.Pending; i++)
+                        {
+                            bool slow = i % (busy ? 3 : 5) == 0;
+                            Draw(slow ? .0251 : .0167, unknown ? .012 : .0173, i % 6 == 2 ? .004 : 0);
+                            sawTrial |= HostedFrameMetrics.WantsQualityTrial;
+                        }
+                    }
+                    Check(sawTrial, "lost effect trial");
+                    if (memory || hot || noForty || unknown)
+                        Check(HostedWorldBudget.Pending && HostedWorldBudget.Tier == 0, "blocked ordinary world fallback");
+                    else if (pulse)
+                        Check(rate == 60 && !HostedWorldBudget.Pending && HostedWorldBudget.Tier == 1,
+                            "combined unrelated pressure pulses into one world cut");
+                    else
+                    {
+                        Check(rate == 40 && link.Reason == "protect-middle-at-forty" && !HostedWorldBudget.Pending &&
+                            HostedWorldBudget.Tier == 1, "lost middle target after sustained small misses");
+                        for (int i = 0; i < 500; i++) Draw(.025, .0173, i % 2 == 0 ? .004 : 0);
+                        Check(rate == 40 && HostedWorldBudget.Tier == 1, "unstable after small-miss recovery");
+                        Check(link.Observe(60, true, 35, .025, .020, 0, true) == 30, "serious thermal ceiling lost");
+                    }
+                    break;
+                }
+                if (args[0] == "return-middle-memory") HostedWorldBudget.MemoryWarning();
+                bool smaller = args[0] == "return-middle-small-slip";
+                for (int i = 0; i < 450 && rate == 60 && !HostedWorldBudget.Pending; i++)
+                {
+                    double gap = smaller ? ((i & 1) == 0 ? .024 : .016) : .025;
+                    Draw(gap, .0186, (i & 1) == 0 ? .005 : 0, i % 48 != 7);
+                    if (smaller || HostedWorldBudget.MemoryHold) continue;
+                    Check(!HostedFrameMetrics.WantsQualityTrial, "spent lighting before trying a sustainable middle cadence");
+                }
+                if (smaller || HostedWorldBudget.MemoryHold)
+                {
+                    Check(HostedWorldBudget.Pending && HostedWorldBudget.Tier == 0, "blocked normal trial or memory fallback");
+                    break;
+                }
+                Check(rate == 40 && link.Reason == "protect-middle-at-forty" && !HostedWorldBudget.Pending && HostedWorldBudget.Tier == 1,
+                    "recovery spent the last resolution step");
+                for (int i = 0; i < 800; i++) Draw(.025, .0186, (i & 1) == 0 ? .005 : 0);
+                Check(rate == 40 && HostedWorldBudget.Tier == 1, "unstable middle cadence");
+                if (args[0] == "return-middle-slow")
+                {
+                    for (int i = 0; i < 180 && !HostedWorldBudget.Pending; i++) Draw(.052, .036, .011);
+                    Check(HostedWorldBudget.Pending && HostedWorldBudget.Tier == 0, "loss of emergency resolution fallback");
+                }
+                else Check(link.Observe(60, true, 47, .033, .001, 0, true) == 20, "loss of critical protection");
+                break;
+            }
+            case "forty-pulse":
+            {
+                HostedWorldBudget.Automatic = false;
+                HostedFrameMetrics.Thermal = 0;
+                var link = new HostedFramePacing { SupportsForty = true };
+                int rate = 60;
+                void Callback(double gap, double work, double extra = 0, bool drew = true)
+                    => rate = link.Observe(60, true, 0, gap, work, extra, drew);
+                for (int i = 0; i < 100 && rate == 60; ++i) Callback(.026, .0215);
+                Check(rate == 40, "no initial forty");
+                // One short hitch and the following catch-up updates. Costs on
+                // ordinary two-step callbacks can exceed 25 ms even at 40 Hz.
+                Callback(.044, .043, .020);
+                Callback(.037, .028, .009);
+                Callback(.044, .038, .010);
+                Callback(.092, .092);
+                Callback(.058, .052, .030);
+                Callback(.036, .028, .0053);
+                for (int i = 0; i < 96; ++i)
+                {
+                    bool twice = i % 2 == 0;
+                    Callback(.025, twice ? .0269 : .0216, twice ? .0053 : 0);
+                    Check(rate == 40, "one burst demoted a recoverable 40 Hz stream");
+                }
+                for (int i = 0; i < 60 && rate == 40; ++i) Callback(.0335, .0268, .0053);
+                Check(rate == 30, "sustained missed delivery needs a lower rate");
+                break;
+            }
+            case "forty-emergency":
+            {
+                HostedWorldBudget.Automatic = false;
+                HostedFrameMetrics.Thermal = 0;
+                var link = new HostedFramePacing { SupportsForty = true };
+                int rate = 60;
+                for (int i = 0; i < 100 && rate == 60; ++i)
+                    rate = link.Observe(60, true, 0, .026, .0215, 0, true);
+                Check(rate == 40, "no initial forty");
+                for (int i = 0; i < 14; i++) rate = link.Observe(60, true, 0, .047, .045, .012, true);
+                Check(rate == 30, "severely late frames should fall back in a single window");
+                Check(link.Observe(60, true, 47, .033, .001, 0, true) == 20, "thermal protection");
+                break;
+            }
+            case "lighting-pulse":
+            {
+                HostedWorldBudget.Automatic = false;
+                HostedFrameMetrics.Thermal = 0;
+                double now = 10;
+                void Deliver(double interval)
+                {
+                    now += interval;
+                    HostedFrameMetrics.End(40, 40, "sustained-load", true, interval, 2, .010, .016, 0, 0, .005, now);
+                }
+                for (int i = 0; i < 100; i++) Deliver(.025);
+                Deliver(.096);
+                Deliver(.057);
+                Check(!HostedFrameMetrics.AllowRadianceCut(22), "one pulse cut lighting");
+                for (int i = 0; i < 150; i++) Deliver(.025);
+                Check(!HostedFrameMetrics.AllowRadianceCut(22), "recovered cadence still cut lighting");
+                for (int i = 0; i < 80; i++) Deliver(.034);
+                Check(HostedFrameMetrics.AllowRadianceCut(22), "ignored persistent misses");
+                HostedFrameMetrics.SetScene(new object(), "outdoor-world");
+                Check(!HostedFrameMetrics.AllowRadianceCut(22), "carried misses across a warp");
+                HostedFrameMetrics.Thermal = 1;
+                Check(HostedFrameMetrics.AllowRadianceCut(22), "blocked warm intervention");
+                break;
+            }
+            case "lighting-alternating-steps":
+            {
+                HostedWorldBudget.Automatic = false;
+                HostedFrameMetrics.Thermal = 0;
+                double deliveredAt = 1;
+                // A 60 Hz simulation at a 40 Hz display cadence can alternate
+                // 33.4 / 16.6 ms completion gaps for many seconds.
+                for (int i = 0; i < 1200; i++)
+                {
+                    bool two = (i & 1) == 0;
+                    double gap = two ? .03344 : .01656;
+                    deliveredAt += gap;
+                    HostedFrameMetrics.End(40, 40, "sustained-load", true, .025, two ? 2 : 1,
+                        two ? .010 : .005, .0134, 0, 0, two ? .005 : 0, deliveredAt);
+                    Check(!HostedFrameMetrics.AllowRadianceCut(20), "on-time alternating delivery triggered a quality cut");
+                }
+                for (int i = 0; i < 240; i++)
+                    HostedFrameMetrics.End(40, 40, "sustained-load", true, .030, 2, .012, .016, 0, 0, .006, deliveredAt += .030);
+                Check(HostedFrameMetrics.AllowRadianceCut(22), "sustained deficit did not release the quality hold");
+                break;
+            }
+            case "pre-fair-forty":
+            case "pre-fair-thirty":
+            case "pre-fair-alternating":
+            case "pre-fair-overload":
+            case "pre-fair-memory":
+            case "pre-fair-user":
+            case "pre-fair-single":
+            case "pre-fair-scene":
+            case "pre-fair-full":
+            {
+                // Replay the interval between the first Fair sample in town
+                // and the existing sustained-heat request. No simulated heat
+                // is injected into the app or the device.
+                string test = args[0];
+                int hz = test == "pre-fair-thirty" ? 30 : test == "pre-fair-full" ? 60 : 40;
+                HostedWorldBudget.Automatic = false;
+                HostedFrameMetrics.TargetHz = test == "pre-fair-user" ? hz : 60;
+                HostedFrameMetrics.Thermal = 0;
+                HostedFrameMetrics.SetRadianceControl(true, false);
+                HostedFrameMetrics.SetRadianceWorldBasis(.4f);
+                HostedFrameMetrics.SetScene(new object(), "outdoor-world");
+                double now = 10;
+                void Simulate(int i, float scale, double gap)
+                {
+                    if (test != "pre-fair-single") HostedFrameMetrics.SetEffectTarget(3, 653, 450);
+                    HostedFrameMetrics.SetRadianceTarget(1306, 900, false);
+                    HostedFrameMetrics.ReadRadianceWork(16.67);
+                    HostedFrameMetrics.SetRadianceQuality(scale, scale * .4f,
+                        (int)Math.Round(1306 * scale), (int)Math.Round(900 * scale), false, "auto");
+                    double delivered = test == "pre-fair-alternating" ? ((i & 1) == 0 ? .03344 : .01656) : gap;
+                    HostedFrameMetrics.End(hz, hz, "sustained-load", true, gap, 1,
+                        .004, .018, 0, 0, 0, now += delivered);
+                }
+                for (int i = 0; i < hz * 5; ++i) Simulate(i, .9f, 1d / hz);
+                HostedFrameMetrics.Thermal = 1;
+                HostedFrameMetrics.ObserveFair(false, 1d / hz);
+                if (test == "pre-fair-overload")
+                    for (int i = 0; i < hz * 3; i++) Simulate(i, .9f, .034);
+                if (test == "pre-fair-memory")
+                {
+                    HostedWorldBudget.MemoryWarning();
+                    HostedWorldBudget.Elapse(.02);
+                }
+                if (test == "pre-fair-scene") HostedFrameMetrics.SetScene(new object(), "outdoor-world");
+                if (test != "pre-fair-forty" && test != "pre-fair-thirty" && test != "pre-fair-alternating")
+                {
+                    Check(HostedFrameMetrics.AllowRadianceCut(22), "blocked independent load or invalid sample");
+                    break;
+                }
+                for (int i = 0; i < hz * 20; i++)
+                {
+                    Check(!HostedFrameMetrics.AllowRadianceCut(22), "normal load controller cut on-time frames before Fair request");
+                    Check(HostedFrameMetrics.QualityDecision == "hold-paced-before-fair", "missing pre-Fair reason");
+                    Check(!HostedFrameMetrics.AllowRadianceRaise(), "premature raise");
+                    Simulate(i, .9f, 1d / hz);
+                    HostedFrameMetrics.ObserveFair(false, 1d / hz);
+                }
+                Check(!HostedFrameMetrics.ObserveFair(true, .025) && HostedFrameMetrics.ThermalCutRequested &&
+                    HostedFrameMetrics.AllowRadianceCut(22), "explicit thermal request blocked");
+                Simulate(0, .8f, 1d / hz);
+                Check(!HostedFrameMetrics.ObserveFair(true, 2) && HostedFrameMetrics.ThermalStepConfirmed &&
+                    !HostedFrameMetrics.AllowRadianceCut(22), "thermal observation lost");
+                Check(HostedFrameMetrics.ObserveFair(true, 24), "sustained heat no longer bounded");
+                break;
+            }
+            case "paced-work":
+            case "paced-delivery":
+            case "paced-full":
+            case "paced-user":
+            case "paced-single":
+            case "paced-recovery":
+            case "paced-heat":
+            case "paced-inconclusive":
+            case "paced-memory":
+            {
+                // A small change in smoothed work at 40 Hz did not improve
+                // delivery on the second town visit. Preserve the saving, but
+                // don't use it to immediately pay for another resolution cut.
+                bool gain = args[0] == "paced-delivery";
+                bool single = args[0] == "paced-single";
+                bool capped = args[0] == "paced-user";
+                int hz = args[0] == "paced-full" ? 60 : 40;
+                HostedFrameMetrics.Thermal = 0;
+                HostedFrameMetrics.TargetHz = capped ? 40 : 60;
+                HostedFrameMetrics.SetRadianceControl(true, false);
+                HostedFrameMetrics.SetRadianceWorldBasis(.4f);
+                HostedFrameMetrics.SetScene(new object(), "world");
+                double now = 0;
+                void Simulate(int n, double gap, float scale)
+                {
+                    for (int i = 0; i < n; i++)
+                    {
+                        if (!single) HostedFrameMetrics.SetEffectTarget(3, 653, 450);
+                        HostedFrameMetrics.SetRadianceTarget(1306, 900, false);
+                        HostedFrameMetrics.ReadRadianceWork(16.67);
+                        HostedFrameMetrics.SetRadianceQuality(scale, scale * .4f,
+                            (int)Math.Round(1306 * scale), (int)Math.Round(900 * scale), false, "auto");
+                        HostedFrameMetrics.End(hz, hz, "sustained-load", true, gap, 1,
+                            .004, .020, 0, 0, 0, now += gap);
+                    }
+                }
+                Simulate(120, gain ? .034 : .028, .8f);
+                Check(HostedFrameMetrics.AllowRadianceCut(25), "initial trial blocked");
+                HostedFrameMetrics.BeginRadianceProbe();
+                Simulate(110, .028, .7f);
+                if (args[0] == "paced-inconclusive")
+                {
+                    Check(HostedFrameMetrics.JudgeRadianceProbe(25, 25) < 0, "flat CPU ruled out GPU savings");
+                    hz = 60;
+                    Simulate(100, .020, .7f);
+                    Check(!HostedFrameMetrics.AllowRadianceCut(25), "discarded existing inconclusive hold on a rate change");
+                    break;
+                }
+                Check(HostedFrameMetrics.JudgeRadianceProbe(25, 24.4) == 1, "lost measured work benefit");
+                if (single || capped || hz == 60 || gain)
+                {
+                    Check(HostedFrameMetrics.AllowRadianceCut(24.4), "blocked a distinct quality path");
+                    break;
+                }
+                Check(!HostedFrameMetrics.AllowRadianceCut(24.4), "spent two steps for unchanged pacing");
+                if (args[0] == "paced-memory")
+                {
+                    HostedWorldBudget.MemoryWarning();
+                    HostedWorldBudget.Elapse(.02);
+                    Check(HostedFrameMetrics.AllowRadianceCut(26), "paced hold blocked memory response");
+                    break;
+                }
+                if (args[0] == "paced-heat")
+                {
+                    HostedFrameMetrics.Thermal = 1;
+                    HostedFrameMetrics.ObserveFair(true, .1);
+                    Check(HostedFrameMetrics.ThermalCutRequested && HostedFrameMetrics.AllowRadianceCut(26),
+                        "quality hold blocked thermal request");
+                    break;
+                }
+                if (args[0] == "paced-recovery")
+                {
+                    hz = 60;
+                    Simulate(100, .020, .7f);
+                    Check(HostedFrameMetrics.AllowRadianceCut(21), "carried a paced success hold to 60");
+                    break;
+                }
+                Simulate(480, .028, .7f);
+                Check(!HostedFrameMetrics.AllowRadianceCut(25.1), "repeated cut under unchanged load");
+                Check(HostedFrameMetrics.AllowRadianceCut(31), "could not respond to a new load");
+                HostedFrameMetrics.SetScene(new object(), "world");
+                Simulate(100, .028, .7f);
+                Check(HostedFrameMetrics.AllowRadianceCut(24.4), "carried settled cut to new map");
+                break;
+            }
+            case "probe-hit":
+            case "probe-reject":
+            case "probe-pressure":
+            case "probe-rotation":
+            case "probe-stale":
+            case "probe-dropped":
+            case "probe-retry":
+            case "probe-retry-double":
+            case "probe-retry-memory":
+            case "probe-retry-once":
+            case "probe-retry-hot":
+            case "probe-retry-gap":
+            case "probe-retry-gap-once":
+            case "probe-retry-gap-pair":
+            case "probe-retry-gap-load":
+            case "probe-retry-gap-boundary":
+            case "probe-retry-gap-early":
+            case "probe-retry-gap-hot":
+            case "probe-heat":
+            {
+                HostedWorldBudget.Automatic = false;
+                HostedFrameMetrics.Thermal = 0;
+                var link = new HostedFramePacing { SupportsForty = true };
+                int rate = 60;
+                double now = 0;
+                void Draw(double gap, double work, double extra = 0, bool depth = true, bool drew = true)
+                {
+                    int requested = rate;
+                    now += gap;
+                    if (depth) HostedFrameMetrics.SetEffectTarget(3, 653, 450);
+                    HostedFrameMetrics.SetRadianceQuality(1, .9f, 1175, 810, false, "test");
+                    rate = link.Observe(60, true, 0, gap, work + extra, extra, drew);
+                    HostedFrameMetrics.End(requested, rate, link.Reason, drew, gap, extra > 0 ? 2 : 1,
+                        .005 + extra, work - .005, 0, 0, extra, now);
+                }
+                for (int i = 0; i < 100 && rate == 60; ++i) Draw(.026, .0215);
+                Check(rate == 40, "initial drop");
+                bool stale = args[0] == "probe-stale";
+                for (int i = 0; i < 2200 && rate == 40; i++)
+                {
+                    Draw(.025, .0154, i % 2 == 0 ? .005 : 0, !stale);
+                    if (i < 400) Check(rate == 40, "premature high rate trial");
+                }
+                if (stale)
+                {
+                    Check(rate == 40, "stale depth target enabled a dual-lighting trial");
+                    break;
+                }
+                Check(rate == 60 && link.Reason == "checking-sixty", "never tested the measured headroom");
+                Check(!HostedFrameMetrics.AllowRadianceCut(25), "probe started by lowering effect quality");
+                if (args[0] == "probe-heat")
+                {
+                    Check(link.Observe(60, true, 47, .025, .001, 0, true) == 20, "thermal protection during trial");
+                    break;
+                }
+                if (args[0] == "probe-rotation")
+                {
+                    HostedFrameMetrics.WorldBudgetChanged();
+                    Draw(1d / 60, .0154);
+                    Check(rate == 40, "reused headroom after a render target change");
+                    break;
+                }
+                if (args[0] == "probe-pressure")
+                {
+                    HostedWorldBudget.MemoryWarning();
+                    Draw(1d / 60, .0154);
+                    Check(rate == 40, "memory pressure left higher draw rate active");
+                    break;
+                }
+                if (args[0] == "probe-hit")
+                {
+                    for (int i = 0; i < 230; i++) Draw(1d / 60, .0154);
+                    Check(rate == 60 && link.Reason == "full-rate" && HostedFrameMetrics.AllowRadianceCut(25),
+                        "stable trial did not release the quality hold");
+                    break;
+                }
+                if (args[0].StartsWith("probe-retry", StringComparison.Ordinal))
+                {
+                    bool two = args[0] == "probe-retry-double";
+                    bool memory = args[0] == "probe-retry-memory";
+                    bool hot = args[0] == "probe-retry-hot" || args[0] == "probe-retry-gap-hot";
+                    bool gap = args[0].StartsWith("probe-retry-gap", StringComparison.Ordinal);
+                    bool pair = args[0] == "probe-retry-gap-pair";
+                    bool load = args[0] == "probe-retry-gap-load";
+                    bool discontinuity = args[0] == "probe-retry-gap-boundary";
+                    bool early = args[0] == "probe-retry-gap-early";
+                    void FailOnce()
+                    {
+                        int spike = early ? 8 : 120;
+                        for (int i = 0; i < 160 && rate == 60; i++)
+                        {
+                            if (!gap) Draw(1d / 60, .0146, drew: i != 47 && (!two || i != 54));
+                            else
+                            {
+                                // A long completed draw delays the following display
+                                // callback. Charge the catch-up steps to that callback.
+                                bool delayed = i == spike + 1 || pair && i == spike + 7;
+                                double seconds = delayed ? (discontinuity ? .121 : .102) : 1d / 60;
+                                double work = i == spike || pair && i == spike + 6 ? .101
+                                    : load && i >= spike ? .020 : .0146;
+                                Draw(seconds, work, delayed ? .015 : 0);
+                            }
+                        }
+                        Check(rate == 40 && link.Reason == "resume-forty", "miss counted as a success");
+                    }
+                    FailOnce();
+                    if (memory) HostedWorldBudget.MemoryWarning();
+                    for (int i = 0; i < 5200 && rate == 40; i++)
+                    {
+                        HostedFrameMetrics.Thermal = hot && i < 120 ? 1 : 0;
+                        Draw(.025, .0154, i % 2 == 0 ? .005 : 0);
+                        if (i < 2350) Check(rate == 40, "uncertain retry too early");
+                    }
+                    if (memory || hot || two || pair || load || discontinuity || early)
+                    {
+                        Check(rate == 40, "retried despite pressure or repeated misses");
+                        break;
+                    }
+                    Check(rate == 60 && link.Reason == "checking-sixty", "one isolated miss latched 40 for the entire map");
+                    if (args[0] == "probe-retry-once" || args[0] == "probe-retry-gap-once")
+                    {
+                        FailOnce();
+                        for (int i = 0; i < 6000; i++)
+                            Draw(.025, .0154, i % 2 == 0 ? .005 : 0);
+                        Check(rate == 40, "repeated a failed second chance");
+                    }
+                    else
+                    {
+                        for (int i = 0; i < 200; i++) Draw(1d / 60, .0146);
+                        Check(rate == 60 && link.Reason == "full-rate", "did not require a fresh complete test");
+                    }
+                    break;
+                }
+                bool drop = args[0] == "probe-dropped";
+                for (int i = 0; i < 60 && rate == 60; i++)
+                    Draw(drop ? 1d / 60 : .021, .0154, drew: !drop || i != 5);
+                Check(rate == 40 && link.Reason == "resume-forty", "a failed test spent quality or stayed at 60");
+                for (int i = 0; i < 2200; i++) Draw(.025, .0154, i % 2 == 0 ? .005 : 0);
+                Check(rate == 40, "oscillated in the same scene");
+                HostedFrameMetrics.SetScene(new object(), "world");
+                for (int i = 0; i < 650 && rate == 40; i++) Draw(.025, .0154, i % 2 == 0 ? .005 : 0);
+                Check(rate == 60, "did not re-evaluate a new scene");
+                break;
+            }
+            case "near-forty":
+            {
+                HostedWorldBudget.Automatic = false;
+                HostedFrameMetrics.Thermal = 0;
+                var link = new HostedFramePacing { SupportsForty = true };
+                int rate = 60;
+                for (int i = 0; i < 60; i++)
+                    rate = link.Observe(60, true, 0, .04, .036, .006, true);
+                Check(rate == 30, "no initial overload");
+                for (int i = 0; i < 120; i++)
+                    Check(link.Observe(60, true, 0, 1d / 30, .0266, .005, true) == 30, "premature 40");
+                for (int i = 0; i < 130 && rate == 30; i++)
+                    rate = link.Observe(60, true, 0, 1d / 30, .0266, .005, true);
+                Check(rate == 40, "long stable borderline case failed to recover");
+                for (int i = 0; i < 100; i++)
+                    rate = link.Observe(60, true, 0, 1d / 30, .0266, .005, true);
+                Check(rate == 30, "declined trial not revoked");
+                for (int i = 0; i < 800; i++)
+                    Check(link.Observe(60, true, 0, 1d / 30, .0266, .005, true) == 30, "repeated failed borderline trial");
+                break;
+            }
+            case "cadence":
+            {
+                HostedWorldBudget.Automatic = false;
+                HostedFrameMetrics.Thermal = 0;
+                var link = new HostedFramePacing { SupportsForty = true };
+                int rate = 60;
+                void Deliver(int count, double gap, double work, double extra, bool drew = true)
+                {
+                    for (int i = 0; i < count; i++)
+                        rate = link.Observe(60, true, 0, gap, work, extra, drew);
+                }
+                Deliver(60, .04, .036, .006);
+                Check(rate == 30, "sustained overload should step down");
+                // 19 ms for a single step and draw. 26 ms with two steps
+                // exceeds 25 ms, but alternating 1/2 is 22.5 ms per frame.
+                Deliver(30, 1d / 30, .026, .007);
+                Check(rate == 30, "too early for a recovery trial");
+                for (int i = 0; i < 75 && rate == 30; i++) Deliver(1, 1d / 30, .026, .007);
+                Check(rate == 40 && link.Reason == "headroom-recovery", "two-step work stranded at 30");
+                for (int i = 0; i < 480; i++)
+                    Deliver(1, .025, i % 2 == 0 ? .019 : .026, i % 2 == 0 ? 0 : .007);
+                Check(rate == 40, "alternating steps caused oscillation");
+                Deliver(70, 1d / 30, .026, .007);
+                Check(rate == 30, "display declined 40");
+                Deliver(600, 1d / 30, .026, .007);
+                Check(rate == 30, "repeated trial with no new headroom");
+                HostedFrameMetrics.SetScene(new object(), "outdoor-world");
+                for (int i = 0; i < 100 && rate == 30; i++) Deliver(1, 1d / 30, .026, .007);
+                Check(rate == 40, "the previous scene vetoed recovery");
+                Deliver(120, .025, .0188, .004);
+                Check(rate == 40, "raised on short, marginal headroom");
+                for (int i = 0; i < 180 && rate == 40; i++) Deliver(1, .025, .0188, .004);
+                Check(rate == 60, "sustained single-step headroom ignored");
+                Check(link.Observe(60, true, 31, .025, .001, 0, true) == 30, "serious");
+                Check(link.Observe(60, true, 47, .025, .001, 0, true) == 20, "critical");
+                break;
+            }
+            case "no-false-recovery":
+            {
+                HostedWorldBudget.Automatic = false;
+                HostedFrameMetrics.Thermal = 0;
+                var link = new HostedFramePacing();
+                int rate = 60;
+                for (int i = 0; i < 60; i++) rate = link.Observe(60, true, 0, .04, .036, .006, true);
+                Check(rate == 30, "load floor");
+                for (int i = 0; i < 500; i++)
+                    Check(link.Observe(60, true, 0, 1d / 30, .026, .007, true) == 30, "unsupported 40");
+                link.SupportsForty = true;
+                for (int i = 0; i < 400; i++)
+                    Check(link.Observe(60, true, 0, 1d / 30, .009, .002, i % 9 != 0) == 30, "skipped draws counted as headroom");
+                for (int i = 0; i < 400; i++)
+                    Check(link.Observe(60, true, 0, 1d / 30, .029, .005, true) == 30, "insufficient 40 Hz budget");
+                break;
+            }
+            case "hold-effects":
+            {
+                HostedFrameMetrics.Thermal = 0;
+                double now = 12;
+                void Frame(int rate, double gap)
+                {
+                    now += gap;
+                    HostedFrameMetrics.End(rate, rate, "sustained-load", true, gap, 2, .012, .015, 0, 0, .006, now);
+                }
+                for (int i = 0; i < 80; i++) Frame(30, 1d / 30);
+                Check(!HostedFrameMetrics.AllowRadianceCut(21) && HostedFrameMetrics.QualityDecision == "hold-delivered-cadence",
+                    "a delivered 30 Hz target spent another effect step");
+                for (int i = 0; i < 80; i++) Frame(40, .025);
+                Check(!HostedFrameMetrics.AllowRadianceCut(21), "delivered 40 Hz");
+                for (int i = 0; i < 80; i++) Frame(40, .04);
+                Check(HostedFrameMetrics.AllowRadianceCut(21), "real misses ignored");
+                Frame(60, .03);
+                Check(HostedFrameMetrics.AllowRadianceCut(21), "full-rate trial blocked");
+                break;
+            }
             case "images":
             {
                 long start = System.Diagnostics.Stopwatch.Frequency;
@@ -93,6 +711,29 @@ internal static class Program
                 StarDuo.ModRuntime.MenuText.SetActive(false);
                 var stock = StarDuo.ModRuntime.MenuText.Enumerate(split, text);
                 Check(stock.MoveNext() && stock.Current is System.Text.RegularExpressions.Match, "menu released");
+                // Repeated scans of a mine's objects, interleaved callbacks, edited text,
+                // changed tokenizers and location changes. Only immutable tokens are reused.
+                var cjk = new System.Text.RegularExpressions.Regex(@"\s|[a-z]+|.", System.Text.RegularExpressions.RegexOptions.ECMAScript);
+                var timeout = new System.Text.RegularExpressions.Regex(@".", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1));
+                for (int visit = 0; visit < 2; visit++)
+                {
+                    StarDuo.ModRuntime.MenuText.SetActive(true);
+                    var pending = StarDuo.ModRuntime.MenuText.Enumerate(cjk, "矿石");
+                    Check(pending.MoveNext() && pending.Current.ToString() == "矿", "first token");
+                    for (int i = 0; i < 360; ++i)
+                    {
+                        if (i % 30 == 0) StarDuo.ModRuntime.MenuText.SetActive(true);
+                        string description = (i % 2 == 0 ? "铜矿 copper。" : "石头……") + (i % 19);
+                        Verify(cjk, description);
+                        Verify(cjk, new string(description.AsSpan()));
+                    }
+                    var limited = StarDuo.ModRuntime.MenuText.Enumerate(timeout, "矿石");
+                    Check(limited.MoveNext() && limited.Current is System.Text.RegularExpressions.Match, "timeout remains live");
+                    StarDuo.ModRuntime.MenuText.SetActive(false);
+                    Check(pending.MoveNext() && pending.Current.ToString() == "石" && !pending.MoveNext(), "pending scan remains valid");
+                    var leftMine = StarDuo.ModRuntime.MenuText.Enumerate(cjk, "矿石");
+                    Check(leftMine.MoveNext() && leftMine.Current is System.Text.RegularExpressions.Match, "mine released");
+                }
                 break;
             }
             case "wake":

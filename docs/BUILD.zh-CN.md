@@ -5,7 +5,10 @@
 | 构建机 | 安装的 Xcode | iPhoneOS SDK | 自动准备的 .NET SDK |
 | --- | --- | --- | --- |
 | Intel Mac，macOS Sequoia 15.6 至 15.x 或 Tahoe 26.x | Xcode 26.3 Universal | 26.2 | 10.0.202 x64 |
-| Apple 芯片 Mac，能运行 Xcode 27.2 的系统 | Xcode 27.2 | 27.2 | 10.0.404 arm64 |
+| Apple 芯片 Mac | Xcode 27.2 | 27.2 | 10.0.404 arm64 |
+| Apple 芯片 Mac | Xcode 27.3 | 27.3 | 10.0.404 arm64 |
+
+两种 Apple 芯片构建都保留 .NET iOS 27.2 绑定。使用 27.3 时，脚本先核对 Xcode、iPhoneOS SDK 和绑定包，再仅对此次 iOS 构建放宽 .NET 的 Xcode 版本匹配。
 
 构建 178 已在 Apple 芯片 Mac 的 Rosetta 环境中用 x64 工具编译游戏核心，配合本机的 Xcode 27.2 链接并校验了含 3,561 项游戏资源的完整 IPA。同一套 .NET 运行时在 iPhone 17 模拟器中加载了 SMAPI 和五个 Mod，角色能在雨天小镇行走。Intel 实体 Mac 配 Xcode 26.3 Universal 的完整构建仍待实机验证。
 
@@ -25,7 +28,7 @@ Mac 上同时装有多个 Xcode 时，可以只为这次构建指定安装位置
 DEVELOPER_DIR="/Applications/Xcode-26.3.app/Contents/Developer" python3 starduo.py "/自己的 Steam 游戏库/steamapps/common/Stardew Valley"
 ```
 
-通常输出是 `~/Downloads/Stardew-2.2.7.ipa`。想指定文件名时，使用 `-o` 和一个尚不存在的路径。用自己的签名工具安装。iPhone 和 iPad 共用这个文件。
+通常输出是 `~/Downloads/Stardew-2.2.8.ipa`。想指定文件名时，使用 `-o` 和一个尚不存在的路径。用自己的签名工具安装。iPhone 和 iPad 共用这个文件。
 
 要沿用旧 Switch 转译版的桌面图标，在 Mac 上把自己旧工程里的 `dm/ios/Gen/Assets.xcassets/AppIcon.appiconset/icon.png` 存为 `~/Library/Application Support/StarDuoBuilder/AppIcon.png`。以后在 Mac 上生成 IPA 都会使用这张图。Windows 离线工具包从玩家自己的 Windows Steam 游戏生成图标。也可以用 `--icon "/自己的图标.png"` 为单次构建指定图片。未设置时使用 Steam 自带的图标。
 
@@ -52,6 +55,6 @@ Windows 玩家在解压后的离线工具包里运行 `.\starduo.cmd "自己的 
 python3 starduo.py --windows-kit "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"
 ```
 
-成品在下载文件夹，文件名为 `StarDuo-2.2.7-Windows-x64.zip`。这一步生成可复用的 iOS 模板并导出 Windows x64 程序，按 SHA-256 将两者配对。玩家使用工具包时只读取自己 Windows Steam 安装里的游戏程序和资源。发布页提供对应版本的 Windows 工具包。Windows 打包时可在本机按需获取三个前置 Mod，后续可从缓存离线复用。图标、副屏百科和存档读写组件在玩家自己的 Windows 电脑上生成，完整 IPA 留在本地。
+成品在下载文件夹，文件名为 `StarDuo-2.2.8-Windows-x64.zip`。这一步生成可复用的 iOS 模板并导出 Windows x64 程序，按 SHA-256 将两者配对。玩家使用工具包时只读取自己 Windows Steam 安装里的游戏程序和资源。发布页提供对应版本的 Windows 工具包。Windows 打包时可在本机按需获取三个前置 Mod，后续可从缓存离线复用。图标、副屏百科和存档读写组件在玩家自己的 Windows 电脑上生成，完整 IPA 留在本地。
 
-为遇到 CET 启动错误的旧版 Windows 10 x64 制作工具包时，在同一命令中加 `--windows10-compat`。成品文件名为 `StarDuo-2.2.7-Windows10-x64.zip`，用户仍然运行 `starduo.cmd`。[Windows 10 兼容说明](WINDOWS.zh-CN.md#windows-10-x64-提示-cet-错误)
+为遇到 CET 启动错误的旧版 Windows 10 x64 制作工具包时，在同一命令中加 `--windows10-compat`。成品文件名为 `StarDuo-2.2.8-Windows10-x64.zip`，用户仍然运行 `starduo.cmd`。[Windows 10 兼容说明](WINDOWS.zh-CN.md#windows-10-x64-提示-cet-错误)

@@ -189,7 +189,11 @@ public sealed class ModLibraryController : UITableViewController
             try
             {
                 await Refresh(library => summary = ModImportPicker.Import(library, urls), "模组导入结果", isImport: true);
-                if (summary is not null && readError is null) SetImportStatus(summary);
+                if (summary is not null && readError is null)
+                {
+                    int issues = rows.Count(entry => entry.NeedsAttention);
+                    SetImportStatus(issues == 0 ? summary : $"{summary} · 已选中有 {issues} 项需检查");
+                }
             }
             finally { choosingMods = false; }
         }, Closed);

@@ -346,7 +346,7 @@ namespace Microsoft.Xna.Framework.Input
         private struct PointerSample
         {
             internal int X, Y, Buttons;
-            internal bool Movement, ShiftClick, Hover, FromRegion;
+            internal bool Movement, ShiftClick, OptionClick, Positioned, Hover, FromRegion;
             internal int Edges;
             internal uint Contact;
         }
@@ -404,11 +404,15 @@ namespace Microsoft.Xna.Framework.Input
         // A drag with no reported buttons is a position sample, not a release.
         internal const int ContinuingContact = 8;
         public const int CancelContact = 16;
+        public const int OptionModifier = 32;
+        // Some SMAPI tools read Game1.currentCursorTile (last simulation step)
+        // in ButtonPressed. Only a loaded tool with a selection needs this.
+        public static Func<bool> PreviewBeforePrimary { get; set; }
         private static int scrollDirection = -1;
         private static double scrollGain = 1, scrollRemainder;
         private const double PointsPerNotch = 32;
 
-        internal static void QueuePointer(int x, int y, int buttons, bool movement, bool shiftClick = false, bool hover = false, int edges = 0, bool fromRegion = false)
+        internal static void QueuePointer(int x, int y, int buttons, bool movement, bool shiftClick = false, bool hover = false, int edges = 0, bool fromRegion = false, bool optionClick = false)
         {
             int last = (next + count - 1) & (samples.Length - 1);
             if (count != 0 && movement && samples[last].Movement && samples[last].Buttons == buttons)
@@ -425,7 +429,7 @@ namespace Microsoft.Xna.Framework.Input
                 count--;
             }
             int index = (next + count++) & (samples.Length - 1);
-            samples[index] = new PointerSample { X = x, Y = y, Buttons = buttons, Movement = movement, ShiftClick = shiftClick, Hover = hover, Edges = edges, FromRegion = fromRegion, Contact = serial };
+            samples[index] = new PointerSample { X = x, Y = y, Buttons = buttons, Movement = movement, ShiftClick = shiftClick, OptionClick = optionClick, Hover = hover, Edges = edges, FromRegion = fromRegion, Contact = serial };
         }
 
         private static void ResetCorner()
@@ -526,6 +530,7 @@ namespace Microsoft.Xna.Framework.Input
             int mask = touch.Phase == UIKit.UITouchPhase.Ended || touch.Phase == UIKit.UITouchPhase.Cancelled
                 ? 0 : (int)evt.ButtonMask & 3;
             if ((mask & 3) != 0 && (evt.ModifierFlags & UIKit.UIKeyModifierFlags.Shift) != 0) mask |= 4;
+            if ((mask & 3) != 0 && (evt.ModifierFlags & UIKit.UIKeyModifierFlags.Alternate) != 0) mask |= OptionModifier;
             if (touch.Phase == UIKit.UITouchPhase.Cancelled) mask = CancelContact;
             if (touch.Phase == UIKit.UITouchPhase.Moved || touch.Phase == UIKit.UITouchPhase.Stationary)
                 mask |= ContinuingContact;
@@ -581,6 +586,9 @@ namespace Microsoft.Xna.Framework.Input
             }
             bool shiftClick = (edges & 3) != 0 &&
                 ((buttons & 4) != 0 || held.IsKeyDown(Keys.LeftShift) || held.IsKeyDown(Keys.RightShift));
+            bool optionClick = (edges & PressLeft) != 0 && !Editing &&
+                (held.IsKeyDown(Keys.LeftAlt) || observed.IsKeyDown(Keys.LeftAlt) ||
+                 ((buttons & OptionModifier) != 0 && !held.IsKeyDown(Keys.RightAlt) && !observed.IsKeyDown(Keys.RightAlt)));
             buttons &= 3;
             bool movement = buttons == hardwareButtons;
             // A pending hover is superseded by the first down at its new position.
@@ -593,7 +601,7 @@ namespace Microsoft.Xna.Framework.Input
             hardwareButtons = buttons;
             HardwarePointerActive = true;
             SetActive(true);
-            QueuePointer(x, y, buttons, movement, shiftClick, hover, edges, fromRegion);
+            QueuePointer(x, y, buttons, movement, shiftClick, hover, edges, fromRegion, optionClick);
             if (!fromRegion && !Editing && (moved || !movement)) MenuInput?.Invoke();
             if (HostedTimeline.Enabled)
             {
@@ -631,8 +639,8 @@ namespace Microsoft.Xna.Framework.Input
         private static bool deliveredHover, pointerActivity;
         // Only the real pointer can keep a menu responsive. Layout queries,
         // touch emulation and a stationary cursor must not keep it awake.
-        public static bool PointerInteracting => Active && HardwarePointerActive && !Editing &&
-            !TouchOwnsWorld && (pointerActivity || hardwareButtons != 0);
+        public static bool MouseOwnsWorld => Active && HardwarePointerActive && !TouchOwnsWorld && !Editing;
+        public static bool PointerInteracting => MouseOwnsWorld && (pointerActivity || hardwareButtons != 0);
         private static int previousHoverX, previousHoverY;
 
         // A final position can still be delivered after a disconnect. Only a
@@ -666,19 +674,29 @@ namespace Microsoft.Xna.Framework.Input
             }
             if (count == 0) return;
             ref var sample = ref samples[next];
+            // Preserve modifiers on a quick click even when the keyboard has
+            // already sent key-up. Prime both in the same step, never twice.
+            bool prime = false;
             if (sample.ShiftClick)
             {
-                // The game checks oldKBState for stack splits and Shift transfers.
-                // A fresh chord needs one keyboard update before its mouse edge.
-                // Do not change the physical state or delay an already held Shift.
                 observed.InternalSetKey(Keys.LeftShift);
                 keyboardDirty = true;
-                if (!KeyboardFrame.IsKeyDown(Keys.LeftShift))
-                {
-                    state.X = sample.X;
-                    state.Y = sample.Y;
-                    return;
-                }
+                prime = KeyboardFrame.IsKeyUp(Keys.LeftShift);
+            }
+            if (sample.OptionClick && !Editing)
+            {
+                observed.InternalSetKey(Keys.LeftAlt);
+                keyboardDirty = true;
+                prime |= KeyboardFrame.IsKeyUp(Keys.LeftAlt);
+            }
+            if (!sample.Positioned && (prime ||
+                ((sample.Edges & PressLeft) != 0 && MouseOwnsWorld && (state.X != sample.X || state.Y != sample.Y) &&
+                 (sample.OptionClick || PreviewBeforePrimary?.Invoke() == true))))
+            {
+                sample.Positioned = true;
+                state.X = sample.X;
+                state.Y = sample.Y;
+                return;
             }
             next = (next + 1) & (samples.Length - 1);
             count--;
@@ -712,7 +730,7 @@ namespace Microsoft.Xna.Framework.Input
         public static bool AlignWorldPress(ref MouseState previous, float ratio = 1, float originX = 0, float originY = 0,
             MouseState? action = null, bool primary = false)
         {
-            if (!Active || !HardwarePointerActive || Editing) return false;
+            if (!MouseOwnsWorld) return false;
             int x = eventX, y = eventY;
             if (action is MouseState accepted)
             {

@@ -1,0 +1,12 @@
+{
+  "Name": "史莱姆屋 · StarDuo 贴图修正",
+  "Author": "StarDuo",
+  "Version": "1.0.0",
+  "Description": "为 Slim Hutch 1.1.0 补齐缺失的透明列，保留原画、入口和建筑尺寸。",
+  "UniqueID": "StarDuo.SlimHutchFix",
+  "EntryDll": "SlimHutchFix.dll",
+  "MinimumApiVersion": "4.5.2",
+  "Dependencies": [
+    { "UniqueID": "Wellbott.SlimHutch", "MinimumVersion": "1.1.0" }
+  ]
+}

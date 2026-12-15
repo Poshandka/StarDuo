@@ -22,6 +22,7 @@ AssemblyLoadContext.Default.Resolving += (context, name) =>
 };
 Checks.Run(baseline);
 #if CHECK_DEBRIS_PATHS
+MonsterChecks.Run(baseline);
 if (!baseline)
 {
     try { PathChecks.Run(); }
@@ -36,6 +37,10 @@ if (!baseline)
 internal static class Checks
 {
     private const BindingFlags Fields = BindingFlags.Instance | BindingFlags.NonPublic;
+    private sealed class CustomQueue : List<AbstractNetEvent1<bool>.EventRecording>, ICollection
+    {
+        int ICollection.Count => throw new InvalidOperationException("A custom list was polled through ICollection.");
+    }
 
     internal static void Run(bool baseline)
     {
@@ -48,7 +53,8 @@ internal static class Checks
         // clock so a future packet cannot be treated as immediately available.
         if (events.Root == null)
             typeof(AbstractNetSerializable).GetProperty("Root")!.SetValue(events, root);
-        var incoming = (IList)typeof(AbstractNetEvent1<bool>).GetField("incomingEvents", Fields)!.GetValue(events)!;
+        var queueField = typeof(AbstractNetEvent1<bool>).GetField("incomingEvents", Fields)!;
+        var incoming = (IList)queueField.GetValue(events)!;
         var idle = field.GetMethod("__StarDuo_IdlePosition", Fields)?.CreateDelegate<Func<NetPosition, bool>>();
         if (!baseline && idle == null) throw new Exception("Prepared position guard is missing.");
         void Check(bool value, string message)
@@ -94,6 +100,22 @@ internal static class Checks
         reenter = true;
         events.Fire(true);
         Check(seen.SequenceEqual([true, false]) && incoming.Count == 0, "Reentrant event was lost");
+        ExpectIdle(true);
+        // A Mod may supply a subclass with different interface semantics.
+        // The original loop reads its List<T> members and must stay in charge.
+        seen.Clear();
+        var custom = new CustomQueue();
+        queueField.SetValue(events, custom);
+        try
+        {
+            events.Poll();
+            custom.Add(new(true, 0));
+            custom.Add(new(false, 0));
+            events.Poll();
+            Check(seen.SequenceEqual([true, false]) && custom.Count == 0, "Lost an event on a custom queue");
+        }
+        finally { queueField.SetValue(events, incoming); }
+        seen.Clear();
         ExpectIdle(true);
         // Drive the actual coordinate accessor. A due callback can change the
         // coordinate synchronously, even on the first read of a stationary drop.

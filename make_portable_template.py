@@ -103,6 +103,7 @@ def main():
             windows = json.loads((ROOT/'packaging/windows-steam.json').read_text())['assemblies']['Stardew Valley.dll']
             metadata = {'format': 'starduo-portable-host-v2', 'appPrefix': 'Payload/' + app.name + '/',
                 'supportedOriginalSHA256': [windows],
+                'preparePlantableRule': b'OriginalBodyAttribute' in (args.app / 'StardewValley.GameData.dll').read_bytes(),
                 'prepareTileDraw': b'OriginalBodyAttribute' in (app / 'MonoGame.Framework.dll').read_bytes(),
                 'gameAotIncluded': False, 'originalGameAssembliesIncluded': False, 'gameContentIncluded': False,
                 'nativeModules': modules, 'files': records,

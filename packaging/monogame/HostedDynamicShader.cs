@@ -4,7 +4,7 @@ using System.Collections.Generic;
 namespace Microsoft.Xna.Framework.Graphics
 {
     /// <summary>Direct MonoGame operations for the supported iOS lighting mod.</summary>
-    public static class HostedDynamicShader
+    public static partial class HostedDynamicShader
     {
         // Read at the display callback, after all fixed-step updates for the frame.
         public static int MinimumDrawIntervalMilliseconds { get; set; }
@@ -12,7 +12,7 @@ namespace Microsoft.Xna.Framework.Graphics
 
         // Match SMAPI's stock tile renderer, including its stored, centered
         // position and its uniform-scale SpriteBatch overload. The caller has
-        // checked that this static tile currently has no transform properties.
+        // checked that this static tile currently has no effective transform.
         public static void DrawPlainMapTile(SpriteBatch batch, Texture2D texture, ref Vector2 position,
             Rectangle source, Color color, int zoom, float layerDepth)
         {
@@ -140,56 +140,6 @@ namespace Microsoft.Xna.Framework.Graphics
             return true;
         }
 
-        private const int TileRowCapacity = 8192;
-        [ThreadStatic] private static object tileRowOwner;
-        [ThreadStatic] private static TileRows[] tileRows;
-
-        private struct TileRows
-        {
-            public object Semantics;
-            public int X, Y, Sheet, Tile, Roof;
-            public float Left, Right;
-            public int Result;
-        }
-
-        private static int TileRowSlot(int x, int y, int sheet, int tile)
-            => unchecked(x * 73856093 ^ y * 19349663 ^ sheet * 83492791 ^ tile * 105943) & (TileRowCapacity - 1);
-
-        public static int ReadTileRows(object resolver, int x, int y, object semantics, int sheet, int tile,
-            out float left, out float right, out int roof)
-        {
-            left = right = -1;
-            roof = -1;
-            if (!ReferenceEquals(tileRowOwner, resolver))
-            {
-                tileRowOwner = resolver;
-                if (tileRows == null)
-                    tileRows = new TileRows[TileRowCapacity];
-                else
-                    Array.Clear(tileRows, 0, tileRows.Length);
-            }
-            ref var found = ref tileRows[TileRowSlot(x, y, sheet, tile)];
-            if (found.Result == 0 || found.X != x || found.Y != y || found.Sheet != sheet || found.Tile != tile ||
-                !ReferenceEquals(found.Semantics, semantics))
-                return -1;
-            left = found.Left;
-            right = found.Right;
-            roof = found.Roof;
-            return found.Result - 1;
-        }
-
-        public static void RememberTileRows(object resolver, int x, int y, object semantics, int sheet, int tile,
-            ref float left, ref float right, ref int roof, bool upright)
-        {
-            if (!ReferenceEquals(tileRowOwner, resolver))
-                return;
-            tileRows[TileRowSlot(x, y, sheet, tile)] = new TileRows
-            {
-                X = x, Y = y, Semantics = semantics, Sheet = sheet, Tile = tile,
-                Left = left, Right = right, Roof = roof, Result = upright ? 2 : 1
-            };
-        }
-
         public static ref VertexPositionColorTexture TopLeft(object item) => ref ((SpriteBatchItem)item).vertexTL;
         public static ref VertexPositionColorTexture TopRight(object item) => ref ((SpriteBatchItem)item).vertexTR;
         public static ref VertexPositionColorTexture BottomLeft(object item) => ref ((SpriteBatchItem)item).vertexBL;
@@ -305,6 +255,82 @@ namespace Microsoft.Xna.Framework.Graphics
             return index;
         }
 
+        // One snapshot per Sorted batch of the supported perspective renderer.
+        // No projected positions, texture membership or anchor decisions survive a batch.
+        public readonly struct SortedUprights
+        {
+            private readonly GroundCamera camera;
+            private readonly HashSet<Texture2D> ground;
+            private readonly Dictionary<object, float> anchors;
+            private readonly int keySign;
+
+            public SortedUprights(GroundTerrain terrain, float padX, float padTop, float viewX, float viewY,
+                float centerX, float centerY, float strength, float magnify, float reference, bool encodeDepth,
+                HashSet<Texture2D> ground, Dictionary<object, float> anchors, SpriteSortMode sortMode)
+            {
+                camera = new GroundCamera { Terrain = terrain, PadX = padX, PadY = padTop, ViewX = viewX, ViewY = viewY,
+                    CenterX = centerX, CenterY = centerY, Strength = strength, Magnify = magnify,
+                    Reference = reference, EncodeDepth = encodeDepth };
+                this.ground = ground;
+                this.anchors = anchors;
+                keySign = sortMode == SpriteSortMode.FrontToBack ? 1 : sortMode == SpriteSortMode.BackToFront ? -1 : 0;
+            }
+
+            // TryClassifyTile rejects off-grid origins before assigning Cell or
+            // looking up emission and roof data. Match its float operation order.
+            private bool MayBeTile(float left, float top)
+            {
+                float x = left - camera.PadX + camera.ViewX;
+                float y = top - camera.PadY + camera.ViewY;
+                return !float.IsFinite(x) || !float.IsFinite(y) ||
+                    (MathF.Abs(x - MathF.Round(x / 64f) * 64f) <= .02f &&
+                     MathF.Abs(y - MathF.Round(y / 64f) * 64f) <= .02f);
+            }
+
+            // Advance only over ordinary upright sprites. The first exceptional
+            // item is untouched. In particular the original loop owns anchor
+            // removal, tile classification, emission, roof ordering and edits.
+            public int Project(object[] items, int index, int end)
+            {
+                if (ground == null) return index;
+                for (; index < end; ++index)
+                {
+                    var sprite = (SpriteBatchItem)items[index];
+                    if (sprite?.Texture == null || sprite.Texture.GetType() != typeof(Texture2D) ||
+                        (anchors != null && anchors.Count != 0 && anchors.ContainsKey(sprite))) break;
+                    MeasureQuad(in sprite.vertexTL, in sprite.vertexTR, in sprite.vertexBL, in sprite.vertexBR,
+                        out float left, out float right, out float top, out float bottom);
+                    // A screen overlay can cover the top-left corner. A tile
+                    // can be 64 px +/- 0.02 on each axis, even on a custom sheet.
+                    if (!float.IsFinite(left) || !float.IsFinite(top) || !float.IsFinite(right) || !float.IsFinite(bottom) ||
+                        (left <= .5f && top <= .5f) ||
+                        (MathF.Abs(right - left - 64f) <= .02f && MathF.Abs(bottom - top - 64f) <= .02f &&
+                         MayBeTile(left, top)) ||
+                        ground.Contains(sprite.Texture)) break;
+
+                    float row = bottom - camera.PadY;
+                    if (keySign != 0 && !float.IsNaN(sprite.SortKey))
+                    {
+                        float key = keySign > 0 ? sprite.SortKey : -sprite.SortKey;
+                        float origin = key * 10000f - camera.ViewY;
+                        if (!(origin >= top - camera.PadY)) break; // ground projection
+                        if (origin <= row + 1024f) row = origin;
+                    }
+                    float x = (left + right) * .5f - camera.PadX, y = row - 1f;
+                    if (!float.IsFinite(x) || !float.IsFinite(y)) break;
+                    ref readonly var terrain = ref camera.Terrain;
+                    if (terrain.Corners != null)
+                        row += MathF.Max(SampleTerrain(x + camera.ViewX, y + camera.ViewY, -1, -1,
+                            terrain.Width, terrain.Height, terrain.Corners, terrain.Floor, terrain.Bottom)
+                            - camera.Reference, -MathF.Max(y + camera.PadY, 0f));
+                    ProjectUprightQuad(ref sprite.vertexTL.Position, ref sprite.vertexTR.Position,
+                        ref sprite.vertexBL.Position, ref sprite.vertexBR.Position, row, camera.PadX, camera.PadY,
+                        camera.CenterX, camera.CenterY, camera.Strength, camera.Magnify, camera.EncodeDepth);
+                }
+                return index;
+            }
+        }
+
         public static bool TryDrawGroundGrid(object batcher, Texture2D texture, float sortKey,
             in VertexPositionColorTexture tl, in VertexPositionColorTexture tr, in VertexPositionColorTexture bl,
             in VertexPositionColorTexture br, GroundTerrain terrain, float padX, float padY, float viewportX, float viewportY,
@@ -313,7 +339,10 @@ namespace Microsoft.Xna.Framework.Graphics
         {
             int columns = Math.Max(1, (int)MathF.Ceiling(Vector3.Distance(tl.Position, tr.Position) / 64f));
             int rows = Math.Max(1, (int)MathF.Ceiling(Vector3.Distance(tl.Position, bl.Position) / 64f));
-            if (columns > 256 || rows > 256 || columns * rows < 8) return false;
+            // Small multi-cell patches use exactly the same row interpolation,
+            // height hints and submission order as a large grid. Emissive and
+            // held items are excluded by the caller before this point.
+            if (columns > 256 || rows > 256 || columns * rows < 2) return false;
             var camera = new GroundCamera { Terrain = terrain, PadX = padX, PadY = padY, ViewX = viewportX, ViewY = viewportY,
                 CenterX = centerX, CenterY = centerY, Strength = strength, Magnify = magnify,
                 Reference = elevationReference, EncodeDepth = encodeDepth };
@@ -485,9 +514,6 @@ namespace Microsoft.Xna.Framework.Graphics
                 position.Z = corner.Z;
         }
 
-        public delegate void DepthQuad(object item, in VertexPositionColorTexture tl, in VertexPositionColorTexture tr,
-            in VertexPositionColorTexture bl, in VertexPositionColorTexture br);
-
         [ThreadStatic] private static int[] depthSlots;
 
         // This depth pass uses component-wise MAX blending. Exact repeats give the
@@ -608,60 +634,6 @@ namespace Microsoft.Xna.Framework.Graphics
                 next[id] += length;
             }
             return visible;
-        }
-
-        public static void RecordDepthBatch(object[] items, int count, bool capture, bool skipFlatGround, bool captureShadow,
-            Texture2D upperShadow, Texture2D lowerShadow, float centerY, float magnify, float strength,
-            DepthQuad copy, DepthQuad copyShadow)
-        {
-            for (int index = 0; index < count; index++)
-            {
-                var item = (SpriteBatchItem)items[index];
-                ref var tl = ref item.vertexTL;
-                ref var tr = ref item.vertexTR;
-                ref var bl = ref item.vertexBL;
-                ref var br = ref item.vertexBR;
-                float a = tl.Position.Z, b = tr.Position.Z, c = bl.Position.Z, d = br.Position.Z;
-                if (!(a < 0 || b < 0 || c < 0 || d < 0))
-                    continue;
-
-                if (capture && a < 0 && b < 0 && c < 0 && d < 0)
-                {
-                    if (!skipFlatGround || !FlatDepth(tl.Position, tr.Position, bl.Position, br.Position,
-                        centerY, magnify, strength))
-                        copy(item, in tl, in tr, in bl, in br);
-                    else if (captureShadow && item.Texture != null && (item.Texture == upperShadow || item.Texture == lowerShadow))
-                        copyShadow(item, in tl, in tr, in bl, in br);
-                }
-                tl.Position.Z = MathF.Max(a, 0);
-                tr.Position.Z = MathF.Max(b, 0);
-                bl.Position.Z = MathF.Max(c, 0);
-                br.Position.Z = MathF.Max(d, 0);
-            }
-        }
-
-        private static bool FlatDepth(in Vector3 tl, in Vector3 tr, in Vector3 bl, in Vector3 br,
-            float centerY, float magnify, float strength)
-        {
-            float topDepth = GroundDistance(tl.Y, centerY, magnify, strength);
-            if (MathF.Abs(-2 * tl.Z - topDepth) >= .002f)
-                return false;
-            float rightTopDepth = tr.Y == tl.Y ? topDepth : GroundDistance(tr.Y, centerY, magnify, strength);
-            if (MathF.Abs(-2 * tr.Z - rightTopDepth) >= .002f)
-                return false;
-            float bottomDepth = GroundDistance(bl.Y, centerY, magnify, strength);
-            if (MathF.Abs(-2 * bl.Z - bottomDepth) >= .002f)
-                return false;
-            float rightBottomDepth = br.Y == bl.Y ? bottomDepth : GroundDistance(br.Y, centerY, magnify, strength);
-            return MathF.Abs(-2 * br.Z - rightBottomDepth) < .002f;
-        }
-
-        private static float GroundDistance(float y, float centerY, float magnify, float strength)
-        {
-            float offset = y - centerY;
-            float scale = MathF.Max(magnify + strength * offset / centerY, .2f);
-            float groundY = centerY + offset / scale;
-            return MathF.Max(1 + strength * (centerY - groundY) / centerY, .2f);
         }
 
         public static void ProjectUprightQuad(ref Vector3 tl, ref Vector3 tr, ref Vector3 bl, ref Vector3 br,

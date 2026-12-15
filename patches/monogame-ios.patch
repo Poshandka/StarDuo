@@ -1552,3 +1552,13 @@ diff --git a/MonoGame.Framework/Graphics/SpriteBatcher.cs b/MonoGame.Framework/G
 +        internal int HostedCount { get => _batchItemCount; set => _batchItemCount = value; }
 +#endif
          /// <summary>
+diff --git a/MonoGame.Framework/Audio/SoundEffect.cs b/MonoGame.Framework/Audio/SoundEffect.cs
+--- a/MonoGame.Framework/Audio/SoundEffect.cs
++++ b/MonoGame.Framework/Audio/SoundEffect.cs
+@@ -347,3 +347,5 @@
+-
++
++            if (vorbis || HostedVorbisEffect.IsOgg(stream))
++                return HostedVorbisEffect.Load(stream);
+             return new SoundEffect(stream, vorbis);
+         }

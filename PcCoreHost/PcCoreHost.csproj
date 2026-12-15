@@ -35,6 +35,9 @@
   </PropertyGroup>
   <PropertyGroup Condition="'$(PrecompilePcCore)' == 'true' and '$(PortablePcHost)' != 'true'">
     <DefineConstants>$(DefineConstants);PRECOMPILED_CHECKPOINT_XML</DefineConstants>
+    <!-- Concurrent major marking shortens stop-the-world work on physical
+         devices. Keep the SDK nursery size and honor explicit build overrides. -->
+    <EnableSGenConc Condition="'$(RuntimeIdentifier)' == 'ios-arm64' and '$(EnableSGenConc)' == '' and '$(MtouchEnableSGenConc)' == ''">true</EnableSGenConc>
     <MtouchInterpreter>$(MtouchInterpreter),-StarDuo.GameXmlSerializers</MtouchInterpreter>
   </PropertyGroup>
   <ItemGroup Condition="'$(PrecompilePcCore)' == 'true' and '$(PortablePcHost)' != 'true'">

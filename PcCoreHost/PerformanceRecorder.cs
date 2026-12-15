@@ -11,7 +11,8 @@ internal sealed class PerformanceRecorder
     private readonly LatestBackgroundWrite<Window> writer;
     private readonly long started = Stopwatch.GetTimestamp();
     private readonly bool enabled = NSUserDefaults.StandardUserDefaults.BoolForKey("DmPerformanceRecord") ||
-        LaunchSettings.IntegrationTest &&
+        (LaunchSettings.IntegrationTest ||
+            Environment.GetEnvironmentVariable("STARDUO_ISOLATED_DEVICE_TEST") is "mods" or "mods-missing") &&
         Environment.GetEnvironmentVariable("STARDUO_RECORD_TIMELINE") == "1";
     private readonly int[] gcBaseline = new int[3];
     private ForegroundWindow? foreground;

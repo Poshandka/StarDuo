@@ -6,9 +6,9 @@ using Mono.Cecil.Rocks;
 using StarDuo.ModRuntime;
 using Attr = Mono.Cecil.MethodAttributes;
 
-if (args.Length != 3 || args[0] is not ("instrument" or "render-hooks" or "xml-hooks" or "smapi-hooks" or "harmony" or "audit" or "dump" or "public-key" or "prepared-xml" or "source-symbols"))
+if (args.Length != 3 || args[0] is not ("instrument" or "data-hooks" or "render-hooks" or "xml-hooks" or "smapi-hooks" or "harmony" or "audit" or "dump" or "public-key" or "prepared-xml" or "source-symbols"))
 {
-    Console.Error.WriteLine("Usage: AssemblyPreparation instrument|render-hooks|xml-hooks|smapi-hooks|harmony|source-symbols <input assembly> <output file> | audit <game assembly> <framework assembly>");
+    Console.Error.WriteLine("Usage: AssemblyPreparation instrument|data-hooks|render-hooks|xml-hooks|smapi-hooks|harmony|source-symbols <input assembly> <output file> | audit <game assembly> <framework assembly>");
     return 64;
 }
 var source = Path.GetFullPath(args[1]);
@@ -101,13 +101,17 @@ if ((module.Attributes & ModuleAttributes.ILOnly) == 0)
     throw new NotSupportedException("Only fully managed IL assemblies may be prepared.");
 var prepared = 0;
 var skipped = new List<string>();
-if (args[0] is "instrument" or "render-hooks" or "xml-hooks" or "smapi-hooks")
+if (args[0] is "instrument" or "data-hooks" or "render-hooks" or "xml-hooks" or "smapi-hooks")
 {
     // Prepare only the specific entry points that mods need in platform
     // assemblies. Require all of them when the input framework changes.
     HashSet<string>? selectedHooks = args[0] == "instrument" ? null : (args[0], assembly.Name.Name) switch
     {
+        ("data-hooks", "StardewValley.GameData") => [
+            "System.Boolean StardewValley.GameData.PlantableRule::ShouldApplyWhen(System.Boolean)"
+        ],
         ("render-hooks", "MonoGame.Framework") => [
+            "System.Void Microsoft.Xna.Framework.Audio.Cue::Play()",
             "System.Void Microsoft.Xna.Framework.Graphics.GraphicsDevice::PlatformClear(Microsoft.Xna.Framework.Graphics.ClearOptions,Microsoft.Xna.Framework.Vector4,System.Single,System.Int32)",
             "System.Void Microsoft.Xna.Framework.Graphics.GraphicsDevice::ApplyRenderTargets(Microsoft.Xna.Framework.Graphics.RenderTargetBinding[])",
             "System.Void Microsoft.Xna.Framework.Graphics.GraphicsDevice::Present()",
@@ -162,7 +166,15 @@ if (args[0] is "instrument" or "render-hooks" or "xml-hooks" or "smapi-hooks")
         PrepareTabletUiScale(module, options);
     if (selectedHooks is null && module.GetType("StardewValley.Game1") is { } game)
     {
+        // Route the stock preferences through the same validation profile as
+        // the saves. Keep the game's subdirectory and create-if-needed logic.
+        var getData = module.GetType("StardewValley.Program").Methods
+            .Single(m => m.Name == "GetAppDataFolder" && m.Parameters.Count == 2);
+        var folderCall = getData.Body.Instructions.Single(i => i.OpCode == OpCodes.Call
+            && i.Operand is MethodReference { FullName: "System.String System.Environment::GetFolderPath(System.Environment/SpecialFolder)" });
+        folderCall.Operand = module.ImportReference(typeof(ProfilePaths).GetMethod(nameof(ProfilePaths.GetFolderPath))!);
         ToolbarHoverPreparation.Prepare(game);
+        ConstructorSites.Prepare(module);
         MenuTextPreparation.Prepare(game);
     }
     if (selectedHooks is null && module.GetType("StardewValley.SaveGame") is { } saveGame)
@@ -173,6 +185,7 @@ if (args[0] is "instrument" or "render-hooks" or "xml-hooks" or "smapi-hooks")
         PrepareDebrisCapacity(module, farmer);
     if (selectedHooks is null && module.GetType("StardewValley.Debris") is { } debris)
         PrepareDebrisTargets(module, debris);
+    if (selectedHooks is null) GeodePreviewPreparation.Prepare(module);
     if (selectedHooks is null && module.GetType("Netcode.AbstractNetEvent1`1") is { } netEvent)
         PrepareEmptyEventPoll(netEvent);
     if (selectedHooks is null && module.GetType("StardewValley.NPC") is { } npc)
@@ -195,12 +208,17 @@ if (args[0] is "instrument" or "render-hooks" or "xml-hooks" or "smapi-hooks")
     var compilerGeneratedConstructor = module.ImportReference(typeof(System.Runtime.CompilerServices.CompilerGeneratedAttribute).GetConstructor(Type.EmptyTypes));
     HashSet<string> constructorHooks = selectedHooks is null && assembly.Name.Name == "Stardew Valley"
         ? [
+            "System.Void StardewValley.Menus.PondQueryMenu::.ctor(StardewValley.Buildings.FishPond)",
+            "System.Void StardewValley.Menus.AnimalQueryMenu::.ctor(StardewValley.FarmAnimal)",
+            "System.Void StardewValley.Menus.CollectionsPage::.ctor(System.Int32,System.Int32,System.Int32,System.Int32)",
+            "System.Void StardewValley.Menus.BobberBar::.ctor(System.String,System.Single,System.Boolean,System.Collections.Generic.List`1<System.String>,System.String,System.Boolean,System.String,System.Boolean)",
             "System.Void StardewValley.Menus.InventoryPage::.ctor(System.Int32,System.Int32,System.Int32,System.Int32)",
             "System.Void StardewValley.Menus.LetterViewerMenu::.ctor(System.String,System.String,System.Boolean)",
             "System.Void StardewValley.Menus.LoadGameMenu/SaveFileSlot::.ctor(StardewValley.Menus.LoadGameMenu,StardewValley.Farmer,System.Nullable`1<System.Int32>)",
             "System.Void StardewValley.Friendship::.ctor()",
             "System.Void StardewValley.FarmerTeam::.ctor()",
             "System.Void StardewValley.Locations.Mountain::.ctor(System.String,System.String)",
+            ConstructorSites.JunimoConstructor,
         ]
         : [];
     var nonInstanced = module.GetType("StardewValley.NonInstancedStatic");
@@ -227,6 +245,8 @@ if (args[0] is "instrument" or "render-hooks" or "xml-hooks" or "smapi-hooks")
             prepared++;
         }
     }
+    if (selectedHooks is null && assembly.Name.Name == "Stardew Valley")
+        MonsterScanPreparation.Prepare(module);
     if (selectedHooks is { Count: > 0 })
         throw new MissingMethodException("Missing managed detour entry points: " + string.Join(", ", selectedHooks));
     if (constructorHooks.Count > 0)
@@ -260,6 +280,7 @@ else
     cursor.OpCode = OpCodes.Ldarg_0;
     update.Body.GetILProcessor().InsertAfter(cursor, Instruction.Create(OpCodes.Call, originalSource));
     HarmonyOriginalBodies.ForwardUnmodifiedBodies(module, creator);
+    HarmonyOriginalBodies.PrepareTranspiledLoops(module);
     HarmonyOriginalBodies.ExposeOriginalInstructions(module);
     HarmonyOriginalBodies.UseOriginalReversePatchSource(module);
     HarmonyOriginalBodies.GuardConstructorPatches(module, update);
@@ -280,7 +301,7 @@ else
     identifiable.Body = new MethodBody(identifiable);
     var identityIl = identifiable.Body.GetILProcessor();
     identityIl.Emit(OpCodes.Ldarg_0);identityIl.Emit(OpCodes.Ret);
-    prepared = 7;
+    prepared = 8;
 }
 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
 var temporary = target + ".preparing";
@@ -288,6 +309,18 @@ if (args[0] == "render-hooks")
     assembly.Write(temporary, new WriterParameters { DeterministicMvid = true, Timestamp = 0 });
 else
     assembly.Write(temporary);
+// Validate the serialized metadata before publishing the prepared game. A
+// malformed optional parameter can abort iOS before a managed catch can run.
+if (args[0] == "instrument" && assembly.Name.Name == "Stardew Valley")
+{
+    using var saved = ModuleDefinition.ReadModule(temporary);
+    var roll = saved.GetType("StardewValley.Utility")?.Methods.SingleOrDefault(m => m.Name == "__StarDuo_RollPreview");
+    var icon = saved.GetType("StardewValley.Object")?.Methods.SingleOrDefault(m => m.Name == "__StarDuo_RefreshPreview");
+    if ((roll != null || icon != null) && (roll is not { IsPrivate: true, IsStatic: true, Parameters.Count: 1 } ||
+        icon is not { IsPrivate: true, IsStatic: false, Parameters.Count: 5 } ||
+        roll.Parameters.Concat(icon.Parameters).Any(p => p.IsOptional || p.HasDefault || p.HasConstant)))
+        throw new InvalidDataException("Invalid preview delegate signature or parameter defaults.");
+}
 File.Move(temporary, target, overwrite: true);
 // Check the rewritten call sites themselves, including wrapped original bodies.
 object? debrisSites = null;
@@ -297,14 +330,38 @@ if (args[0] == "instrument" && assembly.Name.Name == "Stardew Valley")
         .Sum(m => m.Body.Instructions.Count(i => i.OpCode == OpCodes.Call && i.Operand is MethodReference call
             && call.DeclaringType.FullName == owner.FullName && call.Name == name)) ?? 0;
     debrisSites = new {
-        capacity = Sites("StardewValley.Farmer",typeof(DebrisCapacity),nameof(DebrisCapacity.KnownFull)),
-        collector = Sites("StardewValley.Debris",typeof(DebrisCapacity),nameof(DebrisCapacity.GetSingleFarmer)),
+        capacity = Sites("StardewValley.Farmer",typeof(DebrisCapacity),nameof(DebrisCapacity.KnownFullFrom)),
+        collector = Sites("StardewValley.Debris",typeof(DebrisCapacity),nameof(DebrisCapacity.GetSingleFarmer))
+            + Sites("StardewValley.Debris",typeof(DebrisCapacity),nameof(DebrisCapacity.GetSingleFarmerAt)),
+        centre = Sites("StardewValley.Debris",typeof(DebrisCapacity),nameof(DebrisCapacity.TryCentre)),
         bounds = Sites("StardewValley.Debris",typeof(DebrisCapacity),nameof(DebrisCapacity.CheckChunkBounds)),
         resting = Sites("StardewValley.Debris",typeof(DebrisCapacity),nameof(DebrisCapacity.TryGetRestingTile)),
         position = Sites("StardewValley.Network.NetPosition",typeof(ManagedDetours),"get_PositionReadUnmodified")
     };
 }
-Console.WriteLine(JsonSerializer.Serialize(new { Source = source, Target = target, Prepared = prepared, Skipped = skipped, debrisSites }, new JsonSerializerOptions { WriteIndented = true }));
+// Some upstream targets ship both OAL and OpenAL sources, but compile just one.
+// Count the calls in the framework we actually package, never in a source list.
+object? audioSites = null;
+if (args[0] == "render-hooks" && assembly.Name.Name == "MonoGame.Framework")
+{
+    const string audio = "Microsoft.Xna.Framework.Audio.";
+    int Calls(string type, string method, string owner, string callee) =>
+        module.GetType(audio + type)?.Methods.Where(m => m.HasBody && m.Name == method)
+            .Sum(m => m.Body.Instructions.Count(i => i.Operand is MethodReference t &&
+                t.Name == callee && t.DeclaringType.FullName == owner)) ?? 0;
+    int Timings(string method, string type = "SoundEffectInstance") =>
+        Calls(type, method, "Microsoft.Xna.Framework.HostedTimeline", "EndSourceStage");
+    audioSites = new {
+        effectSlot = Calls("SoundEffectInstancePool", "GetInstance", audio + "HostedVoicePool", "EffectSlot"),
+        effectBuffer = Calls("SoundEffectInstance", "PlatformPlay", "Microsoft.Xna.Framework.HostedTimeline", "RecordEffectBuffer"),
+        reserve = Calls("OpenALSoundController", "ReserveSource", audio + "HostedVoicePool", "Take"),
+        recycle = Calls("OpenALSoundController", "RecycleSource", audio + "HostedVoicePool", "Return"),
+        play = Timings("PlatformPlay"), free = Timings("FreeSource"),
+        queue = Timings("QueueBuffer"), unqueue = Timings("UnqueueProcessedBuffers"),
+        update = Timings("PlatformUpdateQueue"), release = Timings("RecycleSource", "OpenALSoundController")
+    };
+}
+Console.WriteLine(JsonSerializer.Serialize(new { Source = source, Target = target, Prepared = prepared, Skipped = skipped, debrisSites, audioSites }, new JsonSerializerOptions { WriteIndented = true }));
 return 0;
 
 static void PrepareMovieInvitation(ModuleDefinition module, TypeDefinition npc)
@@ -357,13 +414,28 @@ static void PrepareEmptyEventPoll(TypeDefinition netEvent)
         || next.Next.Next.Next?.Operand is not Instruction dispatched || dispatched.OpCode != OpCodes.Ldloc_0
         || dispatched.Next?.OpCode.Code is not (Code.Brfalse or Code.Brfalse_S) || dispatched.Next.Operand != code[^1])
         return;
-    var count = code.Select(i => i.Operand).OfType<MethodReference>().FirstOrDefault(m =>
-        m.Name == "get_Count" && m.DeclaringType.FullName == list.FullName && !m.HasParameters);
-    if (count == null) return;
+    if (!code.Any(i => i.Operand is MethodReference { Name: "get_Count", HasParameters: false } m &&
+        m.DeclaringType.FullName == list.FullName)) return;
+    // On arm64 the shared generic Poll<T> pays a runtime lookup on every
+    // List<EventRecording<T>>.Count, even for an empty queue. Call through
+    // the non-generic collection slot on the stock List only. A replacement
+    // list may reimplement ICollection.Count, so use the original loop for
+    // any subclass. Never cache a count across two polls (including reentry).
+    var module = poll.Module;
+    var count = module.ImportReference(typeof(System.Collections.ICollection).GetProperty("Count")!.GetMethod!);
     var il = poll.Body.GetILProcessor();
     var original = code[0];
+    var queue = new VariableDefinition(list);
+    poll.Body.Variables.Add(queue);
     il.InsertBefore(original, il.Create(OpCodes.Ldarg_0));
     il.InsertBefore(original, il.Create(OpCodes.Ldfld, incoming));
+    il.InsertBefore(original, il.Create(OpCodes.Stloc, queue));
+    il.InsertBefore(original, il.Create(OpCodes.Ldloc, queue));
+    il.InsertBefore(original, il.Create(OpCodes.Callvirt, module.ImportReference(typeof(object).GetMethod("GetType")!)));
+    il.InsertBefore(original, il.Create(OpCodes.Ldtoken, list));
+    il.InsertBefore(original, il.Create(OpCodes.Call, module.ImportReference(typeof(Type).GetMethod("GetTypeFromHandle")!)));
+    il.InsertBefore(original, il.Create(OpCodes.Bne_Un_S, original));
+    il.InsertBefore(original, il.Create(OpCodes.Ldloc, queue));
     il.InsertBefore(original, il.Create(OpCodes.Callvirt, count));
     il.InsertBefore(original, il.Create(OpCodes.Brtrue_S, original));
     il.InsertBefore(original, il.Create(OpCodes.Ret));
@@ -372,7 +444,7 @@ static void PrepareEmptyEventPoll(TypeDefinition netEvent)
 
 static void PrepareDebrisCapacity(ModuleDefinition module, TypeDefinition farmer)
 {
-    var reject = module.ImportReference(typeof(DebrisCapacity).GetMethod(nameof(DebrisCapacity.KnownFull))!);
+    var reject = module.ImportReference(typeof(DebrisCapacity).GetMethod(nameof(DebrisCapacity.KnownFullFrom))!);
     foreach (var method in farmer.Methods.Where(m => m.Name == "couldInventoryAcceptThisItem" && m.HasBody))
     {
         bool byItem = method.Parameters.Count == 1 && method.Parameters[0].ParameterType.FullName == "StardewValley.Item";
@@ -388,6 +460,10 @@ static void PrepareDebrisCapacity(ModuleDefinition module, TypeDefinition farmer
             || gate?.OpCode != OpCodes.Brfalse || gate.Next?.OpCode != OpCodes.Ldc_I4
             || !Equals(gate.Next.Operand, 1) || gate.Next.Next?.OpCode != OpCodes.Ret
             || loop == null || loop != gate.Next.Next.Next || loop.OpCode != OpCodes.Ldc_I4 || !Equals(loop.Operand, 0)
+            || loop.Next?.OpCode != OpCodes.Stloc || loop.Next.Operand is not VariableDefinition cursor
+            || cursor.VariableType.MetadataType != MetadataType.Int32 || loop.Next.Next?.OpCode != OpCodes.Br
+            || loop.Next.Next.Operand is not Instruction condition || condition.OpCode != OpCodes.Ldloc
+            || condition.Operand != cursor || body.Count(op => op.Operand == loop) != 1
             || body[^2].OpCode != OpCodes.Ldc_I4 || !Equals(body[^2].Operand, 0) || body[^1].OpCode != OpCodes.Ret)
         {
             method.Body.OptimizeMacros();
@@ -400,8 +476,16 @@ static void PrepareDebrisCapacity(ModuleDefinition module, TypeDefinition farmer
         il.InsertBefore(loop, il.Create(OpCodes.Ldloc, id));
         il.InsertBefore(loop, il.Create(byItem ? OpCodes.Ldarg_1 : OpCodes.Ldnull));
         il.InsertBefore(loop, il.Create(byItem ? OpCodes.Ldc_I4_0 : OpCodes.Ldarg_2));
+        // Preserve both stock predicates. Only the initial index changes;
+        // uncertain inputs still begin at zero, and the original loop checks
+        // its upper bound before accessing any slot.
+        var firstSlot = new VariableDefinition(module.TypeSystem.Int32);
+        method.Body.Variables.Add(firstSlot);
+        il.InsertBefore(loop, il.Create(OpCodes.Ldloca, firstSlot));
         il.InsertBefore(loop, il.Create(OpCodes.Call, reject));
         il.InsertBefore(loop, il.Create(OpCodes.Brtrue, body[^2]));
+        loop.OpCode = OpCodes.Ldloc;
+        loop.Operand = firstSlot;
         method.Body.OptimizeMacros();
     }
 }
@@ -413,6 +497,7 @@ static void PrepareDebrisTargets(ModuleDefinition module, TypeDefinition debris)
     if (update == null || position == null) return;
     var center = update.Body.Instructions.SingleOrDefault(i => i.Operand is MethodReference m && m.FullName == position.FullName);
     if (center == null) return;
+    DebrisPresencePreparation.Insert(update);
     PrepareSingleCollector(module, debris, update, center);
 
     // The shrink list enumerator skips null slots. Count exactly those elements
@@ -435,7 +520,44 @@ static void PrepareDebrisTargets(ModuleDefinition module, TypeDefinition debris)
     count.Previous.Previous.OpCode = OpCodes.Nop;
     count.Previous.OpCode = OpCodes.Nop; count.Previous.Operand = null;
     count.OpCode = OpCodes.Ldloc; count.Operand = size;
+    RemoveEmptyChunkFinally(position);
+    SingleChunkPreparation.Insert(position);
     position.Body.OptimizeMacros();
+}
+
+// The concrete NetObjectShrinkList<Chunk> enumerator only clears locals on
+// MoveNext. Its Dispose is a bare ret, but the constrained interface call and
+// EH region run on every centre calculation (often twice for a single drop).
+// Keep the original traversal and every live position read, including pauses.
+static void RemoveEmptyChunkFinally(MethodDefinition position)
+{
+    var body = position.Body;
+    if (body.ExceptionHandlers.Count != 1) return;
+    var handler = body.ExceptionHandlers[0];
+    var start = handler.HandlerStart;
+    var exit = start?.Previous;
+    if (handler.HandlerType != ExceptionHandlerType.Finally || handler.TryEnd != start ||
+        start?.OpCode != OpCodes.Ldloca_S || start.Operand is not VariableDefinition local ||
+        exit?.OpCode.Code is not (Code.Leave or Code.Leave_S) || exit.Operand != handler.HandlerEnd ||
+        start.Next?.OpCode != OpCodes.Constrained || start.Next.Operand is not GenericInstanceType iterator ||
+        iterator.FullName != local.VariableType.FullName ||
+        iterator.FullName != "Netcode.NetObjectShrinkList`1/Enumerator<StardewValley.Chunk>" ||
+        start.Next.Next?.OpCode != OpCodes.Callvirt || start.Next.Next.Operand is not MethodReference
+            { FullName: "System.Void System.IDisposable::Dispose()" } ||
+        start.Next.Next.Next?.OpCode != OpCodes.Endfinally || start.Next.Next.Next.Next != handler.HandlerEnd)
+        return;
+    var type = iterator.Resolve();
+    if (type == null || type.Module != position.Module || !type.IsValueType) return;
+    var methods = type.Methods.Where(m => m.Name == "Dispose" ||
+        m.Overrides.Any(o => o.FullName == "System.Void System.IDisposable::Dispose()")).ToArray();
+    if (methods.Length != 1 || methods[0] is not { IsPublic: true, IsStatic: false,
+        IsFinal: true, IsVirtual: true, HasParameters: false, HasBody: true } dispose ||
+        dispose.Body.Instructions.Count != 1 || dispose.Body.Instructions[0].OpCode != OpCodes.Ret) return;
+
+    body.ExceptionHandlers.Clear();
+    exit.OpCode = OpCodes.Br;
+    var il = body.GetILProcessor();
+    while (exit.Next != handler.HandlerEnd) il.Remove(exit.Next);
 }
 
 // Only the ordinary, unowned search reads this centre a second time. Keep
@@ -476,7 +598,15 @@ static void PrepareSingleCollector(ModuleDefinition module, TypeDefinition debri
         void Add(Instruction ins) => il.InsertBefore(anchor, ins);
         Add(il.Create(OpCodes.Ldarg_0));
         Add(il.Create(OpCodes.Ldarg_2));
-        Add(il.Create(OpCodes.Call, module.ImportReference(typeof(DebrisCapacity).GetMethod(nameof(DebrisCapacity.GetSingleFarmer))!)));
+        bool checkPosition = PreparedEntry.SupportsDrops(module);
+        if (checkPosition)
+            foreach (string axis in new[] { "X", "Y" })
+            {
+                Add(il.Create(OpCodes.Ldloca, position));
+                Add(il.Create(OpCodes.Ldfld, new FieldReference(axis, module.TypeSystem.Single, position.VariableType)));
+            }
+        Add(il.Create(OpCodes.Call, module.ImportReference(typeof(DebrisCapacity).GetMethod(
+            checkPosition ? nameof(DebrisCapacity.GetSingleFarmerAt) : nameof(DebrisCapacity.GetSingleFarmer))!)));
         Add(il.Create(OpCodes.Castclass, finder.ReturnType));
         Add(il.Create(OpCodes.Stloc, farmer));
         Add(il.Create(OpCodes.Ldloc, farmer));

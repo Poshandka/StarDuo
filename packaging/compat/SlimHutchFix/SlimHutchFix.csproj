@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+ <PropertyGroup>
+  <AssemblyName>SlimHutchFix</AssemblyName><TargetFramework>net6.0</TargetFramework>
+  <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
+  <ResolveAssemblyWarnOrErrorOnTargetArchitectureMismatch>None</ResolveAssemblyWarnOrErrorOnTargetArchitectureMismatch>
+ </PropertyGroup>
+ <ItemGroup>
+  <Reference Include="StardewValley.GameData" HintPath="$(Game)/StardewValley.GameData.dll" Private="false"/>
+  <Reference Include="StardewModdingAPI" HintPath="$(Smapi)/StardewModdingAPI.dll" Private="false"/>
+  <Reference Include="SMAPI.Toolkit.CoreInterfaces" HintPath="$(Smapi)/SMAPI.Toolkit.CoreInterfaces.dll" Private="false"/>
+  <Reference Include="Stardew Valley" HintPath="$(Game)/Stardew Valley.dll" Private="false"/>
+  <Reference Include="MonoGame.Framework" HintPath="$(Game)/MonoGame.Framework.dll" Private="false"/>
+ </ItemGroup>
+ <ItemGroup><None Update="manifest.json" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
+</Project>

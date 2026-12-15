@@ -330,6 +330,7 @@ static void action(NSString *name,int64_t argument) {
     if(actionCallback)actionCallback(name.UTF8String,argument);
 }
 void starduo_native_action(const char *name,int64_t argument){action([NSString stringWithUTF8String:name],argument);}
+BOOL starduo_moving_item(void){return [currentSnapshot[@"stardew.moveIt.active"] boolValue];}
 int starduo_native_pointer_mode(void){return [currentSnapshot[@"stardew.touch.mode"] intValue];}
 NSDictionary *starduo_native_world_test_state(void) {
     NSMutableDictionary *state=[NSMutableDictionary new];
@@ -773,12 +774,32 @@ static UIMenu *farmHelpersMenu(void) {
     }];
     return [UIMenu menuWithTitle:@"农场辅助" image:[UIImage systemImageNamed:@"leaf"] identifier:nil options:0 children:@[rows]];
 }
+static UIMenu *moveItMenu(void) {
+    // Resolve toggles and undo availability on each open, including gamepad changes.
+    UIDeferredMenuElement *rows=[UIDeferredMenuElement elementWithUncachedProvider:^(void (^complete)(NSArray<UIMenuElement *> *)) {
+        BOOL moving=[currentSnapshot[@"stardew.moveIt.active"] boolValue];
+        BOOL allowed=![currentSnapshot[@"stardew.helper.busy"] boolValue] && [currentSnapshot[@"stardew.helper.available"] boolValue];
+        BOOL enabled=allowed || moving;
+        complete(@[
+            farmAction(moving?@"取消搬移":@"开始搬移",@"stardew_move_it",@"stardew.moveIt.active",enabled),
+            farmAction(@"框选多件",@"stardew_move_multi",@"stardew.moveIt.multi",enabled),
+            farmAction(@"复制模式",@"stardew_move_copy",@"stardew.moveIt.copy",enabled),
+            farmAction(@"连续搬移",@"stardew_move_repeat",@"stardew.moveIt.repeat",enabled),
+            farmAction(@"撤销上次搬移",@"stardew_move_undo",nil,allowed && [currentSnapshot[@"stardew.moveIt.undo"] boolValue]),
+            farmAction(@"选区历史",@"stardew_move_history",nil,enabled)
+        ]);
+    }];
+    return [UIMenu menuWithTitle:@"搬移物品" image:[UIImage systemImageNamed:@"arrow.up.and.down.and.arrow.left.and.right"]
+                      identifier:@"stardew.moveIt.menu" options:0 children:@[rows]];
+}
 - (void)refreshMenu {
     NSInteger flags=([currentSnapshot[@"stardew.mods.chests"] boolValue]?1:0)|([currentSnapshot[@"stardew.mods.info"] boolValue]?2:0)|([currentSnapshot[@"stardew.ready"] boolValue]?4:0);
     BOOL hideLandscape=[NSUserDefaults.standardUserDefaults boolForKey:@"StarDuo.HideLandscapePad"];
     if(!self.portrait)flags|=8;if(hideLandscape)flags|=16;
     NSInteger radiance=[currentSnapshot[@"stardew.mods.radiance"] integerValue];
-    flags|=radiance<<5;
+    BOOL hasMoveIt=[currentSnapshot[@"stardew.moveIt.available"] boolValue];
+    if(hasMoveIt)flags|=32;
+    flags|=radiance<<6;
     if(flags==self.menuState)return;self.menuState=flags;__weak typeof(self) weak=self;
     NSMutableArray *entries=[NSMutableArray new];
     if(!self.portrait){
@@ -788,6 +809,7 @@ static UIMenu *farmHelpersMenu(void) {
         [entries addObject:toggle];
         [entries addObject:farmHelpersMenu()];
     }
+    if(hasMoveIt)[entries addObject:moveItMenu()];
     [entries addObject:[UIAction actionWithTitle:@"按键布局与慢走区域" image:[UIImage systemImageNamed:@"gamecontroller"] identifier:nil handler:^(UIAction *a){[weak editControls];}]];
     [entries addObject:[UIAction actionWithTitle:@"手柄按键映射" image:[UIImage systemImageNamed:@"arrow.left.arrow.right"] identifier:nil handler:^(UIAction *a){
         if(weak)starduo_controller_mapping_editor((__bridge void *)weak);

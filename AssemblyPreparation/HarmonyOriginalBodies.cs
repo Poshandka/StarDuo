@@ -4,6 +4,25 @@ using StarDuo.ModRuntime;
 
 internal static class HarmonyOriginalBodies
 {
+    internal static void PrepareTranspiledLoops(ModuleDefinition module)
+    {
+        var make = module.GetType("MonoMod.Utils.DMDEmitDynamicMethodGenerator")
+            .Methods.Single(m => m.Name == "GenerateCore");
+        var emit = make.Body.Instructions.Single(i => i.OpCode == OpCodes.Call &&
+            i.Operand is MethodReference { Name: "Generate", DeclaringType.FullName: "MonoMod.Utils._DMDEmit" });
+        var il = make.Body.GetILProcessor();
+        if (emit.Previous.Operand is not VariableDefinition { VariableType.FullName: "System.Reflection.Emit.ILGenerator" } ilVar ||
+            emit.Previous.Previous.Operand is not VariableDefinition { VariableType.FullName: "System.Reflection.Emit.DynamicMethod" } dm ||
+            emit.Previous.Previous.Previous.OpCode != OpCodes.Ldarg_1)
+            throw new InvalidOperationException("Unexpected Harmony DynamicMethod emitter.");
+        var first = emit.Previous.Previous.Previous;
+        il.InsertBefore(first, il.Create(OpCodes.Ldloc, dm));
+        il.InsertBefore(first, il.Create(OpCodes.Ldloc, ilVar));
+        il.InsertBefore(first, il.Create(OpCodes.Ldarg_1));
+        il.InsertBefore(first, il.Create(OpCodes.Call, module.ImportReference(
+            typeof(TranspiledLoops).GetMethod(nameof(TranspiledLoops.Prepare))!)));
+    }
+
     internal static void UseOriginalReversePatchSource(ModuleDefinition module)
     {
         var reverse = module.GetType("HarmonyLib.PatchFunctions").Methods.Single(method => method.Name == "ReversePatch");

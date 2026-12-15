@@ -33,7 +33,35 @@ public static class SpaceCoreCompatibility
         location.Operand = module.ImportReference(typeof(SpaceCoreCompatibility).GetMethod(nameof(SourceAssemblyLocation))!);
         AllowCheckpointOnlySaves(module);
         PrepareSerializationPath(module);
+        IdentifySerializationProvider(module);
         return true;
+    }
+
+    // PyTK Lite uses the original UniqueID but only implements texture
+    // features. Leave every other registry check and serializer intact.
+    private static void IdentifySerializationProvider(ModuleDefinition module)
+    {
+        var ctor = module.GetType("SpaceCore.Framework.SerializerManager")?.Methods
+            .SingleOrDefault(m => m.IsConstructor && !m.IsStatic && m.HasBody);
+        var check = ctor?.Body.Instructions.SingleOrDefault(i =>
+            i.OpCode == OpCodes.Callvirt && i.Operand is MethodReference
+                { Name: "IsLoaded", DeclaringType.FullName: "StardewModdingAPI.IModRegistry", Parameters.Count: 1 }
+            && i.Previous?.Operand is "Platonymous.Toolkit"
+            && i.Next?.OpCode == OpCodes.Stfld && i.Next.Operand is FieldReference { Name: "HasPyTk" });
+        if (check == null) return;
+        check.OpCode = OpCodes.Call;
+        check.Operand = module.ImportReference(typeof(SpaceCoreCompatibility).GetMethod(nameof(HasPyTkSerializer))!);
+    }
+
+    public static bool HasPyTkSerializer(IModRegistry registry, string id)
+    {
+        if (!registry.IsLoaded(id)) return false;
+        if (id != "Platonymous.Toolkit" || registry.Get(id) is not IModMetadata { Mod: { } mod })
+            return true;
+        var type = mod.GetType();
+        return type.FullName != "PyTKLite.PyTKLiteMod"
+            || type.Module.ModuleVersionId != new Guid("ae1bf380-4d1b-4953-87ed-4d730ae84297")
+            || type.Assembly.GetType("PyTK.PyTKMod") != null;
     }
 
     private static void AllowCheckpointOnlySaves(ModuleDefinition module)

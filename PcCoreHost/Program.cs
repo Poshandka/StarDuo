@@ -151,11 +151,18 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
                 NSSearchPathDomain.User).First().Path!, deviceProfile);
             var reports = Path.Combine(documentRoot, "TestResults");
             Directory.CreateDirectory(reports);
-            Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", Path.Combine(documentRoot, "Data"));
+            // On iOS SpecialFolder.ApplicationData may already be cached before
+            // XDG_CONFIG_HOME is set. Keep the game and SMAPI on the same test root.
+            string profileData = Path.Combine(documentRoot, "Data");
+            Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", profileData);
+            AppContext.SetData("StarDuo.IsolatedAppData", profileData);
 #if PRECOMPILED_PC_CORE
             var saves=Path.Combine(documentRoot,"Data","StardewValley","Saves");
             Directory.CreateDirectory(saves);
             MobileCheckpoint.TestSaveRoot=saves+Path.DirectorySeparatorChar;
+#if STARDUO_NATIVE_UI
+            IsolatedGcTrace.Prepare(reports);
+#endif
 #endif
             Environment.SetEnvironmentVariable("STARDUO_VALIDATION_DIRECTORY", reports);
             if (Environment.GetEnvironmentVariable("STARDUO_REMOTE_TEST_REPORT") == "documents")
@@ -167,6 +174,12 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
         report["smapiVerified"] = false;
         report["runtimeStrategy"] = RuntimeProfile.Strategy;
         report["aotProfile"] = RuntimeProfile.Name;
+        report["interpreterPolicy"] = Environment.GetEnvironmentVariable("MONO_INTERPRETER_OPTIONS") switch
+        {
+            "-tiering" => "first-use",
+            null or "" => "default",
+            _ => "custom"
+        };
         report["corlibProbeMs"] = null;
         statusView = new UITextView { Editable = false, Hidden = true };
         loading = new StartupLoadingController();
@@ -187,6 +200,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
             ? (float)windowScene.Screen.Scale : 0f;
         NativeLauncher.ConfigurePaths(documentRoot, Environment.GetEnvironmentVariable("DM_SAVE")!);
         Window = new UIWindow(windowScene) { RootViewController = loading };
+        ModWebLinks.Configure(() => Window, documentRoot, deviceProfile != null);
         Window.MakeKeyAndVisible();
 #if STARDUO_NATIVE_UI
         SetPlayingOrientation(0,Window.Handle);
@@ -637,8 +651,12 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
 #endif
             game.Components.Add(new FrameMonitor(game, this));
 #if PRECOMPILED_PC_CORE
-            StarDuo.ModRuntime.DebrisCapacity.Reject = DebrisInventory.Reject;
+            GeodePreviewDraw.Install();
+            StarDuo.ModRuntime.DebrisCapacity.IsPlainMineStone = DebrisInventory.IsPlainMineStone;
+            StarDuo.ModRuntime.DebrisCapacity.BindInventory(DebrisInventory.Reject, DebrisInventory.RejectFrom);
             StarDuo.ModRuntime.DebrisCapacity.SingleFarmer = DebrisInventory.SingleFarmer;
+            StarDuo.ModRuntime.DebrisCapacity.SingleFarmerAt = DebrisInventory.SingleFarmerAt;
+            StarDuo.ModRuntime.DebrisCapacity.ReadCentre = DebrisBounds.TryCentre;
             StarDuo.ModRuntime.DebrisCapacity.ChunkBounds = DebrisBounds.Check;
             StarDuo.ModRuntime.DebrisCapacity.RestingTile = DebrisBounds.TryGetRestingTile;
             if (LaunchSettings.NativeUi)
@@ -805,6 +823,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
                 owner.report["gameStartToFirstFrameMilliseconds"] = Math.Round(Stopwatch.GetElapsedTime(owner.gameStarted).TotalMilliseconds, 2);
             }
 #if PRECOMPILED_PC_CORE
+            GeodePreviewDraw.EndFrame();
             var location = StardewValley.Game1.currentLocation;
             string phase = !MobileWorld.Ready ? "loading" :
                 StardewValley.Game1.fadeToBlack || StardewValley.Game1.locationRequest != null ? "transition" :

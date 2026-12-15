@@ -1,0 +1,100 @@
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+using Mono.Cecil.Rocks;
+
+// Do not move a base call into DynamicMethod or make an uninitialized
+// instance visible to a prefix.
+internal static class ConstructorSites
+{
+    internal const string JunimoConstructor =
+        "System.Void StardewValley.Characters.Junimo::.ctor(Microsoft.Xna.Framework.Vector2,System.Int32,System.Boolean)";
+
+    internal static void Prepare(ModuleDefinition module)
+    {
+        PrepareJunimoExit(module.GetType("StardewValley.Characters.Junimo").Methods
+            .Single(m => m.FullName == JunimoConstructor));
+
+        var monster = module.GetType("StardewValley.Monsters.Monster");
+        var delegating = monster.Methods.Single(m => m.IsConstructor && m.FullName ==
+            "System.Void StardewValley.Monsters.Monster::.ctor(System.String,Microsoft.Xna.Framework.Vector2)");
+        var first = delegating.Body.Instructions[0];
+        if (first.OpCode != OpCodes.Ldarg_0 || first.Next.OpCode != OpCodes.Ldarg_1 ||
+            first.Next.Next.OpCode != OpCodes.Ldarg_2 || first.Next.Next.Next.Next.Operand is not MethodReference
+            { Name: ".ctor", DeclaringType.FullName: "StardewValley.Monsters.Monster" })
+            throw new InvalidOperationException("Unexpected monster constructor delegation.");
+        var select = new MethodDefinition("StarDuoMonsterName", MethodAttributes.Private | MethodAttributes.Static,
+            module.TypeSystem.String);
+        monster.Methods.Add(select);
+        CopyParameters(delegating, select);
+        var il = select.Body.GetILProcessor();
+        il.Emit(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Ret);
+        il = delegating.Body.GetILProcessor();
+        il.InsertBefore(first, il.Create(OpCodes.Ldarg_1));
+        il.InsertBefore(first, il.Create(OpCodes.Ldarg_2));
+        il.InsertBefore(first, il.Create(OpCodes.Call, select));
+        il.InsertBefore(first, il.Create(OpCodes.Starg, delegating.Parameters[0]));
+
+        var menu = module.GetType("StardewValley.Menus.ItemGrabMenu");
+        var ctor = menu.Methods.Single(m => m.IsConstructor && m.Parameters.Count == 18 &&
+            m.Parameters.Any(p => p.Name == "sourceItem" && p.ParameterType.FullName == "StardewValley.Item"));
+        var init = ctor.Body.Instructions.Single(i => i.OpCode == OpCodes.Call && i.Operand is MethodReference
+            { Name: ".ctor", DeclaringType.FullName: "StardewValley.Menus.MenuWithInventory" });
+        var head = ctor.Body.Instructions.TakeWhile(i => i != init.Next).ToArray();
+        if (ctor.Body.ExceptionHandlers.Any(e => head.Contains(e.TryStart) || head.Contains(e.HandlerStart)
+                || head.Contains(e.FilterStart)) ||
+            head.Any(i => i.OpCode.FlowControl is FlowControl.Branch or FlowControl.Cond_Branch
+                || i.Operand is VariableDefinition || i.OpCode.Name.Contains("loc")) ||
+            ctor.Body.Instructions.Skip(head.Length).Any(i =>
+                (i.Operand is Instruction target && head.Contains(target)) ||
+                (i.Operand is Instruction[] targets && targets.Any(head.Contains)) ||
+                (i.OpCode == OpCodes.Stfld && i.Operand is FieldDefinition { IsInitOnly: true })))
+            throw new InvalidOperationException("Unsafe ItemGrabMenu initialization boundary.");
+        // The capacity prefix/finalizer must bracket the storage layout, while
+        // MenuWithInventory initialization stays in the real constructor.
+        var layout = new MethodDefinition("StarDuoStorageLayout", MethodAttributes.Private, module.TypeSystem.Void);
+        menu.Methods.Add(layout);
+        CopyParameters(ctor, layout);
+        layout.Body = ctor.Body;
+        ctor.Body = new MethodBody(ctor);
+        il = ctor.Body.GetILProcessor();
+        foreach (var instruction in head)
+        {
+            layout.Body.Instructions.RemoveAt(0);
+            il.Append(instruction);
+        }
+        foreach (var instruction in layout.Body.Instructions)
+            if (instruction.Operand is ParameterDefinition parameter)
+                instruction.Operand = layout.Parameters[parameter.Index];
+        PreparedEntry.EmitArguments(il, ctor);
+        il.Emit(OpCodes.Call, layout);
+        il.Emit(OpCodes.Ret);
+    }
+
+    // Serene Greenhouse patches the completed Junimo. Each color branch can
+    // return independently. Route only normal returns to PreparedEntry's one
+    // postfix dispatch, leaving the constructor and its exception paths intact.
+    private static void PrepareJunimoExit(MethodDefinition ctor)
+    {
+        var body = ctor.Body;
+        var exits = body.Instructions.Where(i => i.OpCode == OpCodes.Ret).ToArray();
+        if (exits.Length == 0 || exits[^1] != body.Instructions.Last() ||
+            body.ExceptionHandlers.Any(h => h.TryEnd == null || h.HandlerEnd == null ||
+                h.TryEnd.Offset > exits[0].Offset || h.HandlerEnd.Offset > exits[0].Offset))
+            throw new InvalidOperationException("Unexpected Junimo constructor exit layout.");
+
+        body.SimplifyMacros();
+        for (int i = 0; i < exits.Length - 1; i++)
+        {
+            exits[i].OpCode = OpCodes.Br;
+            exits[i].Operand = exits[^1];
+        }
+        body.OptimizeMacros();
+    }
+
+    private static void CopyParameters(MethodDefinition from, MethodDefinition to)
+    {
+        foreach (var p in from.Parameters)
+            to.Parameters.Add(new ParameterDefinition(p.Name, ParameterAttributes.None, p.ParameterType));
+    }
+}

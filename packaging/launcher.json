@@ -106,6 +106,28 @@
    "off": "0"
   },
   {
+   "env": "DM_EARLY_INTERP",
+   "kind": "choice",
+   "section": "游戏",
+   "label": "提前优化脚本",
+   "note": "自动模式根据 App 启动时的 Mod 勾选生效。提前优化可减少游玩中途的停顿，首次使用功能可能稍慢。更改后需完全退出并重新打开 App。",
+   "default": "auto",
+   "options": [
+    [
+     "auto",
+     "自动（启用 SDV-Radiance 时）"
+    ],
+    [
+     "1",
+     "总是开启"
+    ],
+    [
+     "0",
+     "关闭"
+    ]
+   ]
+  },
+  {
    "env": "DM_ASYNC_READBACK",
    "kind": "toggle",
    "section": "游戏",

@@ -1,0 +1,243 @@
+using System;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+
+namespace StardewModdingAPI.Framework.ModLoading;
+
+// SpaceCore and PyTK Lite can share both SpriteBatch.Draw overloads with
+// Radiance. Only these exact original images have the no-op cases below.
+internal static class SpriteDrawCompatibility
+{
+    private const string Space = "spacechase0.SpaceCore", Toolkit = "Platonymous.Toolkit", DoubleSize = "Kree.DSS";
+    private const string Preview = "MindMeltMax.GeodePreview";
+    private const string Spots = "Zamiel.VisibleArtifactSpots";
+    private static readonly ConditionalWeakTable<ModuleDefinition, string> Verified = new();
+
+    internal static void RecordInput(ModuleDefinition module, byte[] original)
+    {
+        string id, hash;
+        if (module.Name == "SpaceCore.dll" && module.Mvid == new Guid("12b5fe94-32f9-4c74-a4d2-df56f31965c1"))
+        {
+            id = Space;
+            hash = "ECF3140F9C96B56A06C1A67D140D88153EBDD84C636F4F9C10904A8F9658B3A6";
+        }
+        else if (module.Name == "PyTKLite.dll" && module.Mvid == new Guid("ae1bf380-4d1b-4953-87ed-4d730ae84297"))
+        {
+            id = Toolkit;
+            hash = "36B821F00AA47B7A2F631E70B020B1DC55D06C63E95CDC3BF7957475946F803C";
+        }
+        else if (module.Name == "DSS.dll" && module.Mvid == new Guid("5a96c414-7bb5-4114-b3be-e2e7372d728e"))
+        {
+            id = DoubleSize;
+            hash = "B2F67C367414486955F93658C3E9E3855CD641D481DA4221D86CC642A8C9181C";
+        }
+        else if (module.Name == "VisibleArtifactSpots.dll" && module.Mvid == new Guid("bc2dd9f7-06e5-4af7-a108-3055a3e1f283"))
+        {
+            id = Spots;
+            hash = "FAE8424D0C0F5B246E6535DD64D7033C9790FCFEAAFE865F127A25DFD81D5398";
+        }
+        else if (module.Name == "GeodePreview.dll" && module.Mvid == new Guid("aabd5e84-3803-43f9-880c-da4de2bc519b"))
+        {
+            id = Preview;
+            hash = "D43653E0B09DBD8D239E4B5105FF23239CCC69E601CF6B5C79FDDBE902129373";
+        }
+        else return;
+        if (Convert.ToHexString(SHA256.HashData(original)) == hash)
+            Verified.GetValue(module, _ => id);
+    }
+
+    internal static bool TryApply(string id, ModuleDefinition module)
+    {
+        if (!Verified.TryGetValue(module, out var expected) || id != expected) return false;
+        if (id == Preview) return PreparePreview(module);
+        if (id == Spots) return SkipUnusedDescription(module);
+        if (id == DoubleSize) return AddDoubleSizePredicate(module);
+        if (id == Toolkit)
+        {
+            // DrawFix only processes AnimatedTexture2D and ScaledTexture2D.
+            // The host checks for exact Texture2D, never a subclass or null.
+            var type = module.GetType("PyTKLite.OvSpritebatchNew");
+            const string marker = "__StarDuo_PlainSprite";
+            if (type == null || type.Fields.Any(f => f.Name == marker)) return false;
+            type.Fields.Add(new FieldDefinition(marker, FieldAttributes.Assembly | FieldAttributes.Literal |
+                FieldAttributes.Static | FieldAttributes.HasDefault, module.TypeSystem.Boolean) { Constant = true });
+            return true;
+        }
+
+        var patcher = module.GetType("SpaceCore.Patches.SpriteBatchPatcher");
+        var packs = patcher?.Fields.SingleOrDefault(f => f.Name == "packOverrides" && f.IsStatic);
+        if (packs == null || patcher!.Methods.Any(m => m.Name == "__StarDuo_NoOverrides")) return false;
+        OptimizeSpaceCoreCurrencyChecks(module);
+        // Re-read the live map for each draw. A content pack can add or
+        // replace an override at any time, including between two sprites.
+        var idle = Predicate(patcher, "__StarDuo_NoOverrides");
+        var il = idle.Body.GetILProcessor();
+        var present = il.Create(OpCodes.Ldsfld, packs);
+        il.Emit(OpCodes.Ldsfld, packs);
+        il.Emit(OpCodes.Brtrue_S, present);
+        il.Emit(OpCodes.Ldc_I4_0);
+        il.Emit(OpCodes.Ret);
+        il.Append(present);
+        il.Emit(OpCodes.Callvirt, module.ImportReference(typeof(System.Collections.ICollection).GetProperty("Count")!.GetMethod!));
+        il.Emit(OpCodes.Ldc_I4_0);
+        il.Emit(OpCodes.Ceq);
+        il.Emit(OpCodes.Ret);
+        return true;
+    }
+
+    // Geode Preview 1.0.3. Leave the first (mystery box) call, stats,
+    // offset, custom icons, stack and museum checks entirely with the Mod.
+    private static bool PreparePreview(ModuleDefinition module)
+    {
+        var get = module.GetType("GeodePreview.Patches")?.Methods.SingleOrDefault(m => m.Name == "getTreasure");
+        var read = Type.GetType("StarDuo.ModRuntime.GeodePreviewBridge, StarDuo.ModRuntime")?.GetMethod("TryRead");
+        if (read == null || get is not { IsStatic:true, HasBody:true } ||
+            get.ReturnType.FullName != "StardewValley.Item" || get.Parameters.Count != 1) return false;
+        var calls = get.Body.Instructions.Where(i => i.OpCode == OpCodes.Call && i.Operand is MethodReference
+            { FullName:"StardewValley.Item StardewValley.Utility::getTreasureFromGeode(StardewValley.Item)" }).ToArray();
+        if (calls.Length != 2 || calls[1].Previous.OpCode != OpCodes.Ldarg_0 ||
+            calls[1].Previous.Previous.Operand is not MethodReference { Name:"set_GeodesCracked" }) return false;
+
+        var icon = new VariableDefinition(module.TypeSystem.Object);
+        get.Body.Variables.Add(icon);
+        var il = get.Body.GetILProcessor();
+        var original = calls[1];
+        void Add(Instruction word) => il.InsertBefore(original, word);
+        Add(il.Create(OpCodes.Dup));
+        Add(il.Create(OpCodes.Ldloca,icon));
+        Add(il.Create(OpCodes.Call,module.ImportReference(read)));
+        Add(il.Create(OpCodes.Brfalse,original));
+        Add(il.Create(OpCodes.Pop));
+        Add(il.Create(OpCodes.Ldloc,icon));
+        Add(il.Create(OpCodes.Castclass,get.ReturnType));
+        Add(il.Create(OpCodes.Br,original.Next));
+        return true;
+    }
+
+    // Visible Artifact Spots 1.2.0 formats every rock's description before
+    // checking its settings. An empty description cannot change the answer if
+    // every consumer is disabled. Leave all highlight and drawing code intact.
+    private static bool SkipUnusedDescription(ModuleDefinition module)
+    {
+        var type = module.GetType("VisibleArtifactSpots.ModEntry");
+        var method = type?.Methods.FirstOrDefault(m => m.Name == "ShouldHighlightObject" && m.HasBody);
+        var config = type?.Fields.FirstOrDefault(f => f.Name == "config" && !f.IsStatic);
+        var skip = Type.GetType("StarDuo.ModRuntime.DebrisCapacity, StarDuo.ModRuntime")?
+            .GetMethod("SkipUnusedOreDescription", new[] { typeof(object) });
+        if (method == null || config == null || skip == null || !skip.IsStatic ||
+            skip.ReturnType != typeof(bool) || method.IsStatic || method.Parameters.Count != 1 ||
+            method.Parameters[0].ParameterType.FullName != "StardewValley.Object") return false;
+        var body = method.Body.Instructions;
+        var first = body.FirstOrDefault();
+        if (first?.OpCode != OpCodes.Ldarg_1 || first.Next?.OpCode != OpCodes.Callvirt ||
+            first.Next.Operand is not MethodReference { Name: "getDescription", ReturnType.FullName: "System.String" }
+            || first.Next.Next?.OpCode != OpCodes.Stloc_0) return false;
+        string[] ores = { "Copper", "Iron", "Gold", "Iridium", "Radioactive", "Cinder" };
+        var readers = body.Where(i => i.OpCode == OpCodes.Ldloc_0).ToArray();
+        if (readers.Length != ores.Length) return false;
+        var getters = new MethodReference[ores.Length];
+        for (int n = 0; n < readers.Length; n++)
+        {
+            var word = readers[n].Next;
+            var branch = word?.Next?.Next;
+            if (word?.OpCode != OpCodes.Ldstr || !Equals(word.Operand, ores[n].ToLowerInvariant())
+                || word.Next.Operand is not MethodReference { FullName: "System.Boolean System.String::Contains(System.String)" }
+                || branch?.OpCode.Code is not (Code.Brfalse_S or Code.Brfalse)
+                || branch.Next?.Next?.Operand != config || branch.Next.Next.Next?.Operand is not MethodReference get ||
+                get.Name != "get_Highlight" + ores[n] + "Nodes" || get.DeclaringType != config.FieldType ||
+                get.ReturnType.MetadataType != MetadataType.Boolean || get.HasParameters) return false;
+            getters[n] = get;
+        }
+        var il = method.Body.GetILProcessor();
+        void Add(Instruction i) => il.InsertBefore(first, i);
+        Add(il.Create(OpCodes.Ldarg_0));
+        Add(il.Create(OpCodes.Ldfld, config));
+        Add(il.Create(OpCodes.Brfalse, first));
+        foreach (var getter in getters)
+        {
+            Add(il.Create(OpCodes.Ldarg_0));
+            Add(il.Create(OpCodes.Ldfld, config));
+            Add(il.Create(OpCodes.Callvirt, getter));
+            Add(il.Create(OpCodes.Brtrue, first));
+        }
+        Add(il.Create(OpCodes.Ldarg_1));
+        Add(il.Create(OpCodes.Call, module.ImportReference(skip)));
+        Add(il.Create(OpCodes.Brfalse, first));
+        Add(il.Create(OpCodes.Ldstr, ""));
+        Add(il.Create(OpCodes.Br, first.Next.Next));
+        return true;
+    }
+
+    // Reuse the verified SpaceCore image gate above. Keep the original
+    // Harmony prefixes and their live dictionaries, including the two
+    // different choices of qualified vs. unqualified lookup key.
+    private static void OptimizeSpaceCoreCurrencyChecks(ModuleDefinition module)
+    {
+        var helper = Type.GetType("StarDuo.ModRuntime.DebrisCapacity, StarDuo.ModRuntime")?
+            .GetMethod("HasObjectPrefix", new[] { typeof(string), typeof(string) });
+        if (helper == null || !helper.IsStatic || helper.ReturnType != typeof(bool)) return;
+        Instruction? Site(string suffix)
+        {
+            var type = module.GetType("SpaceCore.VanillaAssetExpansion.FarmerAlwaysAcceptVirtualCurrencyPatch" + suffix);
+            var method = type?.Methods.FirstOrDefault(m => m.Name == "Prefix" && m.IsStatic && m.HasBody);
+            return method?.Body.Instructions.FirstOrDefault(i => i.OpCode == OpCodes.Callvirt &&
+                i.Operand is MethodReference { FullName: "System.Boolean System.String::StartsWith(System.String)" } &&
+                i.Previous?.OpCode == OpCodes.Ldstr && i.Previous.Operand is "(O)" &&
+                i.Next?.OpCode.Code is Code.Brfalse or Code.Brfalse_S);
+        }
+        if (Site("1") is not { } item || Site("2") is not { } id) return;
+        var comparison = module.ImportReference(helper);
+        item.OpCode = id.OpCode = OpCodes.Call;
+        item.Operand = id.Operand = comparison;
+    }
+
+    // Both DSS prefixes start with the same lookup. On a miss it may remember
+    // the texture name, so execute that exact lookup, even for empty packs.
+    // On a hit the lookup is read-only and the full chain owns replacement.
+    private static bool AddDoubleSizePredicate(ModuleDefinition module)
+    {
+        var owner = module.GetType("DSS.HarmonyPatches");
+        var lookup = owner?.Methods.SingleOrDefault(m => m.Name == "TryGetDrawData" && m.IsStatic && m.HasBody);
+        var registry = owner?.Fields.SingleOrDefault(f => f.Name == "registry" && f.IsStatic);
+        if (owner == null || registry == null || lookup == null || lookup.Parameters.Count != 3 ||
+            lookup.ReturnType.MetadataType != MetadataType.Boolean ||
+            lookup.Parameters[0].ParameterType.FullName != "Microsoft.Xna.Framework.Graphics.Texture2D" ||
+            lookup.Parameters[1].ParameterType is not ByReferenceType definition ||
+            lookup.Parameters[2].ParameterType is not ByReferenceType scaled ||
+            owner.Methods.Any(m => m.Name == "__StarDuo_DssIdle")) return false;
+
+        var idle = Predicate(owner, "__StarDuo_DssIdle");
+        idle.Parameters.Add(new ParameterDefinition(module.TypeSystem.Object));
+        idle.Body.InitLocals = true;
+        var found = new VariableDefinition(definition.ElementType);
+        var texture = new VariableDefinition(scaled.ElementType);
+        idle.Body.Variables.Add(found);
+        idle.Body.Variables.Add(texture);
+        var il = idle.Body.GetILProcessor();
+        var start = il.Create(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Ldsfld, registry);
+        il.Emit(OpCodes.Brtrue_S, start);
+        il.Emit(OpCodes.Ldc_I4_0);
+        il.Emit(OpCodes.Ret);
+        il.Append(start);
+        il.Emit(OpCodes.Castclass, lookup.Parameters[0].ParameterType);
+        il.Emit(OpCodes.Ldloca, found);
+        il.Emit(OpCodes.Ldloca, texture);
+        il.Emit(OpCodes.Call, lookup);
+        il.Emit(OpCodes.Ldc_I4_0);
+        il.Emit(OpCodes.Ceq);
+        il.Emit(OpCodes.Ret);
+        return true;
+    }
+
+    internal static MethodDefinition Predicate(TypeDefinition owner, string name)
+    {
+        var method = new MethodDefinition(name, MethodAttributes.Static | MethodAttributes.Assembly |
+            MethodAttributes.HideBySig, owner.Module.TypeSystem.Boolean);
+        owner.Methods.Add(method);
+        return method;
+    }
+}

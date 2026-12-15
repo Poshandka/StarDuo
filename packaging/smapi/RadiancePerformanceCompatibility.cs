@@ -16,6 +16,7 @@ public static class RadiancePerformanceCompatibility
     internal static bool Verified(ModuleDefinition module) => Inputs.TryGetValue(module,out _);
     internal static void RecordInput(ModuleDefinition module, byte[] original)
     {
+        SpriteDrawCompatibility.RecordInput(module, original);
         string? id = StarDuo.Compatibility.LightingModules.Owner(module.Name);
         if (id is null || !StarDuo.Compatibility.LightingModules.Matches(id,module.Name,module.Mvid)) return;
         using var stream = new MemoryStream(original,false);

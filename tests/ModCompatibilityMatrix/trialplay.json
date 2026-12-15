@@ -1,0 +1,62 @@
+{
+  "controlfarm": [],
+  "trialplaycalc": [
+    "Pathoschild.ContentPatcher",
+    "sophie.Calcifer"
+  ],
+  "trialplayfix": [
+    "Pathoschild.ContentPatcher",
+    "binarynova.instanttoolupgrades",
+    "siliconmodding.NPCTokens",
+    "Zamiel.ShiftToolbarWhenPaused"
+  ],
+  "trialplayfield": [
+    "steventhorne.QuickHeal",
+    "irocendar.PetRename",
+    "Poplinp.MysteryBoxCrusher",
+    "pheaux.mannequinroulette",
+    "holythesea.LightSwitch",
+    "Goldenrevolver.JustRelax",
+    "renny.infinitejunimocartlives",
+    "Goldenrevolver.DropItHotkey",
+    "leroymilo.CatalogueFramework",
+    "Brogio.AutoPetter"
+  ],
+  "trialplayevents": [
+    "AlphaMeece.CP.GluttonyRing",
+    "Pathoschild.ContentPatcher",
+    "AlphaMeece.GluttonyRing",
+    "steventhorne.QuickHorse",
+    "tylergibbs2.ColdPets",
+    "TheShwamp.TravelingCartReminder",
+    "TheShwamp.TheQueenOfSauceReminder",
+    "Zamiel.SwapRings",
+    "BarleyZP.StopOfferingMyStuff",
+    "Pillow.SpousesHaveStandards",
+    "JonathanFeenstra.SmartSpin"
+  ],
+  "trialplayocean": [
+    "Artinity.SaloonWarpTotem",
+    "TheFluffyRobot.RelaxingWeekends",
+    "MindMeltMax.HayCollection",
+    "JohnPeters.GuntherTellsYou",
+    "ichortower.GrandpasStardrop",
+    "ch20youk.fastforward",
+    "JohnPeters.FairiesIsCrows",
+    "BlueSight.EmptyYourHands",
+    "Patap.CursorTeleport",
+    "Rainnsoft.AutomateSpinningWheel",
+    "JohnPeters.AutoGrabberVacuum",
+    "Hana.AdoptWithKrobus"
+  ],
+  "trialplaywater": [
+    "JohnPeters.SpeedBobberCP",
+    "Pathoschild.ContentPatcher",
+    "Mustafa.StopSoundsWhenAltTabbed",
+    "f4iTh.ShowCatchQuality",
+    "JohnPeters.HorseRenamer",
+    "GrumpyCrouton.WastelessWatering",
+    "JohnPeters.SpeedBobber",
+    "philosquare.SkipFishingMinigame2"
+  ]
+}

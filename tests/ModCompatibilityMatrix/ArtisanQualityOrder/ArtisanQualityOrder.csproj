@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <SmapiEntry Condition="'$(SmapiEntry)' == ''">$(Smapi)/StardewModdingAPI.dll</SmapiEntry>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../packaging/smapi/ArtisanQualityCompatibility.cs" Link="ArtisanQualityCompatibility.cs" />
+    <Compile Include="../../../packaging/smapi/GrainsKegCompatibility.cs" Link="GrainsKegCompatibility.cs" />
+    <PackageReference Include="Mono.Cecil" Version="0.11.6" />
+    <Reference Include="StardewModdingAPI" HintPath="$(SmapiEntry)" />
+    <Reference Include="SMAPI.Toolkit.CoreInterfaces" HintPath="$(Smapi)/SMAPI.Toolkit.CoreInterfaces.dll" />
+    <Reference Include="SMAPI.Toolkit" HintPath="$(Smapi)/SMAPI.Toolkit.dll" />
+    <Reference Include="Newtonsoft.Json" HintPath="$(Smapi)/Newtonsoft.Json.dll" />
+    <Reference Include="Stardew Valley" HintPath="$(Game)/Stardew Valley.dll" />
+    <Reference Include="StardewValley.GameData" HintPath="$(Game)/StardewValley.GameData.dll" />
+    <Reference Include="MonoGame.Framework" HintPath="$(Game)/MonoGame.Framework.dll" />
+    <Reference Include="xTile" HintPath="$(Game)/xTile.dll" />
+  </ItemGroup>
+</Project>

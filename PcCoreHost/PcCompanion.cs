@@ -177,7 +177,12 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         NativeCallbacks(OnAction,OnInput,OnImage);
         GamePad.QueueHostedInput(new GamePadState(Vector2.Zero,Vector2.Zero,0,0,(Buttons)0));
 #if !MACOS_PC_CORE
-        GamePad.HostedStateFilter=state=>{DialoguePadState(ref state);return state;};
+        GamePad.HostedStateFilter=state=>
+        {
+            if (world.CapturesMovePad(state)) return new GamePadState(Vector2.Zero,Vector2.Zero,0,0,(Buttons)0);
+            DialoguePadState(ref state);
+            return state;
+        };
         GamePad.HostedVibrationSupported = index => ControllerCanRumble(index) != 0;
         GamePad.HostedVibration = (index,left,right,leftTrigger,rightTrigger) =>
             ControllerVibration(index,left,right,leftTrigger,rightTrigger) != 0;
@@ -372,6 +377,7 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         if(owner.suspended)return;owner.suspended=true;
 #if !MACOS_PC_CORE
         owner.imageEpoch++;
+        owner.world.InterruptMoveIt();
         owner.displayedCalendar=null;
 #endif
         owner.world.InterruptCamera();owner.world.Cancel();owner.furniture.CancelTouch();owner.roomResetRequested=true;owner.roomReferenceMatch=null;
@@ -473,8 +479,12 @@ internal sealed partial class PcCompanion : DrawableGameComponent
             observedTool = tool;
         }
         bool worldReady = !suspended && Game.IsActive && MobileWorld.Ready;
+        // RenderedWorld overlays can request a description for every rock on each draw.
+        // Reuse only identical stock CJK regex tokens. Keep the original callbacks,
+        // description providers, font metrics and wrapping live, including mod hooks.
         StarDuo.ModRuntime.MenuText.SetActive(worldReady &&
-            Game1.activeClickableMenu is GameMenu or ItemGrabMenu or ShopMenu);
+            (Game1.activeClickableMenu is GameMenu or ItemGrabMenu or ShopMenu ||
+             Game1.currentLocation is StardewValley.Locations.MineShaft));
         bool mayReduce = worldReady && Game1.activeClickableMenu is not null and not BobberBar &&
             Game1.currentMinigame == null && (Game1.keyboardDispatcher?.Subscriber as TextBox)?.Selected != true;
         var pageAtRest = mayReduce ? QuietPage(Game1.activeClickableMenu) : null;

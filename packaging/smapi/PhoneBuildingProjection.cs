@@ -138,10 +138,67 @@ internal static class PhoneBuildingProjection
             var data = method.Parameters.Single(p => p.ParameterType.FullName == shape.FullName);
             var calls = method.Body.Instructions.Where(i => i.Operand is MethodReference m && m.FullName == source.FullName).ToArray();
             if (calls.Length != 4) throw new InvalidOperationException("Unexpected building corner projection.");
-            foreach (var call in calls)
+            const int cornerLength = 11;
+            var sequence = method.Body.Instructions;
+            int start = sequence.IndexOf(calls[0]) + 1 - cornerLength;
+            bool MatchCorners()
             {
-                patch.InsertBefore(call, patch.Create(OpCodes.Ldarg, data));
-                call.Operand = corner;
+                if (start < 0 || start + calls.Length * cornerLength >= sequence.Count) return false;
+                for (int i = 0; i < calls.Length; ++i)
+                {
+                    int pos = start + cornerLength * i;
+                    if (sequence[pos].OpCode != OpCodes.Ldarg || sequence[pos].Operand != method.Body.ThisParameter ||
+                        sequence[pos + 1].OpCode != (method == classify ? OpCodes.Ldloc : OpCodes.Ldarga) ||
+                        sequence[pos + 2].Operand != data || sequence[pos + 3].Operand != sequence[pos + 1].Operand ||
+                        sequence[pos + 4].Operand is not FieldReference { Name: "X" } ||
+                        sequence[pos + 5].Operand is not MethodReference { Name: "TileRow" } ||
+                        sequence[pos + 6].Operand != data || sequence[pos + 7].Operand is not FieldReference { Name: "RoofDepths" } ||
+                        sequence[pos + 8].Operand is not FieldReference axis || axis.Name != "XYZW"[i].ToString() ||
+                        sequence[pos + 9].OpCode != OpCodes.Sub || sequence[pos + 10] != calls[i])
+                        return false;
+                }
+                return true;
+            }
+            // Tile drawing and the roof-occlusion bounds both take four
+            // consecutive TileRow(x) - RoofDepths[i] projections. Keep the
+            // branch target and by-ref corner loads. A different expression,
+            // including a modified access order, keeps the per-point path.
+            if (mesh.GetMethod("ProjectBuildingQuad") is { } projectQuad && MatchCorners())
+            {
+                var fields = data.ParameterType.GetElementType().Resolve().Fields;
+                var next = calls[3].Next;
+                var entry = sequence[start];
+                entry.OpCode = OpCodes.Nop;
+                entry.Operand = null;
+                for (int i = cornerLength * calls.Length - 1; i > 0; --i)
+                    if (i % cornerLength != 1) patch.Remove(sequence[start + i]);
+                void Add(Instruction instruction) => patch.InsertBefore(next, instruction);
+                void Field(string name, bool address = false)
+                {
+                    Add(patch.Create(OpCodes.Ldarg, data));
+                    Add(patch.Create(address ? OpCodes.Ldflda : OpCodes.Ldfld, fields.Single(f => f.Name == name)));
+                }
+                Field("CenterX");
+                Field("RoofDepths", true);
+                Field("Roof");
+                ReadRows(patch, Add, data, "LeftRow", "RightRow");
+                foreach (string name in new[] { "PadX", "PadTop" })
+                {
+                    Add(patch.Create(OpCodes.Ldarg_0));
+                    Add(patch.Create(OpCodes.Ldfld, renderer.Fields.Single(f => f.Name == name)));
+                }
+                foreach (string name in new[] { "CenterX", "CenterY", "Strength", "Magnify" })
+                    ReadCamera(patch, Add, name);
+                Add(patch.Create(OpCodes.Ldsfld, projection.Fields.Single(f => f.Name == "EncodeDepth")));
+                Add(patch.Create(OpCodes.Call, module.ImportReference(projectQuad)));
+            }
+            else
+            {
+                foreach (var call in calls)
+                {
+                    patch.InsertBefore(call, patch.Create(OpCodes.Ldarg, data));
+                    call.Operand = corner;
+                }
             }
             method.Body.OptimizeMacros();
         }

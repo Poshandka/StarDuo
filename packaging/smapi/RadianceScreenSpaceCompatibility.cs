@@ -4,6 +4,8 @@ using System.Linq;
 using Microsoft.Xna.Framework.Graphics;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
+using Mono.Cecil.Rocks;
+using StardewValley;
 
 namespace StardewModdingAPI.Framework.ModLoading;
 
@@ -21,6 +23,35 @@ public static class RadianceScreenSpaceCompatibility
     private static bool observed;
     private static long deferredReleases;
     private static bool IsTextureCopy => kind is Submission.Screen or Submission.MirrorCopy;
+
+    // Radiance derives its water mask from viewport.X/Y + uv * viewport.Size.
+    // Once DS projects the world this no longer describes the visible shore.
+    // Track the actual renderer, including its disabled, failed and reset paths.
+    [ThreadStatic] private static GameLocation? projectedMap;
+    [ThreadStatic] private static int projectedTick;
+
+    /// <summary>Observe each change to the verified renderer's projection state.</summary>
+    public static void NoteProjection(bool active)
+    {
+        projectedMap = active ? Game1.currentLocation : null;
+        projectedTick = Game1.ticks;
+    }
+
+    private static bool Projected => projectedMap != null && projectedTick == Game1.ticks
+        && ReferenceEquals(projectedMap, Game1.currentLocation);
+
+    /// <summary>Leave water animation with the perspective renderer or the game in projected scenes.</summary>
+    public static bool AllowPlanarWater(bool allowed) => allowed && !Projected;
+
+    /// <summary>Exclude the flat mask only. Retain lighting, sky, fog and window reflections.</summary>
+    public static bool AllowPlanarMask(bool allowed, ref float fade)
+    {
+        if (!Projected) return allowed;
+        // A previous 2D screen can otherwise keep drawing its old mask for
+        // several frames even after WaterAllowedIn returns false.
+        fade = 0f;
+        return false;
+    }
 
     // Called after DS has selected its own rule, before its original switch.
     // Rule zero leaves the copy in texture space. Its bookkeeping stays with
@@ -91,6 +122,26 @@ public static class RadianceScreenSpaceCompatibility
             !release.Body.Instructions.Any(i => i.Operand is FieldReference { Name:"_heldBatcher" } &&
                 i.Next?.OpCode.Code is Code.Beq or Code.Beq_S && i.Next.Operand == clamp.Previous.Previous.Previous))
             return "unexpected-held-release";
+        var writes = method.DeclaringType.Methods.Where(m => m.HasBody)
+            .SelectMany(m => m.Body.Instructions.Where(i => i.OpCode == OpCodes.Stfld &&
+                i.Operand is FieldReference { Name: "_projectionValid" }).Select(i => (Method: m, Store: i))).ToArray();
+        if (writes.Length != 4 || writes.Count(x => x.Method.Name == "BeginWorld") != 2 ||
+            writes.Count(x => x.Store.Previous?.OpCode == OpCodes.Ldc_I4_1) != 1 ||
+            writes.Count(x => x.Store.Previous?.OpCode == OpCodes.Ldc_I4_0) != 3)
+            return "unexpected-projection-state";
+        var note = module.ImportReference(typeof(RadianceScreenSpaceCompatibility).GetMethod(nameof(NoteProjection))!);
+        foreach (var group in writes.GroupBy(x => x.Method))
+        {
+            var body = group.Key.Body;
+            body.SimplifyMacros();
+            var writer = body.GetILProcessor();
+            foreach (var (_, store) in group)
+            {
+                writer.InsertBefore(store, writer.Create(OpCodes.Dup));
+                writer.InsertBefore(store, writer.Create(OpCodes.Call, note));
+            }
+            body.OptimizeMacros();
+        }
         var heldIL = release.Body.GetILProcessor();
         heldIL.InsertBefore(emit, heldIL.Create(OpCodes.Ldarg_1));
         heldIL.InsertBefore(emit, heldIL.Create(OpCodes.Call,module.ImportReference(typeof(RadianceScreenSpaceCompatibility)
@@ -149,6 +200,30 @@ public static class RadianceScreenSpaceCompatibility
             !Call(endsMirror[1].Previous?.Previous,batch,"Draw")) return "unexpected-mirror-map-or-copy";
         sites.Add((endsMirror[0],nameof(EndMirrorMap)));
         sites.Add((endsMirror[1],nameof(EndMirrorCopy)));
+
+        var rendered = module.GetType("SDVRadiance.ModEntry")?.Methods.SingleOrDefault(m => m.Name == "OnRenderedWorld" && m.HasBody);
+        var stages = pipe.Methods.SingleOrDefault(m => m.Name == "BuildStageList" && m.HasBody);
+        var fade = pipe.Methods.SingleOrDefault(m => m.Name == "get__fadeWater"
+            && m.ReturnType is ByReferenceType { ElementType.MetadataType: MetadataType.Single });
+        bool Water(Instruction i) => Call(i, pipe.FullName, "WaterAllowedIn");
+        var animation = rendered?.Body.Instructions.SingleOrDefault(Water);
+        var mask = stages?.Body.Instructions.SingleOrDefault(Water);
+        if (animation == null || mask == null || fade == null ||
+            !rendered!.Body.Instructions.Any(i => i.OpCode == OpCodes.Stsfld && i.Operand is FieldReference { Name: "FreezeGameWater" }))
+            return "unexpected-water-policy";
+        var hooks = typeof(RadianceScreenSpaceCompatibility);
+        var animationIL = rendered.Body.GetILProcessor();
+        rendered.Body.SimplifyMacros();
+        animationIL.InsertAfter(animation, animationIL.Create(OpCodes.Call, module.ImportReference(hooks.GetMethod(nameof(AllowPlanarWater))!)));
+        rendered.Body.OptimizeMacros();
+        var stageIL = stages!.Body.GetILProcessor();
+        stages.Body.SimplifyMacros();
+        var store = mask.Next;
+        stageIL.InsertBefore(store, stageIL.Create(OpCodes.Ldarg_0));
+        stageIL.InsertBefore(store, stageIL.Create(OpCodes.Call, fade));
+        stageIL.InsertBefore(store, stageIL.Create(OpCodes.Call, module.ImportReference(hooks.GetMethod(nameof(AllowPlanarMask))!)));
+        stages.Body.OptimizeMacros();
+
         // No inserted End, Begin or changes to exception regions. The existing
         // cleanup End, final target restoration and SMAPI-owned reopened batch survive.
         foreach (var (site,hook) in sites)

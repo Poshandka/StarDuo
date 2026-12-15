@@ -1,5 +1,22 @@
 #import "Bridge.h"
 #import <QuartzCore/QuartzCore.h>
+#include <stdlib.h>
+
+#import "InterpreterPolicy.h"
+#include "MonoGcTrace.h"
+
+__attribute__((constructor))
+static void starduo_interpreter_policy(void) {
+    starduo_gc_trace_init();
+    if (getenv("MONO_INTERPRETER_OPTIONS") != NULL) return;
+    @autoreleasepool {
+        NSUserDefaults *settings = NSUserDefaults.standardUserDefaults;
+        if (starduo_first_use([settings stringForKey:@"launcher.DM_EARLY_INTERP"],
+                              [settings boolForKey:@"StarDuo.LoadMods"],
+                              NSProcessInfo.processInfo.environment, NSHomeDirectory()))
+            setenv("MONO_INTERPRETER_OPTIONS", "-tiering", 0);
+    }
+}
 
 static StarDuoLauncherStart startCallback;
 static StarDuoLauncherMods modsCallback;

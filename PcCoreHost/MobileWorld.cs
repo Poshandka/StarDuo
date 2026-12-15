@@ -17,12 +17,19 @@ using SObject=StardewValley.Object;
 internal sealed class MobileWorld
 {
     internal enum Intent { Walk, Check, Talk, Chest, Exit, Approach, Seed, Gather, CollectDrop, LoadMachine, Place, Axe, Pick, Hoe, Water, Weed, Grass, Weapon }
-    private sealed record Target(Point Tile,Intent Action=Intent.Walk,NPC? Actor=null,object? Subject=null,Item? Input=null,bool Quiet=false,Vector2? GroundPoint=null,bool FromApproach=false,bool AllowNearbyExit=true)
+    private sealed record Target(Point Tile,Intent Action=Intent.Walk,NPC? Actor=null,object? Subject=null,Item? Input=null,bool Quiet=false,Vector2? GroundPoint=null,bool FromApproach=false,bool AllowNearbyExit=true,int MineAction=-1)
     {
         // An unreachable control can be approached, but it must not activate a different door.
         public Target Approach()=>new(Tile,Intent.Approach,Quiet:Quiet,AllowNearbyExit:AllowNearbyExit && Action is (Intent.Walk or Intent.Approach or Intent.Exit));
     }
     private static MobileWorld? current;
+#if !MACOS_PC_CORE
+    private MobileMoveIt? moveIt;
+    private bool checkedMoveIt;
+    internal void CancelMoveIt() => moveIt?.Stop();
+    internal void InterruptMoveIt() => moveIt?.Invalidate();
+    internal bool CapturesMovePad(in GamePadState state) => moveIt?.CapturesPad(state)==true;
+#endif
     [ThreadStatic] private static bool checkingTouchAction;
     private readonly List<Point> route=[];
     private readonly List<Vector2> steering=[];
@@ -104,6 +111,14 @@ internal sealed class MobileWorld
     public void Publish(Action<string,object?> put)
     {
         put("touch.mode",PointerMode);put("combat.enabled",AutoCombat?1:0);
+#if !MACOS_PC_CORE
+        if (moveIt!=null)
+        {
+            put("moveIt.available",1);put("moveIt.active",moveIt.Active?1:0);
+            put("moveIt.repeat",moveIt.Continuous?1:0);put("moveIt.undo",moveIt.CanUndo?1:0);
+            put("moveIt.multi",moveIt.MultiSelect?1:0);put("moveIt.copy",moveIt.CopyMode?1:0);
+        }
+#endif
         put("walk.active",Walking?1:0);put("walk.action",target?.Action.ToString()??"");
         put("walk.marker",markerState);put("camera.zoom",Ready?VisibleZoom:1);
         if(PinchTest&&Ready)
@@ -138,6 +153,40 @@ internal sealed class MobileWorld
     private static Point TileAt(Vector2 point) => new((int)MathF.Floor(point.X/64),(int)MathF.Floor(point.Y/64));
     public bool Handle(string name,long argument,long queuedAt)
     {
+#if !MACOS_PC_CORE
+        if (name=="stardew_move_it")
+        {
+            if (argument==0) moveIt?.Stop();
+            else if (moveIt!=null) { CancelPointerWalk();moveIt.Begin(); }
+            return true;
+        }
+        if (name=="stardew_move_repeat") { moveIt?.Repeat(argument!=0);return true; }
+        if (name=="stardew_move_multi") { moveIt?.SetMode(true,argument!=0);return true; }
+        if (name=="stardew_move_copy") { moveIt?.SetMode(false,argument!=0);return true; }
+        if (name=="stardew_move_history") { CancelPointerWalk();moveIt?.History();return true; }
+        if (name=="stardew_move_undo") { moveIt?.Undo();return true; }
+        if (moveIt?.Active==true)
+        {
+            if (name=="camera.begin") moveIt.Gesture(name,default);
+            if (name.StartsWith("world.",StringComparison.Ordinal))
+            {
+                if (Ready)
+                {
+                    bool point=name is "world.preview" or "world.tap" or "world.drag" or "world.move_release" or "world.hold";
+                    moveIt.Gesture(name,point?TileAt(WorldPoint((ulong)argument)):default);
+                }
+                return true;
+            }
+        }
+        if (name=="world.move_release") return true;
+        // A queued overlay tap can outlive the finger which started it. The
+        // native direct-touch observer hands back ownership before a real tap.
+        if (HostedInputDevices.MouseOwnsWorld && name is ("world.preview" or "world.tap" or "world.hold" or "world.drag"))
+        {
+            CancelPointerWalk();
+            return true;
+        }
+#endif
         if(name is not ("world.preview" or "world.preview_cancel")&&
             (name.StartsWith("world.",StringComparison.Ordinal)||name.StartsWith("camera.",StringComparison.Ordinal)))Trace(name+":"+argument);
         if(name=="world.preview")
@@ -209,6 +258,14 @@ internal sealed class MobileWorld
         }
         return false;
     }
+#if !MACOS_PC_CORE
+    public void CancelPointerWalk()
+    {
+        Cancel();
+        markerState=0;
+        pressedLocation=null;
+    }
+#endif
     public void Cancel()
     {
         pending=held=dragging=showPress=false;target=null;pendingTapItem=null;
@@ -252,6 +309,14 @@ internal sealed class MobileWorld
     {
         ticks++;double dt=Math.Clamp(time.ElapsedGameTime.TotalSeconds,0,.1);clock+=dt;
         SamplePinchTest();
+#if !MACOS_PC_CORE
+        if (!checkedMoveIt && WorldInput)
+        {
+            checkedMoveIt=true;
+            moveIt=MobileMoveIt.Connect();
+        }
+        moveIt?.Update();
+#endif
         if(foodQuestion is {} previous && (!Ready || Game1.currentLocation!=previous.Location || CompanionMenus.Current!=previous.Menu))
         {
             if(previous.Location.afterQuestion==previous.Answer)previous.Location.afterQuestion=null;
@@ -305,6 +370,13 @@ internal sealed class MobileWorld
         bool manual=input.ThumbSticks.Left.LengthSquared()>.01f||input.DPad.Up==ButtonState.Pressed||
             input.DPad.Down==ButtonState.Pressed||input.DPad.Left==ButtonState.Pressed||input.DPad.Right==ButtonState.Pressed;
         if(manual)Cancel();
+#if !MACOS_PC_CORE
+        if (moveIt?.Pad(input,dt)==true)
+        {
+            if (target!=null || pending || tapSearch!=null || held || dragging) CancelPointerWalk();
+            return;
+        }
+#endif
         if(!CanNavigate){
             combatTravelSeconds=0;
             if(Game1.eventUp && (target!=null || tapSearch!=null || pending || held || dragging))Cancel();
@@ -501,8 +573,25 @@ internal sealed class MobileWorld
     private static bool HoldsPlacement(Target target)=>target.Input is SObject {Stack:>0} item && ReferenceEquals(Game1.player.ActiveObject,item);
     private static bool CanPlaceNow(Target target)=>HoldsPlacement(target) &&
         Utility.playerCanPlaceItemHere(Game1.currentLocation,target.Input,target.Tile.X*64+32,target.Tile.Y*64+32,Game1.player);
-    private static bool IsDescent(StardewValley.Locations.MineShaft mine, Point tile) =>
-        MapTile(tile) && mine.getTileIndexAt(tile, "Buildings", "mine") is 173 or 174;
+    private static int MineActionAt(StardewValley.Locations.MineShaft mine, Point tile) =>
+        MapTile(tile) ? mine.getTileIndexAt(tile, "Buildings", "mine") : -1;
+
+    private static bool TryMineLadder(StardewValley.Locations.MineShaft mine, Point tile, out Point foot, out int action)
+    {
+        foot = tile;
+        action = MineActionAt(mine, tile);
+        if (action is 115 or 173 or 174) return true;
+        // Only a contiguous ladder on the mine sheet can redirect a tap.
+        // The upper three tiles are visible but the game handles the base.
+        if (action is not (67 or 83 or 99)) return false;
+        while (action < 115)
+        {
+            foot.Y++;
+            action += 16;
+            if (MineActionAt(mine, foot) != action) return false;
+        }
+        return true;
+    }
 
     private static Target Classify(Vector2 point,bool quiet)
     {
@@ -532,10 +621,11 @@ internal sealed class MobileWorld
             if(relative.X>=0 && relative.X<80 && relative.Y>=0 && relative.Y<96)
                 return new(mailbox,Intent.Check);
         }
-        // MineShaft.checkAction dispatches descending ladders (173) and shafts (174)
-        // by tile sheet, even when no Action property exists. Prefer them over loot.
-        if (Game1.currentLocation is StardewValley.Locations.MineShaft mine && IsDescent(mine, tile))
-            return new(tile, Intent.Check, Subject:mine, AllowNearbyExit:false);
+        // MineShaft.checkAction owns the exit prompt (115), descent (173) and
+        // shaft prompt (174). Don't turn a tap into a different action en route.
+        if (Game1.currentLocation is StardewValley.Locations.MineShaft mine
+            && TryMineLadder(mine, tile, out var foot, out int mineAction))
+            return new(foot, Intent.Check, Subject:mine, AllowNearbyExit:false, MineAction:mineAction);
         // Chunks also represent sparks and tool animations. Only target real loot.
         Chunk? closest=null;float nearest=32*32;
         foreach(var debris in Game1.currentLocation.debris){
@@ -636,7 +726,7 @@ internal sealed class MobileWorld
     {
         if (value.Subject is StardewValley.Locations.MineShaft mine)
             return ReferenceEquals(mine, Game1.currentLocation) && Game1.locationRequest == null &&
-                !Game1.fadeToBlack && IsDescent(mine, value.Tile);
+                !Game1.fadeToBlack && value.MineAction >= 0 && MineActionAt(mine, value.Tile) == value.MineAction;
         if(value.Subject is Event festival)return ReferenceEquals(Game1.CurrentEvent,festival) &&
             (value.Actor==null || festival.actors.Contains(value.Actor));
         if(value.Subject is Chunk chunk)return Game1.currentLocation.debris.Any(d=>Collectible(d)&&d.Chunks.Contains(chunk));
@@ -674,7 +764,8 @@ internal sealed class MobileWorld
     }
     private static bool NeedsTool(Intent action)=>action>=Intent.Axe;
     private static bool SameTarget(Target candidate,Target? active)=>active!=null&&candidate.Tile==active.Tile&&
-        candidate.Action==active.Action&&candidate.Subject==active.Subject&&candidate.Input==active.Input&&candidate.Quiet==active.Quiet;
+        candidate.Action==active.Action&&candidate.Subject==active.Subject&&candidate.Input==active.Input&&candidate.Quiet==active.Quiet&&
+        candidate.MineAction==active.MineAction;
     private static bool CanLoadMachine(Target value)=>
         value.Subject is SObject machine && !machine.isTemporarilyInvisible &&
         value.Input is SObject input && ReferenceEquals(input,Game1.player.ActiveObject) &&
@@ -1217,20 +1308,43 @@ internal sealed class MobileWorld
         if(!CanNavigate||dragging||Game1.fadeToBlackAlpha>0)return;
         bool preview=showPress&&pressedLocation==Game1.currentLocation;
         bool planning=tapDestination!=null&&location==Game1.currentLocation;
-        if(!preview&&!planning&&(markerState==0||markerLocation!=Game1.currentLocation))return;
+        int state=markerState;
         var tile=preview?pressedTile:planning?tapDestination!.Tile:markerTile;
+        bool move=false;
+#if !MACOS_PC_CORE
+        if (moveIt?.Active==true)
+        {
+            if (!moveIt.Marker(out tile,out state)) return;
+            move=true;
+            preview=state==0;
+            planning=false;
+        }
+#endif
+        if(!move&&!preview&&!planning&&(state==0||markerLocation!=Game1.currentLocation))return;
         var p=Game1.GlobalToLocal(Game1.viewport,Vector(tile)*64);
         int x=(int)MathF.Round(p.X),y=(int)MathF.Round(p.Y);
-        bool tentative=preview||planning,compact=tentative||groundMarker;
-        Color outline=tentative?new(104,72,43):markerState>0?new(51,78,42):new(106,55,44);
-        Color accent=tentative?new(249,222,156):markerState>0?new(166,213,106):new(240,151,114);
-        float fade=tentative?1:(float)Math.Clamp((markerUntil-clock)/.25,0,1);
+        bool tentative=preview||planning,compact=!move && (tentative||groundMarker);
+        Color outline=tentative?new(104,72,43):state>0?new(51,78,42):new(106,55,44);
+        Color accent=tentative?new(249,222,156):state>0?new(166,213,106):new(240,151,114);
+        float fade=move||tentative?1:(float)Math.Clamp((markerUntil-clock)/.25,0,1);
         batch.Begin(samplerState:SamplerState.PointClamp,blendState:BlendState.AlphaBlend);
         var pixel=Game1.staminaRect;
 #if !MACOS_PC_CORE
         pixel=MobileShader.Current?.MarkerPixel(pixel)??pixel;
 #endif
         void Rect(int dx,int dy,int w,int h,Color color)=>batch.Draw(pixel,new Rectangle(x+dx,y+dy,w,h),color*fade);
+#if !MACOS_PC_CORE
+        if (move && moveIt?.Box is { } area && (area.Width>1 || area.Height>1))
+        {
+            int left=(area.X-tile.X)*64,top=(area.Y-tile.Y)*64;
+            int w=area.Width*64,h=area.Height*64;
+            Rect(left,top,w,h,accent*.12f);
+            Rect(left,top,w,3,outline);Rect(left,top+h-3,w,3,outline);
+            Rect(left,top,3,h,outline);Rect(left+w-3,top,3,h,outline);
+            Rect(left+3,top+3,w-6,2,accent);Rect(left+3,top+h-5,w-6,2,accent);
+            Rect(left+3,top+3,2,h-6,accent);Rect(left+w-5,top+3,2,h-6,accent);
+        }
+#endif
         // Mirror each pixel around the tile centre so all four tips meet the same grid.
         int inset=compact?13:4,arm=compact?9:12;
         void Corner(bool right,bool bottom)
@@ -1240,7 +1354,7 @@ internal sealed class MobileWorld
             Pixel(2,0,arm,4,outline);Pixel(0,2,4,arm,outline);
             Pixel(3,1,arm-2,2,accent);Pixel(1,3,2,arm-2,accent);Pixel(2,2,2,2,accent);
         }
-        if(!compact)Rect(inset+2,inset+2,60-2*inset,60-2*inset,accent*.12f);
+        if(!compact)Rect(inset+2,inset+2,60-2*inset,60-2*inset,accent*(move?.29f:.12f));
         Corner(false,false);Corner(true,false);Corner(false,true);Corner(true,true);
         if(compact){Rect(30,29,4,6,outline);Rect(29,31,6,2,outline);Rect(31,30,2,3,accent);}
 #if !MACOS_PC_CORE
@@ -1299,11 +1413,26 @@ internal sealed class MobileWorld
 #if !MACOS_PC_CORE
     // This is the mouse state actually accepted by the game, including any
     // SMAPI filtering or delay. A keyboard/action-button press must not aim.
-    public static void HardwareAction(MouseState __1)
+    public static bool HardwareAction(MouseState __1, ref bool __result)
     {
-        if (HostedInputDevices.HardwarePointerActive && WorldInput && Game1.activeClickableMenu==null &&
-            MobileCamera.AlignMousePress(__1))
-            Game1.wasMouseVisibleThisFrame=true;
+        if (!HostedInputDevices.MouseOwnsWorld || !WorldInput || Game1.activeClickableMenu!=null ||
+            Game1.dialogueUp || Game1.dialogueTyping || !MobileCamera.AlignMousePress(__1))
+            return true;
+
+        Game1.wasMouseVisibleThisFrame=true;
+        var player=Game1.player;
+        if (player.CurrentTool is not MeleeWeapon sword ||
+            sword.type.Value is not (MeleeWeapon.defenseSword or MeleeWeapon.stabbingSword) || sword.isScythe())
+            return true;
+
+        // The desktop action handler tries nearby tiles before the sword.
+        // Consume only an accepted right-click edge, even during cooldown.
+        // The game's own special owns the cooldown, animation and net event.
+        __result=false;
+        if (player.CanMove && !player.canOnlyWalk && !player.onBridge.Value && !player.UsingTool &&
+            !player.isEating && !Game1.freezeControls && Game1.locationRequest==null)
+            sword.animateSpecialMove(player);
+        return false;
     }
 #endif
     private static T? ReadField<T>(object owner,string name) => LaunchSettings.Read<T>(owner,name,false);

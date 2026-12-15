@@ -21,10 +21,27 @@ public sealed record ModPackage(string Key, string UniqueID, string Name, string
     public string? ContentPackMinimumVersion { get; init; }
     public string TitleWithNexusId(string name) => NexusId is { Length: > 0 } id ? name + " #" + id : name;
 }
+// Keep comparison data separate from the installed catalog, including pending deletions.
+public sealed record ModImportDuplicate(ModPackage Installed, string IncomingVersion)
+{
+    public bool SameVersion => string.Equals(Installed.Version, IncomingVersion, StringComparison.Ordinal);
+
+    internal static string Label(string version)
+    {
+        string text = version.Length > 48 ? version[..48] + "…" : version;
+        return text.Replace('\r', ' ').Replace('\n', ' ');
+    }
+
+    public override string ToString() => SameVersion
+        ? $"{Installed.UniqueID}　同版本 {Label(Installed.Version)}"
+        : $"{Installed.UniqueID}　已安装 {Label(Installed.Version)}，导入包 {Label(IncomingVersion)}";
+}
+
 public sealed record ImportLimits(int Entries = 30000, long TotalBytes = 2L * 1024 * 1024 * 1024, long FileBytes = 128L * 1024 * 1024);
 public sealed record ModState(ModPackage Package, bool Activated, bool RequiresRestart)
 {
     public ShaderPerspective? Perspective { get; init; }
+    public string PackageWarning { get; init; } = "";
 }
 
 /// <summary>
@@ -73,7 +90,7 @@ public sealed partial class ModLibrary
         }
     }
 
-    public IReadOnlyList<ModState> GetManagementStates() => GetStates().Select(state =>
+    public IReadOnlyList<ModState> GetManagementStates() => InspectPackages(GetStates()).Select(state =>
     {
         var package = state.Package;
         if (!package.PendingDelete && IsDynamicShader(package))
@@ -129,9 +146,9 @@ public sealed partial class ModLibrary
         if (!entries.SequenceEqual(next)) Save(next);
     }
 
-    private List<ModPackage> WithDependencies(List<ModPackage> packages) =>
+    private List<ModPackage> WithDependencies(List<ModPackage> packages, IReadOnlyList<ModPackage>? imported = null) =>
         BuildSelection(true, packages.Where(entry => entry.Enabled && !entry.PendingDelete)
-            .Select(entry => entry.UniqueID).ToArray(), packages);
+            .Select(entry => entry.UniqueID).ToArray(), packages, imported);
 
     public void InstallBundledCosmetics(string bundle)
     {
@@ -151,7 +168,11 @@ public sealed partial class ModLibrary
     public IReadOnlyList<ModPackage> ImportMissing(Stream stream, ICollection<ModPackage> alreadyInstalled) =>
         ImportZip(stream, true, alreadyInstalled);
 
-    private IReadOnlyList<ModPackage> ImportZip(Stream stream, bool enabled, ICollection<ModPackage>? alreadyInstalled = null, string? expectedFramework = null)
+    public IReadOnlyList<ModPackage> ImportMissingWithDetails(Stream stream, ICollection<ModImportDuplicate> duplicates) =>
+        ImportZip(stream, true, duplicates: duplicates);
+
+    private IReadOnlyList<ModPackage> ImportZip(Stream stream, bool enabled, ICollection<ModPackage>? alreadyInstalled = null,
+        string? expectedFramework = null, ICollection<ModImportDuplicate>? duplicates = null)
     {
         string staging = Path.Combine(root, ".import-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(staging);
@@ -212,16 +233,18 @@ public sealed partial class ModLibrary
             if (imported.Count == 0) throw new InvalidDataException("没有找到 SMAPI 的 manifest.json。请选择完整的模组包。");
             lock (transaction)
             {
-                var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var ids = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var entry in imported)
-                    if (!ids.Add(entry.UniqueID))
-                        throw new InvalidDataException("同一压缩包中有两个模组使用了相同的标识：" + entry.UniqueID);
+                    if (!ids.TryAdd(entry.UniqueID, entry.Version))
+                        throw new InvalidDataException($"同一压缩包中有两个模组使用了相同的标识：{entry.UniqueID}（{ModImportDuplicate.Label(ids[entry.UniqueID])}、{ModImportDuplicate.Label(entry.Version)}）。请只保留一份后重新导入。");
                 var existing = entries.ToDictionary(entry => entry.UniqueID, StringComparer.OrdinalIgnoreCase);
                 for (int index = imported.Count - 1; index >= 0; index--)
                 {
                     if (!existing.TryGetValue(imported[index].UniqueID, out var installed)) continue;
-                    if (alreadyInstalled is null) throw new InvalidDataException("这个模组已安装：" + installed.UniqueID);
-                    alreadyInstalled.Add(installed);
+                    if (alreadyInstalled is null && duplicates is null)
+                        throw new InvalidDataException("这个模组已安装：" + new ModImportDuplicate(installed, imported[index].Version));
+                    alreadyInstalled?.Add(installed);
+                    duplicates?.Add(new ModImportDuplicate(installed, imported[index].Version));
                     roots.RemoveAt(index);
                     imported.RemoveAt(index);
                 }
@@ -245,7 +268,7 @@ public sealed partial class ModLibrary
                     moved.Add(destination);
                 }
                 var next = entries.Concat(imported).ToList();
-                Save(expectedFramework is null ? WithDependencies(next) : next);
+                Save(expectedFramework is null ? WithDependencies(next, imported) : next);
             }
             return imported;
         }
@@ -269,14 +292,20 @@ public sealed partial class ModLibrary
         lock (transaction)
         {
             var next = BuildSelection(enabled, scope);
-            int changed = next.Where((entry, index) => entry.Enabled != entries[index].Enabled).Count();
+            // Restoring a bundled framework may append it to the proposal.
+            int changed = next.Where((entry, index) => index >= entries.Count ||
+                entry.Enabled != entries[index].Enabled || entry.PendingDelete != entries[index].PendingDelete).Count();
             if (changed != 0) Save(next);
             return changed;
         }
     }
 
-    private List<ModPackage> BuildSelection(bool enabled, IReadOnlyCollection<string>? scope, List<ModPackage>? original = null)
+    private List<ModPackage> BuildSelection(bool enabled, IReadOnlyCollection<string>? scope, List<ModPackage>? original = null,
+        IReadOnlyList<ModPackage>? imported = null)
     {
+        // Explicit enable and newly imported owners may opt in a known pair.
+        // A launch-time reconciliation must preserve the user's existing choices.
+        bool explicitSelection = original is null;
         original ??= entries;
         var next = original.ToList();
         var installed = next.Select((entry, index) => (entry, index)).Where(pair => !pair.entry.PendingDelete)
@@ -302,7 +331,7 @@ public sealed partial class ModLibrary
             }
         }
 
-        if (enabled) EnableRequired(next, targets);
+        if (enabled) EnableRequired(next, targets, explicitSelection, imported);
         else Disable(targets);
         // Older unverified pairs retain their existing exclusive selection. Imports
         // still leave a newly added second lighting engine off until it is selected.
@@ -320,7 +349,8 @@ public sealed partial class ModLibrary
         return next;
     }
 
-    private void EnableRequired(List<ModPackage> next, IEnumerable<int> roots)
+    private void EnableRequired(List<ModPackage> next, IEnumerable<int> roots, bool explicitSelection,
+        IReadOnlyList<ModPackage>? imported)
     {
         var byId = next.Select((entry, index) => (entry.UniqueID, index))
             .ToDictionary(pair => pair.UniqueID, pair => pair.index, StringComparer.OrdinalIgnoreCase);
@@ -331,6 +361,9 @@ public sealed partial class ModLibrary
             if (!visited.Add(index)) continue;
             var entry = next[index];
             if (!entry.Enabled || entry.PendingDelete) next[index] = entry with { Enabled = true, PendingDelete = false };
+            if (ModCompanion.For(entry) is { } companion && byId.TryGetValue(companion.Id, out int pack)
+                && companion.Matches(next[pack]) && (explicitSelection || imported?.Contains(entry) == true))
+                pending.Push(pack);
             foreach (string id in ModDiagnosticView.RequiredIDs(entry))
             {
                 if (!byId.TryGetValue(id, out int required))
@@ -437,7 +470,7 @@ public sealed partial class ModLibrary
         long total = 0;
         var paths = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         var directories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var entries = new List<(ZipArchiveEntry, string)>();
+        var entries = new List<(ZipArchiveEntry Entry, string Relative)>();
         foreach (var entry in archive.Entries)
         {
             string normalized = entry.FullName.Replace('\\', '/').Normalize(NormalizationForm.FormC);
@@ -449,9 +482,6 @@ public sealed partial class ModLibrary
                 throw new InvalidDataException("压缩包中的路径不安全：" + entry.FullName);
             int mode = (entry.ExternalAttributes >> 16) & 0xF000;
             if (mode is not (0 or 0x8000 or 0x4000)) throw new InvalidDataException("无法导入链接或特殊文件。");
-            if (entry.Length < 0 || entry.Length > limits.FileBytes || entry.Length > limits.TotalBytes - total)
-                throw new InvalidDataException("压缩包超过了导入大小上限。");
-            total += entry.Length;
             if (!paths.TryAdd(normalized, directory)) throw new InvalidDataException("压缩包中有重复或仅大小写不同的路径：" + normalized);
             if (!directory && directories.Contains(normalized))
                 throw new InvalidDataException("压缩包中的文件与文件夹同名：" + normalized);
@@ -464,7 +494,22 @@ public sealed partial class ModLibrary
             }
             if (directory) directories.Add(normalized);
             if (segments.Contains("__MACOSX") || segments.Last() == ".DS_Store") continue;
-            entries.Add((entry, Path.Combine(segments)));
+            entries.Add((entry, normalized));
+        }
+        var profile = DesktopModSource.ArchivePrefix(directories, paths);
+        if (profile != null)
+        {
+            entries.RemoveAll(item => !item.Relative.StartsWith(profile,StringComparison.OrdinalIgnoreCase) ||
+                item.Relative.Length == profile.Length || item.Relative[profile.Length] == '.');
+            if (entries.Count == 0) throw new InvalidDataException("desktop/Mods 里没有可导入的桌面模组。");
+        }
+        // Only selected items will be opened. Keep the entry, link and path
+        // checks above for the entire archive, even for ignored profiles.
+        foreach (var (entry, _) in entries)
+        {
+            if (entry.Length < 0 || entry.Length > limits.FileBytes || entry.Length > limits.TotalBytes - total)
+                throw new InvalidDataException("压缩包超过了导入大小上限。");
+            total += entry.Length;
         }
         return entries;
     }

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <StarDuoRoot Condition="'$(StarDuoRoot)' == ''">$(MSBuildThisFileDirectory)../../..</StarDuoRoot>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(StarDuoRoot)/StarDuo.ModLibrary/StarDuo.ModLibrary.csproj" />
+  </ItemGroup>
+</Project>
