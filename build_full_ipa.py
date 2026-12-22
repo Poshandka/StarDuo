@@ -54,8 +54,10 @@ def main():
     target.add_argument('--windows-kit', action='store_true', help='Produce a Windows x64 kit with a portable device host')
     parser.add_argument('--windows10-compat', action='store_true', help='Use the Windows 10 compatibility launcher with --windows-kit')
     target.add_argument('--update-only', action='store_true', help='Reuse the game resources already installed on the device')
-    parser.add_argument('--aot-profile', choices=('game','bcl','all'), default='game', help='iOS managed runtime compilation profile')
+    parser.add_argument('--aot-profile', choices=('game','bcl','all'), help='iOS compilation profile (default: bcl for portable kits, game otherwise)')
     args = parser.parse_args()
+    if args.aot_profile is None:
+        args.aot_profile = 'bcl' if args.windows_kit else 'game'
     if args.windows_kit and args.aot_profile == 'all':
         parser.error('Portable Windows kits support --aot-profile game or bcl')
     if args.windows10_compat and not args.windows_kit:
@@ -210,8 +212,10 @@ def main():
             run('build-native-ui-' + rid, native_command)
             build_root = work / 'Builds' / rid
             verb = 'build' if rid.startswith('iossimulator-') else 'publish'
-            # Device builds execute the owner's map and sprite loops as native code.
-            optimize_device_core = rid == 'ios-arm64' and not args.windows_kit
+            # On the portable BCL profile LLVM optimizes only the public AOT modules
+            # (including MonoGame's rendering kernels). The owner's game stays IL.
+            optimize_device_core = rid == 'ios-arm64' and (not args.windows_kit or args.aot_profile == 'bcl')
+            report.setdefault('llvmByRuntime', {})[rid] = optimize_device_core
             command = [dotnet, verb, ROOT / 'PcCoreHost/PcCoreHost.csproj', '-c', 'Release', '-r', rid,
                 '--nologo', '-p:StarDuoAotProfile=' + args.aot_profile, '-p:PrecompilePcCore=true', '-p:UseStarDuoNativeUI=true', '-p:BundlePrivateRuntime=true',
                 *(['-p:PortablePcHost=true'] if args.windows_kit else []),

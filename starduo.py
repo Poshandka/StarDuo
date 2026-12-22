@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT/'scripts'))
 
 from build_full_ipa import RUNTIME_NAMES, SUPPORTED_SHA256, find_game
 from scripts.local_toolchain import check_xcode, mac_toolchain, setup
-from scripts.public_inputs import fetch_all, sha256, stage_framework_mods, unzip
+from scripts.public_inputs import IPA_INPUTS, fetch_all, parse_frameworks, sha256, stage_framework_mods, unzip
 
 
 def run(command, *, cwd, env):
@@ -141,8 +141,8 @@ def build_components(dotnet, node, game, content, artwork, run_dir, deps, source
          '-p:StarDuoPrivateBuildRoot='+str(tools)],cwd=ROOT,env=env)
     run([dotnet,tools/'bin/AssemblyPreparation/Release/net10.0/AssemblyPreparation.dll',
          'harmony',deps/'harmony/lib/net6.0/0Harmony.dll',internal/'0Harmony.dll'],cwd=ROOT,env=env)
-    run([sys.executable,ROOT/'scripts/prepare_launcher.py','--artwork',artwork,
-         '--ui-source',ui,'--output',runtime/'LauncherAssets'],cwd=ROOT,env=env)
+    run([sys.executable,ROOT/'scripts/prepare_launcher.py',*(['--artwork',artwork] if artwork else []),
+         '--node',node,'--xnb',xnb,'--content',content,'--ui-source',ui,'--output',runtime/'LauncherAssets'],cwd=ROOT,env=env)
     with (run_dir/'wiki.log').open('w') as wiki_log:
         subprocess.run([node,ui/'scripts/build_stardew_wiki.mjs',content,xnb,runtime/'stardew-wiki.json'],
                        cwd=run_dir,env=env,stdout=wiki_log,stderr=subprocess.STDOUT,check=True)
@@ -183,14 +183,24 @@ def main():
     target=parser.add_mutually_exclusive_group()
     target.add_argument('--update-only',action='store_true',help='Build an iOS update for an existing resource installation')
     target.add_argument('--desktop',action='store_true',help='Build a directly playable Mac app')
-    target.add_argument('--windows-kit', action='store_true', help='Prepare the offline Windows x64 kit on this Mac')
+    target.add_argument('--windows-kit', action='store_true', help='Prepare one offline Windows 10 and 11 x64 kit on this Mac')
     parser.add_argument('--windows10-compat', action='store_true',
-                        help='Build the Windows 10 x64 compatibility kit with --windows-kit')
+                        help='Legacy Windows 10 compatibility option for --windows-kit')
+    parser.add_argument('--frameworks', metavar='KEYS',
+                        help='Bundle cp,spacecore,gmcm (any subset) or none. Default: all three.')
     parser.add_argument('--icon', type=Path, help='Use this artwork for the current build')
     parser.add_argument('--cache',type=Path,default=Path.home()/'Library/Caches/StarDuoBuilder')
     parser.add_argument('--build-report', type=Path, help='Keep a private copy of the iOS build verification JSON')
-    parser.add_argument('--aot-profile', choices=('game','bcl','all'), default='game', help='iOS managed runtime compilation profile')
+    parser.add_argument('--aot-profile', choices=('game','bcl','all'), help='iOS compilation profile (default: bcl for portable kits, game otherwise)')
     args = parser.parse_args()
+    if args.aot_profile is None:
+        args.aot_profile = 'bcl' if args.windows_kit else 'game'
+    if args.windows_kit and args.frameworks is not None:
+        parser.error('Choose frameworks when building the game, not when exporting a Windows kit.')
+    try:
+        frameworks = None if args.frameworks is None else parse_frameworks(args.frameworks)
+    except ValueError as error:
+        parser.error(str(error))
     if args.windows_kit and args.aot_profile == 'all':
         parser.error('Portable Windows kits support --aot-profile game or bcl')
     if args.desktop and args.build_report:
@@ -211,8 +221,11 @@ def main():
         saved_icon = Path.home()/'Library/Application Support/StarDuoBuilder/AppIcon.png'
         if saved_icon.is_file():
             artwork = saved_icon
-    artwork = (artwork or game.parent/'Resources/App.icns').expanduser().resolve()
-    if not artwork.is_file():
+    if args.desktop and artwork is None:
+        artwork = game.parent/'Resources/App.icns'
+    if artwork is not None:
+        artwork = artwork.expanduser().resolve()
+    if artwork is not None and not artwork.is_file():
         parser.error('The local app icon is missing. Select a valid Steam installation or supply --icon.')
     if sha256(game/'Stardew Valley.dll') != SUPPORTED_SHA256:
         parser.error('This recipe supports macOS Steam 1.6.15.24356.')
@@ -238,7 +251,6 @@ def main():
     native_xcode = None if args.desktop else check_xcode(host)
     cache.mkdir(mode=0o700,parents=True,exist_ok=True)
     dotnet, node, env = setup(cache, desktop=args.desktop, host=host)
-    names = ['ui','monogame','stb-read','stb-write','nvorbis','smapi','harmony','angle','xnb','lz4-lz4.c','lz4-lz4.h','lz4-LICENSE']
     runs = cache/'runs'
     runs.mkdir(exist_ok=True)
     run_dir = Path(tempfile.mkdtemp(prefix='build-',dir=runs))
@@ -252,15 +264,16 @@ def main():
             from desktop.pack import package
             from desktop_build import compile_host
             print('Compiling the Mac game and iPhone companion adapter',flush=True)
-            runtime=compile_host('mac',game,run_dir/'desktop',dotnet,env,cache)
+            runtime=compile_host('mac',game,run_dir/'desktop',dotnet,env,cache,frameworks=frameworks)
             result=package('mac',game,content,runtime,run_dir,
                            json.loads((ROOT/'desktop/steam.json').read_text()),
                            json.loads((ROOT/'packaging/windows-steam.json').read_text()),icon=artwork)
         else:
-            downloads = fetch_all(names,cache/'downloads')
+            downloads = fetch_all(IPA_INPUTS,cache/'downloads')
             print('Preparing the public framework, SMAPI and local launcher',flush=True)
             sources = prepare_sources(downloads,deps,env)
-            stage_framework_mods(deps/'RuntimeBundle', cache/'downloads', include_archives=not args.windows_kit)
+            stage_framework_mods(deps/'RuntimeBundle', cache/'downloads', include_archives=not args.windows_kit,
+                                 frameworks=frameworks)
             build_components(dotnet,node,game,content,artwork,run_dir,deps,sources,env)
             print('Compiling the iOS host and checking the Windows kit' if args.windows_kit
                   else 'Compiling for iPhone and iPad, then checking the IPA', flush=True)

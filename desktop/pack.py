@@ -123,12 +123,21 @@ def package(platform,game,content,assets,stage,stock,content_catalog,*,python=No
     return archive
 
 
+def windows_builder(tools, build):
+    legacy = tools/'StarDuo.Builder.Win10.exe'
+    if build < 22000 and legacy.is_file():
+        return legacy
+    return tools/'StarDuo.Builder.exe'
+
+
 def windows_main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--desktop',action='store_true',required=True)
     parser.add_argument('game',type=Path)
     parser.add_argument('-o','--output',type=Path)
-    parser.add_argument('--with-frameworks',action='store_true',help='Download the pinned optional frameworks for this and subsequent offline builds.')
+    options=parser.add_mutually_exclusive_group()
+    options.add_argument('--with-frameworks',action='store_true',help='Download the pinned optional frameworks for this and subsequent offline builds.')
+    options.add_argument('--frameworks',help='Include only these frameworks: none or a comma-separated subset of cp,spacecore,gmcm.')
     args=parser.parse_args()
     game=args.game.resolve()
     if not (game/'Stardew Valley.dll').is_file():parser.error('Choose the original Windows Steam game folder.')
@@ -144,9 +153,13 @@ def windows_main():
     with tempfile.TemporaryDirectory(prefix='.starduo-',dir=output.parent) as temp:
         stage=Path(temp)
         print('Checking the Steam game and building Stardew for Windows...',flush=True)
-        if args.with_frameworks or (HERE.parent/'framework-cache').is_dir():
-            subprocess.run([HERE.parent/'tools/StarDuo.Builder.exe','--local-frameworks',stage,
-                            *(['--with-frameworks'] if args.with_frameworks else [])],check=True)
+        if args.frameworks != 'none' and (args.frameworks is not None or args.with_frameworks or (HERE.parent/'framework-cache').is_dir()):
+            build = sys.getwindowsversion().platform_version[2] if sys.platform == 'win32' else 22000
+            builder = windows_builder(HERE.parent/'tools', build)
+            selection = ['--with-frameworks'] if args.with_frameworks else []
+            if args.frameworks is not None:
+                selection = ['--frameworks', args.frameworks]
+            subprocess.run([builder,'--local-frameworks',stage,*selection],check=True)
         archive=package('windows',game,game/'Content',HERE/'runtime',stage,
                         json.loads((HERE/'steam.json').read_text()),json.loads((HERE/'content.json').read_text()),
                         python=HERE/'python',frameworks=stage/'FrameworkMods')

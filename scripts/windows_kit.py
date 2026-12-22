@@ -63,13 +63,21 @@ def require_x64(path):
 def build_kit(template, output, work, dotnet, local_paths=(), *, windows10_compat=False):
     work.mkdir(parents=True, exist_ok=True)
     verify_template(template, [work, dotnet.parent, *local_paths])
-    tools = work/'tools'
-    subprocess.run([dotnet, 'publish', ROOT/'PortableBuilder/PortableBuilder.csproj', '-c', 'Release',
-                    '-r', 'win-x64', '--self-contained', 'true', '--nologo', '-o', tools,
-                    *(['-p:StarDuoWindows10Builder=true'] if windows10_compat else []),
-                    '-p:StarDuoPrivateBuildRoot=' + str(work/'build'),
-                    '-p:StarDuoHostSHA256=' + digest(template)], cwd=ROOT, check=True)
-    require_x64(tools/'StarDuo.Builder.exe')
+    # Both apphosts reference the same StarDuo.Builder.dll. Keep CET on Windows 11.
+    # The legacy switch only affects the default launcher in older command-line flows.
+    def publish(folder, compat):
+        target = work/folder
+        subprocess.run([dotnet, 'publish', ROOT/'PortableBuilder/PortableBuilder.csproj', '-c', 'Release',
+                        '-r', 'win-x64', '--self-contained', 'true', '--nologo', '-o', target,
+                        *(['-p:StarDuoWindows10Builder=true'] if compat else []),
+                        '-p:StarDuoPrivateBuildRoot=' + str(work/(folder+'-build')),
+                        '-p:StarDuoHostSHA256=' + digest(template)], cwd=ROOT, check=True)
+        require_x64(target/'StarDuo.Builder.exe')
+        return target
+    tools = publish('tools', windows10_compat)
+    compatible = tools if windows10_compat else publish('compatible', True)
+    if digest(tools/'StarDuo.Builder.dll') != digest(compatible/'StarDuo.Builder.dll'):
+        raise ValueError('Windows launchers do not have matching managed code.')
     require_x64(tools/'coreclr.dll')
     deps = json.loads((tools/'StarDuo.Builder.deps.json').read_text())
     runtime = next(k.split('/')[1] for k in deps['libraries'] if k.startswith('runtimepack.Microsoft.NETCore.App.Runtime.win-x64/'))
@@ -82,6 +90,8 @@ def build_kit(template, output, work, dotnet, local_paths=(), *, windows10_compa
         gui = ROOT/'packaging/windows-gui'
         archive.writestr('Start-IPA.cmd', (gui/'Start-IPA.cmd').read_text().replace('\n', '\r\n').encode('ascii'))
         archive.write(gui/'StarDuoGui.cs', 'tools/StarDuoGui.cs')
+        archive.write(gui/'KitRepair.cs', 'tools/KitRepair.cs')
+        archive.write(compatible/'StarDuo.Builder.exe', 'tools/StarDuo.Builder.Win10.exe')
         for image in sorted((ROOT/'packaging/builder-art').iterdir()):
             if image.suffix in {'.png', '.ico'}:
                 archive.write(image, 'tools/art/' + image.name)

@@ -19,24 +19,32 @@ static int Run(string[] arguments)
             return 0;
         }
         string kit = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
-        if (arguments is ["--local-frameworks", _] or ["--local-frameworks", _, "--with-frameworks"])
+        if (arguments is ["--check-frameworks" or "--prepare-frameworks", var keys])
+            return LocalFrameworks.Inspect(kit, keys, arguments[0] == "--prepare-frameworks");
+        if (arguments is ["--local-frameworks", _] or ["--local-frameworks", _, "--with-frameworks"]
+            or ["--local-frameworks", _, "--frameworks", _])
         {
-            LocalFrameworks.CopyToApp(kit, Path.GetFullPath(arguments[1]), arguments.Length == 3);
+            LocalFrameworks.CopyToApp(kit, Path.GetFullPath(arguments[1]), arguments.Length == 3,
+                arguments.Length == 4 ? LocalFrameworks.ParseSelection(arguments[3]) : null);
             return 0;
         }
-        const string usage = "Usage: starduo.cmd \"<Steam Stardew Valley folder>\" [--output \"<new .ipa file>\"] [--with-frameworks]";
+        string usage = "Usage: " + (OperatingSystem.IsMacOS() ? "StarDuo.Builder" : "starduo.cmd") + " \"<Steam Stardew Valley folder>\" [--output \"<new .ipa file>\"] [--with-frameworks | --frameworks <none or subset of cp,spacecore,gmcm>]";
         if (arguments is ["--help"] or ["-h"]) { Console.WriteLine(usage); return 0; }
         if (arguments.Length == 0) throw new ArgumentException(usage);
         bool fromKit = !arguments[0].StartsWith("-", StringComparison.Ordinal);
         var options = new Dictionary<string, string>(StringComparer.Ordinal);
         if (fromKit) options.Add("--game", arguments[0]);
         bool withFrameworks = false;
+        string[]? frameworks = null;
         for (int i = fromKit ? 1 : 0; i < arguments.Length; i++)
         {
             string option = arguments[i];
-            if (fromKit && option == "--with-frameworks" && !withFrameworks)
+            if (fromKit && option is "--with-frameworks" or "--frameworks")
             {
-                withFrameworks = true;
+                if (withFrameworks || frameworks != null) throw new ArgumentException(usage);
+                if (option == "--with-frameworks") withFrameworks = true;
+                else if (++i < arguments.Length) frameworks = LocalFrameworks.ParseSelection(arguments[i]);
+                else throw new ArgumentException(usage);
                 continue;
             }
             if (i + 1 >= arguments.Length || option is not ("--game" or "--template" or "--output" or "--mods")
@@ -52,13 +60,16 @@ static int Run(string[] arguments)
         string output = defaultOutput ? Path.Combine(kit, "output", $"Stardew-{version}.ipa") : Required("--output");
         if ((!defaultOutput && File.Exists(output)) || !output.EndsWith(".ipa", StringComparison.OrdinalIgnoreCase))
             throw new IOException("Choose a new .ipa output path.");
-        var (game, content) = FindGame(requested);
+        bool macKit = fromKit && OperatingSystem.IsMacOS();
+        var (game, content) = FindGame(requested, macKit);
+        if (macKit && Inside(output, Path.GetFullPath(Path.Combine(game, ".."))))
+            throw new IOException("Choose a destination outside the Steam game directory.");
         if (Inside(output, game) || Inside(output, content)) throw new IOException("Write the output outside the Steam game directory.");
         using var templateFile = File.OpenRead(template);
         string templateHash = Convert.ToHexStringLower(SHA256.HashData(templateFile));
         var pinned = assembly.GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(x => x.Key == "StarDuoHostSHA256")?.Value;
         if ((fromKit || pinned != null) && templateHash != pinned)
-            throw new InvalidDataException("The iOS template does not match this builder. Extract the complete Windows kit again.");
+            throw new InvalidDataException("The iOS template does not match this builder. Extract the complete kit again.");
         templateFile.Position = 0;
         using var source = new ZipArchive(templateFile, ZipArchiveMode.Read);
         var metadata = source.GetEntry("starduo-template.json") ?? throw new InvalidDataException("Missing portable host manifest.");
@@ -68,18 +79,18 @@ static int Run(string[] arguments)
         var root = manifest.RootElement;
         string? format = root.GetProperty("format").GetString();
         bool buildLocalAssets = format == "starduo-portable-host-v2";
-        if ((!buildLocalAssets && format != "starduo-portable-host-v1")
+        if ((!buildLocalAssets && (macKit || format != "starduo-portable-host-v1"))
             || root.GetProperty("gameAotIncluded").GetBoolean() || root.GetProperty("originalGameAssembliesIncluded").GetBoolean()
             || root.GetProperty("gameContentIncluded").GetBoolean()) throw new InvalidDataException("Invalid portable iOS template.");
         string prefix = root.GetProperty("appPrefix").GetString()!;
         SafeEntry(prefix + "Info.plist");
         string original = Path.Combine(game, "Stardew Valley.dll"), originalHash = Hash(original);
-        using var catalogFile = assembly.GetManifestResourceStream("WindowsSteam.json")!;
+        using var catalogFile = assembly.GetManifestResourceStream(macKit ? "MacSteam.json" : "WindowsSteam.json")!;
         using var catalog = JsonDocument.Parse(catalogFile);
         var knownAssemblies = catalog.RootElement.GetProperty("assemblies");
-        bool windowsSteam = knownAssemblies.GetProperty("Stardew Valley.dll").GetString() == originalHash;
-        if (fromKit && !windowsSteam)
-            throw new InvalidDataException("Use the unmodified Windows Steam release 1.6.15.24356. Verify the game files in Steam.");
+        bool recognized = knownAssemblies.GetProperty("Stardew Valley.dll").GetString() == originalHash;
+        if (fromKit && !recognized)
+            throw new InvalidDataException($"Use the unmodified {(macKit ? "Mac" : "Windows")} Steam release 1.6.15.24356. Verify the game files in Steam.");
         if (!root.GetProperty("supportedOriginalSHA256").EnumerateArray().Any(x => x.GetString() == originalHash))
             throw new InvalidDataException("This game build has not been validated for this host. No output was created.");
         work = Path.Combine(Path.GetTempPath(), "StarDuo-Local-" + Guid.NewGuid().ToString("N"));
@@ -112,9 +123,11 @@ static int Run(string[] arguments)
         foreach (string name in dependencies.Append("Stardew Valley.dll").Append("MonoGame.Framework.dll"))
         {
             string path = Path.Combine(game, name), copy = Path.Combine(input, name);
+            if (macKit && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("Linked Steam assemblies are not supported: " + name);
             File.Copy(path, copy);
             string checksum = Hash(copy);
-            if (windowsSteam && checksum != knownAssemblies.GetProperty(name).GetString())
+            if (recognized && checksum != knownAssemblies.GetProperty(name).GetString())
                 throw new InvalidDataException("Steam file differs from the supported version: " + name);
             inputHashes.Add(path, checksum);
         }
@@ -138,7 +151,7 @@ static int Run(string[] arguments)
             if (name == "StardewValley.GameData.dll" && root.TryGetProperty("preparePlantableRule", out var garden) && garden.GetBoolean())
                 Tool(["data-hooks", Path.Combine(input, name), installed], Path.Combine(work, "plantable-rule.log"));
             else if (name == "xTile.dll" && root.TryGetProperty("prepareTileDraw", out var tileDraw) && tileDraw.GetBoolean())
-                Tool(["render-hooks", Path.Combine(input, name), installed], Path.Combine(work, "tile-rendering.log"));
+                Tool([recognized ? "portable-tile-hooks" : "render-hooks", Path.Combine(input, name), installed], Path.Combine(work, "tile-rendering.log"));
             else
                 File.Copy(Path.Combine(input, name), installed);
             File.Copy(installed, Path.Combine(runtime, name));
@@ -160,7 +173,7 @@ static int Run(string[] arguments)
             resources.Add(new { path = "Content/" + relative, bytes = new FileInfo(file).Length, sha256 = checksum });
             hashes.Add(relative, checksum);
         }
-        if (windowsSteam)
+        if (recognized)
         {
             using var treeHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             foreach (var pair in hashes.OrderBy(x => x.Key, StringComparer.Ordinal))
@@ -169,10 +182,12 @@ static int Run(string[] arguments)
                 || Convert.ToHexStringLower(treeHash.GetHashAndReset()) != catalog.RootElement.GetProperty("contentSHA256").GetString())
                 throw new InvalidDataException("Steam Content is incomplete or modified. Verify the installed game files in Steam and try again.");
         }
+        if (macKit)
+            LocalFrameworks.CopyOffline(app, withFrameworks, frameworks);
+        else if (fromKit && buildLocalAssets)
+            LocalFrameworks.CopyToApp(kit, app, withFrameworks, frameworks);
         if (buildLocalAssets)
             LocalGameAssets.Prepare(kit, game, input, Path.Combine(runtime, "Content"), app, work);
-        if (fromKit && buildLocalAssets)
-            LocalFrameworks.CopyToApp(kit, app, withFrameworks);
         if (options.TryGetValue("--mods", out string? mods))
         {
             string folder = Path.GetFullPath(mods);
@@ -189,7 +204,8 @@ static int Run(string[] arguments)
         StarDuo.ModManagement.BundledRuntimeInstaller.WriteIndex(Path.Combine(app, "GameRuntimeManifest.json"),
             StarDuo.ModManagement.BundledRuntimeInstaller.CreateIndex(runtime));
         File.WriteAllText(Path.Combine(app, "StarDuoFullPackage.json"), JsonSerializer.Serialize(new {
-            format = "starduo-full-ipa", originalGameSHA256 = originalHash, preparedGameSHA256 = preparedHash,
+            format = "starduo-full-ipa", gameVersion = catalog.RootElement.GetProperty("gameVersion").GetString(),
+            originalGameSHA256 = originalHash, preparedGameSHA256 = preparedHash,
             resourcesSeparate = false, localPackaging = true, runtimeStrategy = "portable-interpreter", contentFiles = resources
         }));
         Directory.CreateDirectory(Path.GetDirectoryName(output)!);
@@ -239,7 +255,7 @@ static int Run(string[] arguments)
             var receipt = new { status = "passed", output = Path.GetFileName(output), bytes = new FileInfo(output).Length, sha256 = ipaHash,
                 hostSHA256 = templateHash, originalSHA256 = originalHash, preparedSHA256 = preparedHash,
                 contentFiles = resources.Count, archiveFiles = packaged.Count, runtimeStrategy = "portable-interpreter",
-                macToolsInvoked = false, gameFilesUploaded = false, gameInputsUnchanged = true,
+                macToolsInvoked = OperatingSystem.IsMacOS() && buildLocalAssets, gameFilesUploaded = false, gameInputsUnchanged = true,
                 frameworkReferencesChecked = apiAudit.RootElement.GetProperty("Checked").GetInt32(),
                 frameworkReferencesMissing = apiAudit.RootElement.GetProperty("Missing").GetArrayLength(),
                 preparedXmlSerializers = prepareXml,
@@ -308,14 +324,31 @@ static IEnumerable<string> LocalFiles(string root)
     }
 }
 static bool Inside(string file, string root) => file.StartsWith(Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar,
-    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+    OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 static void SafeEntry(string name)
 {
     if (name.StartsWith('/') || name.Contains('\\') || name.Contains(':') || name.Split('/').Any(p => p is "" or "." or ".."))
         throw new InvalidDataException("Invalid relative path: " + name);
 }
-static (string Game, string Content) FindGame(string root)
+static (string Game, string Content) FindGame(string root, bool macKit)
 {
+    if (macKit)
+    {
+        string MacOS(string dir) => Path.Combine(dir, "Contents", "MacOS");
+        string[] direct = [Path.Combine(root, "MacOS"), MacOS(root), Path.TrimEndingDirectorySeparator(root)];
+        foreach (string candidate in direct.Concat(Directory.EnumerateDirectories(root, "*.app").Order(StringComparer.Ordinal).Select(MacOS)))
+        {
+            string contents = Path.GetFullPath(Path.Combine(candidate, ".."));
+            string resources = Path.Combine(contents, "Resources");
+            string content = Path.Combine(resources, "Content");
+            if (!File.Exists(Path.Combine(candidate, "Stardew Valley.dll")) ||
+                !File.Exists(Path.Combine(content, "Maps", "Farm.xnb"))) continue;
+            if (new[] { contents, candidate, resources, content }.Any(p => (File.GetAttributes(p) & FileAttributes.ReparsePoint) != 0))
+                throw new InvalidDataException("Linked Steam directories are not supported.");
+            return (candidate, content);
+        }
+        throw new DirectoryNotFoundException("Select the Mac Steam game folder, app or Contents directory.");
+    }
     foreach (string candidate in new[] { root, Path.Combine(root, "MacOS"), Path.Combine(root, "Contents", "MacOS") })
     {
         if (!File.Exists(Path.Combine(candidate, "Stardew Valley.dll"))) continue;

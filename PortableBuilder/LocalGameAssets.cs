@@ -4,17 +4,33 @@ using Microsoft.CodeAnalysis.CSharp;
 
 internal static class LocalGameAssets
 {
+    private static string Python(string kit)
+    {
+        if (!OperatingSystem.IsMacOS()) return Path.Combine(kit, "desktop", "python", "python.exe");
+        string? python = Environment.GetEnvironmentVariable("STARDUO_OFFLINE_PYTHON");
+        if (string.IsNullOrEmpty(python) || !Path.IsPathFullyQualified(python) || !File.Exists(python))
+            throw new InvalidDataException("Missing offline Python runtime.");
+        return python;
+    }
+
     public static void Prepare(string kit, string game, string inputs, string content, string app, string work)
     {
         Console.WriteLine("Building the offline encyclopedia, app icons and save support from your Steam installation...");
         string local = Path.Combine(kit, "local");
-        string python = Path.Combine(kit, "desktop", "python", "python.exe");
-        Run(Path.Combine(local, "node.exe"), Path.Combine(local, "build_stardew_wiki.mjs"),
-            content, Path.Combine(local, "xnb"), Path.Combine(app, "dm", "stardew-wiki.json"));
-        Run(python, "-I", "-B", Path.Combine(local, "game_icons.py"), Path.Combine(game, "Stardew Valley.exe"), app);
+        bool mac = OperatingSystem.IsMacOS();
+        string node = Path.Combine(local, mac ? "node" : "node.exe");
+        string xnb = Path.Combine(local, "xnb");
+        Run(node, Path.Combine(local, "build_stardew_wiki.mjs"), content, xnb, Path.Combine(app, "dm", "stardew-wiki.json"));
+        Run(Python(kit), "-I", "-B", Path.Combine(local, "game_icons.py"), node, xnb, content, app);
         File.Copy(Path.Combine(app, "TextCopy.dll"), Path.Combine(inputs, "TextCopy.dll"));
         // End the reflection process before removing its private game assemblies on Windows.
-        Run(Path.Combine(kit, "tools", "StarDuo.Builder.exe"), "--local-save-serializers", inputs,
+        // The child must use the same compatible apphost even when the parent was started with dotnet.
+        string tools = Path.Combine(kit, "tools");
+        string win10 = Path.Combine(tools, "StarDuo.Builder.Win10.exe");
+        string builder = mac ? Path.Combine(tools, "StarDuo.Builder") :
+            OperatingSystem.IsWindows() && !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)
+            && File.Exists(win10) ? win10 : Path.Combine(tools, "StarDuo.Builder.exe");
+        Run(builder, "--local-save-serializers", inputs,
             Path.Combine(work, "save-code"), Path.Combine(app, "GameRuntime", "StarDuo.GameXmlSerializers.dll"));
     }
 
@@ -23,7 +39,7 @@ internal static class LocalGameAssets
         GameXmlSource.Generate(inputs, work);
         string source = Path.Combine(work, "GameXmlSerializers.cs");
         string kit = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
-        Run(Path.Combine(kit, "desktop", "python", "python.exe"), "-I", "-B", Path.Combine(kit, "local", "xml_reader_names.py"), source);
+        Run(Python(kit), "-I", "-B", Path.Combine(kit, "local", "xml_reader_names.py"), source);
 
         // Compile against this runtime and the inspected Steam types; a separately installed SDK isn't required.
         string platform = (string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")

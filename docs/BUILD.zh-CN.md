@@ -1,6 +1,38 @@
 # 在 Mac 上用自己的 Steam 游戏打包
 
+## 用高性能离线助手打包
+
+适用于 macOS 15 及以上的 Intel 和 Apple 芯片 Mac。准备自己安装的 macOS Steam 版《星露谷物语》**1.6.15.24356**，建议预留 4 GB。离线模板自带工具，无需安装 Xcode、Python、Node.js 或 .NET SDK。游戏文件留在本机。
+
+1. [下载 Mac 通用离线助手](https://github.com/Poshandka/StarDuo/releases/download/v2.3/StarDuo-2.3-Mac-Universal.zip)，解压后打开 `StarDuo Builder.app`。助手采用本地签名，未经 Apple 公证。首次打开时请等待本机所需的工具展开。
+2. 保留「离线模板」。给 iPhone 或 iPad 打包选「完整 IPA」，在 Mac 上玩选「Mac 桌面版」。
+3. 在 Steam 游戏库里右键《星露谷物语》，点「属性 → 已安装文件 → 浏览」。把游戏文件夹拖入助手，或点「选择」。助手也能识别对应的游戏 `.app` 和 `Contents` 目录。
+4. 想全程断网，就取消勾选还没缓存的前置 Mod。需要 Content Patcher、SpaceCore 或 GMCM 时，勾选后点「一键补齐」联网下载并校验。已下载的前置可以离线复用，助手只把勾选的项目放入成品。
+5. 等待环境检测完成，确认「保存到」位于游戏目录之外，点绿色生成按钮。完成后点「在访达中显示」。默认存到「下载」，重名时自动编号。「构建缓存」可以改到外接盘。
+6. `Stardew-2.3.ipa` 需自行签名后安装到 iOS 或 iPadOS 18.0 及以上设备。更新前备份存档和 Mod，沿用相同的签名身份和应用标识覆盖安装。桌面版请完整解压 `Stardew-2.3-Mac.zip`，打开 `Stardew.app`。Apple 芯片运行 Steam 的 x64 游戏程序需 Rosetta。
+
+离线助手与 Windows 版共用 iOS 宿主。需要预编译本机游戏核心时，在同一窗口切换到「源码编译」，按下方说明准备开发工具。两种方式都需要本地游戏文件。[助手功能与缓存说明](../packaging/mac-builder/README.md)
+
+<a id="app-icon"></a>
+
+## 在 Mac 和 Windows 使用同一张主屏幕图标
+
+没有自定义图标时，两个离线助手和 Mac 源码入口都从本地 Steam 素材生成星空标题图标。沿用旧版图标时，可以将旧工程里的 `dm/ios/Gen/Assets.xcassets/AppIcon.appiconset/icon.png` 另存为 `AppIcon.png`。请用同一份 1024 × 1024、8 位、非交错的 RGB 或 RGBA PNG。
+
+| 平台 | 放置位置 |
+| --- | --- |
+| Mac | `~/Library/Application Support/StarDuoBuilder/AppIcon.png` |
+| Windows | 在解压后的文件夹里与 `StarDuo Builder.exe` 放在一起，或保存为 `%APPDATA%\StarDuoBuilder\AppIcon.png`。EXE 旁的文件优先。 |
+
+如文件夹不存在，请先创建。重新生成 IPA 后生效。Mac 源码命令也可用 `--icon "/自己的图标.png"` 仅为本次构建指定图片。
+
+<a id="source-build"></a>
+
+## 源码编译环境
+
 准备 macOS Steam 版《星露谷物语》1.6.15.24356、原生架构的 Python 3.12 或更高版本，以及约 15 GB 构建空间。两种 Mac 使用同一条命令，生成面向 iPhone、iPad 和 Duo 的 arm64 未签名 IPA。游戏文件全程留在本机。
+
+使用 **Mac 图形助手的源码模式** 时，可点「一键补齐」准备缺少的独立 Python、.NET SDK、iOS 工作负载、Node.js 及所选前置。仅制作 Mac 桌面版时不下载 iOS 工具。命令行用户需先安装 Python，可加 `--frameworks cp,gmcm` 只内置 Content Patcher 与 GMCM，或用 `--frameworks none` 全部不选。完整列表为 `cp,spacecore,gmcm`。
 
 | 构建机 | 安装的 Xcode | iPhoneOS SDK | 自动准备的 .NET SDK |
 | --- | --- | --- | --- |
@@ -14,16 +46,9 @@
 
 打开一次 Xcode，完成首次设置并安装 iOS 平台。Apple 的开发者下载页面提供 Xcode 26.3 的 Universal 安装包。官方下载旧版 Xcode 需要登录 Apple 账户。[Apple 开发工具下载](https://developer.apple.com/download/all/) · [Xcode 系统要求](https://developer.apple.com/xcode/system-requirements/) · [.NET 与 Xcode 26.3 的对应版本](https://github.com/dotnet/macios/releases/tag/dotnet-10.0.1xx-xcode26.2-10233)
 
-## 用图形助手打包
-
-1. [下载 Mac 打包助手](https://github.com/Poshandka/StarDuo/releases/download/v2.2.9/StarDuo-2.2.9-Mac-Builder.zip)，解压并打开 `StarDuo Builder.app`。助手最低要求 macOS 15，构建还需满足上表对应的 Xcode 要求。助手未做开发者 ID 公证，也可以直接使用下方的源码命令。
-2. 在 Steam 游戏库右键《星露谷物语》，点「属性 → 已安装文件 → 浏览」。把游戏文件夹拖入助手，或点「选择」。助手也能识别对应的游戏 .app 和 Contents 目录。
-3. 选择「完整 IPA」或「Mac 桌面版」，确认保存位置，再点右下角生成按钮。完成后点「在访达中显示」。同名文件自动编号。
-4. IPA 请自行签名安装。桌面版请完整解压 `Stardew-2.2.9-Mac.zip` 后打开 `Stardew.app`。后续构建可以复用缓存，空间不足时可在「构建缓存」里选外接盘。
-
 ## 用命令行打包
 
-使用本版源码时，在项目目录打开终端。
+[下载 2.3 源码 ZIP](https://github.com/Poshandka/StarDuo/releases/download/v2.3/StarDuo-2.3-Source.zip)。解压后，在含有 `starduo.py` 的目录打开终端。
 
 从 Steam 的游戏属性中选择「已安装文件 → 浏览」，即能找到游戏目录。把这个目录拖进终端也能输入完整路径。
 
@@ -37,9 +62,7 @@ Mac 上同时装有多个 Xcode 时，可以只为这次构建指定安装位置
 DEVELOPER_DIR="/Applications/Xcode-26.3.app/Contents/Developer" python3 starduo.py "/自己的 Steam 游戏库/steamapps/common/Stardew Valley"
 ```
 
-通常输出是 `~/Downloads/Stardew-2.2.9.ipa`。想指定文件名时，使用 `-o` 和一个尚不存在的路径。用自己的签名工具安装。iPhone 和 iPad 共用这个文件。
-
-要沿用旧 Switch 转译版的桌面图标，在 Mac 上把自己旧工程里的 `dm/ios/Gen/Assets.xcassets/AppIcon.appiconset/icon.png` 存为 `~/Library/Application Support/StarDuoBuilder/AppIcon.png`。以后在 Mac 上生成 IPA 都会使用这张图。Windows 离线工具包从玩家自己的 Windows Steam 游戏生成图标。也可以用 `--icon "/自己的图标.png"` 为单次构建指定图片。未设置时使用 Steam 自带的图标。
+通常输出是 `~/Downloads/Stardew-2.3.ipa`。想指定文件名时，使用 `-o` 和一个尚不存在的路径。用自己的签名工具安装。iPhone 和 iPad 共用这个文件。
 
 ### 命令会做什么
 
@@ -52,7 +75,7 @@ DEVELOPER_DIR="/Applications/Xcode-26.3.app/Contents/Developer" python3 starduo.
 
 ### 为什么没有现成的 IPA
 
-每个用户用自己有权使用的 Steam 文件生成安装包。GitHub 发布适配源码、版本锁定信息、构建步骤、Mac 助手与 Windows 离线工具包。构建工具通过固定的网址下载公开依赖，不接收游戏文件。新应用从默认设置开始，玩家可以在 App 中导入自己的 Mod。
+每个用户用自己有权使用的 Steam 文件生成安装包。GitHub 发布适配源码、版本锁定信息、构建步骤、Mac 和 Windows 离线助手。构建工具通过固定的网址下载公开依赖，不接收游戏文件。新应用从默认设置开始，玩家可以在 App 中导入自己的 Mod。
 
 ### Windows x64 离线工具包
 
@@ -64,6 +87,8 @@ Windows 玩家可以直接打开工具包里的 `StarDuo Builder.exe`。使用�
 python3 starduo.py --windows-kit "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"
 ```
 
-成品在下载文件夹，文件名为 `StarDuo-2.2.9-Windows-x64.zip`。这一步生成可复用的 iOS 模板并导出 Windows x64 程序，按 SHA-256 将两者配对。玩家使用工具包时只读取自己 Windows Steam 安装里的游戏程序和资源。从源码生成的工具包提供 `Start-IPA.cmd`，双击后编译并打开图形助手。发布页的两个 Windows 包还附带预编译的 `StarDuo Builder.exe`。Windows 打包时可在本机按需获取三个前置 Mod，后续可从缓存离线复用。图标、副屏百科和存档读写组件在玩家自己的 Windows 电脑上生成，完整 IPA 留在本地。
+成品在下载文件夹，文件名为 `StarDuo-2.3-Windows-x64.zip`。默认采用 `bcl` 档生成可复用的 iOS 模板并导出 Windows x64 程序，按 SHA-256 将两者配对。玩家使用工具包时只读取自己 Windows Steam 安装里的游戏程序和资源。从源码生成的工具包提供 `Start-IPA.cmd`，双击后编译并打开图形助手。发布时可附带预编译的 `StarDuo Builder.exe`。Windows 打包时可在本机按需获取三个前置 Mod，后续可从缓存离线复用。图标、副屏百科和存档读写组件在玩家自己的 Windows 电脑上生成，完整 IPA 留在本地。
 
-为遇到 CET 启动错误的旧版 Windows 10 x64 制作工具包时，在同一命令中加 `--windows10-compat`。成品文件名为 `StarDuo-2.2.9-Windows10-x64.zip`，用户仍然运行 `starduo.cmd`。[Windows 10 兼容说明](WINDOWS.zh-CN.md#windows-10-x64-提示-cet-错误)
+当前源码默认在同一个工具包中放入常规与 Windows 10 兼容启动程序，共用运行时和模板。助手与 `starduo.cmd` 按系统自动选择。旧的 `--windows10-compat` 参数仅为兼容先前构建流程保留，正常制作统一包时省略。
+
+要从同一个 iOS 模板重建 Mac 与 Windows 助手，请参考 [Mac 助手维护说明](../packaging/mac-builder/README.md)。

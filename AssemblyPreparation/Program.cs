@@ -6,6 +6,8 @@ using Mono.Cecil.Rocks;
 using StarDuo.ModRuntime;
 using Attr = Mono.Cecil.MethodAttributes;
 
+bool portableTiles = args.Length == 3 && args[0] == "portable-tile-hooks";
+if (portableTiles) args[0] = "render-hooks";
 if (args.Length != 3 || args[0] is not ("instrument" or "data-hooks" or "render-hooks" or "xml-hooks" or "smapi-hooks" or "harmony" or "audit" or "dump" or "public-key" or "prepared-xml" or "source-symbols"))
 {
     Console.Error.WriteLine("Usage: AssemblyPreparation instrument|data-hooks|render-hooks|xml-hooks|smapi-hooks|harmony|source-symbols <input assembly> <output file> | audit <game assembly> <framework assembly>");
@@ -28,6 +30,7 @@ resolver.AddSearchDirectory(Path.GetDirectoryName(typeof(object).Assembly.Locati
 resolver.AddSearchDirectory(Path.Combine(Path.GetDirectoryName(source)!, "smapi-internal"));
 using var assembly = AssemblyDefinition.ReadAssembly(source, new ReaderParameters { AssemblyResolver = resolver });
 var module = assembly.MainModule;
+if (portableTiles && assembly.Name.Name != "xTile") throw new ArgumentException("Expected xTile input.");
 if(args[0]=="prepared-xml")
 {
     int count=0;
@@ -305,6 +308,7 @@ else
 }
 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
 var temporary = target + ".preparing";
+bool foldedTiles = portableTiles && PortableTileDispatch.TryFold(module);
 if (args[0] == "render-hooks")
     assembly.Write(temporary, new WriterParameters { DeterministicMvid = true, Timestamp = 0 });
 else
@@ -361,7 +365,7 @@ if (args[0] == "render-hooks" && assembly.Name.Name == "MonoGame.Framework")
         update = Timings("PlatformUpdateQueue"), release = Timings("RecycleSource", "OpenALSoundController")
     };
 }
-Console.WriteLine(JsonSerializer.Serialize(new { Source = source, Target = target, Prepared = prepared, Skipped = skipped, debrisSites, audioSites }, new JsonSerializerOptions { WriteIndented = true }));
+Console.WriteLine(JsonSerializer.Serialize(new { Source = source, Target = target, Prepared = prepared, Skipped = skipped, foldedTiles, debrisSites, audioSites }, new JsonSerializerOptions { WriteIndented = true }));
 return 0;
 
 static void PrepareMovieInvitation(ModuleDefinition module, TypeDefinition npc)

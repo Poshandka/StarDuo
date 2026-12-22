@@ -5,21 +5,27 @@ import argparse
 import json
 from pathlib import Path
 import shutil
-import struct
 import subprocess
 import tempfile
+
+import game_icons
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--artwork', type=Path, required=True, help='A local icon, e.g. the Steam app’s Resources/App.icns')
+    parser.add_argument('--artwork', type=Path, help='Optional custom Mac app icon')
+    parser.add_argument('--node', type=Path)
+    parser.add_argument('--xnb', type=Path)
+    parser.add_argument('--content', type=Path)
     parser.add_argument('--output', type=Path, required=True, help='A new directory outside the source checkout')
     parser.add_argument('--ui-source', required=True, type=Path, help='Hydrated StarDuo shared UI source')
     args = parser.parse_args()
-    artwork, output = args.artwork.resolve(), args.output.resolve()
-    if not artwork.is_file() or output.exists() or output.is_relative_to(ROOT):
+    artwork, output = args.artwork, args.output.resolve()
+    if artwork is None and not (args.node and args.xnb and args.content):
+        parser.error('Specify --artwork or --node, --xnb and the original Steam --content.')
+    if (artwork is not None and not artwork.is_file()) or output.exists() or output.is_relative_to(ROOT):
         parser.error('Supply an existing local image and a new external output directory.')
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as working:
@@ -30,14 +36,18 @@ def main():
         metadata = {'info': {'version': 1, 'author': 'xcode'}}
         (catalog/'Contents.json').write_text(json.dumps(metadata))
         icon = icons/'icon.png'
-        # Keep original pixels and color metadata when the PNG already fits Apple's catalog.
-        icon_header = b'\x89PNG\r\n\x1a\n' + struct.pack('>I4sII', 13, b'IHDR', 1024, 1024)
-        with artwork.open('rb') as source:
-            ready = source.read(len(icon_header)) == icon_header
-        if ready:
-            shutil.copyfile(artwork, icon)
+        if artwork is None:
+            rgb = game_icons.title_icon(args.node, args.xnb, args.content)
         else:
-            subprocess.run(['sips', '-s', 'format', 'png', '-z', '1024', '1024', str(artwork), '--out', str(icon)], check=True)
+            try:
+                rgb = game_icons.read_png(artwork)
+            except ValueError:
+                # Retain support for --icon with other Mac image formats or sizes.
+                normalized = work/'converted.png'
+                subprocess.run(['/usr/bin/sips', '-s', 'format', 'png', '-z', '1024', '1024',
+                                str(artwork), '--out', str(normalized)], check=True)
+                rgb = game_icons.read_png(normalized)
+        icon.write_bytes(game_icons.encode(rgb, 1024))
         (icons/'Contents.json').write_text(json.dumps({**metadata, 'images': [
             {'filename': icon.name, 'idiom': 'universal', 'platform': 'ios', 'size': '1024x1024'}
         ]}))
@@ -48,9 +58,8 @@ def main():
                         '--output-partial-info-plist', str(work/'Icons.plist'), '--compile', str(result)], check=True)
         if not (result/'Assets.car').is_file():
             raise RuntimeError('The icon catalog was not generated.')
-        for pixels, name in [(120, 'AppIcon60x60@2x.png'), (152, 'AppIcon76x76@2x~ipad.png')]:
-            if not (result/name).is_file():
-                subprocess.run(['sips', '-z', str(pixels), str(pixels), str(icon), '--out', str(result/name)], check=True)
+        # Apple can emit device-dependent fallback PNGs. Use the same four sizes as the offline hosts.
+        game_icons.write_icons(rgb, result)
         (result/'dm').mkdir()
         shutil.copyfile(ROOT/'packaging/launcher.json', result/'dm/launcher.json')
         translations = result/'zh-Hans.lproj'

@@ -56,6 +56,11 @@ class BuilderTests(unittest.TestCase):
             self.assertFalse(list(self.cache.glob('builder-*')))
         self.assertEqual(old.read_text(), 'original')
 
+    def test_forward_framework_selection(self):
+        for target, keys, prefix in [('ipa', 'cp,spacecore', ''), ('mac', 'none', '--desktop ')]:
+            result = subprocess.check_output([*self.command(target), '--frameworks', keys])
+            self.assertEqual(Path(json.loads(result)['complete']).read_text(), prefix + '--frameworks ' + keys)
+
     def test_unsupported_target_is_rejected_before_launch(self):
         task = subprocess.run(self.command('update'), capture_output=True)
         self.assertEqual(task.returncode, 2)

@@ -1,24 +1,26 @@
 """Compile StarDuo's desktop adapters against the owner's Steam assemblies."""
+import hashlib
 import io
 import json
 from pathlib import Path
 import shutil
 import zipfile
 
-from public_inputs import fetch_all, sha256, stage_framework_mods, unzip
+from public_inputs import MAC_INPUTS, fetch_all, sha256, stage_framework_mods, unzip
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def compile_host(platform, game, work, dotnet, env, cache, *, windows10_compat=False, include_framework_archives=True):
+def compile_host(platform, game, work, dotnet, env, cache, *, windows10_compat=False, include_framework_archives=True,
+                 frameworks=None):
     from starduo import apply_patch, run
     windows = platform == 'windows'
-    pins = ['smapi-desktop', 'python-windows', 'zeroconf-windows', 'ifaddr'] if windows else ['smapi-desktop','ui']
+    pins = ['smapi-desktop', 'python-windows', 'zeroconf-windows', 'ifaddr'] if windows else MAC_INPUTS
     downloads = fetch_all(pins, cache/'downloads')
     work.mkdir(parents=True, exist_ok=True)
     runtime = work/'runtime'
     runtime.mkdir()
-    stage_framework_mods(runtime, cache/'downloads', include_archives=include_framework_archives)
+    stage_framework_mods(runtime, cache/'downloads', include_archives=include_framework_archives, frameworks=frameworks)
     os_name = 'windows' if windows else 'macOS'
     with zipfile.ZipFile(downloads['smapi-desktop']) as installer:
         packed = installer.read(f'SMAPI 4.5.2 installer/internal/{os_name}/install.dat')
@@ -68,9 +70,9 @@ def compile_host(platform, game, work, dotnet, env, cache, *, windows10_compat=F
             run(['xcrun','clang',*flags,*(['-std=c++17'] if source.suffix=='.mm' else []),
                  '-c',source,'-o',obj],cwd=work,env=env)
             objects.append(obj)
-        frameworks=['AppKit','Network','Security','QuartzCore','GameController','ImageIO','OpenGL']
-        run(['xcrun','clang++','-arch','x86_64','-mmacosx-version-min=12.0','-dynamiclib',*objects,
-             *[v for fw in frameworks for v in ('-framework',fw)],'-o',mod/'libStarDuoRemote.dylib'],cwd=work,env=env)
+        system_frameworks=['AppKit','Network','Security','QuartzCore','GameController','ImageIO','OpenGL']
+        run(['xcrun','clang++','-arch','x86_64','-mmacosx-version-min=12.0','-dynamiclib','-install_name','@rpath/libStarDuoRemote.dylib',*objects,
+             *[v for fw in system_frameworks for v in ('-framework',fw)],'-o',mod/'libStarDuoRemote.dylib'],cwd=work,env=env)
     return runtime
 
 
@@ -135,5 +137,15 @@ def write_windows_kit(base,output,runtime,python,local):
                 kit.write(file, 'local/'+file.relative_to(local).as_posix())
         for name,source in inputs.items():kit.write(source,'desktop/'+name)
         kit.writestr('desktop/layout.json',json.dumps({k:sha256(p) for k,p in inputs.items()},indent=2))
+        # A GUI can recover only pinned kit components from the original ZIP,
+        # even when the portable .NET or Python executables are missing.
+        checks = []
+        for name in sorted(kit.namelist()):
+            if name in ('VERSION', 'ios-host.zip') or name.startswith(('tools/', 'desktop/', 'local/')):
+                with kit.open(name) as entry:
+                    checksum = hashlib.file_digest(entry, 'sha256').hexdigest()
+                checks.append(f'{checksum} {kit.getinfo(name).file_size} {name}\n')
+        kit.writestr('tools/kit-files.sha256',''.join(checks))
+
     with zipfile.ZipFile(output) as kit:
         if kit.testzip() is not None:raise ValueError('The Windows desktop kit is incomplete.')

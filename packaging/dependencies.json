@@ -1,4 +1,5 @@
 {
+  "portable-kit-2.2.9": ["https://github.com/Poshandka/StarDuo/releases/download/v2.2.9/StarDuo-2.2.9-Windows-x64.zip", "baeb19c8f7b81e8db94a881c32c4a5752af574928d70cabdc63d75a49cff1747"],
   "ui": ["https://codeload.github.com/Poshandka/StarDuo/zip/ab0b59da65942e280db35e8a874d3b3ce93a4416", "dc05ca24564ca3f5bfb674c30b20cec65abc388247b117d64937427a6608e064"],
   "monogame": ["https://codeload.github.com/ConcernedApe/MonoGame/zip/88e9a3dfbf24419d8eea3c336928034f89fbfb68", "8672cffa2acd31a30f2860db9e182189238e06eacd32e1e326a07a09b5b0d071"],
   "stb-read": ["https://codeload.github.com/StbSharp/StbImageSharp/zip/8a8cbdb30cad1268a3b38fd80f15de8d95367c7c", "7d9f96c0ebe5ef2e7ab1dc066002f1aa8bae2df9fa70ef53347e85243360fb6b"],
@@ -17,6 +18,8 @@
   "node-win-x64": ["https://nodejs.org/dist/v22.16.0/node-v22.16.0-win-x64.zip", "21c2d9735c80b8f86dab19305aa6a9f6f59bbc808f68de3eef09d5832e3bfbbd"],
   "node-osx-x64": ["https://nodejs.org/dist/v22.16.0/node-v22.16.0-darwin-x64.tar.gz", "838d400f7e66c804e5d11e2ecb61d6e9e878611146baff69d6a2def3cc23f4ac"],
   "harmony": ["https://api.nuget.org/v3-flatcontainer/lib.harmony/2.4.3/lib.harmony.2.4.3.nupkg", "f07af11a0d62447e7e1b6e3fcf1e28fc75d9f8d1abf2d6ee79aabcdc4db43e88"],
+  "python-macos-aarch64": ["https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18+20261215-aarch64-apple-darwin-install_only_stripped.tar.gz", "d48c41b0e03bb060c3a87e18b00e4b1947671fb0286fa6c9066e1637f40c82c8"],
+  "python-macos-x86_64": ["https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18+20261215-x86_64-apple-darwin-install_only_stripped.tar.gz", "f42a1c210e73a27dcbecb5bafc0ef6733b5d9f2606c73fc714ecef3e3428cfc0"],
   "python-windows": ["https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip", "9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38"],
   "zeroconf-windows": ["https://files.pythonhosted.org/packages/5e/69/5f4f9eb14506e2afd2d423472e566d5455334d0c8740b933914d642bdbb5/zeroconf-0.148.0-cp313-cp313-win_amd64.whl", "ee3fcc2edcc04635cf673c400abac2f0c22c9786490fbfb971e0a860a872bf26"],
   "ifaddr": ["https://files.pythonhosted.org/packages/9c/1f/19ebc343cc71a7ffa78f17018535adc5cbdd87afb31d7c34874680148b32/ifaddr-0.2.0-py3-none-any.whl", "085e0305cfe6f16ab12d72e2024030f5d52674afad6911bb1eee207177b8a748"],
