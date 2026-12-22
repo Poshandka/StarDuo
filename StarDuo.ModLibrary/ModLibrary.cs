@@ -19,12 +19,36 @@ public sealed record ModPackage(string Key, string UniqueID, string Name, string
     // read successfully and does not advertise a Nexus page.
     public string? NexusId { get; init; }
     public string? ContentPackMinimumVersion { get; init; }
+    // Old activation links may still be in use. Retire their targets only
+    // after a successful publish, even across repeated imports and relaunches.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? ReplacedKeys { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? NexusFilesUrl => uint.TryParse(NexusId, NumberStyles.None, CultureInfo.InvariantCulture, out var id) && id > 0
+        ? $"https://www.nexusmods.com/stardewvalley/mods/{id.ToString(CultureInfo.InvariantCulture)}?tab=files" : null;
     public string TitleWithNexusId(string name) => NexusId is { Length: > 0 } id ? name + " #" + id : name;
 }
 // Keep comparison data separate from the installed catalog, including pending deletions.
 public sealed record ModImportDuplicate(ModPackage Installed, string IncomingVersion)
 {
     public bool SameVersion => string.Equals(Installed.Version, IncomingVersion, StringComparison.Ordinal);
+
+    public string UpdateLabel => $"{Label(Installed.Name)} {Label(Installed.Version)} → {Label(IncomingVersion)}";
+    public string SkipLabel => $"{Label(Installed.Name)} · {SkipReason ?? "有新版本，未替换"}（已有 {Label(Installed.Version)}，导入 {Label(IncomingVersion)}）";
+
+    // Only replace a plain release with a demonstrably newer release. Leave
+    // all prerelease and unofficial orderings to SMAPI, as for dependencies.
+    internal string? SkipReason
+    {
+        get
+        {
+            if (Installed.PendingDelete) return "待删除";
+            if (SameVersion) return "同版本";
+            if (ModCatalogEntry.Release(Installed.Version) is not { } current ||
+                ModCatalogEntry.Release(IncomingVersion) is not { } incoming) return "无法比较版本";
+            return incoming == current ? "同版本" : incoming < current ? "版本较旧" : null;
+        }
+    }
 
     internal static string Label(string version)
     {
@@ -85,7 +109,8 @@ public sealed partial class ModLibrary
             return entries.Select(entry =>
             {
                 bool active = activated.Contains(entry.Key);
-                return new ModState(entry, active, entry.PendingDelete || entry.Enabled != active);
+                return new ModState(entry, active, entry.PendingDelete || entry.Enabled != active ||
+                    entry.ReplacedKeys?.Any(activated.Contains) == true);
             }).ToArray();
         }
     }
@@ -171,8 +196,25 @@ public sealed partial class ModLibrary
     public IReadOnlyList<ModPackage> ImportMissingWithDetails(Stream stream, ICollection<ModImportDuplicate> duplicates) =>
         ImportZip(stream, true, duplicates: duplicates);
 
+    /// <summary>Explicit picker only. Unattended scans keep their skip-only duplicate policy.</summary>
+    public IReadOnlyList<ModPackage> ImportOrUpdate(Stream stream, ICollection<ModImportDuplicate> skipped,
+        ICollection<ModImportDuplicate> updated)
+    {
+        ArgumentNullException.ThrowIfNull(skipped);
+        ArgumentNullException.ThrowIfNull(updated);
+        if (skipped.IsReadOnly || updated.IsReadOnly) throw new ArgumentException("导入结果列表不可写。");
+        var ignored = new List<ModImportDuplicate>();
+        var changes = new List<ModImportDuplicate>();
+        var result = ImportZip(stream, true, duplicates: ignored, updates: changes);
+        // Don't announce updates that failed validation or catalog commit.
+        foreach (var item in ignored) skipped.Add(item);
+        foreach (var item in changes) updated.Add(item);
+        return result;
+    }
+
     private IReadOnlyList<ModPackage> ImportZip(Stream stream, bool enabled, ICollection<ModPackage>? alreadyInstalled = null,
-        string? expectedFramework = null, ICollection<ModImportDuplicate>? duplicates = null)
+        string? expectedFramework = null, ICollection<ModImportDuplicate>? duplicates = null,
+        List<ModImportDuplicate>? updates = null)
     {
         string staging = Path.Combine(root, ".import-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(staging);
@@ -243,8 +285,23 @@ public sealed partial class ModLibrary
                     if (!existing.TryGetValue(imported[index].UniqueID, out var installed)) continue;
                     if (alreadyInstalled is null && duplicates is null)
                         throw new InvalidDataException("这个模组已安装：" + new ModImportDuplicate(installed, imported[index].Version));
+                    var duplicate = new ModImportDuplicate(installed, imported[index].Version);
+                    if (updates is not null && duplicate.SkipReason is null)
+                    {
+                        var incoming = imported[index];
+                        if (!string.Equals(incoming.ContentPackFor, installed.ContentPackFor, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidDataException(installed.UniqueID + " 的模组类型或内容包所属框架已改变，请核对来源。");
+                        PreserveConfig(installed, roots[index]);
+                        imported[index] = incoming with
+                        {
+                            Enabled = installed.Enabled,
+                            ReplacedKeys = (installed.ReplacedKeys ?? Array.Empty<string>()).Append(installed.Key).ToArray()
+                        };
+                        updates.Add(duplicate);
+                        continue;
+                    }
                     alreadyInstalled?.Add(installed);
-                    duplicates?.Add(new ModImportDuplicate(installed, imported[index].Version));
+                    duplicates?.Add(duplicate);
                     roots.RemoveAt(index);
                     imported.RemoveAt(index);
                 }
@@ -257,7 +314,7 @@ public sealed partial class ModLibrary
                     for (int index = 0; index < imported.Count; index++)
                     {
                         var package = imported[index];
-                        if (IsLightingMod(package) && (activeShader || !StringComparer.OrdinalIgnoreCase.Equals(package.UniqueID, preferred)))
+                        if (package.ReplacedKeys is null && IsLightingMod(package) && (activeShader || !StringComparer.OrdinalIgnoreCase.Equals(package.UniqueID, preferred)))
                             imported[index] = package with { Enabled = false };
                     }
                 }
@@ -267,8 +324,13 @@ public sealed partial class ModLibrary
                     Directory.Move(roots[index], destination);
                     moved.Add(destination);
                 }
-                var next = entries.Concat(imported).ToList();
-                Save(expectedFramework is null ? WithDependencies(next, imported) : next);
+                // Keep the original catalog position. Only genuinely new mods
+                // may opt in their optional companion packs during import.
+                var replacements = imported.Where(p => p.ReplacedKeys is not null)
+                    .ToDictionary(p => p.UniqueID, StringComparer.OrdinalIgnoreCase);
+                var additions = imported.Where(p => p.ReplacedKeys is null).ToArray();
+                var next = entries.Select(p => replacements.GetValueOrDefault(p.UniqueID, p)).Concat(additions).ToList();
+                Save(expectedFramework is null ? WithDependencies(next, additions) : next);
             }
             return imported;
         }
@@ -280,6 +342,48 @@ public sealed partial class ModLibrary
         finally
         {
             if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
+        }
+    }
+
+    private void PreserveConfig(ModPackage installed, string incoming)
+    {
+        // Whitelist only known player data. Never overlay stale binaries,
+        // bundled presets, or arbitrary old Data directories onto a new mod.
+        string source = Path.Combine(packages, installed.Key);
+        Copy("config.json");
+        if (installed.UniqueID.Equals("PeacefulEnd.FashionSense", StringComparison.OrdinalIgnoreCase))
+            Copy("Data", "Outfits.json");
+
+        void Copy(params string[] parts)
+        {
+            string? from = Resolve(source, parts, create: false);
+            if (from is null) return;
+            if (new FileInfo(from).Length > limits.FileBytes) throw new InvalidDataException("配置文件超过了导入大小上限。");
+            File.Copy(from, Resolve(incoming, parts, create: true)!, overwrite: true);
+        }
+
+        string? Resolve(string folder, string[] parts, bool create)
+        {
+            if ((File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("无法从链接目录迁移配置。");
+            for (int i = 0; i < parts.Length; i++)
+            {
+                bool directory = i < parts.Length - 1;
+                var matches = Directory.EnumerateFileSystemEntries(folder)
+                    .Where(f => Path.GetFileName(f).Equals(parts[i], StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+                if (matches.Length == 0)
+                {
+                    if (!create) return null;
+                    folder = Path.Combine(folder, parts[i]);
+                    if (directory) Directory.CreateDirectory(folder);
+                    continue;
+                }
+                folder = matches[0];
+                var kind = File.GetAttributes(folder) & (FileAttributes.ReparsePoint | FileAttributes.Directory);
+                if (matches.Length > 1 || kind != (directory ? FileAttributes.Directory : 0))
+                    throw new InvalidDataException(installed.UniqueID + " 的配置路径重复或不安全：" + parts[i]);
+            }
+            return folder;
         }
     }
 
@@ -420,7 +524,7 @@ public sealed partial class ModLibrary
         }
         string parent = Path.GetDirectoryName(activeRoot)!;
         // Reuse the published selection only if the receipt and the links on disk agree.
-        if (!entries.Any(entry => entry.PendingDelete) && File.Exists(Path.Combine(activeRoot, ".activation.json"))
+        if (!entries.Any(entry => entry.PendingDelete || entry.ReplacedKeys is not null) && File.Exists(Path.Combine(activeRoot, ".activation.json"))
             && ReadActivated().SetEquals(selected.Select(entry => entry.Key))
             && Directory.EnumerateFileSystemEntries(activeRoot).Count() == selected.Length + 1
             && selected.All(entry => {
@@ -451,17 +555,19 @@ public sealed partial class ModLibrary
             if (nextMoved && oldMoved) RemoveActivationDirectory(previous);
         }
         // Move removed packages to recoverable storage only after links are switched.
-        foreach (var entry in entries.Where(entry => entry.PendingDelete).ToArray())
+        foreach (string key in entries.SelectMany(entry => entry.ReplacedKeys ?? Array.Empty<string>())
+            .Concat(entries.Where(entry => entry.PendingDelete).Select(entry => entry.Key)))
         {
-            string source = Path.Combine(packages, entry.Key);
-            string trash = Path.Combine(root, "Removed", entry.Key);
+            string source = Path.Combine(packages, key);
+            string trash = Path.Combine(root, "Removed", key);
             if (Directory.Exists(source))
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(trash)!);
                 Directory.Move(source, trash);
             }
         }
-        Save(entries.Where(entry => !entry.PendingDelete).ToList());
+        Save(entries.Where(entry => !entry.PendingDelete)
+            .Select(entry => entry.ReplacedKeys is null ? entry : entry with { ReplacedKeys = null }).ToList());
     }
 
     private List<(ZipArchiveEntry Entry, string Relative)> ValidateArchive(ZipArchive archive)
@@ -591,10 +697,12 @@ public sealed partial class ModLibrary
 
     private void ValidateCatalog()
     {
-        var keys = new HashSet<string>();
+        var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool ValidKey(string key) => Guid.TryParseExact(key, "N", out _) && keys.Add(key);
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in entries)
-            if (!Guid.TryParseExact(entry.Key, "N", out _) || !keys.Add(entry.Key) || !IdPattern.IsMatch(entry.UniqueID) || !ids.Add(entry.UniqueID))
+            if (!ValidKey(entry.Key) || !IdPattern.IsMatch(entry.UniqueID) || !ids.Add(entry.UniqueID)
+                || entry.ReplacedKeys?.All(ValidKey) == false)
                 throw new InvalidDataException("模组清单中有无效或重复的模组包。");
     }
 

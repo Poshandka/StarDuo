@@ -79,6 +79,12 @@ def build_kit(template, output, work, dotnet, local_paths=(), *, windows10_compa
     with zipfile.ZipFile(stage, 'x', zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         archive.write(template, 'ios-host.zip', zipfile.ZIP_STORED)
         archive.writestr('starduo.cmd', (ROOT/'starduo.cmd').read_text().replace('\n', '\r\n').encode('ascii'))
+        gui = ROOT/'packaging/windows-gui'
+        archive.writestr('Start-IPA.cmd', (gui/'Start-IPA.cmd').read_text().replace('\n', '\r\n').encode('ascii'))
+        archive.write(gui/'StarDuoGui.cs', 'tools/StarDuoGui.cs')
+        for image in sorted((ROOT/'packaging/builder-art').iterdir()):
+            if image.suffix in {'.png', '.ico'}:
+                archive.write(image, 'tools/art/' + image.name)
         archive.write(ROOT/'docs/WINDOWS.zh-CN.md', 'README.md')
         archive.write(ROOT/'VERSION', 'VERSION')
         for name in ['LICENSE', 'LICENSES.txt', 'Vendor/lz4/LICENSE', 'TextCopy.Ios/Upstream/LICENSE']:

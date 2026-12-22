@@ -3,7 +3,11 @@ using System.Text.Json;
 namespace StarDuo.ModLibrary;
 
 public sealed record ModLoadResult(string UniqueID, string State, string Reason, string Details,
-    string Version = "", string LastError = "");
+    string Version = "", string LastError = "")
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? AvailableVersion { get; init; }
+}
 public sealed record ModLaunchRecord(int Format, string RunID, DateTime StartedUtc, bool SafeMode,
     bool Healthy, bool ModsReady, string Phase, string CurrentMod, string Error,
     string[] SelectedIDs, ModLoadResult[] Mods);
@@ -84,14 +88,27 @@ public sealed class ModDiagnostics
         lock (gate)
         {
             if (current is not { } record) return;
-            if (id.Length == 0 && state == "ready")
+            if (state == "update-available")
+            {
+                // SMAPI checks in the background. An update is metadata, never a
+                // load transition, a recovery candidate or a reason to hide errors.
+                int index = Array.FindIndex(record.Mods, m => m.UniqueID.Equals(id, StringComparison.OrdinalIgnoreCase));
+                if (index < 0 || record.Mods[index].Version != reason || details.Length > 48 ||
+                    ModCatalogEntry.Release(reason) is not { } currentVersion ||
+                    ModCatalogEntry.Release(details) is not { } suggested || suggested <= currentVersion)
+                    return;
+                var mods = (ModLoadResult[])record.Mods.Clone();
+                mods[index] = mods[index] with { AvailableVersion = details };
+                Volatile.Write(ref current, record with { Mods = mods });
+            }
+            else if (id.Length == 0 && state == "ready")
                 Volatile.Write(ref current, record with { ModsReady = true, Phase = "waiting-for-title", CurrentMod = "" });
             else
             {
                 var before = record.Mods.FirstOrDefault(mod => mod.UniqueID.Equals(id, StringComparison.OrdinalIgnoreCase));
                 var result = state == "found"
                     ? new ModLoadResult(id, state, "", "", reason)
-                    : new ModLoadResult(id, state, reason, details, before?.Version ?? "", before?.LastError ?? "");
+                    : new ModLoadResult(id, state, reason, details, before?.Version ?? "", before?.LastError ?? "") { AvailableVersion = before?.AvailableVersion };
                 // A successful API lookup must not hide an earlier Entry failure.
                 if (before?.State == "entry-failed" && state is "loaded" or "api-failed") return;
                 var mods = record.Mods.Where(mod => !mod.UniqueID.Equals(id, StringComparison.OrdinalIgnoreCase)).Append(result).ToArray();
@@ -102,7 +119,7 @@ public sealed class ModDiagnostics
         // Discovery can announce the whole catalog in one frame. The entry,
         // failure and completion boundaries still synchronously publish the
         // latest record, including all preceding discovery notifications.
-        if (state is "found" or "assembly-loaded" or "content-pack") QueueWrite();
+        if (state is "found" or "assembly-loaded" or "content-pack" or "update-available") QueueWrite();
         else Persist();
     }
 

@@ -13,8 +13,9 @@ public sealed class ModLibraryController : UITableViewController
     private readonly Func<Library> openLibrary;
     private readonly Action start;
     private readonly bool gameRunning;
+    private readonly bool allowUpdates;
+    private string ImportTitle => allowUpdates ? "导入/更新" : ModImportPicker.Title;
     private readonly ModDiagnostics? diagnostics;
-    private readonly Action? diagnose;
     private readonly Source source;
     private ModCatalogEntry[] rows = [];
     private ModCatalogEntry[] visibleRows = [];
@@ -25,8 +26,8 @@ public sealed class ModLibraryController : UITableViewController
     private bool detailReadFailed;
     private string[] searchWords = [];
     private ModListFilter filter;
-    private string? readError, importStatus, importFailure;
-    private UIBarButtonItem? importButton, startButton, diagnosisButton;
+    private string? readError, importStatus, importDetails;
+    private UIBarButtonItem? importButton, startButton;
     private UILabel selectionCount = null!;
     private UIButton batchButton = null!;
     private bool busy;
@@ -39,16 +40,17 @@ public sealed class ModLibraryController : UITableViewController
     private int ListIndex(int tableIndex) => DetailIndex >= 0 && tableIndex > DetailIndex ? tableIndex - 1 : tableIndex;
 
     public ModLibraryController(Library library, Action start, bool gameRunning = false,
-        ModDiagnostics? diagnostics = null, Action? diagnose = null)
-        : this(() => library, start, gameRunning, diagnostics, diagnose) { }
+        ModDiagnostics? diagnostics = null)
+        : this(() => library, start, gameRunning, diagnostics, allowUpdates: !gameRunning) { }
 
     public ModLibraryController(Func<Library> openLibrary, Action start, bool gameRunning = false,
-        ModDiagnostics? diagnostics = null, Action? diagnose = null) : base(UITableViewStyle.InsetGrouped)
+        ModDiagnostics? diagnostics = null, bool allowUpdates = false) : base(UITableViewStyle.InsetGrouped)
     {
         this.openLibrary = openLibrary;
         this.start = start;
         this.gameRunning = gameRunning;
-        this.diagnostics = diagnostics; this.diagnose = diagnose;
+        this.allowUpdates = allowUpdates;
+        this.diagnostics = diagnostics;
         source = new Source(this);
         Title = "Mod管理";
     }
@@ -73,11 +75,12 @@ public sealed class ModLibraryController : UITableViewController
         };
         search.TextChanged += (_, args) =>
         {
+            if (!choosingMods) importStatus = importDetails = null;
             searchWords = (args.SearchText ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
             FilterRows();
         };
         search.SearchButtonClicked += (_, _) => search.ResignFirstResponder();
-        var filters = new UISegmentedControl(new[] { "全部", "已勾选", "已停用", "有问题" })
+        var filters = new UISegmentedControl(new[] { "全部", "已勾选", "已停用", "有问题", "可更新" })
         {
             TranslatesAutoresizingMaskIntoConstraints = false,
             SelectedSegment = 0,
@@ -85,6 +88,7 @@ public sealed class ModLibraryController : UITableViewController
         };
         filters.ValueChanged += (_, _) =>
         {
+            if (!choosingMods) importStatus = importDetails = null;
             filter = (ModListFilter)(int)filters.SelectedSegment;
             search.ResignFirstResponder();
             FilterRows();
@@ -123,22 +127,16 @@ public sealed class ModLibraryController : UITableViewController
             selectionCount.CenterYAnchor.ConstraintEqualTo(batchButton.CenterYAnchor)
         ]);
         TableView.TableHeaderView = header;
-        importButton = new UIBarButtonItem(ModImportPicker.Title, UIBarButtonItemStyle.Plain, (_, _) =>
+        importButton = new UIBarButtonItem(ImportTitle, UIBarButtonItemStyle.Plain, (_, _) =>
         {
             if (readError is not null) _ = Refresh();
-            else PickMods();
+            else PickMods(allowUpdates);
         });
         importButton.AccessibilityIdentifier = "StarDuoModImport";
         startButton = new UIBarButtonItem(gameRunning ? "完成" : "开始游戏", UIBarButtonItemStyle.Done, (_, _) => start());
         startButton.AccessibilityIdentifier = "StarDuoModLibraryDone";
         NavigationItem.LeftBarButtonItem = importButton;
-        if (diagnose is null) NavigationItem.RightBarButtonItem = startButton;
-        else
-        {
-            diagnosisButton = new UIBarButtonItem("启动诊断", UIBarButtonItemStyle.Plain, (_, _) => diagnose());
-            diagnosisButton.AccessibilityIdentifier = "StarDuoModStartupDiagnostics";
-            NavigationItem.RightBarButtonItems = [startButton, diagnosisButton];
-        }
+        NavigationItem.RightBarButtonItem = startButton;
         _ = Refresh();
     }
 
@@ -168,7 +166,7 @@ public sealed class ModLibraryController : UITableViewController
         TableView.TableHeaderView = header;
     }
 
-    private void PickMods()
+    private void PickMods(bool updateExisting)
     {
         if (busy || choosingMods || PresentedViewController is not null) return;
         choosingMods = true;
@@ -188,7 +186,7 @@ public sealed class ModLibraryController : UITableViewController
             string? summary = null;
             try
             {
-                await Refresh(library => summary = ModImportPicker.Import(library, urls), "模组导入结果", isImport: true);
+                await Refresh(library => summary = ModImportPicker.Import(library, urls, updateExisting), "模组导入结果", isImport: true);
                 if (summary is not null && readError is null)
                 {
                     int issues = rows.Count(entry => entry.NeedsAttention);
@@ -201,8 +199,11 @@ public sealed class ModLibraryController : UITableViewController
 
     private void SetImportStatus(string notice, bool failed = false)
     {
-        importFailure = failed ? notice : null;
-        selectionCount.Text = importStatus = failed ? "模组导入结果" : notice;
+        // Keep the two-line counter legible. Version changes and per-file
+        // failures belong in the self-sizing section header.
+        int split = notice.IndexOf('\n');
+        importDetails = failed ? notice : split < 0 ? null : notice[(split + 1)..];
+        selectionCount.Text = importStatus = failed ? "模组导入结果" : split < 0 ? notice : notice[..split];
         TableView.ReloadData();
         TableView.SetContentOffset(new CGPoint(0, -TableView.AdjustedContentInset.Top), false);
     }
@@ -219,11 +220,10 @@ public sealed class ModLibraryController : UITableViewController
     private async Task RefreshCatalog(Action<Library>? edit, string errorTitle, bool isImport)
     {
         busy = true;
-        if (!isImport && edit is not null) importStatus = importFailure = null;
+        if (!isImport && edit is not null) importStatus = importDetails = null;
         readError = null;
         importButton!.Enabled = false;
         startButton!.Enabled = gameRunning && edit is null;
-        if (diagnosisButton is not null) diagnosisButton.Enabled = false;
         if (edit is not null && NavigationController is { } nav) nav.ModalInPresentation = true;
         UpdateEditControls();
         if (rows.Length == 0)
@@ -250,10 +250,9 @@ public sealed class ModLibraryController : UITableViewController
         {
             busy = false;
             if (edit is not null && NavigationController is { } navAfter) navAfter.ModalInPresentation = false;
-            importButton.Title = readError is null ? ModImportPicker.Title : "重新读取";
+            importButton.Title = readError is null ? ImportTitle : "重新读取";
             importButton.Enabled = true;
             startButton.Enabled = gameRunning || readError is null;
-            if (diagnosisButton is not null) diagnosisButton.Enabled = true;
             TableView.BackgroundView = null;
             FilterRows();
             UpdateEditControls();
@@ -331,6 +330,8 @@ public sealed class ModLibraryController : UITableViewController
             actions.Add(Action("全选当前结果", true, matches.Any(entry => !entry.Selected), scope));
             actions.Add(Action("停用当前结果", false, matches.Any(entry => entry.Selected), scope));
         }
+        if (allowUpdates)
+            actions.Add(UIAction.Create("仅导入未安装的 Mod", null, null, _ => PickMods(false)));
         batchButton.Menu = UIMenu.Create(actions.ToArray());
     }
 
@@ -446,8 +447,9 @@ public sealed class ModLibraryController : UITableViewController
         {
             entry = nextEntry;
             var next = nextEntry.Package;
-            title.Text = entry.Title + "  " + next.Version;
+            title.Text = entry.Title + "  " + entry.VersionLabel;
             string detail = next.PendingDelete ? "待删除 · 重启后移除，点按可撤销"
+                : next.ReplacedKeys is { Length: > 0 } ? next.Enabled ? "已更新 · 下次启动加载" : "已更新 · 已停用"
                 : owner.gameRunning && entry.State.RequiresRestart ? next.Enabled ? "待启用 · 重启游戏后生效" : "待停用 · 重启游戏后生效"
                 : next.Enabled ? owner.gameRunning ? "本次启动已选用" : "已勾选 · 启动游戏时加载" : "已停用";
             if (entry.Runtime.Code != "not-started" && (entry.Selected || entry.State.Activated))
@@ -487,15 +489,20 @@ public sealed class ModLibraryController : UITableViewController
             owner.visibleRows.Length + (owner.DetailIndex >= 0 ? 1 : 0);
         public override string? TitleForHeader(UITableView tableView, nint section)
         {
-            if (owner.importFailure is { } detail) return detail;
             if (owner.readError is { } error) return "无法读取模组：" + error;
+            if (owner.importDetails is { } detail) return detail;
             if (owner.rows.Length == 0) return owner.busy ? "正在读取模组…" : "尚未导入模组";
+            if (owner.filter == ModListFilter.Updates && owner.searchWords.Length == 0)
+                return owner.visibleRows.Length == 0
+                    ? "暂无更新提示。只显示 SMAPI 已检查并报告的新版，未加载或离线时可能没有结果。"
+                    : "来自 SMAPI 的更新提示。点开详情可查看作者下载页。";
             if (owner.visibleRows.Length == 0)
                 return owner.filter == ModListFilter.Issues && owner.searchWords.Length == 0
                     ? "已勾选的模组中没有发现问题" : "没有匹配的模组";
             return null;
         }
         public override string TitleForFooter(UITableView tableView, nint section) =>
+            (owner.allowUpdates ? "点「导入/更新」选新版 ZIP 或文件夹。相同标识只更新更高的正式版，保留勾选和配置。\n" : "") +
             "开关和删除在下次启动游戏时生效，所需依赖一起调整。已适配的 DynamicShader 和 SDV-Radiance 程序集可同时勾选。待删除项目可点按撤销。";
         public override UITableViewCell GetCell(UITableView tableView, NSIndexPath indexPath)
         {

@@ -132,6 +132,7 @@ python3 -B "$T/suite.py" --imports "$WORK/imports" --profiles "$WORK/profiles" \
 
 | 组名 | 输入与判定 |
 | --- | --- |
+| trialfashion | 使用 `{"trialfashion":["PeacefulEnd.FashionSense","Fishbloc.GrianFashion"]}` 单独运行。两次都核实上衣和鞋子的非透明像素。首次通过 Fashion Sense API 换上 Fisherman 上衣和 MCC P23 - Shoes，经过至少两次 Rendered 回调和过夜分别核对穿搭 ID。新进程先读回两件穿搭，再在内存中恢复原搭配。测试副本保留过夜结果。 |
 | loopverify | Better Pigs、Conversation Topic Utilities、Passable Farm Animals、Bundles Open Sooner。重启后查四处补丁调用，执行产出倍率、碰撞与对话辅助方法，临时完成一个收集包检查布告栏，随后恢复原值 |
 | menuverify | Better Fish Ponds、Fish Pond Aquaponics、Bigger Storage、Hats On Animals、Pending Secret Notes、Prismatic Dinosaur、Tune Bobbers。分别检查菜单后置入口、60 格与 36 格的连续切换、帽子按钮、怪物名称和浮标系数 |
 | gameverify | Elevator Bell Remover、Sounds Patcher、Garden Pot Options、AutoToolSelect、Item Every Second、MineOnDay1。包含短音效解码、切换种植选项、切换工具和一组实际掉落 |
@@ -160,6 +161,8 @@ python3 -B "$T/suite.py" --imports "$WORK/imports" --profiles "$WORK/profiles" \
 | `cpbasering` / `cpgrowring` | 两组都装空入口的原代码包及其 CP 物品包，实验组再加 GluttonyCompanion | 核对商店、正常进食回调、去重、装备加成与保存。仅对独立扩展评分，原代码包仍是资源验证。 |
 
 进度标记检查不覆盖温室扩建任务流程。进食测试直接调游戏的开始和结束方法，商店测试调用菜单点击方法，两者都不覆盖物理触屏手势。
+
+`trialfashion` 的 `fashion-textures` 和 `outfit-roundtrip` 都应在写档与冷启动阶段记录为 `hit`。比较不同版本时分开导入并使用独立结果目录。此项只验证贴图数据、穿搭选择和存档读取，镜子操作和画面层次仍须另外检查。
 
 ## 可选的 iOS 停顿对照
 

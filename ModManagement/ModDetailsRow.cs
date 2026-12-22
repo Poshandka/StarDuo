@@ -2,6 +2,7 @@ using CoreGraphics;
 using StarDuo.ModLibrary;
 using System.Runtime.InteropServices;
 using UIKit;
+using Foundation;
 using Library = StarDuo.ModLibrary.ModLibrary;
 
 namespace StarDuo.ModManagement;
@@ -11,6 +12,7 @@ internal sealed class ModDetailsRow : UITableViewCell
     internal const string Reuse = "StarDuoModDetailsRow";
     private readonly UILabel description = Label(UIFont.PreferredBody);
     private readonly UILabel caption = Label(UIFont.PreferredFootnote, UIColor.SecondaryLabel);
+    private readonly UIButton files = UIButton.FromType(UIButtonType.System);
     private readonly UILabel status = Label(UIFont.PreferredFootnote, UIColor.SecondaryLabel);
     private readonly UILabel error = Label(UIFont.PreferredFootnote, UIColor.SystemRed);
     private readonly UISwitch perspective = new()
@@ -54,7 +56,16 @@ internal sealed class ModDetailsRow : UITableViewCell
             CommitPerspective();
         }));
         perspective.ValueChanged += (_, _) => CommitPerspective();
-        var stack = new UIStackView([description, perspectiveLine, perspectiveHint, preview, caption, status, error])
+        files.AccessibilityIdentifier = "StarDuoModNexusFiles";
+        files.TitleLabel!.AdjustsFontSizeToFitWidth = true;
+        files.TitleLabel.MinimumScaleFactor = 0.76f;
+        files.TouchUpInside += (_, _) =>
+        {
+            // Derive the destination from a numeric Nexus ID, never a manifest URL.
+            if (currentEntry?.Package.NexusFilesUrl is { } url && NSUrl.FromString(url) is { } target)
+                UIApplication.SharedApplication.OpenUrl(target, new UIApplicationOpenUrlOptions(), null);
+        };
+        var stack = new UIStackView([description, files, perspectiveLine, perspectiveHint, preview, caption, status, error])
         {
             Axis = UILayoutConstraintAxis.Vertical,
             Spacing = 8,
@@ -74,6 +85,9 @@ internal sealed class ModDetailsRow : UITableViewCell
         bool readFailed, bool currentLaunch, bool canEdit)
     {
         currentEntry = entry;
+        files.Hidden = entry.Package.NexusFilesUrl is null;
+        files.SetTitle(files.Hidden ? null : $"打开 N 网下载页 · #{entry.Package.NexusId} ↗", UIControlState.Normal);
+        files.AccessibilityHint = "在浏览器中查看作者发布的版本和文件";
         var setting = entry.State.Perspective;
         perspectiveLine.Hidden = perspectiveHint.Hidden = setting is null;
         perspectiveHint.Text = setting?.Error ?? ShaderPerspective.Hint;
@@ -100,8 +114,11 @@ internal sealed class ModDetailsRow : UITableViewCell
             : entry.Runtime.Reason + "\n" + (firstLine.Length > 200 ? firstLine[..200] + "…" : firstLine);
     }
 
-    public void UpdateEditability(bool canEdit) =>
+    public void UpdateEditability(bool canEdit)
+    {
+        files.Enabled = canEdit;
         perspective.Enabled = canEdit && currentEntry?.State.Perspective?.Enabled is not null;
+    }
 
     internal static (ModPresentation Presentation, CGImage? Bitmap) Read(Library library, ModPackage package)
     {

@@ -138,7 +138,7 @@ public sealed class CompanionModLibrary
                 if (info.Preview is { } art) { put(key + ".preview", "mod-preview/" + package.Key); put(key + ".caption", art.Caption); }
             }
             put(key + ".original", package.Name);
-            put(key + ".version", package.Version);
+            put(key + ".version", entry.VersionLabel);
             if (state.Perspective is { } perspective)
             {
                 bool? value = perspective.Enabled.HasValue ? ShaderPerspectiveControl.LiveValue ?? perspective.Enabled : null;

@@ -53,8 +53,17 @@ internal static class Compatibility
         library.DisableConfirmed(cp, library.PreviewDisable(cp));
         check(!Row(cp).Selected && !Row("Test.New").Selected && !Row("Test.Target").Selected && Row("Test.Other").Selected,
             "disable just selected Mod and dependency closure");
+        ModCatalogEntry[] Catalog() => ModCatalogEntry.Build(library.GetManagementStates(), null);
+        check(Catalog().First().Package.UniqueID == "Test.Other", "checked Mod precedes disabled dependencies");
         library.SetEnabled("Test.Target",true);
         check(Row(cp).Selected && Row("Test.Middle").Selected && !Row("Test.New").Selected,"restore required chain only");
+        var sorted = Catalog();
+        check(sorted.Select(row => row.Package.UniqueID).SequenceEqual([cp,"Test.Middle","Test.Other","Test.Target","Test.New"]),
+            "selection refresh places re-enabled dependencies first and sorts names within each group");
+        check(sorted.Where(row => row.Matches(ModListFilter.All, ["test."])).Select(row => row.Package.UniqueID)
+                .SequenceEqual(["Test.Middle","Test.Other","Test.Target","Test.New"])
+            && sorted.Single(row => row.Matches(ModListFilter.Disabled, [])).Package.UniqueID == "Test.New",
+            "search preserves checked-first ordering and disabled filter");
         Add("Test.Empty",parent:cp);
         check(Row("Test.Empty").NeedsAttention && Row("Test.Empty").DependencyReport.Contains("content.json"),"missing CP definition");
         const string from = """{"Changes":[{"Action":"EditImage","FromFile":"assets/tile.png"}]}""";

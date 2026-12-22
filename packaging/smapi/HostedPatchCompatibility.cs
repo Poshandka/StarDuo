@@ -12,7 +12,9 @@ public static class HostedPatchCompatibility
 {
     private static readonly Guid NpcExclusions = new("f67d09f4-326c-44a4-908e-64eb69e1419b");
     private static readonly Guid NpcMapLocations = new("2ebc189a-c32d-4662-b645-373390cd9ff8");
-    private static readonly Guid FashionSense = new("917c0152-6d14-4129-94ad-dd271b1e84de");
+    private static readonly Guid FashionSense750 = new("917c0152-6d14-4129-94ad-dd271b1e84de");
+    // 7.6.0 has the same five renderer/weather stand-ins and Apply sites.
+    private static readonly Guid FashionSense760 = new("d6aa580a-b4fd-4e65-b0e6-f6db1c582940");
     private static readonly Guid DialogueUnboxed = new("4d4c4699-3330-4b69-9728-bf33be3f6fa0");
     private static readonly (string TypeName, string[] Methods)[] FashionReversePatches =
     [
@@ -339,7 +341,7 @@ public static class HostedPatchCompatibility
         }
 
         (string TypeName, string[] Methods)[] reversePatches;
-        if (modId == "PeacefulEnd.FashionSense" && module.Mvid == FashionSense)
+        if (modId == "PeacefulEnd.FashionSense" && (module.Mvid == FashionSense750 || module.Mvid == FashionSense760))
             reversePatches = FashionReversePatches;
         else if (modId == "ACharles.DialogueUnboxed" && module.Mvid == DialogueUnboxed)
         {

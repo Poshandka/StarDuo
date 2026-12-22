@@ -76,10 +76,12 @@ internal static class ModImportPicker
     }
 
     // The caller runs this on its library worker. Each selection commits separately.
-    internal static string Import(Library library, NSUrl[] urls)
+    internal static string Import(Library library, NSUrl[] urls, bool allowUpdates = false)
     {
         int count = 0;
         var existing = new List<Duplicate>();
+        // A folder scan or an in-game import must never replace a running mod.
+        var updated = allowUpdates ? new List<Duplicate>() : null;
         var failures = new List<string>();
         void TryImport(string? name, Action import)
         {
@@ -107,7 +109,7 @@ internal static class ModImportPicker
                 var children = folder ? Read(url, NSFileCoordinatorReadingOptions.WithoutChanges, CollectionItems) : null;
                 if (children is null)
                 {
-                    count += Install(library, url, folder, existing);
+                    count += Install(library, url, folder, existing, updated);
                     return;
                 }
 
@@ -120,28 +122,30 @@ internal static class ModImportPicker
                             throw new InvalidDataException("请选择原始模组文件夹或 ZIP。");
                         bool directory = child.Attributes.HasFlag(FileAttributes.Directory);
                         using var item = url.Append(children.Relative(child.Name), directory) ?? throw new IOException("无法打开所选项目。");
-                        count += Install(library, item, directory, existing);
+                        count += Install(library, item, directory, existing, updated);
                     });
                 }
             });
         }
-        string summary = $"已导入 {count} 个模组";
-        string details = "";
-        if (existing.Count > 0)
-        {
-            // Prefer version conflicts over identical copies when space is limited.
-            var rows = existing.DistinctBy(item => (item.Installed.Key, item.IncomingVersion))
-                .OrderBy(item => item.SameVersion).ToArray();
-            int same = rows.Count(item => item.SameVersion);
-            summary += $"，已跳过同版本 {same} 项、不同版本 {rows.Length - same} 项。原文件和勾选保留";
-            details = "\n" + string.Join("\n", rows.Take(4));
-            if (rows.Length > 4) details += $"\n另有 {rows.Length - 4} 项。";
-        }
+        int changed = updated?.Count ?? 0;
+        string summary = $"新增 {count - changed} 项";
+        if (changed > 0) summary += $" · 更新 {changed} 项";
+        if (existing.Count > 0) summary += $" · 跳过 {existing.Count} 项";
+        var details = new List<string>();
+        if (updated is not null) details.AddRange(updated.Select(item => item.UpdateLabel));
+        foreach (var item in existing.OrderBy(item => item.SameVersion))
+            details.Add(allowUpdates ? item.SkipLabel : item.ToString());
+        if (details.Count > 5)
+            details = [.. details.Take(5), $"另有 {details.Count - 5} 项。"];
+        if (changed > 0) details.Add("沿用原有勾选和 config.json，依赖与冲突仍会联动。");
+        if (!allowUpdates && existing.Any(item => !item.SameVersion))
+            details.Add("要更新已装模组，请在启动游戏前打开「Mod管理」，点「导入/更新」。");
+        if (count != 0)
+            details.Add(NSUserDefaults.StandardUserDefaults.BoolForKey("StarDuo.LoadMods")
+                ? "下次启动游戏时加载已勾选项。" : "请先在设置中打开「启用模组」。");
         if (failures.Count > 0)
-            throw new InvalidDataException($"{summary}。{failures.Count} 项未导入。\n" + string.Join("\n", failures) + details);
-        if (count == 0) return summary + "。" + details;
-        return summary + (NSUserDefaults.StandardUserDefaults.BoolForKey("StarDuo.LoadMods")
-            ? "。下次进入游戏时加载已勾选项。" : "。请在 App 设置打开「启用模组」后再开始游戏。") + details;
+            throw new InvalidDataException($"{summary} · 失败 {failures.Count} 项\n" + string.Join("\n", failures.Concat(details)));
+        return string.Join("\n", new[] { summary }.Concat(details));
     }
 
     private static bool IsDirectory(NSUrl url) => Read(url, NSFileCoordinatorReadingOptions.WithoutChanges, path =>
@@ -179,7 +183,7 @@ internal static class ModImportPicker
         return new Collection(prefix, items);
     }
 
-    private static int Install(Library library, NSUrl url, bool folder, List<Duplicate> existing)
+    private static int Install(Library library, NSUrl url, bool folder, List<Duplicate> existing, List<Duplicate>? updated)
     {
         // ForUploading gives the reader a temporary zipped snapshot of a directory on disk.
         var options = folder ? NSFileCoordinatorReadingOptions.ForUploading : NSFileCoordinatorReadingOptions.WithoutChanges;
@@ -187,7 +191,9 @@ internal static class ModImportPicker
         {
             using var archive = File.OpenRead(path);
             var skipped = new List<Duplicate>();
-            int count = library.ImportMissingWithDetails(archive, skipped).Count;
+            int count = updated is null
+                ? library.ImportMissingWithDetails(archive, skipped).Count
+                : library.ImportOrUpdate(archive, skipped, updated).Count;
             existing.AddRange(skipped);
             return count;
         });

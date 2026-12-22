@@ -21,7 +21,18 @@ from scripts.public_inputs import fetch_all, sha256, stage_framework_mods, unzip
 def run(command, *, cwd, env):
     command = [str(value) for value in command]
     with Path(env['STARDUO_BUILD_LOG']).open('a') as log:
-        subprocess.run(command, cwd=cwd, env=env, check=True, stdout=log, stderr=subprocess.STDOUT)
+        if env.get('STARDUO_GUI_PROGRESS') == '1' and command[1] == str(ROOT/'build_full_ipa.py'):
+            # Retain the full private log. Only forward step records emitted by our packager.
+            with subprocess.Popen(command, cwd=cwd, env=env, stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, text=True, errors='replace') as task:
+                for line in task.stdout:
+                    log.write(line)
+                    if line.startswith('{"step":'):
+                        print(line, end='', flush=True)
+                if task.wait():
+                    raise subprocess.CalledProcessError(task.returncode, command)
+        else:
+            subprocess.run(command, cwd=cwd, env=env, check=True, stdout=log, stderr=subprocess.STDOUT)
 
 
 def apply_patch(directory, name, env):

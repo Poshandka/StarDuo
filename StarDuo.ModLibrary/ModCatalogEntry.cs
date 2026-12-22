@@ -1,19 +1,22 @@
 namespace StarDuo.ModLibrary;
 
-public enum ModListFilter { All, Selected, Disabled, Issues }
+public enum ModListFilter { All, Selected, Disabled, Issues, Updates }
 
 public sealed record ModCatalogEntry(ModState State, string Name, ModRuntimeView Runtime,
     string DependencyNames, string DependencyReport, string DependencyWarning)
 {
     public ModPackage Package => State.Package;
     public string Title => Package.TitleWithNexusId(Name);
+    public string? AvailableVersion { get; init; }
+    public string VersionLabel => AvailableVersion is null ? Package.Version : $"{Package.Version} → {AvailableVersion}";
     public bool Selected => Package.Enabled && !Package.PendingDelete;
     public bool NeedsAttention => Selected && (Runtime.IsError || DependencyWarning.Length > 0);
 
     public bool Matches(ModListFilter filter, string[] words)
     {
         if (filter == ModListFilter.Selected && !Selected || filter == ModListFilter.Disabled && Selected
-            || filter == ModListFilter.Issues && !NeedsAttention) return false;
+            || filter == ModListFilter.Issues && !NeedsAttention
+            || filter == ModListFilter.Updates && AvailableVersion is null) return false;
         if (words.Length == 0) return true;
         string title = Title;
         return words.All(word => title.Contains(word, StringComparison.OrdinalIgnoreCase)
@@ -48,13 +51,21 @@ public sealed record ModCatalogEntry(ModState State, string Name, ModRuntimeView
             var runtime = ModDiagnosticView.Describe(package, launch, Observed, selectedAtLaunch.Contains);
             string WithChecks(string message) => state.PackageWarning.Length == 0 ? message
                 : message.Length == 0 ? state.PackageWarning : message + "\n" + state.PackageWarning;
+            // Previous launch reports are useful only for that exact installed release.
+            string? update = null;
+            if (!package.PendingDelete && package.ReplacedKeys is null &&
+                Observed(package.UniqueID) is { AvailableVersion: { Length: > 0 and <= 48 } suggested } seen &&
+                Release(package.Version) is { } installedVersion && installedVersion == Release(seen.Version) &&
+                Release(suggested) > installedVersion)
+                update = suggested;
             return new ModCatalogEntry(state, DisplayName(package), runtime,
-                dependencies.Names, WithChecks(dependencies.Report), WithChecks(dependencies.Warning));
-        }).OrderBy(entry => entry.Name, StringComparer.CurrentCultureIgnoreCase)
+                dependencies.Names, WithChecks(dependencies.Report), WithChecks(dependencies.Warning)) { AvailableVersion = update };
+        }).OrderByDescending(entry => entry.Selected) // Both management views follow the next-launch checkboxes.
+          .ThenBy(entry => entry.Name, StringComparer.CurrentCultureIgnoreCase)
           .ThenBy(entry => entry.Package.UniqueID, StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
-    private static Version? Release(string value)
+    internal static Version? Release(string value)
     {
         if (value.Length == 0 || value.Any(c => c != '.' && (c < '0' || c > '9'))) return null;
         return Version.TryParse(value.Contains('.') ? value : value + ".0", out var v)

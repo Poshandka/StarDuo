@@ -219,7 +219,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
         bool hasRunningGame = gameWindow is not null;
         var checkpoints = hasRunningGame ? (false, false) : CheckpointLaunchOptions();
         if (!NativeLauncher.Show(Window!.RootViewController!, () => RequestGame(scene),
-            () => LauncherModManager(scene), checkpoints, hasRunningGame))
+            LauncherModManager, checkpoints, hasRunningGame))
             throw new InvalidDataException("安装包内的 Stardew 启动界面缺失或损坏。");
         launcherState = LauncherState.Settings;
         Save("launcher-ready");
@@ -382,7 +382,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
                 if (mode == "manager")
                 {
                     Window!.RootViewController = new UINavigationController(new ModLibraryController(modLibrary, () => Start(scene),
-                        diagnostics: diagnostics, diagnose: () => ShowRecovery(scene)));
+                        diagnostics: diagnostics));
                     Save("mod-manager-ready");
                     return;
                 }
@@ -418,11 +418,12 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
         return (false,false);
 #endif
     }
-    private UIViewController LauncherModManager(UIWindowScene scene)
+    private UIViewController LauncherModManager()
     {
         string bundleRoot = NSBundle.MainBundle.BundlePath;
         return new UINavigationController(new ModLibraryController(() => ReadSharedMods(bundleRoot),
-            NativeLauncher.CloseMods, gameRunning: true, diagnostics: diagnostics, diagnose: () => ShowRecovery(scene)));
+            NativeLauncher.CloseMods, gameRunning: true, diagnostics: diagnostics,
+            allowUpdates: gameWindow is null));
     }
 
     private ModLibrary ReadSharedMods(string bundleRoot)

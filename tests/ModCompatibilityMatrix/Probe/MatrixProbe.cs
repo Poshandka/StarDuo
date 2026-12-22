@@ -137,12 +137,13 @@ public sealed partial class MatrixProbe : Mod
                 CheckRoots();
                 Require(Constants.CurrentSavePath == Path.Combine(root,slot), "wrong save folder");
                 if (sleeping && (!saved || newDays == 0)) return;
+                if (token == "trialfashion" && !CheckFashionOutfit()) return;
                 if (!sleeping)
                 {
                     foreach (var mod in helper.ModRegistry.GetAll())
                         Log($"registry {mod.Manifest.UniqueID} {mod.Manifest.Version}");
                     Log($"world day={Game1.Date.TotalDays} map={Game1.currentLocation.Name} frame={frames}");
-                    CheckFeatures();
+                    if (token != "trialfashion") CheckFeatures();
                     if (reloading && token == "loopverify") CheckTranspilers();
                     if (reloading && token == "menuverify") CheckConstructorEffects();
                     if (reloading && token == "gameverify") CheckGameEffects();

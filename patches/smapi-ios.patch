@@ -374,7 +374,18 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
                  }
  
                  this.Monitor.Log("Game loader done.", Monitor.ContextLogLevel);
-@@ -1967,7 +2023,11 @@
+@@ -1769,7 +1825,10 @@
+                             this.Monitor.Newline();
+                             this.Monitor.Log($"You can update {updates.Count} mod{(updates.Count != 1 ? "s" : "")}:", LogLevel.Alert);
+                             foreach ((IModMetadata mod, ISemanticVersion newVersion, string newUrl) in updates)
++                            {
++                                this.NotifyHostMod(mod.Manifest.UniqueID, "update-available", mod.Manifest.Version.ToString(), newVersion.ToString());
+                                 this.Monitor.Log($"   {mod.DisplayName} {newVersion}: {newUrl} (you have {mod.Manifest.Version})", LogLevel.Alert);
++                            }
+                         }
+                         else
+                             this.Monitor.Log("   All mods up to date.");
+@@ -1967,7 +2026,11 @@
                  {
                      mod.SetStatus(ModMetadataStatus.Failed, failReason.Value, errorPhrase, errorDetails);
                      skippedMods.Add(mod);
@@ -387,7 +398,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
              }
          }
  
-@@ -1998,10 +2058,13 @@
+@@ -1998,10 +2061,13 @@
                  // call entry method
                  try
                  {
@@ -401,7 +412,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
                      metadata.LogAsMod($"Mod crashed on entry and might not work correctly. Technical details:\n{ex.GetLogSummary()}", LogLevel.Error);
                  }
  
-@@ -2021,6 +2084,7 @@
+@@ -2021,6 +2087,7 @@
                  }
                  catch (Exception ex)
                  {
@@ -409,7 +420,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
                      this.Monitor.Log($"Failed loading mod-provided API for {metadata.DisplayName}. Integrations with other mods may not work. Error: {ex.GetLogSummary()}", LogLevel.Error);
                  }
  
-@@ -2033,6 +2097,7 @@
+@@ -2033,6 +2100,7 @@
  
          // unlock mod integrations
          this.ModRegistry.AreAllModsInitialized = true;

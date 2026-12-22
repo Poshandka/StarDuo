@@ -13,6 +13,8 @@ public static class ModDiagnosticView
     {
         if (launch is null) return new("not-started", "尚未启动", "启动后显示 SMAPI 的实际结果");
         if (launch.SafeMode) return new("recovery", "恢复模式 · 本次未加载", "仅本次跳过用户模组，原勾选和存档保留");
+        if (package.ReplacedKeys is not null)
+            return new("update-pending", "新版尚未加载", "下次启动后显示新版本的实际结果");
         var result = find(package.UniqueID) ?? find("path:" + package.Key);
         if (result is null)
         {
