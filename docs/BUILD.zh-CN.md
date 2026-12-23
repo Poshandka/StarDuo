@@ -19,27 +19,24 @@
 
 ### 打开前先核对安装包
 
-2.3.1 首次安装建议下载 [DMG](https://github.com/Poshandka/StarDuo/releases/download/v2.3.1/StarDuo-2.3.1-Mac-Universal.dmg) 和 [DMG 校验页](https://github.com/Poshandka/StarDuo/releases/download/v2.3.1/StarDuo-2.3.1-Mac-Universal.dmg.verify.html)。需要手动解压或更新时也可使用 [ZIP](https://github.com/Poshandka/StarDuo/releases/download/v2.3.1/StarDuo-2.3.1-Mac-Universal.zip) 和 [ZIP 校验页](https://github.com/Poshandka/StarDuo/releases/download/v2.3.1/StarDuo-2.3.1-Mac-Universal.verify.html)。两种包包含同一款助手，校验页请与原始文件一一对应。若浏览器自动解压了 ZIP，请找回原始压缩包或重新下载。把 App 重新压缩会改变校验值。
-
-- **有配套的 `.verify.html`**　用 Safari 或其他浏览器打开本地校验页，拖入一个原始安装包或点按钮选择它。DMG 对应 `.dmg.verify.html`，ZIP 对应 `.verify.html`。页面会在本机核对文件大小和 SHA-256，不上传文件。看到「校验通过」再打开。校验页也要取自可信的发布来源。
-- **有配套的 `.sha256`**　把安装包和同名校验文件放在同一目录。在这个目录打开终端，输入 `shasum -a 256 -c`，留一个空格，拖入 `.dmg.sha256` 或 `.zip.sha256` 文件并回车。结果应为文件名和 `OK`。若下载时文件名多了编号，请先核对是否拿到了同一版。
-- **原发布的 2.3（构建 275）**　[这一版](https://github.com/Poshandka/StarDuo/releases/tag/v2.3)没有配套校验页。若原包在「下载」，可运行下面的命令，逐字核对输出开头的 64 位 SHA-256。
+从上方下载 DMG 即可，无需另下校验文件。若原包在「下载」文件夹，请在终端运行以下命令。
 
 ```sh
-shasum -a 256 "$HOME/Downloads/StarDuo-2.3-Mac-Universal.zip"
+shasum -a 256 "$HOME/Downloads/StarDuo-2.3.1-Mac-Universal.dmg"
 ```
 
-| 仅适用于原始文件 | 字节数 | SHA-256 |
-| --- | ---: | --- |
-| `StarDuo-2.3-Mac-Universal.zip`（275） | 198623039 | `08c1957a97567a2c7a1c33720cb6136cd7a30ca74c0e3e7e6f51ddf87e81959a` |
+2.3.1（构建 276）的 SHA-256 应为 `2df8009cbed77e714765670fadd4e5666c7ad54f938cd0f3359867c0ad68d4d4`。请逐字核对，若不一致请停止安装。校验值只说明文件与参考版本一致，无法证明发布者身份或保证软件安全。
 
-上述记录只适用于 2.3（构建 275）。其他版本请使用各自的校验页或校验文件。校验值只说明文件与参考版本一致，无法证明发布者身份或保证软件安全。
+<details>
+<summary>旧版 2.3（构建 275）的校验值</summary>
+
+原始文件 `StarDuo-2.3-Mac-Universal.zip` 共 198623039 字节，SHA-256 为 `08c1957a97567a2c7a1c33720cb6136cd7a30ca74c0e3e7e6f51ddf87e81959a`。
+
+</details>
 
 ### 用访达安装
 
 **DMG**　双击已校验的磁盘映像，沿绿色箭头将左侧助手拖到右侧的「应用程序」文件夹。如果该文件夹无写入权限，可将完整 App 拷贝到自己的可写文件夹。左下角的像素书是 `首次打开指引.pdf`，无需启动助手就能查看。等拷贝结束后推出磁盘，从刚刚保存的位置启动助手。请勿直接在只读磁盘映像里运行或更新。
-
-**ZIP**　用访达的「归档实用工具」完整解压到新的可写文件夹。保留整个 `StarDuo Builder.app`，不要把内部文件覆盖到旧版上。
 
 ### 首次启动
 
@@ -52,7 +49,7 @@ shasum -a 256 "$HOME/Downloads/StarDuo-2.3-Mac-Universal.zip"
 | 看到的提示 | 处理方式 |
 | --- | --- |
 | 没有权限打开应用 | 检查是否已将整个应用拷贝或解压到自己的可写目录。避免从其他电脑单独复制内部文件。 |
-| 助手校验失败 | 助手会在运行工具前验证应用签名、资源、离线组件索引和所需归档。请退出助手，核对原始 DMG 或 ZIP，再复制完整应用到新目录。无需改动游戏、存档或 Mod。 |
+| 助手校验失败 | 助手会在运行工具前验证应用签名、资源、离线组件索引和所需归档。请退出助手，核对原始 DMG，再复制完整应用到新目录。无需改动游戏、存档或 Mod。 |
 | 无法运行内置 Python 或无法写入缓存 | 在「环境详情」里把「构建缓存」换到当前用户有写入和执行权限的本机目录，确认磁盘有足够空间。 |
 
 <a id="app-icon"></a>
@@ -90,7 +87,7 @@ shasum -a 256 "$HOME/Downloads/StarDuo-2.3-Mac-Universal.zip"
 
 ## 用命令行打包
 
-[下载 2.3.1 源码 ZIP](https://github.com/Poshandka/StarDuo/releases/download/v2.3.1/StarDuo-2.3.1-Source.zip)。解压后，在含有 `starduo.py` 的目录打开终端。
+[下载 2.3.1 源码 ZIP](https://github.com/Poshandka/StarDuo/archive/refs/tags/v2.3.1.zip)。解压后，在含有 `starduo.py` 的目录打开终端。
 
 从 Steam 的游戏属性中选择「已安装文件 → 浏览」，即能找到游戏目录。把这个目录拖进终端也能输入完整路径。
 

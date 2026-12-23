@@ -4,7 +4,7 @@
 
 ## 第一次打包
 
-1. 按[首次打开与文件校验](../../docs/BUILD.zh-CN.md#mac-first-open)核对原始文件。DMG 请将助手拖到右侧「应用程序」文件夹，等拷贝完成后推出磁盘。ZIP 请完整解压。打开拷贝到本机的 `StarDuo Builder.app`，等待它校验并展开当前处理器需要的工具。
+1. 按[首次打开与文件校验](../../docs/BUILD.zh-CN.md#mac-first-open)核对原始文件。DMG 请将助手拖到右侧「应用程序」文件夹，等拷贝完成后推出磁盘。打开拷贝到本机的 `StarDuo Builder.app`，等待它校验并展开当前处理器需要的工具。
 2. 选择「完整 IPA」或「Mac 桌面版」。
 3. 在 Steam 游戏库里打开「属性 → 已安装文件 → 浏览」。拖入游戏目录，或点击「选择」。也可选游戏的 .app 或 Contents。
 4. 选择游戏目录以外的保存位置。要完全断网打包，可取消所有未缓存的前置 Mod。确认「环境已就绪」后点击绿色生成按钮。
@@ -57,7 +57,7 @@ Windows 套件中的 `Start-IPA.cmd` 可在 Windows 上构建并启动图形界�
 
 生成 DMG 前请先推出旧的「StarDuo 打包助手」磁盘。脚本使用 macOS 原生工具生成背景图、像素书图标及单页 PDF，挂载只读成品，检查应用签名、安装入口、访达布局与复制结果。脚本只会向输出目录和自己的工作映像写入文件。发布前请再双击 DMG，确认实际窗口布局与图标位置。
 
-首次安装可提供 `.dmg`、`.dmg.sha256` 和 `.dmg.verify.html`。顶部的「检查更新」仍查找 `StarDuo-版本号-Mac-Universal.zip`，请同时保留同一份 App 生成的 `.zip`、`.zip.sha256`、`.verify.html`。两种校验页各自内嵌对应文件的大小与摘要。请保留文件名与内容，重新打包需重新生成配套文件，不要同名覆盖已发布的文件。
+2.3.1 的 Mac 下载入口只提供 DMG，校验值写入[安装指南](../../docs/BUILD.zh-CN.md#mac-first-open)。构建脚本输出的 ZIP、校验文件和 HTML 校验页保留在本地。已发布的 Mac 助手只识别新版 Release 中的 `StarDuo-版本号-Mac-Universal.zip` 用于自动替换。若后续版本只提供 DMG，旧助手用户需手动安装该版本。
 
 ```sh
 python3 -IB tests/test_mac_offline_kit.py

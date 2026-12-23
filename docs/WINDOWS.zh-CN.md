@@ -2,7 +2,7 @@
 
 安装 Windows Steam 版《星露谷物语》**1.6.15.24356**（Steam 构建 16826371）。Windows 10 和 Windows 11 x64（Intel 或 AMD）共用[同一份高性能离线助手](https://github.com/Poshandka/StarDuo/releases/download/v2.3.1/StarDuo-2.3.1-Windows-x64.zip)。助手会自动识别系统版本。打包在本机完成，无需 Mac、Xcode、Python 或 .NET SDK。
 
-可以用 PowerShell 执行 `Get-FileHash .\StarDuo-2.3.1-Windows-x64.zip -Algorithm SHA256`，核对[配套的 SHA-256](https://github.com/Poshandka/StarDuo/releases/download/v2.3.1/StarDuo-2.3.1-Windows-x64.zip.sha256)。若结果不一致，请停止解压并重新下载。
+在 ZIP 所在的文件夹里打开 PowerShell，执行 `Get-FileHash .\StarDuo-2.3.1-Windows-x64.zip -Algorithm SHA256`。2.3.1 的 SHA-256 应为 `3e9007c43604ccf7e60e1ddd4d1d72f3037e3262b074a8e02a287e2d2b72aaec`。若结果不一致，请停止解压并重新下载。
 
 ## 用打包助手生成完整 IPA 或桌面版
 

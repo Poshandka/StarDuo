@@ -12,20 +12,20 @@ Install **Stardew Valley 1.6.15.24356 from Steam**. Download one package for you
 
 | Computer | Download 2.3.1 | First launch |
 | --- | --- | --- |
-| macOS 15 or later (Apple silicon or Intel) | [Universal Mac DMG](https://github.com/Poshandka/StarDuo/releases/download/v2.3.1/StarDuo-2.3.1-Mac-Universal.dmg) · [Verification page](https://github.com/Poshandka/StarDuo/releases/download/v2.3.1/StarDuo-2.3.1-Mac-Universal.dmg.verify.html) | Drag `StarDuo Builder.app` to Applications |
-| Windows 10 or 11 x64 (Intel or AMD) | [Windows ZIP](https://github.com/Poshandka/StarDuo/releases/download/v2.3.1/StarDuo-2.3.1-Windows-x64.zip) · [SHA-256](https://github.com/Poshandka/StarDuo/releases/download/v2.3.1/StarDuo-2.3.1-Windows-x64.zip.sha256) | Extract the entire ZIP and open `StarDuo Builder.exe` |
+| macOS 15 or later (Apple silicon or Intel) | [Universal Mac DMG](https://github.com/Poshandka/StarDuo/releases/download/v2.3.1/StarDuo-2.3.1-Mac-Universal.dmg) | Drag `StarDuo Builder.app` to Applications |
+| Windows 10 or 11 x64 (Intel or AMD) | [Windows ZIP](https://github.com/Poshandka/StarDuo/releases/download/v2.3.1/StarDuo-2.3.1-Windows-x64.zip) | Extract the entire ZIP and open `StarDuo Builder.exe` |
 
 - **Mac**　Choose **完整 IPA** (complete IPA) or **Mac 桌面版** (Mac desktop). Allow 4 GB of space while the app unpacks the tools for your processor. [Mac guide in Chinese](docs/BUILD.zh-CN.md)
 - **Windows**　Extract to a new writable folder. Keep the original ZIP and all files next to the EXE. The builder selects the Windows 10 or 11 launcher automatically. [Windows guide in Chinese](docs/WINDOWS.zh-CN.md)
 
 ### First launch on Mac
 
-1. Download the DMG and [matching verification page](https://github.com/Poshandka/StarDuo/releases/download/v2.3.1/StarDuo-2.3.1-Mac-Universal.dmg.verify.html) from the [2.3.1 release](https://github.com/Poshandka/StarDuo/releases/tag/v2.3.1). Open the saved HTML file in your browser and drop the original DMG onto it for a local size and SHA-256 check.
-2. Once verified, open the DMG, drag the app to Applications, eject the disk and launch the app from Applications. Double-click the pixel book for an illustrated guide in Chinese. The [Mac ZIP](https://github.com/Poshandka/StarDuo/releases/download/v2.3.1/StarDuo-2.3.1-Mac-Universal.zip) is available for in-app updates or manual extraction. You only need one package.
+1. Download the Mac DMG from the table above. [Check its SHA-256](docs/BUILD.zh-CN.md#mac-first-open) before opening it.
+2. Once verified, open the DMG, drag the app to Applications, eject the disk and launch the app from Applications. Double-click the pixel book for an illustrated guide in Chinese.
 3. The app is ad hoc signed and has no Apple notarization. If macOS only says it cannot verify the developer or check for malicious software, proceed only if you trust the source. Dismiss the alert, check the app name under **System Settings → Privacy & Security**, then choose **Open Anyway** as described in [Apple's guide](https://support.apple.com/en-us/102445).
 4. **Stop if verification fails or macOS reports damage, malware or a risk of harm to your Mac.** Check the source and release again. Leave system security protections enabled.
 
-**Update the builder**　Starting with build 276, click the version or **检查更新** (Check for Updates) on the top sign to check GitHub for a newer release. After you confirm, the builder downloads the full archive for your platform, verifies it, replaces itself and restarts. Use a dedicated writable folder. Older builds need one manual upgrade. This leaves existing IPAs and installed games unchanged.
+**Builder updates**　Click the version or **检查更新** (Check for Updates). If a compatible update is available, confirm to verify, install and restart the builder. Otherwise, install the newer builder manually. To update an installed game, build a new IPA.
 
 ![StarDuo Builder on Mac with the full IPA option selected](docs/StarDuo-Builder.png)
 
@@ -51,7 +51,7 @@ Skip this section if you used the graphical builder. Replace the quoted path in 
 
 #### Intel and Apple silicon Macs
 
-Install native Python 3.12 or later and [the matching Xcode](docs/BUILD.zh-CN.md#source-build). [Download the project source ZIP](https://github.com/Poshandka/StarDuo/releases/download/v2.3.1/StarDuo-2.3.1-Source.zip), extract it and open Terminal in the folder containing `starduo.py`.
+Install native Python 3.12 or later and [the matching Xcode](docs/BUILD.zh-CN.md#source-build). [Download the project source ZIP](https://github.com/Poshandka/StarDuo/archive/refs/tags/v2.3.1.zip), extract it and open Terminal in the folder containing `starduo.py`.
 
 ```sh
 python3 starduo.py "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"

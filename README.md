@@ -12,20 +12,20 @@
 
 | 电脑 | 下载 2.3.1 | 如何打开 |
 | --- | --- | --- |
-| macOS 15 及以上（Apple 芯片或 Intel） | [Mac 通用版 DMG](https://github.com/Poshandka/StarDuo/releases/download/v2.3.1/StarDuo-2.3.1-Mac-Universal.dmg) · [校验页](https://github.com/Poshandka/StarDuo/releases/download/v2.3.1/StarDuo-2.3.1-Mac-Universal.dmg.verify.html) | 将 `StarDuo Builder.app` 拖到「应用程序」 |
-| Windows 10 或 11 x64（Intel 或 AMD） | [Windows 通用版 ZIP](https://github.com/Poshandka/StarDuo/releases/download/v2.3.1/StarDuo-2.3.1-Windows-x64.zip) · [SHA-256](https://github.com/Poshandka/StarDuo/releases/download/v2.3.1/StarDuo-2.3.1-Windows-x64.zip.sha256) | 完整解压后双击 `StarDuo Builder.exe` |
+| macOS 15 及以上（Apple 芯片或 Intel） | [Mac 通用版 DMG](https://github.com/Poshandka/StarDuo/releases/download/v2.3.1/StarDuo-2.3.1-Mac-Universal.dmg) | 将 `StarDuo Builder.app` 拖到「应用程序」 |
+| Windows 10 或 11 x64（Intel 或 AMD） | [Windows 通用版 ZIP](https://github.com/Poshandka/StarDuo/releases/download/v2.3.1/StarDuo-2.3.1-Windows-x64.zip) | 完整解压后双击 `StarDuo Builder.exe` |
 
 - **Mac** 可选择「完整 IPA」或「Mac 桌面版」。首次打开会展开对应处理器的工具，建议预留 4 GB。[Mac 分步说明](docs/BUILD.zh-CN.md)
 - **Windows** 请解压到新的可写文件夹，保留 EXE 旁的所有文件和原 ZIP。助手会自动选择 Windows 10 或 11 对应的程序。[Windows 分步说明与常见问题](docs/WINDOWS.zh-CN.md)
 
 ### Mac 首次打开
 
-1. 从[官方仓库的 2.3.1 发布页](https://github.com/Poshandka/StarDuo/releases/tag/v2.3.1)下载 DMG 和[配套校验页](https://github.com/Poshandka/StarDuo/releases/download/v2.3.1/StarDuo-2.3.1-Mac-Universal.dmg.verify.html)。用浏览器打开下载好的校验页，将原始 DMG 拖进去，文件只在本机核对。
-2. 校验通过后双击 DMG，把左侧助手拖到右侧「应用程序」文件夹，拷贝完成后推出磁盘，再从「应用程序」打开助手。双击窗口左下角的像素书可查看[首次打开指引](docs/BUILD.zh-CN.md#mac-first-open)。已有 DMG 就无需另下 [Mac ZIP](https://github.com/Poshandka/StarDuo/releases/download/v2.3.1/StarDuo-2.3.1-Mac-Universal.zip)，该 ZIP 供助手更新和手动解压使用。
+1. 下载上表中的 Mac DMG，按[校验说明](docs/BUILD.zh-CN.md#mac-first-open)核对 SHA-256。
+2. 校验通过后双击 DMG，把左侧助手拖到右侧「应用程序」文件夹，拷贝完成后推出磁盘，再从「应用程序」打开助手。双击窗口左下角的像素书可查看[首次打开指引](docs/BUILD.zh-CN.md#mac-first-open)。
 3. 助手使用本地签名，未经 Apple 公证。若系统仅提示无法验证开发者或无法检查恶意软件，确认来源可信后，可按 [Apple 的说明](https://support.apple.com/zh-cn/102445)关闭提示，进入「系统设置 → 隐私与安全性」，核对应用名称后点「仍要打开」。
 4. **校验不符、提示已损坏、将损坏电脑或检测到恶意软件时，请勿打开。** 请重新核对来源和版本，无需关闭系统安全保护。
 
-**下次更新**　点击顶部木牌上的「检查更新」或版本号，助手才会检查 GitHub 正式版。确认后，助手下载对应平台的完整更新包，校验后在原位置替换并重启。请把助手放在可写目录。已生成的 IPA 和已安装的游戏保持原样。更新手机或平板上的游戏需要重新打包。
+**下次更新**　点击顶部版本号或「检查更新」。如有兼容的更新包，确认后助手会校验、替换并重启。若无法自动更新，请手动安装新版助手。更新手机或平板上的游戏仍需重新打包。
 
 ![StarDuo 打包助手 Mac 示例，已选完整 IPA](docs/StarDuo-Builder.png)
 
@@ -51,7 +51,7 @@
 
 #### Intel Mac 和 Apple 芯片 Mac
 
-按 [Mac 源码构建要求](docs/BUILD.zh-CN.md#source-build)准备原生 Python 3.12+ 和匹配的 Xcode。[下载项目源码 ZIP](https://github.com/Poshandka/StarDuo/releases/download/v2.3.1/StarDuo-2.3.1-Source.zip)，解压后在含有 `starduo.py` 的文件夹打开终端。
+按 [Mac 源码构建要求](docs/BUILD.zh-CN.md#source-build)准备原生 Python 3.12+ 和匹配的 Xcode。[下载项目源码 ZIP](https://github.com/Poshandka/StarDuo/archive/refs/tags/v2.3.1.zip)，解压后在含有 `starduo.py` 的文件夹打开终端。
 
 ```sh
 python3 starduo.py "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"
