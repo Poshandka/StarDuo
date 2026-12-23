@@ -30,6 +30,40 @@ class DistributionTests(unittest.TestCase):
         self.data.write_bytes(b'synthetic resource')
         self.zip = self.private/'Mac Builder.zip'
 
+    @unittest.skipUnless(sys.platform == 'darwin', 'Mac release staging')
+    def test_stage_exactly_two_installers(self):
+        from contextlib import nullcontext
+        from unittest.mock import patch
+        from scripts import stage_builder_release as release
+
+        version = (ROOT/'VERSION').read_text().strip()
+        dmg = self.private/f'StarDuo-{version}-Mac-Universal.dmg'
+        kit = self.private/f'StarDuo-{version}-Windows-x64.zip'
+        dmg.write_bytes(b'image')
+        for suffix in ('.verify.html', '.sha256', '.zip'):
+            dmg.with_suffix(suffix).write_bytes(b'local only')
+        with zipfile.ZipFile(kit, 'x') as z:
+            z.writestr('VERSION', version)
+            z.writestr('ios-host.zip', b'template')
+            z.writestr('StarDuo Builder.exe', b'exe')
+        dest = self.private/'release'
+        with self.assertRaises(ValueError):
+            release.stage(dmg.with_suffix('.zip'), kit, dest)
+        self.assertFalse(dest.exists())
+        (self.app/'Contents/Info.plist').write_bytes(plistlib.dumps(dict(
+            CFBundleIdentifier='org.starduo.builder.mac', CFBundleVersion=(ROOT/'APP_BUILD').read_text().strip(),
+            CFBundleShortVersionString=version)))
+        # Only the staging allowlist is under test. Real signature and image checks run at packaging.
+        with patch.object(release, 'mounted', return_value=nullcontext(self.private)), \
+                patch.object(release, 'verify_bundle'), patch.object(release, 'verify_template'), \
+                patch.object(release.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1)):
+            release.stage(dmg, kit, dest)
+        self.assertEqual({f.name for f in dest.iterdir()}, {dmg.name, kit.name})
+        for src in (dmg, kit):
+            self.assertEqual(src.read_bytes(), (dest/src.name).read_bytes())
+        with self.assertRaises(FileExistsError):
+            release.stage(dmg, kit, dest)
+
     def test_fix_only_distribution_permissions(self):
         signature = self.app/'Contents/_CodeSignature/CodeResources'
         signature.parent.mkdir()

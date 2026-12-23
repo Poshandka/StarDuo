@@ -25,7 +25,7 @@ Install **Stardew Valley 1.6.15.24356 from Steam**. Download one package for you
 3. The app is ad hoc signed and has no Apple notarization. If macOS only says it cannot verify the developer or check for malicious software, proceed only if you trust the source. Dismiss the alert, check the app name under **System Settings → Privacy & Security**, then choose **Open Anyway** as described in [Apple's guide](https://support.apple.com/en-us/102445).
 4. **Stop if verification fails or macOS reports damage, malware or a risk of harm to your Mac.** Check the source and release again. Leave system security protections enabled.
 
-**Builder updates**　Click the version or **检查更新** (Check for Updates). If a compatible update is available, confirm to verify, install and restart the builder. Otherwise, install the newer builder manually. To update an installed game, build a new IPA.
+**Builder updates**　Click the version or **检查更新** (Check for Updates) and confirm the download. The new Mac updater uses the DMG to replace and restart the app. Windows continues to use the ZIP. Users of the original Mac releases through 2.3.1 need to install a DMG-aware builder manually once. Rebuild the IPA to update an installed game.
 
 ![StarDuo Builder on Mac with the full IPA option selected](docs/StarDuo-Builder.png)
 

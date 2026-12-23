@@ -14,7 +14,9 @@
 
 建议预留 4 GB。助手自动使用内置组件，生成 IPA 无需安装 Xcode、Python、Node.js 或 .NET SDK。开发者仍可通过[命令行](../../docs/BUILD.zh-CN.md#source-build)从源码构建。
 
-进入助手后，点击顶部的「检查更新」或旁边的版本号，手动检查 GitHub 最新正式版。确认「更新并重启」后，助手会下载 Mac 通用包，核对 SHA-256、应用标识、版本、最低系统要求和签名，再替换原位置的 App。若系统拒绝启动则尝试换回旧版。更新需要可写入的本机文件夹。
+点击顶部的「检查更新」或版本号，选择「更新并重启」。助手会从 GitHub 最新正式版下载对应的 DMG，校验文件大小和 SHA-256，再只读挂载。复制出的应用通过标识、版本、系统要求和签名检查后，助手推出本次挂载的磁盘，在原位置替换并重启。若系统拒绝启动，会尝试换回旧版。请从可写文件夹运行助手。
+
+GitHub 最初发布的 2.3.1 及更早 Mac 助手需要手动升级一次。先退出旧助手，将支持 DMG 更新的新版拖到原来的文件夹，确认替换。之后更新无需再手动拖放。
 
 空闲时底栏左侧显示小芽和 by Poshanka。点击「GitHub」打开项目页，点击「小红书」打开作者主页。只有主动点击时才会打开浏览器。
 
@@ -43,8 +45,7 @@ unzip -p "$OUT/windows.zip" ios-host.zip > "$OUT/ios-host.zip"
 HOST_SHA=$(shasum -a 256 "$OUT/ios-host.zip" | awk '{print $1}')
 python3 -IB scripts/mac_offline_kit.py "$GAME" --cache "$CACHE" --output "$OUT/Offline" \
   --ios-host "$OUT/ios-host.zip" --ios-host-sha256 "$HOST_SHA"
-python3 -IB scripts/build_mac_builder.py "$OUT/StarDuo Builder.app" --offline-kit "$OUT/Offline" \
-  --archive "$OUT/StarDuo-$(cat VERSION)-Mac-Universal.zip"
+python3 -IB scripts/build_mac_builder.py "$OUT/StarDuo Builder.app" --offline-kit "$OUT/Offline"
 python3 -IB scripts/build_mac_dmg.py "$OUT/StarDuo Builder.app" \
   "$OUT/StarDuo-$(cat VERSION)-Mac-Universal.dmg"
 ```
@@ -53,11 +54,29 @@ python3 -IB scripts/build_mac_dmg.py "$OUT/StarDuo Builder.app" \
 
 Windows 套件中的 `Start-IPA.cmd` 可在 Windows 上构建并启动图形界面。发布包还会带上用同一版源码编译的 `StarDuo Builder.exe`。
 
-助手使用本机临时签名，未经 Apple 公证。构建脚本将交付 App 的目录和主程序设为 `755`，普通资源设为 `644`。`--archive` 另外使用系统 `ditto` 解压成品，核对权限及所有架构签名。缓存和运行时临时目录保持私有。分发前请复核架构、许可证及隐私扫描。
+助手使用本机临时签名，未经 Apple 公证。构建脚本将交付 App 的目录和主程序设为 `755`，普通资源设为 `644`。缓存和运行时临时目录保持私有。分发前请复核架构、许可证及隐私扫描。
 
-生成 DMG 前请先推出旧的「StarDuo 打包助手」磁盘。脚本使用 macOS 原生工具生成背景图、像素书图标及单页 PDF，挂载只读成品，检查应用签名、安装入口、访达布局与复制结果。脚本只会向输出目录和自己的工作映像写入文件。发布前请再双击 DMG，确认实际窗口布局与图标位置。
+生成 DMG 前请先推出同一版本的安装磁盘。脚本会检查签名、访达布局和拷贝结果。发布前请双击 DMG 核对实际窗口布局，再推出磁盘。
 
-2.3.1 的 Mac 下载入口只提供 DMG，校验值写入[安装指南](../../docs/BUILD.zh-CN.md#mac-first-open)。构建脚本输出的 ZIP、校验文件和 HTML 校验页保留在本地。已发布的 Mac 助手只识别新版 Release 中的 `StarDuo-版本号-Mac-Universal.zip` 用于自动替换。若后续版本只提供 DMG，旧助手用户需手动安装该版本。
+### 准备 GitHub 发布附件
+
+请用本次生成的 DMG 和已加入 `StarDuo Builder.exe` 的 Windows 正式 ZIP。将 `WIN_ZIP` 设为完整的 `StarDuo-版本号-Windows-x64.zip` 路径。使用全新的输出目录。
+
+```sh
+python3 -IB scripts/stage_builder_release.py \
+  "$OUT/StarDuo-$(cat VERSION)-Mac-Universal.dmg" "$WIN_ZIP" "$OUT/github-assets"
+```
+
+只上传 `github-assets` 中的 Mac 通用 DMG 和 Windows x64 ZIP。脚本校验两个包的版本、Mac 签名和 Windows 模板，在终端输出摘要，不会自动发布。将 SHA-256 写进对应的安装指南。校验页、校验文件和测试记录留在本地，源码由 GitHub 根据标签自动提供。
+
+Mac 更新只接受与最新正式标签匹配的 `StarDuo-版本号-Mac-Universal.dmg`。GitHub API 限流时，会从已确认的正式版附件列表核对摘要，从下载响应核对字节数。缺少可验证的信息时保留原应用。若要在本地测试更新，请把发布元数据 JSON 的路径赋给 `RELEASE_JSON`，在 Mac 上运行以下命令。测试使用临时应用验证替换和重启失败回滚。
+
+```sh
+xcrun swiftc -swift-version 5 packaging/mac-builder/BuilderUpdate.swift tests/BuilderUpdateChecks.swift -o "$OUT/check-update"
+"$OUT/check-update" "$RELEASE_JSON" "$OUT/github-assets/StarDuo-$(cat VERSION)-Mac-Universal.dmg" "$(cat VERSION)"
+```
+
+### 其他回归检查
 
 ```sh
 python3 -IB tests/test_mac_offline_kit.py

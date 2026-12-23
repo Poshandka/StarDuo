@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.build_mac_builder import GUI, ROOT, release_file, verify_bundle
 from scripts.mac_installer_view import finder_view
 
-VOLUME = 'StarDuo 打包助手'
+VOLUME = 'StarDuo 打包助手 ' + (ROOT/'VERSION').read_text().strip()
 APP = 'StarDuo Builder.app'
 GUIDE = '首次打开指引.pdf'
 

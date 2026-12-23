@@ -525,7 +525,7 @@ private struct Panel: View {
             dialog.messageText = "更新打包助手到 v" + next.version + "？"
             dialog.informativeText = next.summary + "\n\n将下载 " +
                 ByteCountFormatter.string(fromByteCount: Int64(next.size), countStyle: .file) +
-                "，校验后在当前位置替换助手并重启。游戏文件和已生成的安装包保持原样。"
+                " 的 DMG，校验后自动推出磁盘、替换助手并重启。游戏文件和已生成的安装包保持原样。"
             dialog.addButton(withTitle: "更新并重启")
             dialog.addButton(withTitle: "稍后").keyEquivalent = "\u{1b}"
             dialog.addButton(withTitle: "查看发布页")
