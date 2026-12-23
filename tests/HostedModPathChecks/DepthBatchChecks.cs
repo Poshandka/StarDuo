@@ -109,7 +109,6 @@ namespace Microsoft.Xna.Framework
 
 namespace Microsoft.Xna.Framework.Graphics
 {
-    public class Texture2D { }
     public record struct VertexPositionColorTexture
     {
         public Vector3 Position;

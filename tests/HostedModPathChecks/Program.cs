@@ -298,6 +298,8 @@ try
         finally { System.Globalization.CultureInfo.CurrentCulture = previous; }
     }
     LightingKernelChecks.Run(Check);
+    LightingMapChecks.Run(Check);
+    LightingSheetChecks.Run(Check);
     TileRowChecks.Run(Check);
 }
 finally { home.Delete(recursive: true); }

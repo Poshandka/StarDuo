@@ -91,6 +91,7 @@ def build_kit(template, output, work, dotnet, local_paths=(), *, windows10_compa
         archive.writestr('Start-IPA.cmd', (gui/'Start-IPA.cmd').read_text().replace('\n', '\r\n').encode('ascii'))
         archive.write(gui/'StarDuoGui.cs', 'tools/StarDuoGui.cs')
         archive.write(gui/'KitRepair.cs', 'tools/KitRepair.cs')
+        archive.write(gui/'BuilderUpdate.cs', 'tools/BuilderUpdate.cs')
         archive.write(compatible/'StarDuo.Builder.exe', 'tools/StarDuo.Builder.Win10.exe')
         for image in sorted((ROOT/'packaging/builder-art').iterdir()):
             if image.suffix in {'.png', '.ico'}:

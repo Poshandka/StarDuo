@@ -215,6 +215,13 @@ public static class PhoneBuildingRoofs
         if (inserts != null) roofInserts.Add(profile, inserts);
     }
 
+    internal static bool SameInserts(float[] first, float[] second)
+    {
+        bool a = roofInserts.TryGetValue(first, out var left);
+        bool b = roofInserts.TryGetValue(second, out var right);
+        return a == b && (!a || left!.SetEquals(right!));
+    }
+
     public static bool IsRoofInsert(float[]? profile, int cell, int sheet, int tile) =>
         profile != null && roofInserts.TryGetValue(profile, out var inserts) && inserts.Contains((cell, sheet, tile));
 

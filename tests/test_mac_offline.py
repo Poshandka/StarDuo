@@ -34,7 +34,7 @@ class OfflineTests(unittest.TestCase):
         self.kit = self.root/'kit'
         self.game = self.root/'游戏 & $0'/'Farm.app'/'Contents'
         self.runner = self.root/'offline.py'
-        for name in ('runner.py', 'offline.py'):
+        for name in ('naming.py', 'offline.py'):
             shutil.copyfile(ROOT/'packaging/mac-builder'/name, self.root/name)
         for name in ('VERSION', 'APP_BUILD'):
             write(self.kit/name, (ROOT/name).read_text())

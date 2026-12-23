@@ -42,10 +42,10 @@ def inspect(args, work, kit, inputs, keys):
     items = []
     try:
         check_kit(kit, work/'source', args.target)
-        items.append(dict(id='offline', label='离线打包组件', state='ready',
-                          detail='iOS 预编译模板' if args.target == 'ipa' else 'Mac 桌面组件'))
+        items.append(dict(id='offline', label='打包组件', state='ready',
+                          detail='iPhone 和 iPad 组件' if args.target == 'ipa' else 'Mac 桌面组件'))
     except (OSError, ValueError) as error:
-        items.append(dict(id='offline', label='离线打包组件', state='manual', detail=str(error)))
+        items.append(dict(id='offline', label='打包组件', state='manual', detail=str(error)))
         return items
     cache = args.cache
     downloads = cache/'downloads'
@@ -108,7 +108,7 @@ def worker(args, work):
     if inputs.sha256(game/'Stardew Valley.dll') != SUPPORTED_SHA256:
         raise ValueError('请使用受支持的原版 Steam 游戏。')
     if args.target == 'ipa':
-        print('正在准备离线 IPA…', flush=True)
+        print('正在准备完整 IPA…', flush=True)
         # All helpers operate inside this run, including the serializer compiler.
         os.environ.update(STARDUO_OFFLINE_PYTHON=sys.executable,
                           STARDUO_OFFLINE_FRAMEWORKS=str(work/'frameworks'))
@@ -127,7 +127,7 @@ def worker(args, work):
 def publish(archive, directory, version, target, cancelled):
     # Final copy is exclusive even on filesystems without atomic no-replace rename.
     sys.path.insert(0, str(HERE))
-    from runner import available_name
+    from naming import available_name
     if not archive.is_file() or not archive.stat().st_size:
         raise ValueError('离线打包未生成有效文件。')
     path = available_name(directory, version, target)

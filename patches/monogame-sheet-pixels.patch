@@ -1,0 +1,56 @@
+--- a/MonoGame.Framework/Graphics/Texture2D.cs
++++ b/MonoGame.Framework/Graphics/Texture2D.cs
+@@ -181,7 +181,10 @@
+         {
+             Rectangle checkedRect;
+             ValidateParams(level, arraySlice, rect, data, startIndex, elementCount, out checkedRect);
++            HostedSheetToken = null;
+             if (HostedScaled) { HostedTransfer(checkedRect, data, startIndex, elementCount, true); return; }
+             PlatformSetData(level, arraySlice, checkedRect, data, startIndex, elementCount);
++            HostedSheetToken = null;
++            HostedDynamicShader.ObserveSheetUpload(this, level, arraySlice, checkedRect.Width, checkedRect.Height, data, startIndex, elementCount);
+             if (HostedTimeline.Enabled) HostedCompanionMetrics.RecordUpload(System.Reflection.Assembly.GetCallingAssembly(), (long)elementCount * ReflectionHelpers.SizeOf<T>.Get());
+         }
+@@ -200,10 +203,13 @@
+         {
+             Rectangle checkedRect;
+             ValidateParams(level, 0, rect, data, startIndex, elementCount, out checkedRect);
++            HostedSheetToken = null;
+             if (HostedScaled) { HostedTransfer(checkedRect, data, startIndex, elementCount, true); return; }
+             if (rect.HasValue)
+                 PlatformSetData(level, 0, checkedRect, data, startIndex, elementCount);
+             else
+                 PlatformSetData(level, data, startIndex, elementCount);
++            HostedSheetToken = null;
++            HostedDynamicShader.ObserveSheetUpload(this, level, 0, checkedRect.Width, checkedRect.Height, data, startIndex, elementCount);
+             if (HostedTimeline.Enabled) HostedCompanionMetrics.RecordUpload(System.Reflection.Assembly.GetCallingAssembly(), (long)elementCount * ReflectionHelpers.SizeOf<T>.Get());
+         }
+@@ -220,7 +226,10 @@
+         {
+             Rectangle checkedRect;
+             ValidateParams(0, 0, null, data, startIndex, elementCount, out checkedRect);
++            HostedSheetToken = null;
+             if (HostedScaled) { HostedTransfer(checkedRect, data, startIndex, elementCount, true); return; }
+             PlatformSetData(0, data, startIndex, elementCount);
++            HostedSheetToken = null;
++            HostedDynamicShader.ObserveSheetUpload(this, 0, 0, Width, Height, data, startIndex, elementCount);
+             if (HostedTimeline.Enabled) HostedCompanionMetrics.RecordUpload(System.Reflection.Assembly.GetCallingAssembly(), (long)elementCount * ReflectionHelpers.SizeOf<T>.Get());
+         }
+@@ -236,6 +245,9 @@
+             Rectangle checkedRect;
+             ValidateParams(0, 0, null, data, 0, data.Length, out checkedRect);
++            HostedSheetToken = null;
+             if (HostedScaled) { HostedTransfer(checkedRect, data, 0, data.Length, true); return; }
+             PlatformSetData(0, data, 0, data.Length);
++            HostedSheetToken = null;
++            HostedDynamicShader.ObserveSheetUpload(this, 0, 0, Width, Height, data, 0, data.Length);
+             if (HostedTimeline.Enabled) HostedCompanionMetrics.RecordUpload(System.Reflection.Assembly.GetCallingAssembly(), (long)data.Length * ReflectionHelpers.SizeOf<T>.Get());
+         }
+@@ -397,5 +409,7 @@
+         // to reload their textures after the GL context is lost.
+         public void Reload(Stream textureStream)
+         {
++            HostedSheetToken = null;
+             PlatformReload(textureStream);
++            HostedSheetToken = null;
+         }

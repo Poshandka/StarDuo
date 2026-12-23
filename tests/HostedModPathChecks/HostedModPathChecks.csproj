@@ -11,11 +11,13 @@
     <Compile Include="../../packaging/smapi/HostedMovePreview.cs" Link="HostedMovePreview.cs" />
     <Compile Include="../../packaging/smapi/OasisGround.cs" Link="OasisGround.cs" />
     <Compile Include="../../packaging/smapi/LightingKernelCompatibility.cs" Link="LightingKernelCompatibility.cs" />
+    <Compile Include="../../packaging/smapi/LightingMapReuse.cs" Link="LightingMapReuse.cs" />
     <Compile Include="../../packaging/monogame/HostedLightingKernels.cs" Link="HostedLightingKernels.cs" />
     <Compile Include="../../packaging/smapi/RadianceScreenSpaceCompatibility.cs" Link="RadianceScreenSpaceCompatibility.cs" />
     <Compile Include="../../packaging/smapi/SpriteDrawCompatibility.cs" Link="SpriteDrawCompatibility.cs" />
     <Compile Include="../../packaging/monogame/HostedDepthCapture.cs" Link="HostedDepthCapture.cs" />
     <Compile Include="../../packaging/monogame/HostedTileRows.cs" Link="HostedTileRows.cs" />
+    <Compile Include="../../packaging/monogame/HostedSheetPixels.cs" Link="HostedSheetPixels.cs" />
     <Compile Include="../../StarDuo.ModLibrary/LightingModules.cs" Link="LightingModules.cs" />
     <Compile Include="../../packaging/smapi/HostedDesktopApi.cs" Link="HostedDesktopApi.cs" />
     <Compile Include="../../packaging/smapi/HostedHarmonyCompatibility.cs" Link="HostedHarmonyCompatibility.cs" />

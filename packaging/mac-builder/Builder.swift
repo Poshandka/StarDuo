@@ -16,8 +16,8 @@ enum Product: String, CaseIterable {
     }
     var note: String {
         switch self {
-        case .ipa: return "含完整资源，适用于 iPhone 和 iPad。安装前需自行签名。"
-        case .mac: return "生成 Mac 版 ZIP，解压后打开 Stardew.app。"
+        case .ipa: return "适用于 iPhone 和 iPad，安装前需自行签名"
+        case .mac: return "生成 Mac 版 ZIP，解压后打开 Stardew.app"
         }
     }
 }
@@ -67,30 +67,20 @@ final class Builder: ObservableObject {
 
     private let kit = OfflineKit()
     private var toolRoot: URL?
-    @Published private(set) var offline = OfflineKit.bundled && prefs.string(forKey: "BuilderEngine") != "source"
-    @Published var selected = Set(prefs.stringArray(forKey: "BundledModKeys")
-        ?? (OfflineKit.bundled ? [] : FrameworkChoice.allCases.map(\.rawValue)))
+    @Published var selected = Set(prefs.stringArray(forKey: "BundledModKeys") ?? [])
     @Published var environment: EnvironmentCheck?
+    @Published var updateStatus = ""
     @Published var checking = false
     @Published var preparing = false
     private var scan: Task<Void, Never>?
     private var probe: Process?
-    private var bootstrap: Task<URL, Error>?
     private var revision = 0
 
     var keys: String { FrameworkChoice.keys(selected) }
     var environmentText: String {
         if preparing { return cancelling ? "正在停止…" : "正在补齐依赖…" }
-        if checking { return offline && toolRoot == nil ? "正在展开离线组件…" : "正在检测环境…" }
+        if checking { return toolRoot == nil ? "正在准备打包工具…" : "正在检测环境…" }
         return environment?.summary ?? "未完成检测"
-    }
-
-    func switchEngine() {
-        guard OfflineKit.bundled, !running else { return }
-        offline.toggle()
-        prefs.set(offline ? "offline" : "source", forKey: "BuilderEngine")
-        clear()
-        refresh()
     }
 
     func close() {
@@ -136,12 +126,16 @@ final class Builder: ObservableObject {
     }
 
     private func failure(_ error: Error) -> EnvironmentCheck {
-        EnvironmentCheck(ready: false, items: [EnvironmentRow(id: "error", label: "环境检测",
+        if error is OfflineKit.IntegrityFailure {
+            return EnvironmentCheck(ready: false, items: [EnvironmentRow(id: "integrity", label: "助手完整性",
+                state: "manual", detail: error.localizedDescription)])
+        }
+        return EnvironmentCheck(ready: false, items: [EnvironmentRow(id: "error", label: "环境检测",
             state: "invalid", detail: error.localizedDescription)])
     }
 
     private func command(_ tool: URL, _ args: [String]) throws -> (Process, Pipe) {
-        guard let runner = Bundle.main.url(forResource: offline ? "offline" : "runner", withExtension: "py") else {
+        guard let runner = Bundle.main.url(forResource: "offline", withExtension: "py") else {
             throw BuilderPython.Failure("助手文件不完整，请重新解压。")
         }
         let task = Process(), pipe = Pipe()
@@ -154,7 +148,7 @@ final class Builder: ObservableObject {
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"
         for key in ["PYTHONPATH", "PYTHONHOME", "PYTHONUSERBASE"] { env.removeValue(forKey: key) }
-        if offline, let toolRoot {
+        if let toolRoot {
             env["STARDUO_OFFLINE_KIT"] = toolRoot.path
             env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
             env["TMPDIR"] = toolRoot.path
@@ -175,33 +169,16 @@ final class Builder: ObservableObject {
         }
     }
 
-    private func runtime(allowDownload: Bool) async throws -> URL? {
-        let folder = cache
-        if offline {
-            let directory = try await kit.open(cache: folder)
-            try Task.checkCancellation()
-            toolRoot = directory
-            return directory.appendingPathComponent("python/bin/python3")
-        }
-        let installed = await Task.detached { BuilderPython.locate(cache: folder) }.value
+    private func runtime() async throws -> URL {
+        let directory = try await kit.open(cache: cache)
         try Task.checkCancellation()
-        if let installed { return installed }
-        guard allowDownload, !cancelling else { return nil }
-        message = "正在准备独立 Python…"
-        let download = Task.detached { try await BuilderPython.provision(cache: folder) }
-        bootstrap = download
-        defer { bootstrap = nil }
-        return try await download.value
+        toolRoot = directory
+        return directory.appendingPathComponent("python/bin/python3")
     }
 
     private func inspect(prepare: Bool) async throws -> EnvironmentCheck {
         try checkCache()
-        guard let tool = try await runtime(allowDownload: prepare) else {
-            return EnvironmentCheck(ready: false, items: [
-                EnvironmentRow(id: "python", label: "Python 3.12+", state: "missing",
-                    detail: "点「一键补齐」下载独立 Python，再检查其余工具。")
-            ])
-        }
+        let tool = try await runtime()
         try Task.checkCancellation()
         if prepare && cancelling { throw CancellationError() }
         let (process, pipe) = try command(tool, [prepare ? "--prepare" : "--check",
@@ -219,10 +196,7 @@ final class Builder: ObservableObject {
         guard status == 0, let report else {
             throw BuilderPython.Failure("环境检测中断，请检查缓存位置并重试。")
         }
-        if offline { return report }
-        let python = EnvironmentRow(id: "python", label: "Python 3.12+", state: "ready",
-            detail: tool.path.hasPrefix(cache.path + "/") ? "助手独立运行时" : "已使用本机 Python")
-        return EnvironmentCheck(ready: report.ready, items: [python] + report.items)
+        return report
     }
 
     func prepare() async {
@@ -251,19 +225,6 @@ final class Builder: ObservableObject {
                 environment = failure(error)
                 message = error.localizedDescription
             }
-        }
-    }
-
-    func handleAppleTools() {
-        if product == .ipa {
-            if let link = URL(string: "https://developer.apple.com/download/all/?q=Xcode") {
-                NSWorkspace.shared.open(link)
-            }
-        } else {
-            let task = Process()
-            task.executableURL = URL(fileURLWithPath: "/usr/bin/xcode-select")
-            task.arguments = ["--install"]
-            try? task.run()
         }
     }
 
@@ -299,7 +260,7 @@ final class Builder: ObservableObject {
             game = url
             if !automatic || environment?.items.first?.id == "error" { refresh() }
             valid = check?.valid == true
-            gameNote = valid ? "已验证 Steam 版 1.6.15.24356" : check == nil
+            gameNote = valid ? "已验证 1.6.15.24356" : check == nil
                 ? "未找到游戏，请在 Steam「已安装文件」中点「浏览」"
                 : "版本不匹配，请选择 Steam 版 1.6.15.24356"
         }
@@ -338,29 +299,14 @@ final class Builder: ObservableObject {
         if text.hasPrefix("Building the offline") { message = "正在生成百科、图标和存档支持…" }
         if text.hasPrefix("Writing the iPhone") { message = "正在封装并验证完整 IPA…" }
         if text.hasPrefix("正在准备") { message = text }
-        if text.hasPrefix("Installing the .NET") { message = "正在安装 .NET iOS 工具…" }
-        if text.hasPrefix("Downloading ") { message = "正在下载并校验公开依赖…" }
-        if text.hasPrefix("Preparing the public") { message = "正在编译游戏框架和 Mod 加载器…" }
-        if text.hasPrefix("Compiling for iPhone") { message = "正在准备 iOS 游戏核心…" }
-        if text.hasPrefix("Compiling the Mac") { message = "正在制作 Mac 桌面版…" }
         guard let obj = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String:Any] else { return nil }
         if let path = obj["complete"] as? String { return URL(fileURLWithPath: path) }
-        switch obj["step"] as? String {
-        case "generate-save-serializers": message = "正在编译存档读写组件…"
-        case "stage-steam-content": message = "正在准备本地资源…"
-        case "build-native-ui-ios-arm64": message = "正在编译触控界面和副屏…"
-        case "compile-ios-arm64": message = "正在编译 iPhone 和 iPad 应用…"
-        case "verify-aot-ios-arm64": message = "正在验证预编译组件…"
-        case "package-single-ipa": message = "正在写入并校验 IPA…"
-        default: break
-        }
         return nil
     }
 
     func cancel() {
         cancelling = true
         message = preparing ? "正在停止准备…" : "正在停止打包…"
-        bootstrap?.cancel()
         if let task = current, task.isRunning { task.terminate() }
     }
 
@@ -375,7 +321,8 @@ final class Builder: ObservableObject {
         message = "正在检查构建环境…"
         do {
             try checkCache()
-            guard let tool = try await runtime(allowDownload: true), !cancelling else {
+            let tool = try await runtime()
+            guard !cancelling else {
                 message = "已停止打包"; return
             }
             let (process, pipe) = try command(tool, [game.path, destination.path, cache.path,
@@ -389,8 +336,7 @@ final class Builder: ObservableObject {
             if cancelling { message = "已停止打包"; return }
             guard code == 0, let file = complete, files.fileExists(atPath: file.path) else {
                 failed = true
-                if details.contains("Select Xcode") { message = "请检查 Xcode 和 iOS SDK 版本，详见构建记录。" }
-                else if details.contains("No space left") { message = "磁盘空间不足，请更换缓存或保存位置。" }
+                if details.contains("No space left") { message = "磁盘空间不足，请更换缓存或保存位置。" }
                 else if details.contains("error: ") { message = String((details.components(separatedBy: "error: ").last ?? "").prefix(85)) }
                 else { message = "打包未完成。请查看构建记录后重试。" }
                 return
@@ -494,7 +440,7 @@ private struct FolderRow: View {
     var body: some View {
         VStack(spacing: 6) {
             HStack(spacing: 8) {
-                Farm.sprite(icon, 28, 28)
+                Farm.sprite(icon, 26, 26)
                 Text(title).font(.system(size: 16, weight: .bold))
                 Spacer(minLength: 4)
                 if !note.isEmpty {
@@ -514,8 +460,8 @@ private struct FolderRow: View {
                         .lineLimit(1).truncationMode(.middle)
                         .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
                         .background(Farm.field)
-                        .overlay(alignment: .top) { Farm.line.opacity(0.3).frame(height: 5) }
-                        .overlay(Rectangle().strokeBorder(Farm.line, lineWidth: 2))
+                        .overlay(alignment: .top) { Farm.line.opacity(0.18).frame(height: 4) }
+                        .overlay(Rectangle().strokeBorder(Farm.line.opacity(0.75), lineWidth: 2))
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain).help(url?.path ?? "点击选择文件夹")
                 Button(url == nil ? "选择" : "更改", action: action)
@@ -535,6 +481,70 @@ private struct Panel: View {
     @State private var sheet: Sheet?
     @State private var dragging = false
     @State private var stopping = false
+    @State private var updateHovered = false
+
+    private var title: some View {
+        HStack(spacing: 10) {
+            Text("打包助手").font(.system(size: 17, weight: .heavy)).tracking(2)
+                .shadow(color: Farm.field, radius: 0, y: 1)
+                .frame(width: 74, height: 26)
+            Button {
+                Task { await checkUpdate() }
+            } label: {
+                HStack(spacing: 0) {
+                    Text("v" + version).font(.system(size: 13, weight: .bold, design: .rounded))
+                        .frame(width: 44)
+                    Farm.ink.opacity(0.38).frame(width: 1, height: 14)
+                    HStack(spacing: 4) {
+                        Farm.sprite("refresh", 16, 16)
+                        Text(model.updateStatus.isEmpty ? "检查更新" : model.updateStatus)
+                            .font(.system(size: 13, weight: .bold))
+                    }.frame(width: 82)
+                }.lineLimit(1).minimumScaleFactor(0.7)
+            }.buttonStyle(PixelButton(texture: "tab-on", width: 136, height: 26))
+                .brightness(updateHovered && !model.running && model.updateStatus.isEmpty ? 0.08 : 0)
+                .onHover { updateHovered = $0 }
+                .disabled(model.running)
+                .accessibilityLabel("检查更新，当前版本 " + version)
+                .help("检查 GitHub 正式版，确认后才下载")
+        }
+    }
+
+    @MainActor private func checkUpdate() async {
+        guard !model.running, model.updateStatus.isEmpty else { return }
+        model.updateStatus = "检查中…"
+        defer { model.updateStatus = "" }
+        let dialog = NSAlert()
+        do {
+            guard let next = try await BuilderUpdate.latest(installed: version) else {
+                dialog.messageText = "当前已是最新正式版"
+                dialog.informativeText = "StarDuo 打包助手 v" + version
+                dialog.runModal()
+                return
+            }
+            dialog.messageText = "更新打包助手到 v" + next.version + "？"
+            dialog.informativeText = next.summary + "\n\n将下载 " +
+                ByteCountFormatter.string(fromByteCount: Int64(next.size), countStyle: .file) +
+                "，校验后在当前位置替换助手并重启。游戏文件和已生成的安装包保持原样。"
+            dialog.addButton(withTitle: "更新并重启")
+            dialog.addButton(withTitle: "稍后").keyEquivalent = "\u{1b}"
+            dialog.addButton(withTitle: "查看发布页")
+            let choice = dialog.runModal()
+            if choice == .alertThirdButtonReturn { NSWorkspace.shared.open(BuilderUpdate.page); return }
+            guard choice == .alertFirstButtonReturn else { return }
+            model.updateStatus = "更新中…"
+            try await BuilderUpdate.install(next)
+            model.updateStatus = ""
+            NSApplication.shared.terminate(nil)
+        } catch {
+            let warning = NSAlert()
+            warning.messageText = "未完成更新"
+            warning.informativeText = error.localizedDescription
+            warning.addButton(withTitle: "关闭")
+            warning.addButton(withTitle: "查看发布页")
+            if warning.runModal() == .alertSecondButtonReturn { NSWorkspace.shared.open(BuilderUpdate.page) }
+        }
+    }
 
     private var choices: some View {
         HStack(spacing: 16) {
@@ -568,11 +578,11 @@ private struct Panel: View {
                 Spacer()
                 Toggle(isOn: Binding(get: { on }, set: { _ in model.toggle(choice) })) {
                     HStack(spacing: 7) {
-                        Rectangle().fill(Farm.field).frame(width: 23, height: 23)
-                            .overlay(Rectangle().strokeBorder(Farm.line, lineWidth: 2))
-                            .overlay { if on { Farm.sprite("check", 21, 21) } }
-                        Text(choice.title).font(.system(size: 15, weight: .semibold))
-                    }.contentShape(Rectangle())
+                        Rectangle().fill(Farm.field).frame(width: 20, height: 20)
+                            .overlay(Rectangle().strokeBorder(Farm.line.opacity(0.8), lineWidth: 2))
+                            .overlay { if on { Farm.sprite("check", 18, 18) } }
+                        Text(choice.title).font(.system(size: 14, weight: .medium))
+                    }.frame(height: 34).contentShape(Rectangle())
                 }.toggleStyle(.button).buttonStyle(.plain).help(choice.note)
             }
         }.frame(height: 38)
@@ -589,22 +599,25 @@ private struct Panel: View {
     private var health: some View {
         let manualOnly = model.environment?.manual != nil &&
             model.environment?.missing.allSatisfy { $0.state == "manual" } == true
-        return HStack(spacing: 12) {
+        return HStack(spacing: 8) {
             if model.checking || model.preparing { WorkingIndicator() }
-            else if model.environment?.ready == true { Farm.sprite("check", 22, 22) }
-            Text(model.environmentText).font(.system(size: 15, weight: .bold))
+            else if model.environment?.ready == true { Farm.sprite("check", 20, 20) }
+            Text(model.environmentText).font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(model.environment?.ready == true ? Farm.success : Farm.ink)
-            Button("详情") { sheet = .environment }.buttonStyle(ActionLink())
-                .disabled(model.environment == nil)
             Spacer(minLength: 4)
-            Button("重新检测") { model.refresh() }.buttonStyle(ActionLink())
-                .disabled(model.checking)
-            Button(manualOnly ? "查看要求" : "一键补齐") {
-                if manualOnly { sheet = .environment } else { prepare() }
-            }.buttonStyle(PixelButton(texture: "wood", width: 118, height: 40))
-                .help("下载缺失的公开依赖和勾选的前置 Mod。Apple 工具需单独安装。")
-                .disabled(model.checking || model.environment?.ready == true)
-        }.font(.system(size: 14))
+            if !manualOnly {
+                Button("环境详情") { sheet = .environment }.buttonStyle(ActionLink())
+                    .help("查看检测结果、重新检测或管理构建缓存")
+                    .disabled(model.environment == nil)
+            }
+            if model.environment?.ready == false && !model.checking && !model.preparing {
+                Button(manualOnly ? "查看要求" : "一键补齐") {
+                    if manualOnly { sheet = .environment } else { prepare() }
+                }.buttonStyle(PixelButton(texture: "wood", width: 112, height: 38))
+                    .help("下载缺失的公开依赖和勾选的前置 Mod。Apple 工具需单独安装。")
+                    .padding(.leading, 8)
+            }
+        }.font(.system(size: 14)).frame(height: 40)
     }
 
     private var environmentDetails: some View {
@@ -622,17 +635,20 @@ private struct Panel: View {
                 }
             }
             DividerLine()
-            Text(model.offline ? "已内置打包工具，生成时无需联网。不选前置即可直接打包。如需缺少的前置，点「一键补齐」联网下载并校验。" : "仅下载缺少或校验失败的依赖与已勾选的前置 Mod，保存在构建缓存中。Apple 开发工具需另行安装并确认许可。")
-                .fixedSize(horizontal: false, vertical: true)
-            if model.environment?.manual?.id == "xcode" {
-                Button(model.product == .ipa ? "打开 Apple 的 Xcode 下载页" : "请求安装命令行工具") {
-                    model.handleAppleTools()
-                }.buttonStyle(ActionLink())
-            }
-            if model.environment?.manual?.id == "cache" {
-                Button("选择构建缓存") { model.choose("Cache") }.buttonStyle(ActionLink())
-            }
+            Text("建议预留 4 GB。已内置打包工具，不勾选前置 Mod 即可直接打包。缺少前置时，点「一键补齐」联网下载并校验。")
+                .foregroundStyle(Farm.caption)
         }.font(.system(size: 14))
+    }
+
+    private func website(_ title: String, icon: String, url: String) -> some View {
+        Link(destination: URL(string: url)!) {
+            HStack(spacing: 4) {
+                Farm.sprite(icon, 17, 17)
+                Text(title).font(.system(size: 13, weight: .bold))
+                Image(systemName: "arrow.up.right").font(.system(size: 8, weight: .bold))
+            }.fixedSize().foregroundStyle(Farm.ink)
+        }.buttonStyle(PixelButton(texture: "wood", width: 96, height: 36))
+            .accessibilityLabel("打开" + title).help(url)
     }
 
     private var footer: some View {
@@ -645,7 +661,10 @@ private struct Panel: View {
                         Text(model.start, style: .timer).monospacedDigit().foregroundStyle(Farm.caption)
                     }
                 } else if model.message.isEmpty {
-                    Text("StarDuo  \(version)   ·   本机打包").fontWeight(.bold)
+                    HStack(spacing: 6) {
+                        Farm.sprite("sprout", 22, 22)
+                        Text("by Poshanka").font(.system(size: 16, weight: .bold))
+                    }
                 } else {
                     Text(model.message).foregroundStyle(model.failed ? Farm.error : Farm.success)
                         .fontWeight(.semibold).lineLimit(2).help(model.message)
@@ -656,12 +675,15 @@ private struct Panel: View {
                     }
                     if !model.details.isEmpty {
                         Button("查看构建记录") { sheet = .log }
-                    } else if !model.running {
-                        Text(model.offline ? "建议预留 4 GB" : "首次打包建议预留 15 GB")
                     }
-                    if !model.running { Button("构建缓存") { sheet = .cache } }
                 }.buttonStyle(ActionLink()).foregroundStyle(Farm.caption).font(.system(size: 13, weight: .medium))
             }.font(.system(size: 15)).frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
+            if !model.running && model.message.isEmpty && model.details.isEmpty && model.result == nil {
+                HStack(spacing: 8) {
+                    website("GitHub", icon: "github", url: "https://github.com/Poshandka/StarDuo")
+                    website("小红书", icon: "redbook", url: "https://xhslink.com/o/3VwQf1aEJ3h")
+                }.padding(.trailing, 32)
+            }
             if model.running {
                 Button("停止") { stopping = true }.disabled(model.cancelling)
                     .buttonStyle(PixelButton(texture: "wood", width: 96, height: 40))
@@ -671,7 +693,7 @@ private struct Panel: View {
                 } label: {
                     Text(model.result == nil ? "生成" + model.product.title : "再次生成")
                 }.buttonStyle(PixelButton(texture: "go", width: 200, height: 52))
-                    .keyboardShortcut(.defaultAction).disabled(!model.valid || model.checking || model.environment?.manual != nil || (model.offline && model.environment?.ready != true))
+                    .keyboardShortcut(.defaultAction).disabled(!model.valid || model.checking || model.environment?.manual != nil || model.environment?.ready != true)
             }
         }
     }
@@ -682,46 +704,22 @@ private struct Panel: View {
                 Farm.sprite("farm", 720, 600).frame(height: 150, alignment: .top).clipped()
                 Farm.sprite("farm", 720, 676).frame(height: 518, alignment: .bottom).clipped()
             }
-            Text("打包助手").font(.system(size: 17, weight: .heavy)).tracking(4)
-                .shadow(color: Farm.field, radius: 0, y: 1)
-                .frame(width: 160, height: 26).position(x: 360, y: 101)
+            title.position(x: 360, y: 103)
             Farm.sprite("panel", 664, 492).position(x: 360, y: 396)
             VStack(spacing: 0) {
                 Group {
                     choices
-                    HStack(spacing: 10) {
-                        if OfflineKit.bundled {
-                            ForEach([true, false], id: \.self) { prebuilt in
-                                let active = model.offline == prebuilt
-                                Button {
-                                    if !active { model.switchEngine() }
-                                } label: {
-                                    Text(prebuilt ? "离线模板" : "源码编译")
-                                        .font(.system(size: 14, weight: .bold))
-                                        .foregroundStyle(active ? Color.white : Farm.ink)
-                                        .frame(width: 94, height: 28)
-                                        .background(active ? Farm.success : Farm.field)
-                                        .overlay(Rectangle().strokeBorder(active ? Farm.ink : Farm.line, lineWidth: 1))
-                                        .contentShape(Rectangle())
-                                }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
-                            }
-                            Spacer()
-                            Text(model.offline ? (model.product == .ipa ? "无需 Xcode · 完整 IPA 需自行签名" : "本地封装 · 解压后打开 Stardew.app") :
-                                (model.product == .ipa ? "需要 Xcode · 游戏核心预编译" : "需要 Mac 开发工具 · 本机编译"))
-                                .font(.system(size: 14, weight: .medium)).foregroundStyle(Farm.caption)
-                        } else {
-                            Text(model.product.note).foregroundStyle(Farm.caption).font(.system(size: 14, weight: .medium))
-                        }
-                    }.frame(height: OfflineKit.bundled ? 44 : 32)
+                    Text(model.product.note).foregroundStyle(Farm.caption)
+                        .font(.system(size: 14, weight: .medium)).frame(height: 38)
                     DividerLine()
                     FolderRow(title: "Steam 游戏文件夹", icon: "folder", url: model.game,
                               note: model.gameNote, valid: model.valid) { model.choose("Game") }
-                        .padding(.top, 10)
+                        .padding(.top, 14)
                     FolderRow(title: "保存到", icon: "chest", url: model.destination) { model.choose("Destination") }
-                        .padding(.top, 10)
+                        .padding(.top, 14)
                     DividerLine().padding(.top, 14)
-                    frameworks.padding(.top, 4)
-                    health.padding(.top, 4)
+                    frameworks.padding(.top, 8)
+                    health.padding(.top, 2)
                 }.disabled(model.running)
                 DividerLine().padding(.vertical, 10)
                 footer
@@ -733,15 +731,13 @@ private struct Panel: View {
                     .position(x: 360, y: 360).allowsHitTesting(false)
             }
         }.frame(width: 720, height: 668)
+        .disabled(!model.updateStatus.isEmpty)
         .foregroundStyle(Farm.ink).tint(Farm.success).preferredColorScheme(.light)
         .dropDestination(for: URL.self) { urls, _ in
-            guard !model.running, urls.count == 1, let first = urls.first, first.isFileURL else { return false }
+            guard !model.running, model.updateStatus.isEmpty, urls.count == 1, let first = urls.first, first.isFileURL else { return false }
             model.select(first)
             return true
         } isTargeted: { dragging = $0 && !model.running }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            if model.environment?.manual?.id == "xcode" { model.refresh() }
-        }
         .alert(model.preparing ? "停止补齐依赖？" : "停止本次打包？", isPresented: $stopping) {
             Button("继续", role: .cancel) {}
             Button("停止", role: .destructive) { model.cancel() }
@@ -753,7 +749,7 @@ private struct Panel: View {
                 if page == .environment { environmentDetails }
                 else if page == .cache {
                     FolderRow(title: "工具与依赖", icon: "chest", url: model.cache) { model.choose("Cache") }
-                    Text(model.offline ? "离线工具在这里临时展开。退出助手后会清理本次展开的工具，下载过的前置保留在缓存里。" : "首次打包需要下载公开依赖。选择有足够空间的文件夹，后续打包可复用缓存。")
+                    Text("打包工具在这里临时展开，退出助手后会清理。下载过的前置 Mod 会保留在缓存里。")
                         .font(.system(size: 14)).fixedSize(horizontal: false, vertical: true)
                 } else {
                     ScrollView {
@@ -764,6 +760,7 @@ private struct Panel: View {
                 HStack {
                     if page == .environment {
                         Button("重新检测") { model.refresh() }.buttonStyle(ActionLink()).disabled(model.checking)
+                        Button("构建缓存") { sheet = .cache }.buttonStyle(ActionLink())
                         if model.environment?.missing.contains(where: { $0.state != "manual" }) == true {
                             Button("一键补齐", action: prepare).buttonStyle(ActionLink()).disabled(model.checking)
                         }
@@ -825,6 +822,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     private func canClose() -> Bool {
+        if model?.updateStatus.isEmpty == false { return false }
         guard model?.running == true else { return true }
         let alert = NSAlert()
         alert.messageText = model.preparing ? "正在补齐依赖" : "正在打包"

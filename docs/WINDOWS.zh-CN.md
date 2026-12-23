@@ -1,19 +1,21 @@
-# 在 Windows 上用 StarDuo 2.3 打包
+# 在 Windows 上用 StarDuo 2.3.1 打包
 
-安装 Windows Steam 版《星露谷物语》**1.6.15.24356**（Steam 构建 16826371）。Windows 10 和 Windows 11 x64（Intel 或 AMD）共用[同一份高性能离线助手](https://github.com/Poshandka/StarDuo/releases/download/v2.3/StarDuo-2.3-Windows-x64.zip)。助手会自动识别系统版本。打包在本机完成，无需 Mac、Xcode、Python 或 .NET SDK。
+安装 Windows Steam 版《星露谷物语》**1.6.15.24356**（Steam 构建 16826371）。Windows 10 和 Windows 11 x64（Intel 或 AMD）共用[同一份高性能离线助手](https://github.com/Poshandka/StarDuo/releases/download/v2.3.1/StarDuo-2.3.1-Windows-x64.zip)。助手会自动识别系统版本。打包在本机完成，无需 Mac、Xcode、Python 或 .NET SDK。
+
+可以用 PowerShell 执行 `Get-FileHash .\StarDuo-2.3.1-Windows-x64.zip -Algorithm SHA256`，核对[配套的 SHA-256](https://github.com/Poshandka/StarDuo/releases/download/v2.3.1/StarDuo-2.3.1-Windows-x64.zip.sha256)。若结果不一致，请停止解压并重新下载。
 
 ## 用打包助手生成完整 IPA 或桌面版
 
 1. 将整个 ZIP 解压到一个新的可写文件夹，原 ZIP 留作修复工具用。保留 `tools`、`desktop`、`VERSION` 和 `ios-host.zip` 等文件，直接双击最外层的 **`StarDuo Builder.exe`**。请勿只复制 EXE 或在压缩包里运行。
 2. 在 Steam 游戏库里右键《星露谷物语》，点「属性 → 已安装文件 → 浏览」。把含有 `Stardew Valley.dll` 和 `Content` 的游戏文件夹拖入助手，或点「选择」。已自动填入正确目录时可直接继续。
 3. 给 iPhone 或 iPad 打包就保留「完整 IPA」，想在这台电脑上玩就选「Windows 桌面版」。确认「保存到」，默认是工具包内的 `output`。另选位置时，避开游戏目录和工具包的 `desktop` 子目录。
-4. 断网打包时请取消勾选未缓存的前置 Mod。联网时可以任选 Content Patcher、SpaceCore 和 GMCM。助手会自动检查当前模式所需的工具与前置。点「一键补齐」可联网下载并校验缺少的已选前置。若提示工具缺失或损坏，可点同一按钮选择原 ZIP 恢复。工具包清单本身缺失时请重新完整解压。
+4. 断网打包时请取消勾选未缓存的前置 Mod。联网时可以任选 Content Patcher、SpaceCore 和 GMCM。点「环境详情」可查看工具与前置状态，也可以重新检测。缺少已选前置时，点「一键补齐」联网下载并校验。若提示工具缺失或损坏，可点同一按钮选择原 ZIP 恢复。工具包清单本身缺失时请重新完整解压。
 5. 点右下角的绿色生成按钮。完成后点「打开所在文件夹」。重名文件会自动编号，旧文件保留。
 
 | 选择 | 成品 | 使用方法 |
 | --- | --- | --- |
-| 完整 IPA | `Stardew-2.3.ipa` | 内含游戏资源，需自行签名后安装到 iOS 或 iPadOS 18.0 及以上设备。 |
-| Windows 桌面版 | `Stardew-2.3-Windows-x64.zip` | 完整解压后双击 `Stardew\Stardew.exe`，保留旁边的文件。 |
+| 完整 IPA | `Stardew-2.3.1.ipa` | 内含游戏资源，需自行签名后安装到 iOS 或 iPadOS 18.0 及以上设备。 |
+| Windows 桌面版 | `Stardew-2.3.1-Windows-x64.zip` | 完整解压后双击 `Stardew\Stardew.exe`，保留旁边的文件。 |
 
 从源码制作的工具包如仅有 `Start-IPA.cmd`，双击它会通过系统的 .NET Framework 4.x 编译并打开同一个助手。若报告模板或校验错误，请重新完整解压同一版本的工具包，避免混用新旧文件。
 
@@ -25,13 +27,13 @@
 .\starduo.cmd "D:\SteamLibrary\steamapps\common\Stardew Valley"
 ```
 
-成品在工具包内的 **output\Stardew-2.3.ipa**。重复运行会保留上次的文件，依次生成 `Stardew-2.3 (2).ipa`、`Stardew-2.3 (3).ipa`。可以在命令末尾加 `--output "D:\Output\Farm.ipa"` 指定一个新的文件名。
+成品在工具包内的 **output\Stardew-2.3.1.ipa**。重复运行会保留上次的文件，依次生成 `Stardew-2.3.1 (2).ipa`、`Stardew-2.3.1 (3).ipa`。可以在命令末尾加 `--output "D:\Output\Farm.ipa"` 指定一个新的文件名。
 
 工具包自带 x64 运行环境和对应的 iOS 模板。这个步骤可以断网完成，无需安装 .NET、Xcode 或连接 Mac。工具核对游戏程序、素材和成品，成功后显示完整路径和 SHA-256。用自己的签名方式安装到 iPhone 或 iPad，最低系统版本为 18.0。
 
 如果提示游戏版本或素材不匹配，请检查 Steam 里的游戏版本，再使用「验证游戏文件的完整性」。额外放入 Content 的非游戏文件也会影响校验。存档和个人 Mod 文件夹由玩家自己保管，游戏内可以再导入兼容 Mod。
 
-工具包会从你的 Steam 游戏生成副屏百科、桌面图标和存档读写组件。这些内容只进入你自己生成的 IPA。想从源码重建离线工具包时可参考 [Mac 构建指南](https://github.com/Poshandka/StarDuo/blob/v2.3/docs/BUILD.zh-CN.md)。
+工具包会从你的 Steam 游戏生成副屏百科、桌面图标和存档读写组件。这些内容只进入你自己生成的 IPA。想从源码重建离线工具包时可参考 [Mac 构建指南](https://github.com/Poshandka/StarDuo/blob/v2.3.1/docs/BUILD.zh-CN.md)。
 
 ### 可选的内置前置 Mod
 
@@ -51,14 +53,14 @@
 
 打开一次 Stardew，在「文件 → 我的 iPhone 或我的 iPad → Stardew」即可看到两个文件夹。将整个农场文件夹复制到 `Saves`，再从游戏标题页点「加载」。将 Mod ZIP 或解压后的文件夹复制到 `Mods`，回到 App 即会自动导入。在模组管理中勾选后，下次启动游戏时加载。
 
-- 启动游戏前打开「Mod管理 → 导入/更新」。可以选 ZIP 或解压后的 Mod 文件夹，也可以打开上级目录，勾选多个包后导入。更新时仅替换相同标识、版本号明确更高的正式版本，保留勾选状态和根目录的 `config.json`。通过「文件」自动导入时会跳过已装的 Mod。请另行备份自定义文件。[更新详情](https://github.com/Poshandka/StarDuo/blob/v2.3/README.md#mod-update)
+- 启动游戏前打开「Mod管理 → 导入/更新」。可以选 ZIP 或解压后的 Mod 文件夹，也可以打开上级目录，勾选多个包后导入。更新时仅替换相同标识、版本号明确更高的正式版本，保留勾选状态和根目录的 `config.json`。通过「文件」自动导入时会跳过已装的 Mod。请另行备份自定义文件。[更新详情](https://github.com/Poshandka/StarDuo/blob/v2.3.1/README.md#mod-update)
 - 在「存档中心」点「导入农场文件夹」，进入 `角色名_数字` 目录后点「打开」。如果只传了两个文件，点「从存档文件导入」，同时勾选主存档和 `SaveGameInfo`。传来的是 ZIP 时先解压。导入成功后，从游戏标题页点「加载」。
 
 ## Windows 10 x64 提示 CET 错误
 
 通用包内的 `StarDuo Builder.exe` 和 `starduo.cmd` 自动使用适合当前系统的启动程序。请不要单独双击 `tools` 内的程序。
 
-如果旧工具包启动时报 `Your Windows doesn't fully support CET`，请在新的可写目录完整解压上面的 2.3 通用包，在该目录打开 PowerShell，先运行 `.\starduo.cmd --help`。看到 `Usage` 后，再运行上面的 Steam 目录命令。
+如果旧工具包启动时报 `Your Windows doesn't fully support CET`，请在新的可写目录完整解压上面的 2.3.1 通用包，在该目录打开 PowerShell，先运行 `.\starduo.cmd --help`。看到 `Usage` 后，再运行上面的 Steam 目录命令。
 
 Windows 10 启动程序采用微软提供的应用级 CET 选项。与常规程序相比，IPA 打包器少一层硬件栈保护，作用范围仅限本地进程。具体兼容性仍取决于 Windows 10 的系统构建号。[微软的 CET 兼容说明](https://learn.microsoft.com/en-us/dotnet/core/compatibility/interop/9.0/cet-support)
 
@@ -66,7 +68,7 @@ Windows 10 启动程序采用微软提供的应用级 CET 选项。与常规程�
 
 ## 用命令行生成 Windows 桌面版（可选）
 
-在源码目录或离线工具包内运行以下命令。源码会从固定来源获取构建工具，离线工具包已备好这些组件。完成后解压整个 `output\Stardew-2.3-Windows-x64.zip`，双击 `Stardew\Stardew.exe`。
+在源码目录或离线工具包内运行以下命令。源码会从固定来源获取构建工具，离线工具包已备好这些组件。完成后解压整个 `output\Stardew-2.3.1-Windows-x64.zip`，双击 `Stardew\Stardew.exe`。
 
 ```powershell
 .\starduo.cmd --desktop "D:\SteamLibrary\steamapps\common\Stardew Valley"
@@ -78,10 +80,14 @@ Windows 10 启动程序采用微软提供的应用级 CET 选项。与常规程�
 
 ## iOS 的 BCL 预编译档
 
-在 Mac 上运行 `python3 starduo.py "/你的/Steam/游戏目录" --windows-kit --aot-profile bcl` 可以重新生成工具包。把新工具包交给 Windows 用户后，原有的一条命令继续有效。已有工具包的原生宿主在 Mac 生成时就选定了档位。2.3 离线套件默认使用 `bcl`，需要旧编译配置时可显式传入 `--aot-profile game`。`bcl` 对公开预编译模块启用 LLVM，并额外预编译 `System.Linq` 和 `System.Collections`，两档都保留用户游戏和 Mod 的解释执行。完整 `all` 档仅用于 Mac 上为自己构建的 IPA。
+在 Mac 上运行 `python3 starduo.py "/你的/Steam/游戏目录" --windows-kit --aot-profile bcl` 可以重新生成工具包。把新工具包交给 Windows 用户后，原有的一条命令继续有效。已有工具包的原生宿主在 Mac 生成时就选定了档位。2.3.1 离线套件默认使用 `bcl`，需要旧编译配置时可显式传入 `--aot-profile game`。`bcl` 对公开预编译模块启用 LLVM，并额外预编译 `System.Linq` 和 `System.Collections`，两档都保留用户游戏和 Mod 的解释执行。完整 `all` 档仅用于 Mac 上为自己构建的 IPA。
 
 ## iOS 图标与双平台模板
 
 Mac 和 Windows 助手从相同的 Steam 内容合成星空标题图标。希望在两台电脑使用同一张自定义图标时，将 1024 × 1024、8 位非交错 RGB 或 RGBA 的 `AppIcon.png` 放在 Windows 助手 EXE 旁或 `%APPDATA%\StarDuoBuilder` 下。EXE 旁的文件优先。Mac 使用 `~/Library/Application Support/StarDuoBuilder/AppIcon.png`。重新打包后生效。
 
 维护者可参考 [Mac 助手说明](../packaging/mac-builder/README.md) 导出共用的 iOS 模板。离线打包不需要用户安装 Xcode。模板在电脑上打包时已经固定编译选项，旧工具包需要整体更新。
+
+## 在打包助手中检查更新
+
+从构建 276 开始，点击顶部木牌上的「检查更新」或版本号可检查 [GitHub 最新正式版](https://github.com/Poshandka/StarDuo/releases/latest)。助手平时不检查更新。确认更新后，助手会自动下载对应平台的完整压缩包，校验大小和 SHA-256，原位替换并重启。请把助手放在独立且可写的本机目录。更新助手不会更新系统或已安装的游戏。要更新手机或平板，请重新生成 IPA，备份后用原签名身份和应用标识安装。

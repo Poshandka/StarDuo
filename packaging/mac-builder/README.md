@@ -4,20 +4,19 @@
 
 ## 第一次打包
 
-1. 解压后双击 `StarDuo Builder.app`。保留 App 整体，等待它校验并展开当前处理器需要的工具。
-2. 选择「完整 IPA」或「Mac 桌面版」。默认使用「离线模板」，也可在同一窗口选「源码编译」。
+1. 按[首次打开与文件校验](../../docs/BUILD.zh-CN.md#mac-first-open)核对原始文件。DMG 请将助手拖到右侧「应用程序」文件夹，等拷贝完成后推出磁盘。ZIP 请完整解压。打开拷贝到本机的 `StarDuo Builder.app`，等待它校验并展开当前处理器需要的工具。
+2. 选择「完整 IPA」或「Mac 桌面版」。
 3. 在 Steam 游戏库里打开「属性 → 已安装文件 → 浏览」。拖入游戏目录，或点击「选择」。也可选游戏的 .app 或 Contents。
 4. 选择游戏目录以外的保存位置。要完全断网打包，可取消所有未缓存的前置 Mod。确认「环境已就绪」后点击绿色生成按钮。
 5. 完成后点「在访达中显示」。完整 IPA 包含游戏资源，需自行签名。桌面 ZIP 需完整解压后打开 Stardew.app。Mac 桌面游戏沿用 Steam 的 Intel 运行环境，Apple 芯片运行桌面游戏时可能需要 Rosetta。
 
-## 两种方式
+## 打包与链接
 
-| 模式 | 适用情况 | 所需环境 |
-| --- | --- | --- |
-| 离线模板 | 首次使用、无开发工具或离线出包 | 自带两种 CPU 对应的工具，建议预留 4 GB。生成 IPA 不需要安装 Xcode、Python、Node.js 或 .NET SDK。 |
-| 源码编译 | 需要预编译游戏核心或自己改过构建源码 | 制作 IPA 需安装匹配的 Xcode，完成首次启动与许可确认。仅制作桌面版可安装命令行工具。首次建议预留 15 GB。 |
+建议预留 4 GB。助手自动使用内置组件，生成 IPA 无需安装 Xcode、Python、Node.js 或 .NET SDK。开发者仍可通过[命令行](../../docs/BUILD.zh-CN.md#source-build)从源码构建。
 
-两种 IPA 的游戏程序和资源均从你选择的 Steam 安装目录读取。模板预编译了 iOS 宿主，游戏主程序集与部分适配层在设备上解释执行。源码版会针对本机的游戏程序集进一步预编译。具体帧率、发热和 Mod 兼容性与场景及设备有关。
+进入助手后，点击顶部的「检查更新」或旁边的版本号，手动检查 GitHub 最新正式版。确认「更新并重启」后，助手会下载 Mac 通用包，核对 SHA-256、应用标识、版本、最低系统要求和签名，再替换原位置的 App。若系统拒绝启动则尝试换回旧版。更新需要可写入的本机文件夹。
+
+空闲时底栏左侧显示小芽和 by Poshanka。点击「GitHub」打开项目页，点击「小红书」打开作者主页。只有主动点击时才会打开浏览器。
 
 ## iPhone 与 iPad 主屏幕图标
 
@@ -27,8 +26,7 @@ Mac 源码版和两个平台的离线版均从本地 Steam 游戏生成星空标
 
 - Content Patcher 用于加载内容包，SpaceCore 提供扩展功能，GMCM 用于配置兼容 Mod。勾选只决定随成品携带哪些前置。进入游戏后的启用状态在「Mod 管理」中查看。
 - 通用助手全新安装默认不选前置，后续记住勾选。已有校验通过的缓存可以离线使用。缺少所选前置时点「一键补齐」联网下载并校验，或取消该项。助手不包含 Mod 压缩包。
-- 「构建缓存」可改到外接盘。离线工具临时展开到该目录，正常退出后清理，已下载的前置继续保留。更换缓存位置后重新检查。
-- 源码模式下「一键补齐」可按需准备独立 Python、.NET SDK、iOS 工作负载、Node.js 和公开依赖。首次编译时仍可能联网恢复 NuGet 包。详见[构建指南](../../docs/BUILD.zh-CN.md)。
+- 点「环境详情」可以重新检测，也可在里面把「构建缓存」改到外接盘。离线工具临时展开到该目录，正常退出后清理，已下载的前置继续保留。更换缓存位置后重新检查。
 - 输出同名时自动编号。构建记录可能带本机路径，请勿直接公开。
 
 ## 维护者
@@ -37,7 +35,7 @@ Mac 源码版和两个平台的离线版均从本地 Steam 游戏生成星空标
 
 ### 为 Mac 和 Windows 生成同一版本的离线模板
 
-2.3 的 iOS 模板需要从本次构建中提取。维护者先用 Mac 生成 Windows 套件，再把其中的模板和校验值交给 Mac 助手。使用 `bcl` 时，LLVM 会优化公共预编译模块，集合和 LINQ 也会预编译。个人游戏程序集和 Mod 在设备端解释执行。
+2.3.1 的 iOS 模板需要从本次构建中提取。维护者先用 Mac 生成 Windows 套件，再把其中的模板和校验值交给 Mac 助手。使用 `bcl` 时，LLVM 会优化公共预编译模块，集合和 LINQ 也会预编译。个人游戏程序集和 Mod 在设备端解释执行。
 
 ```sh
 python3 starduo.py "$GAME" --windows-kit --aot-profile bcl --cache "$CACHE" -o "$OUT/windows.zip"
@@ -45,17 +43,26 @@ unzip -p "$OUT/windows.zip" ios-host.zip > "$OUT/ios-host.zip"
 HOST_SHA=$(shasum -a 256 "$OUT/ios-host.zip" | awk '{print $1}')
 python3 -IB scripts/mac_offline_kit.py "$GAME" --cache "$CACHE" --output "$OUT/Offline" \
   --ios-host "$OUT/ios-host.zip" --ios-host-sha256 "$HOST_SHA"
-python3 -IB scripts/build_mac_builder.py "$OUT/StarDuo Builder.app" --offline-kit "$OUT/Offline"
+python3 -IB scripts/build_mac_builder.py "$OUT/StarDuo Builder.app" --offline-kit "$OUT/Offline" \
+  --archive "$OUT/StarDuo-$(cat VERSION)-Mac-Universal.zip"
+python3 -IB scripts/build_mac_dmg.py "$OUT/StarDuo Builder.app" \
+  "$OUT/StarDuo-$(cat VERSION)-Mac-Universal.dmg"
 ```
 
 `GAME` 指向经验证的 Steam 目录，`CACHE` 为构建缓存，`OUT` 为已创建的空输出目录。仅对刚在本机构建并通过校验的模板计算上述摘要。使用其他来源时应独立核对摘要。Mac 导出器仍从固定的 2.2.9 工具包读取公共脚本和许可证，模板中的可执行文件在两个平台保持一致。不要把本地游戏、个人图标或签名资料放进通用工具包。
 
 Windows 套件中的 `Start-IPA.cmd` 可在 Windows 上构建并启动图形界面。发布包还会带上用同一版源码编译的 `StarDuo Builder.exe`。
 
-如只需轻量源码助手，可运行 `python3 -IB scripts/build_mac_builder.py "$OUT/StarDuo Builder.app"`。打包脚本会读取工作树中的 Git 跟踪文件。助手使用本机临时签名，未经 Apple 公证。分发前请复核压缩包、架构、签名、许可证及隐私扫描。
+助手使用本机临时签名，未经 Apple 公证。构建脚本将交付 App 的目录和主程序设为 `755`，普通资源设为 `644`。`--archive` 另外使用系统 `ditto` 解压成品，核对权限及所有架构签名。缓存和运行时临时目录保持私有。分发前请复核架构、许可证及隐私扫描。
+
+生成 DMG 前请先推出旧的「StarDuo 打包助手」磁盘。脚本使用 macOS 原生工具生成背景图、像素书图标及单页 PDF，挂载只读成品，检查应用签名、安装入口、访达布局与复制结果。脚本只会向输出目录和自己的工作映像写入文件。发布前请再双击 DMG，确认实际窗口布局与图标位置。
+
+首次安装可提供 `.dmg`、`.dmg.sha256` 和 `.dmg.verify.html`。顶部的「检查更新」仍查找 `StarDuo-版本号-Mac-Universal.zip`，请同时保留同一份 App 生成的 `.zip`、`.zip.sha256`、`.verify.html`。两种校验页各自内嵌对应文件的大小与摘要。请保留文件名与内容，重新打包需重新生成配套文件，不要同名覆盖已发布的文件。
 
 ```sh
 python3 -IB tests/test_mac_offline_kit.py
 python3 -IB tests/test_mac_offline.py
+python3 -IB tests/test_mac_builder_distribution.py
+python3 -IB tests/test_mac_environment.py
 python3 -IB tests/test_builder_gui.py
 ```

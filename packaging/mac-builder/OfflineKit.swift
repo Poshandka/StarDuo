@@ -5,7 +5,12 @@ import CryptoKit
 /// never run tools left behind by another copy or a previously interrupted install.
 @MainActor
 final class OfflineKit {
-    static var bundled: Bool { Bundle.main.object(forInfoDictionaryKey: "OfflineKitIndexSHA256") != nil }
+    struct IntegrityFailure: LocalizedError {
+        var errorDescription: String? {
+            "助手文件缺失、损坏或签名校验失败。已停止加载工具。请核对原始 DMG 或 ZIP 的 SHA-256，再将完整的 App 拷贝到新文件夹。"
+        }
+    }
+
     private var preparation: Task<URL, Error>?
     private var session: URL?
 
@@ -22,25 +27,37 @@ final class OfflineKit {
         if let task = preparation { return try await task.value }
         guard let resource = Bundle.main.resourceURL?.appendingPathComponent("Offline"),
               let pin = Bundle.main.object(forInfoDictionaryKey: "OfflineKitIndexSHA256") as? String else {
-            throw BuilderPython.Failure("此助手没有附带离线模板。")
+            throw IntegrityFailure()
         }
+        let bundle = Bundle.main.bundleURL
         let stage = cache.appendingPathComponent(".offline-" + UUID().uuidString, isDirectory: true)
         session = stage
         let task = Task.detached(priority: .userInitiated) {
             do {
                 let fm = FileManager.default
                 try Task.checkCancellation()
+                // Validate sealed resources (including offline.py, naming.py and
+                // Source.zip) once per session, before running any bundled tool.
+                // The ad hoc signature detects damage, not publisher identity.
+                do {
+                    try await BuilderPython.utility("/usr/bin/codesign", [
+                        "--verify", "--strict", "--deep", "--all-architectures", bundle.path
+                    ], failure: "助手签名校验失败。")
+                } catch {
+                    try Task.checkCancellation()
+                    throw IntegrityFailure()
+                }
                 try fm.createDirectory(at: cache, withIntermediateDirectories: true)
                 try fm.createDirectory(at: stage, withIntermediateDirectories: false,
                                        attributes: [.posixPermissions: 0o700])
                 let data = try Data(contentsOf: resource.appendingPathComponent("index.json"))
-                guard OfflineKit.digest(data) == pin else { throw BuilderPython.Failure("离线组件清单校验失败。") }
+                guard OfflineKit.digest(data) == pin else { throw IntegrityFailure() }
                 let checks = try JSONDecoder().decode([String:String].self, from: data)
                 for name in ["common", BuilderPython.architecture] {
                     try Task.checkCancellation()
                     let archive = resource.appendingPathComponent(name + ".tar.xz")
                     guard try OfflineKit.digest(Data(contentsOf: archive, options: .mappedIfSafe)) == checks[name] else {
-                        throw BuilderPython.Failure("离线组件校验失败，请完整解压原始助手。")
+                        throw IntegrityFailure()
                     }
                     try await BuilderPython.utility("/usr/bin/tar", ["-xJf", archive.path, "-C", stage.path],
                         failure: "离线组件展开失败，请检查构建缓存和剩余磁盘空间。")

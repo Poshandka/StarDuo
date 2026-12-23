@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>StarDuo · Mac 打包助手校验与首次打开</title>
+<style>
+* { box-sizing:border-box }
+body { margin:0; background:#f7f4e9; color:#4a281a; font:16px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif }
+main { width:min(760px,100%); margin:20px auto 40px; padding:0 16px }
+header { aspect-ratio:720/150; position:relative; overflow:hidden; background:url("data:image/png;base64,@@FARM@@") center top/100% auto; image-rendering:pixelated; border-radius:14px 14px 0 0 }
+header span { position:absolute; top:67%; left:50%; transform:translate(-50%,-50%); font-weight:800; font-size:clamp(9px,2.1vw,16px); letter-spacing:.12em; white-space:nowrap }
+section { padding:clamp(16px,4vw,28px); background:#ffedbf; border:3px solid #87441e; border-radius:0 0 12px 12px; box-shadow:inset 0 0 0 4px #efab52 }
+h1,h2,p { margin:0 }
+h1 { font-size:clamp(20px,4vw,26px); letter-spacing:.02em }
+h2 { font-size:19px; margin-top:24px }
+.meta { font-size:14px; font-weight:650; color:#83562e }
+.drop { margin:16px 0 12px; text-align:center; padding:20px 12px; background:#fff9e8; border:2px dashed #b68141; border-radius:8px }
+.drop.hover { background:#f0fdd6; border-color:#47772b }
+button { font:inherit; font-weight:700; cursor:pointer; color:white; background:#387026; border:2px solid #254917; border-radius:7px; box-shadow:inset 0 3px #76a84d,0 3px #254917; padding:8px 24px }
+button:focus-visible { outline:3px solid #104c81; outline-offset:5px }
+button:disabled { cursor:wait; opacity:.7 }
+#status { margin-top:13px; font-weight:650 }
+#status[data-state="bad"],.warning { color:#932f16 }
+#status[data-state="ok"] { color:#285e21 }
+small { display:block; font-size:14px }
+code { font:13px/1.5 ui-monospace,Menlo,monospace; overflow-wrap:anywhere; user-select:all }
+#actual { display:block; margin-top:4px }
+ol { margin:8px 0 14px; padding-left:1.6em }
+li { padding:2px 0 3px 3px }
+li::marker { font-weight:750 }
+.warning { border-top:1px solid #c98750; padding-top:12px; font-size:15px }
+@media(max-width:480px) { main { padding:0 8px; margin:8px auto } body { font-size:15px } }
+</style>
+<main>
+<header><span>Mac 打包助手</span></header>
+<section>
+<p class="meta">v@@VERSION@@ · 构建 @@BUILD@@　/　Intel 与 Apple 芯片</p>
+<h1>先校验 @@KIND@@，再打开助手</h1>
+<p>请选择和本页一起发布的原始 @@KIND@@。校验在本机完成，无需联网，不上传文件。</p>
+<div class="drop" id="drop">
+<input id="file" type="file" accept="@@EXT@@" hidden>
+<button type="button" id="pick" disabled>选择 @@KIND@@ 文件</button>
+<p role="status" id="status" aria-live="polite">也可以把 @@KIND@@ 拖到这里</p>
+<small id="filename">@@FILENAME@@</small>
+<code id="actual"></code>
+</div>
+<small>预期 SHA-256</small>
+<code id="expected">@@SHA256@@</code>
+<small>校验值相同只说明文件内容一致。请确认本页和 @@KIND@@ 均来自可信的发布渠道。校验页无法认证开发者身份。</small>
+<noscript>浏览器未启用脚本。请使用终端中的 shasum -a 256 校验原始 @@KIND@@。</noscript>
+<h2>Mac 首次打开</h2>
+<ol>
+<li>@@INSTALL@@</li>
+<li>助手使用本地签名，未经 Apple 公证。如果系统仅提示无法验证开发者或无法检查恶意软件，请先关闭提示。</li>
+<li>仅当你已核对文件并信任来源时，前往<b>系统设置 → 隐私与安全性</b>，在“安全性”中确认是这个助手，再点<b>“仍要打开”</b>。如果没有该选项，请先查看项目说明。</li>
+</ol>
+<p class="warning"><b>何时停止</b>　校验不符、提示文件损坏、“将损坏你的电脑”或检测到恶意软件时，请勿打开。请重新核对来源和发布版本。</p>
+</section>
+</main>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const file = el('file'), pick = el('pick'), drop = el('drop'), statusLine = el('status');
+const expected = el('expected').textContent.trim();
+const bytes = Number('@@BYTES@@');
+function show(state, message) {
+  statusLine.dataset.state = state;
+  statusLine.textContent = message;
+}
+async function verify(selected) {
+  if (!selected || pick.disabled) return;
+  el('filename').textContent = selected.name;
+  el('actual').textContent = '';
+  if (selected.size !== bytes) {
+    show('bad', '文件大小不符。请确认选中同一版的原始 @@KIND@@，先不要打开。');
+    return;
+  }
+  pick.disabled = true;
+  show('busy', '正在核对 SHA-256…');
+  try {
+    const digest = await crypto.subtle.digest('SHA-256', await selected.arrayBuffer());
+    const hex = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+    if (hex === expected) {
+      show('ok', '校验通过 · 文件大小和 SHA-256 均一致');
+    } else {
+      show('bad', '校验值不符，请勿打开。请核对版本并重新下载。');
+      el('actual').textContent = '实际 SHA-256　' + hex;
+    }
+  } catch {
+    show('bad', '读取失败。请确认下载已完成，或按 README 使用终端核对。');
+  } finally {
+    pick.disabled = false;
+  }
+}
+if (globalThis.crypto?.subtle && Number.isSafeInteger(bytes) && bytes > 0 && /^[0-9a-f]{64}$/.test(expected)) {
+  pick.disabled = false;
+} else {
+  show('bad', '当前无法校验。请使用配套的校验页，或按 README 使用终端核对。');
+}
+pick.addEventListener('click', () => file.click());
+file.addEventListener('change', () => { verify(file.files[0]); file.value = ''; });
+document.addEventListener('dragover', event => { event.preventDefault(); drop.classList.add('hover'); });
+document.addEventListener('dragleave', () => drop.classList.remove('hover'));
+document.addEventListener('drop', event => {
+  event.preventDefault();
+  drop.classList.remove('hover');
+  if (pick.disabled) return;
+  if (event.dataTransfer.files.length === 1) verify(event.dataTransfer.files[0]);
+  else {
+    el('filename').textContent = '';
+    el('actual').textContent = '';
+    show('bad', '请只拖入一个原始 @@KIND@@ 文件。');
+  }
+});
+</script>
+</html>

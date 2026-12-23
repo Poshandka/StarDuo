@@ -167,6 +167,10 @@ public static class PhoneDynamicShader
         il.InsertBefore(next, il.Create(OpCodes.Call, module.ImportReference(typeof(PhoneBuildingRoofs).GetMethod(nameof(PhoneBuildingRoofs.Apply))!)));
         IncludePaintedRoofInserts(module);
         FitOasisGround(module, build);
+        LightingMapReuse.LocationName = location => (location as StardewValley.GameLocation)?.NameOrUniqueName;
+        LightingMapReuse.SameInserts = PhoneBuildingRoofs.SameInserts;
+        LightingMapReuse.Bind(module, build);
+        LightingMapReuse.BindScan(module, heights);
 
         var objects = build.Body.Instructions.Single(i => i.Operand is MethodReference m
             && m.DeclaringType.Name == "UprightCatalog" && m.Name == "Find");
@@ -404,6 +408,7 @@ public static class PhoneDynamicShader
         if (native is null)
             return;
 
+        LightingMapReuse.BindSheetReads(module, native);
         LightingKernelCompatibility.Apply(module,
             native.Assembly.GetType("Microsoft.Xna.Framework.Graphics.HostedLightingKernels"));
 

@@ -25,6 +25,7 @@ class MacEnvironmentTests(unittest.TestCase):
         self.cache = self.work / '构建缓存'
         self.runner = self.work / 'runner.py'
         shutil.copyfile(ROOT / 'packaging/mac-builder/runner.py', self.runner)
+        shutil.copyfile(ROOT / 'packaging/mac-builder/naming.py', self.work / 'naming.py')
 
     def bundle(self, script):
         with zipfile.ZipFile(self.work / 'Source.zip', 'w') as archive:

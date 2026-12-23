@@ -35,6 +35,7 @@ class BuilderTests(unittest.TestCase):
         self.cache = self.work / 'cache'
         self.runner = self.work / 'runner.py'
         shutil.copyfile(ROOT / 'packaging/mac-builder/runner.py', self.runner)
+        shutil.copyfile(ROOT / 'packaging/mac-builder/naming.py', self.work / 'naming.py')
         self.recipe(FAKE)
 
     def recipe(self, code):

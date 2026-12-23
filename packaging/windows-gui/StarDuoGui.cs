@@ -184,7 +184,7 @@ internal static class PackageJob
         if (desktop && output.StartsWith(toolset + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("请在工具包的 desktop 文件夹外保存 ZIP。");
 
-        status(desktop ? "正在核对 Windows 离线工具…" : "正在核对 iOS 模板和游戏版本…");
+        status(desktop ? "正在核对 Windows 离线工具…" : "正在核对 iOS 组件和游戏版本…");
         // The desktop script prints the final path to a pipe, which may be outside the system code page.
         string args = (desktop ? "-I -B -X utf8 " + Quote(script) + " --desktop " : "")
                     + Quote(game) + " --output " + Quote(output);
@@ -228,11 +228,20 @@ internal sealed class Packager : Form
     [DllImport("user32.dll")] private static extern bool SetProcessDPIAware();
 
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
         SetProcessDPIAware();
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        if (args.Length > 0 && args[0] == "--finish-update")
+        {
+            try { BuilderUpdate.Finish(args); }
+            catch (Exception error)
+            {
+                MessageBox.Show(error.Message, "打包助手更新未完成", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            return;
+        }
         Application.Run(new Packager());
     }
 
@@ -242,14 +251,20 @@ internal sealed class Packager : Form
     private readonly string kit = AppDomain.CurrentDomain.BaseDirectory;
     private readonly BackgroundWorker worker = new BackgroundWorker { WorkerReportsProgress = true };
     private readonly TextBox game = new TextBox(), target = new TextBox();
-    private readonly Label status = new Label(), note = new Label(), version = new Label();
+    private readonly Label status = new Label(), note = new Label(), credit = new Label();
+    private readonly PixelButton github = new PixelButton(), redbook = new PixelButton();
+    private readonly PixelButton release = new PixelButton();
+    private bool updating;
     private readonly LinkLabel reveal = new LinkLabel();
     private readonly ProgressBar progress = new ProgressBar();
     private readonly PixelButton ipa = new PixelButton(), windows = new PixelButton(), build = new PixelButton();
     private readonly System.Collections.Generic.Dictionary<string, Image> images =
         new System.Collections.Generic.Dictionary<string, Image>();
-    private readonly PixelButton inspect = new PixelButton(), prepare = new PixelButton();
-    private readonly Label environment = new Label(), detail = new Label(), selectionHint = new Label();
+    private readonly PixelButton prepare = new PixelButton();
+    private readonly LinkLabel inspect = new LinkLabel();
+    private readonly Label environment = new Label(), pathHint = new Label();
+    private string environmentDetail;
+    private bool environmentReady;
     private readonly ToolTip tips = new ToolTip();
     private readonly PixelCheck[] mods = { new PixelCheck(), new PixelCheck(), new PixelCheck() };
     private readonly string[] modTitles = {
@@ -262,7 +277,7 @@ internal sealed class Packager : Form
     private enum Work { Check, Prepare, Build }
     private Work current;
     private readonly float scale;
-    private readonly Font body, heading, action;
+    private readonly Font body, heading, action, small;
     private bool desktop;
     private string product;
 
@@ -287,10 +302,11 @@ internal sealed class Packager : Form
         ClientSize = new Size(Px(720), Px(668));
         Font = body = new Font("Microsoft YaHei UI", Px(15), FontStyle.Regular, GraphicsUnit.Pixel);
         heading = new Font(Font.FontFamily, Px(16), FontStyle.Bold, GraphicsUnit.Pixel);
+        small = new Font(Font.FontFamily, Px(13), FontStyle.Bold, GraphicsUnit.Pixel);
         action = new Font(Font.FontFamily, Px(18), FontStyle.Bold, GraphicsUnit.Pixel);
 
         foreach (string name in new[] { "farm", "panel", "tab-on", "tab-off", "folder", "chest",
-                                       "phone", "monitor", "go", "wood", "check" })
+                                       "phone", "monitor", "go", "wood", "check", "github", "redbook", "sprout", "refresh" })
         {
             images[name] = null;
             string file = Path.Combine(kit, "tools", "art", name + ".png");
@@ -301,13 +317,17 @@ internal sealed class Packager : Form
             }
         }
 
-        Put(ipa, "完整 IPA", 56, 171, 296, 46).Glyph = images["phone"];
-        Put(windows, "Windows 桌面版", 368, 171, 296, 46).Glyph = images["monitor"];
+        Put(ipa, "完整 IPA", 56, 174, 296, 48).Glyph = images["phone"];
+        Put(windows, "Windows 桌面版", 368, 174, 296, 48).Glyph = images["monitor"];
+        ipa.Font = windows.Font = heading;
+        ipa.GlyphSize = windows.GlyphSize = Px(32);
         ipa.Click += (s, e) => SelectProduct(false);
         windows.Click += (s, e) => SelectProduct(true);
-        Put(note, "", 56, 221, 608, 28).TextAlign = ContentAlignment.MiddleCenter;
-        AddPath(game, "Steam 游戏文件夹", 288);
-        AddPath(target, "保存到", 360);
+        Put(note, "", 56, 222, 608, 38).TextAlign = ContentAlignment.MiddleCenter;
+        AddPath(game, "Steam 游戏文件夹", 310);
+        Put(pathHint, "可拖入 Stardew Valley 文件夹", 288, 278, 376, 26).TextAlign = ContentAlignment.MiddleRight;
+        AddPath(target, "保存到", 396);
+        tips.SetToolTip(target, "同名文件会自动编号");
         target.Text = Path.Combine(kit, "output");
         try
         {
@@ -320,12 +340,12 @@ internal sealed class Packager : Form
         }
         catch (Exception) { /* The folder picker also works without registry access. */ }
 
-        Put(new Label(), "前置 Mod", 56, 414, 120, 28).Font = heading;
-        Put(selectionHint, "", 176, 414, 488, 28).TextAlign = ContentAlignment.MiddleRight;
+        Put(new Label(), "前置 Mod", 56, 462, 128, 38).Font = heading;
         string[] labels = { "Content Patcher", "SpaceCore", "GMCM" };
+        int[] starts = { 202, 414, 576, 664 };
         for (int i = 0; i < mods.Length; ++i)
         {
-            var choice = Put(mods[i], labels[i], 56 + 206 * i, 445, 196, 36);
+            var choice = Put(mods[i], labels[i], starts[i], 464, starts[i + 1] - starts[i], 34);
             choice.Mark = images["check"];
             choice.InkColor = Ink;
             choice.AccessibleName = modTitles[i];
@@ -336,21 +356,31 @@ internal sealed class Packager : Form
             };
         }
 
-        Put(environment, "", 56, 495, 362, 28).Font = heading;
-        Put(detail, "", 56, 522, 362, 25);
-        Put(inspect, "重新检测", 426, 501, 110, 40).Skin = images["wood"];
-        Put(prepare, "一键补齐", 546, 501, 118, 40).Skin = images["wood"];
-        inspect.Font = prepare.Font = heading;
-        inspect.Click += (s, e) => Begin(Work.Check);
+        Put(environment, "", 56, 502, 408, 40).Font = small;
+        Put(inspect, "环境详情", 590, 502, 74, 40).TextAlign = ContentAlignment.MiddleRight;
+        inspect.LinkColor = inspect.VisitedLinkColor = Color.FromArgb(35, 94, 43);
+        Put(prepare, "一键补齐", 552, 503, 112, 38).Skin = images["wood"];
+        prepare.Font = heading;
+        inspect.LinkClicked += (s, e) => ShowEnvironment();
         prepare.Click += (s, e) => Begin(Work.Prepare);
-        tips.SetToolTip(inspect, "离线核对工具包及三个前置 Mod 的完整性。");
+        tips.SetToolTip(inspect, "查看检测结果或重新检测");
 
+        Put(release, "检查更新", 334, 90, 136, 26).Font = small;
+        release.Skin = images["tab-on"];
+        release.Glyph = images["refresh"];
+        release.GlyphSize = Px(16);
+        release.AccessibleName = "检查打包助手更新";
+        tips.SetToolTip(release, "检查 GitHub 正式版，确认后才下载");
+        release.Click += (s, e) => CheckUpdate();
+        ReadVersion();
         Put(status, "", 56, 565, 396, 28).Font = heading;
-        Put(version, "本地打包", 56, 595, 390, 26);
+        Put(credit, "by Poshanka", 84, 583, 130, 28).Font = heading;
+        AddWebsite(github, "GitHub", "github", 220, "https://github.com/Poshandka/StarDuo");
+        AddWebsite(redbook, "小红书", "redbook", 324, "https://xhslink.com/o/3VwQf1aEJ3h");
         Put(progress, "", 56, 604, 360, 10).Style = ProgressBarStyle.Marquee;
         Put(reveal, "打开所在文件夹", 56, 595, 172, 26).LinkColor = Color.FromArgb(30, 94, 49);
         reveal.LinkClicked += (sender, e) => Reveal();
-        Put(build, "", 464, 567, 200, 52).Skin = images["go"];
+        Put(build, "", 464, 571, 200, 52).Skin = images["go"];
         build.ForeColor = Color.White;
         build.Click += (s, e) => Begin(Work.Build);
         AcceptButton = build;
@@ -364,6 +394,7 @@ internal sealed class Packager : Form
             if (!worker.IsBusy && paths != null && paths.Length == 1 && Directory.Exists(paths[0])) game.Text = paths[0];
         };
         FormClosing += delegate(object sender, FormClosingEventArgs e) {
+            if (updating && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; return; }
             if (worker.IsBusy && e.CloseReason == CloseReason.UserClosing)
             {
                 e.Cancel = true;
@@ -408,14 +439,17 @@ internal sealed class Packager : Form
 
     private void AddPath(TextBox input, string label, int y)
     {
-        Put(new Label(), label, 92, y - 30, 560, 30).Font = heading;
+        Put(new Label(), label, 90, y - 32, 196, 26).Font = heading;
         input.BorderStyle = BorderStyle.None;
         input.BackColor = Field;
         input.ForeColor = Ink;
         input.AccessibleName = label;
         Put(input, "", 69, y + 10, 474, 24);
-        input.TextChanged += (sender, e) => ResetResult();
-        var choose = Put(new PixelButton(), input == game ? "选择" : "更改", 568, y, 96, 40);
+        var choose = Put(new PixelButton(), "选择", 568, y, 96, 40);
+        input.TextChanged += (sender, e) => {
+            choose.Text = String.IsNullOrWhiteSpace(input.Text) ? "选择" : "更改";
+            ResetResult();
+        };
         choose.AccessibleName = "选择" + label;
         choose.Skin = images["wood"];
         choose.Font = heading;
@@ -444,16 +478,83 @@ internal sealed class Packager : Form
         if (initialized) Begin(Work.Check);
     }
 
+    private void AddWebsite(PixelButton button, string title, string icon, int x, string address)
+    {
+        Put(button, title + " ↗", x, 579, 96, 36).Skin = images["wood"];
+        button.Font = small;
+        button.Glyph = images[icon];
+        button.GlyphSize = Px(17);
+        button.AccessibleName = "打开" + title;
+        tips.SetToolTip(button, address);
+        button.Click += (s, e) =>
+        {
+            try { Process.Start(new ProcessStartInfo(address) { UseShellExecute = true }); }
+            catch (Win32Exception)
+            {
+                MessageBox.Show(this, "请用浏览器打开 " + address, title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        };
+    }
+
+    private async void CheckUpdate()
+    {
+        if (worker.IsBusy || updating || String.IsNullOrEmpty(release.VersionText)) return;
+        string saved = release.VersionText;
+        updating = true;
+        Enabled = false;
+        bool ready = false;
+        try
+        {
+            release.Text = "检查中…";
+            var next = await System.Threading.Tasks.Task.Run(() => BuilderUpdate.Check(saved.Substring(1)));
+            if (next == null)
+            {
+                MessageBox.Show(this, "StarDuo 打包助手 " + saved + " 已是最新正式版。", "检查更新",
+                                MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            var text = next.Summary + "\n\n将下载 " + (next.Size / 1048576.0).ToString("0.0") +
+                " MB，校验后在当前位置更新助手并重启。游戏和已生成的安装包保持原样。\n\n现在更新吗？";
+            if (MessageBox.Show(this, text, "更新打包助手到 v" + next.Version + "？",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                return;
+            release.Text = "更新中…";
+            await System.Threading.Tasks.Task.Run(() => BuilderUpdate.Prepare(kit, next));
+            ready = true;
+        }
+        catch (Exception error)
+        {
+            if (MessageBox.Show(this, error.Message + "\n\n要在浏览器中查看 GitHub 发布页吗？", "未完成更新",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+            {
+                try { Process.Start(new ProcessStartInfo(BuilderUpdate.Page) { UseShellExecute = true }); }
+                catch (Win32Exception) { MessageBox.Show(this, BuilderUpdate.Page); }
+            }
+        }
+        finally
+        {
+            updating = false;
+            Enabled = true;
+            release.Text = "检查更新";
+        }
+        if (ready) Close();
+    }
+
     private void ReadVersion()
     {
+        release.VersionText = null;
         try
         {
             Version v;
             if (Version.TryParse(File.ReadAllText(Path.Combine(kit, "VERSION")).Trim(), out v))
-                version.Text = "StarDuo " + v + "    ·    本地打包";
+            {
+                release.VersionText = "v" + v;
+                release.AccessibleName = "检查更新，当前版本 " + v;
+            }
         }
         catch (IOException) { /* Build reports incomplete kits with a recovery hint. */ }
         catch (UnauthorizedAccessException) { }
+        release.Invalidate();
     }
 
     private string SelectedKeys()
@@ -501,8 +602,30 @@ internal sealed class Packager : Form
     private void ResetResult()
     {
         product = null;
-        status.Text = String.IsNullOrWhiteSpace(game.Text) ? "请选择或拖入 Steam 游戏文件夹。" : "同名文件会自动编号，保留已有成品。";
+        status.Text = "";
         UpdateControls();
+    }
+
+    private void ShowEnvironment()
+    {
+        if (worker.IsBusy || updating) return;
+        using (var dialog = new Form { Text = "环境详情", BackColor = Paper, ForeColor = Ink, Font = body,
+            StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog,
+            MinimizeBox = false, MaximizeBox = false, ShowInTaskbar = false, AutoScaleMode = AutoScaleMode.None,
+            ClientSize = new Size(Px(480), Px(252)) })
+        {
+            var info = new TextBox { Bounds = Box(20, 18, 440, 160), BackColor = Field, ForeColor = Ink,
+                Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, TabStop = false,
+                Text = (systemBuild < 22000 ? "Windows 10 x64" : "Windows 11 x64") + "  ·  " +
+                    environment.Text + "\r\n\r\n" + environmentDetail };
+            var retry = new PixelButton { Text = "重新检测", Bounds = Box(20, 193, 112, 40),
+                Skin = images["wood"], Font = heading, DialogResult = DialogResult.Retry };
+            var done = new PixelButton { Text = "完成", Bounds = Box(364, 193, 96, 40),
+                Skin = images["wood"], Font = heading, DialogResult = DialogResult.Cancel };
+            dialog.Controls.AddRange(new Control[] { info, retry, done });
+            dialog.AcceptButton = dialog.CancelButton = done;
+            if (dialog.ShowDialog(this) == DialogResult.Retry) Begin(Work.Check);
+        }
     }
 
     private void UpdateControls()
@@ -523,37 +646,47 @@ internal sealed class Packager : Form
             ++chosen;
             if (ready && frameworkState[i] != "ready") ++missing;
         }
-        selectionHint.Text = missing > 0 ? "生成时仅联网补齐已勾选的缺失项" : "可选 · 勾选后随成品一起打包";
-        string platform = systemBuild < 22000 ? "Windows 10 x64" : "Windows 11 x64";
+        release.Enabled = !busy && !String.IsNullOrEmpty(release.VersionText);
+        pathHint.Visible = String.IsNullOrWhiteSpace(game.Text);
+        environmentReady = ready && missing == 0 && !(busy && current == Work.Check);
         if (checkError != null)
         {
             environment.Text = "环境检测失败";
-            detail.Text = checkError.Split('\n')[0];
-            tips.SetToolTip(detail, checkError);
+            environmentDetail = checkError;
         }
         else if (damaged.Length != 0)
         {
             environment.Text = "工具包有 " + damaged.Length + " 项缺失或损坏";
-            detail.Text = "点「一键补齐」选择原版工具包 ZIP";
-            tips.SetToolTip(detail, String.Join("\n", damaged, 0, Math.Min(5, damaged.Length)));
+            environmentDetail = "点「一键补齐」选择原版工具包 ZIP。\r\n" + String.Join("\r\n", damaged);
         }
         else
         {
-            environment.Text = platform + (busy && current == Work.Check ? "  ·  检测中…" : !ready
-                ? "  ·  待检测" : missing > 0 ? "  ·  前置待补齐" : "  ·  环境就绪");
-            detail.Text = !ready ? "检测工具包及前置缓存，无需联网" : missing > 0
-                ? "已选 " + chosen + " 项前置，需下载 " + missing + " 项"
+            environment.Text = busy && current == Work.Check ? "正在检测环境…" : !ready
+                ? "待检测" : missing > 0 ? "需下载 " + missing + " 项前置" : "环境已就绪";
+            environmentDetail = !ready ? "检测工具包及前置缓存，无需联网" : missing > 0
+                ? "已选 " + chosen + " 项前置，需下载 " + missing + " 项。生成时只会联网补齐已勾选的缺失项。"
                 : "已选 " + chosen + " 项前置，可离线生成";
-            tips.SetToolTip(detail, "");
+            if (ready)
+                for (int i = 0; i < mods.Length; ++i)
+                    environmentDetail += "\r\n" + tips.GetToolTip(mods[i]);
         }
-        environment.ForeColor = ready && missing == 0 ? Color.FromArgb(35, 94, 43) : Ink;
+        environment.Bounds = environmentReady ? Box(84, 502, 372, 40) : Box(56, 502, 408, 40);
+        environment.ForeColor = environmentReady ? Color.FromArgb(35, 94, 43) : Ink;
+        bool needsRepair = damaged.Length != 0 || missing > 0;
+        inspect.Enabled = !busy;
+        inspect.Bounds = Box(needsRepair ? 462 : 590, 502, 74, 40);
+        prepare.Visible = needsRepair;
         tips.SetToolTip(prepare, damaged.Length != 0 ? "从已下载的同版本 ZIP 恢复缺少或损坏的组件。"
             : "联网下载并校验已选缺件，保留其他已缓存的 Mod。");
-        prepare.Enabled = !busy && (damaged.Length != 0 || missing > 0);
+        prepare.Enabled = !busy && needsRepair;
         build.Enabled = ready && !busy && game.Text.Trim().Length != 0 && target.Text.Trim().Length != 0;
         reveal.Visible = product != null && !busy;
         progress.Visible = busy;
-        version.Visible = !busy && product == null;
+        bool idle = !busy && product == null && String.IsNullOrEmpty(status.Text);
+        credit.Visible = github.Visible = redbook.Visible = idle;
+        status.Visible = !idle;
+        status.Bounds = busy || product != null ? Box(56, 565, 396, 28) : Box(56, 583, 396, 28);
+        Invalidate(Box(56, 510, 22, 100));
         build.Text = busy ? current == Work.Check ? "正在检测…" : current == Work.Prepare ? "正在补齐…" : "正在打包…"
                           : product != null ? "再次生成" : desktop ? "生成桌面版" : "生成完整 IPA";
         build.Glyph = product == null ? null : images["check"];
@@ -663,8 +796,7 @@ internal sealed class Packager : Form
                 LoadSelection();
                 haveSelection = true;
             }
-            status.Text = job.Action == Work.Prepare ? "已补齐并重新检测。" :
-                String.IsNullOrWhiteSpace(game.Text) ? "请选择或拖入 Steam 游戏文件夹。" : "同名文件会自动编号，保留已有成品。";
+            status.Text = "";
         }
         UpdateControls();
     }
@@ -704,22 +836,22 @@ internal sealed class Packager : Form
             g.DrawImage(images["farm"], Box(0, 574, 720, 94), 0, 253, 360, 47, GraphicsUnit.Pixel);
         if (images["farm"] == null)
             TextRenderer.DrawText(g, "StarDuo", action, Box(0, 48, 720, 38), Ink, TextFormatFlags.HorizontalCenter);
-        TextRenderer.DrawText(g, "打包助手", heading, Box(0, 85, 720, 32), Ink,
+        TextRenderer.DrawText(g, "打包助手", heading, Box(250, 87, 74, 32), Ink,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
-        PaintTile(g, images["panel"], Box(28, 150, 664, 494), Paper);
-        PaintTile(g, images["folder"], Box(56, 257, 32, 32), Color.Transparent);
-        PaintTile(g, images["chest"], Box(56, 329, 32, 32), Color.Transparent);
+        PaintTile(g, images["panel"], Box(28, 150, 664, 492), Paper);
+        if (credit.Visible) PaintTile(g, images["sprout"], Box(56, 586, 22, 22), Color.Transparent);
+        if (environmentReady) PaintTile(g, images["check"], Box(56, 512, 20, 20), Color.Transparent);
+        PaintTile(g, images["folder"], Box(56, 278, 26, 26), Color.Transparent);
+        PaintTile(g, images["chest"], Box(56, 364, 26, 26), Color.Transparent);
         using (var rule = new SolidBrush(Color.FromArgb(210, 140, 65)))
-        using (var frame = new SolidBrush(Ink))
         using (var field = new SolidBrush(Field))
         {
-            foreach (int y in new[] { 252, 411, 490, 551 })
+            foreach (int y in new[] { 260, 450, 552 })
                 g.FillRectangle(rule, Box(56, y, 608, 2));
-            foreach (int y in new[] { 288, 360 })
+            foreach (int y in new[] { 310, 396 })
             {
-                g.FillRectangle(frame, Box(56, y, 500, 40));
-                g.FillRectangle(rule, Box(58, y + 2, 496, 36));
-                g.FillRectangle(field, Box(60, y + 5, 492, 31));
+                g.FillRectangle(rule, Box(56, y + 1, 500, 38));
+                g.FillRectangle(field, Box(58, y + 3, 496, 34));
             }
         }
     }
@@ -734,6 +866,7 @@ internal sealed class Packager : Form
             if (body != null) body.Dispose();
             if (heading != null) heading.Dispose();
             if (action != null) action.Dispose();
+            if (small != null) small.Dispose();
         }
         base.Dispose(disposing);
     }
@@ -754,17 +887,17 @@ internal sealed class Packager : Form
         protected override void OnPaint(PaintEventArgs e)
         {
             Color ink = !Enabled ? Color.FromArgb(140, 108, 78) : Checked ? Color.FromArgb(35, 94, 43) : InkColor;
-            int side = Height * 2 / 3, gap = Height / 4;
-            var box = new Rectangle(gap, (Height - side) / 2, side, side);
-            e.Graphics.Clear(Checked ? Color.FromArgb(255, 242, 180) : Field);
-            ControlPaint.DrawBorder(e.Graphics, ClientRectangle, Checked ? ink : Color.FromArgb(192, 124, 67), ButtonBorderStyle.Solid);
-            ControlPaint.DrawBorder(e.Graphics, box, ink, ButtonBorderStyle.Solid);
+            int side = Height * 3 / 5, gap = Height / 5;
+            var box = new Rectangle(0, (Height - side) / 2, side, side);
+            e.Graphics.Clear(Paper);
+            using (var fill = new SolidBrush(Field)) e.Graphics.FillRectangle(fill, box);
+            ControlPaint.DrawBorder(e.Graphics, box, Color.FromArgb(192, 124, 67), ButtonBorderStyle.Solid);
             if (Checked && Mark != null)
                 PaintTile(e.Graphics, Mark, Rectangle.Inflate(box, -2, -2), Color.Transparent);
             else if (Checked)
                 ControlPaint.DrawMenuGlyph(e.Graphics, box, MenuGlyph.Checkmark, ink, Field);
             TextRenderer.DrawText(e.Graphics, Text, Font, new Rectangle(box.Right + gap, 0, Width - box.Right - gap, Height),
-                ink, TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                ink, TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
             if (Focused && ShowFocusCues)
                 ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(ClientRectangle, -3, -3), ink, Field);
         }
@@ -776,6 +909,7 @@ internal sealed class Packager : Form
         internal Image Skin, Glyph, Mark;
         internal int GlyphSize;
         internal bool Selected;
+        internal string VersionText;
         internal PixelButton()
         {
             FlatStyle = FlatStyle.Flat;
@@ -797,13 +931,24 @@ internal sealed class Packager : Form
                 using (var shade = new SolidBrush(over ? Color.FromArgb(30, Color.White) : Color.FromArgb(65, Paper)))
                     g.FillRectangle(shade, Rectangle.Inflate(ClientRectangle, -4, -4));
             }
+            int offset = 0;
+            const TextFormatFlags center = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding;
+            if (!String.IsNullOrEmpty(VersionText))
+            {
+                offset = Width * 49 / 136;
+                TextRenderer.DrawText(g, VersionText, Font, new Rectangle(0, press, offset, Height),
+                    ForeColor, center | TextFormatFlags.EndEllipsis);
+                using (var divider = new Pen(Color.FromArgb(100, Ink)))
+                    g.DrawLine(divider, offset, Height / 4 + press, offset, Height * 3 / 4 + press);
+            }
             int side = Glyph == null ? 0 : GlyphSize;
-            int textWidth = TextRenderer.MeasureText(Text, Font).Width;
-            int left = (Width - textWidth - side) / 2;
+            int gap = side == 0 ? 0 : side / 4;
+            int textWidth = Math.Min(Width - offset - side - gap, TextRenderer.MeasureText(Text, Font, Size.Empty, center).Width);
+            int left = offset + (Width - offset - textWidth - side - gap) / 2;
             PaintTile(g, Glyph, new Rectangle(left, (Height - side) / 2 + press, side, side), Color.Transparent);
-            var label = new Rectangle(left + side, press, textWidth, Height);
-            TextRenderer.DrawText(g, Text, Font, label, ForeColor,
-                TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.HorizontalCenter);
+            var label = new Rectangle(left + side + gap, press, textWidth, Height);
+            TextRenderer.DrawText(g, Text, Font, label, ForeColor, center);
             if (Selected && Mark != null)
             {
                 int markSize = GlyphSize * 3 / 5;

@@ -56,7 +56,7 @@ internal static class KitRepair
         return result;
     }
 
-    private static string Local(string kit, string name)
+    internal static string Local(string kit, string name)
     {
         string path = kit;
         foreach (string part in name.Split('/'))
