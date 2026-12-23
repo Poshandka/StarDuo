@@ -51,7 +51,7 @@
 
 #### Intel Mac 和 Apple 芯片 Mac
 
-按 [Mac 源码构建要求](docs/BUILD.zh-CN.md#source-build)准备原生 Python 3.12+ 和匹配的 Xcode。[下载项目源码 ZIP](https://github.com/Poshandka/StarDuo/archive/refs/tags/v2.3.1.zip)，解压后在含有 `starduo.py` 的文件夹打开终端。
+按 [Mac 源码构建要求](docs/BUILD.zh-CN.md#source-build)准备原生 Python 3.12+ 和匹配的 Xcode。[下载 2.3.1 修订源码 ZIP](https://github.com/Poshandka/StarDuo/archive/0e55df882cc2b0553f63125d595ceffae7e70750.zip)，解压后在含有 `starduo.py` 的文件夹打开终端。
 
 ```sh
 python3 starduo.py "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"

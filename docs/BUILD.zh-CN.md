@@ -87,7 +87,7 @@ shasum -a 256 "$HOME/Downloads/StarDuo-2.3.1-Mac-Universal.dmg"
 
 ## 用命令行打包
 
-[下载 2.3.1 源码 ZIP](https://github.com/Poshandka/StarDuo/archive/refs/tags/v2.3.1.zip)。解压后，在含有 `starduo.py` 的目录打开终端。
+[下载 2.3.1 修订源码 ZIP](https://github.com/Poshandka/StarDuo/archive/0e55df882cc2b0553f63125d595ceffae7e70750.zip)。解压后，在含有 `starduo.py` 的目录打开终端。
 
 从 Steam 的游戏属性中选择「已安装文件 → 浏览」，即能找到游戏目录。把这个目录拖进终端也能输入完整路径。
 

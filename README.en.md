@@ -51,7 +51,7 @@ Skip this section if you used the graphical builder. Replace the quoted path in 
 
 #### Intel and Apple silicon Macs
 
-Install native Python 3.12 or later and [the matching Xcode](docs/BUILD.zh-CN.md#source-build). [Download the project source ZIP](https://github.com/Poshandka/StarDuo/archive/refs/tags/v2.3.1.zip), extract it and open Terminal in the folder containing `starduo.py`.
+Install native Python 3.12 or later and [the matching Xcode](docs/BUILD.zh-CN.md#source-build). [Download the revised 2.3.1 source ZIP](https://github.com/Poshandka/StarDuo/archive/0e55df882cc2b0553f63125d595ceffae7e70750.zip), extract it and open Terminal in the folder containing `starduo.py`.
 
 ```sh
 python3 starduo.py "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"
