@@ -1,6 +1,7 @@
 """Stage only the Mac DMG and Windows ZIP for a GitHub release. Never upload."""
 import argparse
 import hashlib
+import json
 from pathlib import Path
 import plistlib
 import shutil
@@ -64,15 +65,26 @@ def stage(mac, windows, destination):
 
         if set(assets.iterdir()) != {image, kit}:
             raise ValueError('Unexpected release files.')
+        pins = dict(tag_name='v'+version, buildIdentity=current, assets=[])
         for package in (image, kit):
             with package.open('rb') as data:
-                print(hashlib.file_digest(data, 'sha256').hexdigest(), package.name)
+                digest = hashlib.file_digest(data, 'sha256').hexdigest()
+                pins['assets'].append(dict(name=package.name, digest='sha256:'+digest))
+                print(digest, package.name)
         assets.rename(destination)
+        return pins
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ('mac_dmg', 'windows_zip', 'new_directory'):
         parser.add_argument(arg, type=Path)
+    parser.add_argument('--pins', type=Path, help='New public release identity JSON outside the asset directory')
     args = parser.parse_args()
-    stage(args.mac_dmg.absolute(), args.windows_zip.absolute(), args.new_directory.absolute())
+    if args.pins and (args.pins.exists() or args.pins.resolve().is_relative_to(args.new_directory.resolve())):
+        parser.error('Choose a new checksum file outside the two-asset directory.')
+    pins = stage(args.mac_dmg.absolute(), args.windows_zip.absolute(), args.new_directory.absolute())
+    if args.pins:
+        with args.pins.open('x', encoding='utf-8') as stream:
+            json.dump(pins, stream, indent=2)
+            stream.write('\n')

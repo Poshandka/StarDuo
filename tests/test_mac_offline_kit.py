@@ -14,6 +14,9 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts import mac_offline_kit as kit
+from scripts.build_identity import ORIENTATIONS, STAMP, release
+
+CURRENT = dict(**release(), method="template", commit=None)
 
 PREFIX = 'Payload/PcCoreHost.app/'
 MANIFEST = 'starduo-template.json'
@@ -22,7 +25,9 @@ WINDOWS_SHA = json.loads((ROOT/'packaging/windows-steam.json').read_bytes())['as
 
 def host(payload=b'host', *, extra=None, metadata=None, info=None, symlink=None):
     entries = {
+        STAMP: json.dumps(CURRENT).encode(),
         'Info.plist': plistlib.dumps(dict({
+            'UISupportedInterfaceOrientations': sorted(ORIENTATIONS),
             'DTPlatformName': 'iphoneos', 'UIDeviceFamily': [1, 2],
             'CFBundleShortVersionString': (ROOT/'VERSION').read_text().strip(),
             'CFBundleVersion': (ROOT/'APP_BUILD').read_text().strip(),
@@ -42,7 +47,7 @@ def host(payload=b'host', *, extra=None, metadata=None, info=None, symlink=None)
             archive.writestr(member, contents)
             files.append(dict(path=member.filename, bytes=len(contents), sha256=hashlib.sha256(contents).hexdigest(),
                               externalAttributes=member.external_attr - (1 << 32)))
-        manifest = dict(appPrefix=PREFIX, format='starduo-portable-host-v2', files=files,
+        manifest = dict(buildIdentity=CURRENT, appPrefix=PREFIX, format='starduo-portable-host-v2', files=files,
                         supportedOriginalSHA256=[WINDOWS_SHA], gameContentIncluded=False, gameAotIncluded=False,
                         originalGameAssembliesIncluded=False, brandingIncluded=False, preparePlantableRule=True,
                         nativeModules=[dict(module='System.Linq.aotdata.arm64', dependencies=['System.Linq'])])
@@ -69,7 +74,8 @@ class OfflineHostTests(unittest.TestCase):
                           (self.source, 'f'*64), (self.work, digest)):
             with self.assertRaises(ValueError):
                 kit.pinned_host(path, pin)
-        self.assertIsNone(kit.pinned_host(None, None))
+        with self.assertRaises(ValueError):
+            kit.pinned_host(None, None)
         verified = kit.pinned_host(self.source, digest.upper())
         self.source.write_bytes(b'changed')
         self.assertEqual(verified, original)
@@ -90,6 +96,9 @@ class OfflineHostTests(unittest.TestCase):
     def test_matching_outer_hash_does_not_authorize_invalid_host(self):
         bad = [
             host(info={'CFBundleVersion': '0'}),
+            host(info={'UISupportedInterfaceOrientations~ipad': ['UIInterfaceOrientationPortrait']}),
+            host(metadata={'buildIdentity': dict(CURRENT, sourceId='b'*64)}),
+            host(metadata={'buildIdentity': None}),
             host(info={'CFBundleShortVersionString': 'older'}),
             host(info={'DTPlatformName': 'iphonesimulator'}),
             host(metadata={'supportedOriginalSHA256': [WINDOWS_SHA, 'f'*64]}),
@@ -109,7 +118,7 @@ class OfflineHostTests(unittest.TestCase):
                     kit.mac_template(self.source, self.target, [self.work])
                 self.assertFalse(self.target.exists())
 
-    def test_legacy_and_explicit_hosts_use_same_pinned_helpers(self):
+    def test_legacy_readers_never_supply_the_host(self):
         release = self.work/'Windows.zip'
         with zipfile.ZipFile(release, 'w') as archive:
             archive.writestr('ios-host.zip', host(b'legacy'))
@@ -117,21 +126,23 @@ class OfflineHostTests(unittest.TestCase):
             archive.writestr('tools/unrelated.exe', b'not for Mac')
         runtime = self.work/'runtime'
         runtime.mkdir()
-        for wanted in (b'legacy', b'new'):
-            work = self.work/wanted.decode()
-            common = work/'common'
-            common.mkdir(parents=True)
-            override = None if wanted == b'legacy' else host(wanted)
-            with mock.patch.object(kit, 'verified_download', return_value=True) as verify, \
-                    mock.patch.object(kit, 'compile_host', return_value=runtime):
-                digest = kit.prepare_common(release, common, work/'game', work, work/'dotnet', work/'cache', {}, override)
-                verify.assert_called_once_with('portable-kit-2.2.9', release)
-            with zipfile.ZipFile(common/'ios-host.zip') as result:
-                self.assertEqual(result.read(PREFIX+'PcCoreHost'), wanted)
-            self.assertEqual(digest, kit.sha256(common/'ios-host.zip'))
-            self.assertEqual((common/'local/build_stardew_wiki.mjs').read_bytes(), b'helper')
-            self.assertEqual((common/'local/game_icons.py').read_bytes(), (ROOT/'scripts/game_icons.py').read_bytes())
-            self.assertFalse((common/'tools').exists())
+        with mock.patch.object(kit, 'verified_download', return_value=True), self.assertRaises(ValueError):
+            kit.prepare_common(release, self.work, self.work/'game', self.work, self.work/'dotnet', self.work/'cache', {})
+        wanted = b'new'
+        work = self.work/wanted.decode()
+        common = work/'common'
+        common.mkdir(parents=True)
+        override = host(wanted)
+        with mock.patch.object(kit, 'verified_download', return_value=True) as verify, \
+                mock.patch.object(kit, 'compile_host', return_value=runtime):
+            digest = kit.prepare_common(release, common, work/'game', work, work/'dotnet', work/'cache', {}, override)
+            verify.assert_called_once_with('portable-kit-2.2.9', release)
+        with zipfile.ZipFile(common/'ios-host.zip') as result:
+            self.assertEqual(result.read(PREFIX+'PcCoreHost'), wanted)
+        self.assertEqual(digest, kit.sha256(common/'ios-host.zip'))
+        self.assertEqual((common/'local/build_stardew_wiki.mjs').read_bytes(), b'helper')
+        self.assertEqual((common/'local/game_icons.py').read_bytes(), (ROOT/'scripts/game_icons.py').read_bytes())
+        self.assertFalse((common/'tools').exists())
 
 
 if __name__ == '__main__':

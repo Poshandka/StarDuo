@@ -1,5 +1,6 @@
 """Test the public Mac archive with synthetic resources, no Steam or signing identity."""
 import hashlib
+import json
 from pathlib import Path
 import plistlib
 import stat
@@ -44,6 +45,7 @@ class DistributionTests(unittest.TestCase):
             dmg.with_suffix(suffix).write_bytes(b'local only')
         with zipfile.ZipFile(kit, 'x') as z:
             z.writestr('VERSION', version)
+            z.writestr('local/StarDuoBuild.json', json.dumps(dict(**release.release(), method='template')))
             z.writestr('ios-host.zip', b'template')
             z.writestr('StarDuo Builder.exe', b'exe')
         dest = self.private/'release'
@@ -52,12 +54,14 @@ class DistributionTests(unittest.TestCase):
         self.assertFalse(dest.exists())
         (self.app/'Contents/Info.plist').write_bytes(plistlib.dumps(dict(
             CFBundleIdentifier='org.starduo.builder.mac', CFBundleVersion=(ROOT/'APP_BUILD').read_text().strip(),
-            CFBundleShortVersionString=version)))
+            CFBundleShortVersionString=version, StarDuoSourceId=release.release()['sourceId'])))
         # Only the staging allowlist is under test. Real signature and image checks run at packaging.
         with patch.object(release, 'mounted', return_value=nullcontext(self.private)), \
                 patch.object(release, 'verify_bundle'), patch.object(release, 'verify_template'), \
                 patch.object(release.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1)):
-            release.stage(dmg, kit, dest)
+            pins = release.stage(dmg, kit, dest)
+        self.assertEqual(pins['buildIdentity'], release.release())
+        self.assertEqual({a['name'] for a in pins['assets']}, {dmg.name, kit.name})
         self.assertEqual({f.name for f in dest.iterdir()}, {dmg.name, kit.name})
         for src in (dmg, kit):
             self.assertEqual(src.read_bytes(), (dest/src.name).read_bytes())

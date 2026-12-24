@@ -64,10 +64,10 @@ Windows 套件中的 `Start-IPA.cmd` 可在 Windows 上构建并启动图形界�
 
 ```sh
 python3 -IB scripts/stage_builder_release.py \
-  "$OUT/StarDuo-$(cat VERSION)-Mac-Universal.dmg" "$WIN_ZIP" "$OUT/github-assets"
+  "$OUT/StarDuo-$(cat VERSION)-Mac-Universal.dmg" "$WIN_ZIP" "$OUT/github-assets" --pins "$OUT/$(cat VERSION).json"
 ```
 
-只上传 `github-assets` 中的 Mac 通用 DMG 和 Windows x64 ZIP。脚本校验两个包的版本、Mac 签名和 Windows 模板，在终端输出摘要，不会自动发布。将 SHA-256 写进对应的安装指南。校验页、校验文件和测试记录留在本地，源码由 GitHub 根据标签自动提供。
+核对输出的 JSON 并随源码提交到 `RELEASES/<版本号>.json`，让自动化构建用它校验最新发布附件。该文件不要单独上传到 Release。只上传 `github-assets` 中的 Mac 通用 DMG 和 Windows x64 ZIP。脚本校验两个包的版本、Mac 签名和 Windows 模板，在终端输出摘要，不会自动发布。将 SHA-256 写进对应的安装指南。校验页、校验文件和测试记录留在本地，源码由 GitHub 根据标签自动提供。
 
 Mac 更新只接受与最新正式标签匹配的 `StarDuo-版本号-Mac-Universal.dmg`。GitHub API 限流时，会从已确认的正式版附件列表核对摘要，从下载响应核对字节数。缺少可验证的信息时保留原应用。若要在本地测试更新，请把发布元数据 JSON 的路径赋给 `RELEASE_JSON`，在 Mac 上运行以下命令。测试使用临时应用验证替换和重启失败回滚。
 

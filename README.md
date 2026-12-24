@@ -45,9 +45,9 @@
 
 ## 让 AI 使用最新版
 
-请让 AI 在新克隆的 [官方 main 分支](https://github.com/Poshandka/StarDuo/tree/main) 按 [AGENTS.md](AGENTS.md) 核对版本。在干净的 Git 目录中，Mac 源码命令加上 `--require-latest`，选择离线助手则先运行 `python3 scripts/check_latest.py --installer "下载的 ZIP 或 DMG 路径"`。网络或版本核对失败会停止。普通离线打包不需要此步骤。
+请让 AI 在新克隆的 [官方 main 分支](https://github.com/Poshandka/StarDuo/tree/main) 按 [AGENTS.md](AGENTS.md) 核对版本。在干净的 Git 目录中，Mac 源码命令加上 `--require-latest`，选择离线助手则先运行 `python3 scripts/check_latest.py --installer "下载的 ZIP 或 DMG 路径"`。网络或版本核对失败会停止。普通离线打包不需要此步骤。校验值随版本保存在 [发布记录](RELEASES/2.3.2.json) 中。
 
-安装后在 App 设置最下方查看打包版本、构建方式和源码指纹。干净的 Git 构建还会显示源码提交。反馈问题时只需截取这些行，无需提供游戏文件、证书或存档。
+安装前可用 `python3 scripts/check_latest.py --ipa "成品路径" --method windows-offline` 检查实际文件。Mac 助手用 `mac-offline`，Mac 源码编译用 `mac-source`。安装后在 App 设置最下方查看打包版本、构建方式和源码指纹。干净的 Git 构建还会显示源码提交。反馈问题时只需截取这些行，无需提供游戏文件、证书或存档。
 
 ## 命令行打包（可选）
 
