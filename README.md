@@ -45,6 +45,10 @@
 
 ## 让 AI 使用最新版
 
+可以直接把这段发给 AI，再告诉它本机的 Steam 游戏目录。
+
+> 从 https://github.com/Poshandka/StarDuo 的最新 main 制作完整 IPA。请先读 AGENTS.md，按当前平台核对源码、安装包和成品。核对失败时停止，不复用以前的模板或 IPA。告诉我版本、构建号、构建方式和源码指纹。
+
 请让 AI 在新克隆的 [官方 main 分支](https://github.com/Poshandka/StarDuo/tree/main) 按 [AGENTS.md](AGENTS.md) 核对版本。在干净的 Git 目录中，Mac 源码命令加上 `--require-latest`，选择离线助手则先运行 `python3 scripts/check_latest.py --installer "下载的 ZIP 或 DMG 路径"`。网络或版本核对失败会停止。普通离线打包不需要此步骤。校验值随版本保存在 [发布记录](RELEASES/2.3.2.json) 中。
 
 安装前可用 `python3 scripts/check_latest.py --ipa "成品路径" --method windows-offline` 检查实际文件。Mac 助手用 `mac-offline`，Mac 源码编译用 `mac-source`。安装后在 App 设置最下方查看打包版本、构建方式和源码指纹。干净的 Git 构建还会显示源码提交。反馈问题时只需截取这些行，无需提供游戏文件、证书或存档。

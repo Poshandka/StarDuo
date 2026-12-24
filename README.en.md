@@ -43,6 +43,12 @@ Install **Stardew Valley 1.6.15.24356 from Steam**. Download one package for you
 
 **Home Screen icon**　Both platforms use the same local Steam artwork to generate the title icon. To use a custom icon, place the same `AppIcon.png` in [the appropriate location on each computer](docs/BUILD.zh-CN.md#app-icon) and rebuild the IPA.
 
+## Verify a build made by an AI assistant
+
+Use a clean Git clone of [the official main branch](https://github.com/Poshandka/StarDuo/tree/main) and follow [AGENTS.md](AGENTS.md). Add `--require-latest` to the Mac source command. For an offline builder, run `python3 scripts/check_latest.py --installer "<path to the ZIP or DMG>"` from that clone before extracting it. The check compares the latest release and the [published checksums](RELEASES/2.3.2.json). It requires a network connection, Git and Python 3.12 or later. The offline builders still work independently.
+
+Check the finished IPA before and after signing with `python3 scripts/check_latest.py --ipa "<path to the IPA>" --method windows-offline`. Use `mac-offline` for the Mac builder or `mac-source` for a Mac source build. The bottom of the app settings shows the version, build, method, source fingerprint and, when available, commit. You can share those lines for troubleshooting without sending your IPA, saves or signing credentials.
+
 ## Optional command line
 
 Skip this section if you used the graphical builder. Replace the quoted path in each command with the folder Steam opened.

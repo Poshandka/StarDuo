@@ -25,7 +25,7 @@
 shasum -a 256 "$HOME/Downloads/StarDuo-2.3.2-Mac-Universal.dmg"
 ```
 
-将结果与 GitHub 发布页中同名 DMG 旁的 SHA-256 核对。请逐字核对，若不一致请停止安装。校验值只说明文件与参考版本一致，无法证明发布者身份或保证软件安全。
+将结果与 GitHub 发布页同名 DMG 的 SHA-256 或[安装包校验记录](../RELEASES/2.3.2.json)中的摘要逐字核对。若不一致，请停止安装。校验值只说明文件与参考版本一致，无法证明发布者身份或保证软件安全。
 
 <details>
 <summary>旧版 2.3（构建 275）的校验值</summary>
@@ -135,3 +135,16 @@ python3 starduo.py --windows-kit "$HOME/Library/Application Support/Steam/steama
 ## 在打包助手中检查更新
 
 从构建 276 开始，点击顶部木牌上的「检查更新」或版本号可检查 [GitHub 最新正式版](https://github.com/Poshandka/StarDuo/releases/latest)。助手平时不检查更新。确认更新后，助手会自动下载对应平台的完整压缩包，校验大小和 SHA-256，原位替换并重启。请把助手放在独立且可写的本机目录。更新助手不会更新系统或已安装的游戏。要更新手机或平板，请重新生成 IPA，备份后用原签名身份和应用标识安装。
+
+### 维护者发布前检查
+
+先从同一份干净源码构建 iOS 模板，再用它制作两端助手。准备发布时，运行下面的命令生成两个附件和校验记录。路径请替换为本次的实际文件。输出目录和校验记录必须是新路径。
+
+```sh
+python3 scripts/stage_builder_release.py \
+  "/path/to/StarDuo-2.3.2-Mac-Universal.dmg" \
+  "/path/to/StarDuo-2.3.2-Windows-x64.zip" \
+  "/path/to/release-assets" --pins RELEASES/2.3.2.json
+```
+
+把校验记录随源码提交。GitHub Release 只上传输出目录中的 DMG 与 ZIP，保留原文件名和内容。脚本本身不会上传。发布后在新的干净克隆里对两个下载文件分别执行 `python3 scripts/check_latest.py --installer "文件路径"`。如果正式版还没有跟上主分支，等待对应的正式包再核对。
