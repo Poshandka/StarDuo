@@ -9,6 +9,11 @@ if not exist "%builder%" (
     echo Extract the StarDuo Windows x64 kit and run its starduo.cmd. See README.md for the kit recipe. 1>&2
     exit /b 2
 )
+if exist "%~dp0starduo.py" (
+    echo Keep the Windows ZIP in a fresh directory separate from the source checkout. 1>&2
+    exit /b 2
+)
+"%builder%" --check-kit || exit /b 2
 "%builder%" %*
 exit /b %errorlevel%
 

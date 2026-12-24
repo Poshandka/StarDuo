@@ -192,10 +192,20 @@ def main():
     parser.add_argument('--frameworks', metavar='KEYS',
                         help='Bundle cp,spacecore,gmcm (any subset) or none. Default: all three.')
     parser.add_argument('--icon', type=Path, help='Use this artwork for the current build')
+    parser.add_argument('--require-latest', action='store_true',
+                        help='Require a clean Git checkout matching GitHub main before building and delivering')
     parser.add_argument('--cache',type=Path,default=Path.home()/'Library/Caches/StarDuoBuilder')
     parser.add_argument('--build-report', type=Path, help='Keep a private copy of the iOS build verification JSON')
     parser.add_argument('--aot-profile', choices=('game','bcl','all'), help='iOS compilation profile (default: bcl for portable kits, game otherwise)')
     args = parser.parse_args()
+    from scripts.build_identity import release
+    from scripts.check_latest import require_latest
+    if args.require_latest:
+        try:
+            latest = require_latest()
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            parser.error(f'GitHub check failed. Build stopped. {error}')
+    identity = release()
     if args.aot_profile is None:
         args.aot_profile = 'bcl' if args.windows_kit else 'game'
     if args.windows_kit and args.frameworks is not None:
@@ -296,6 +306,8 @@ def main():
                 extend_windows_kit(result,complete,run_dir/'desktop',dotnet,game,cache,env,
                                    windows10_compat=args.windows10_compat)
                 result=complete
+        if release() != identity or (args.require_latest and require_latest() != latest):
+            raise ValueError('Source changed during the build. Start again with a clean checkout.')
         if report_out:
             report_out.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
             deliver(work/'full-build-verification.json',report_out)

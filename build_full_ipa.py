@@ -64,6 +64,11 @@ def main():
         parser.error('--windows10-compat requires --windows-kit')
     if args.windows_kit and args.build_simulator:
         parser.error('The Windows kit requires a device host.')
+    from scripts.build_identity import STAMP, build_stamp, validate_identity, validate_info
+    import plistlib
+    identity = build_stamp('template' if args.windows_kit else 'mac-source')
+    if (args.version, str(args.build_number)) != (identity['version'], identity['build']):
+        parser.error('Release and build must match VERSION and APP_BUILD.')
     deps, work = args.dependencies.resolve(), args.work_dir.resolve()
     ui = (args.ui_source or deps/'ui').resolve()
     game, content = find_game(args.game)
@@ -104,7 +109,7 @@ def main():
     env = {**os.environ, 'StarDuoIosSdkVersion': host.ios,
            'DOTNET_ROOT': str(dotnet.parent), 'STARDUO_DOTNET_ROOT': str(dotnet.parent),
            'DOTNET_CLI_TELEMETRY_OPTOUT': '1', 'DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE': 'true'}
-    report = {'aotProfile': args.aot_profile, 'startedUtc': datetime.now(timezone.utc).isoformat(), 'gameDirectory': str(game),
+    report = {'buildIdentity': identity, 'aotProfile': args.aot_profile, 'startedUtc': datetime.now(timezone.utc).isoformat(), 'gameDirectory': str(game),
               'steamOriginalSHA256': original_hash, 'preparedDependencies': str(deps),
               'frameworkAssembly': str(framework), 'frameworkSHA256': digest(framework),
               'freshMachineBootstrapTested': False, 'physicalDeviceTested': False, 'steps': []}
@@ -241,6 +246,10 @@ def main():
                 '--relative-debug-paths', app, build_root])
             run('verify-aot-' + rid, [sys.executable, ROOT / 'verify_aot_dependencies.py', app,
                 '--report', work / ('aot-' + rid + '.json')])
+            if rid == 'ios-arm64':
+                validate_identity(identity, identity['method'])
+                validate_info(plistlib.loads((app/'Info.plist').read_bytes()), identity)
+                (app/STAMP).write_text(json.dumps(identity, sort_keys=True)+'\n')
             apps[rid] = str(app)
         report['apps'] = apps
         if args.windows_kit:

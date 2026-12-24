@@ -19,7 +19,8 @@ import starduo
 from make_portable_template import USER_ASSEMBLIES, FIXTURES
 from scripts.desktop_build import compile_host
 from scripts.public_inputs import fetch, sha256, untar_tool, verified_download
-from scripts.windows_kit import verify_template
+from scripts.windows_kit import verify_template, template_properties
+from scripts.build_identity import STAMP
 
 ARCHES = [('arm64','arm64','node','python-macos-aarch64'),
           ('x86_64','x64','node-osx-x64','python-macos-x86_64')]
@@ -32,10 +33,8 @@ def copy(source, dest):
 
 def pinned_host(path, digest):
     """An explicit local host always requires an independently supplied SHA-256."""
-    if path is None and digest is None:
-        return None
     if path is None or not re.fullmatch('[0-9a-fA-F]{64}', digest or ''):
-        raise ValueError('Provide both --ios-host and --ios-host-sha256, or neither.')
+        raise ValueError('Provide both --ios-host and --ios-host-sha256.')
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 1024**3:
         raise ValueError('Expected an ordinary local device template ZIP.')
     # Keep the exact verified bytes. Do not check a path then reopen it for use.
@@ -105,16 +104,21 @@ def mac_template(original, target, local_paths):
 def prepare_common(kit, common, game, work, dotnet, cache, env, host=None):
     if not verified_download('portable-kit-2.2.9',kit):
         raise ValueError('Expected the original, pinned 2.2.9 Windows x64 release archive.')
+    if not host:
+        raise ValueError('A current iOS host is required. The legacy kit supplies readers only.')
     tmp = work/'original.zip'
     with zipfile.ZipFile(kit) as source:
         # Keep using the pinned release for XNB readers, wiki scripts and notices.
         # A supplied host replaces only the iOS template.
-        tmp.write_bytes(source.read('ios-host.zip') if host is None else host)
+        tmp.write_bytes(host)
         for entry in source.namelist():
             if (entry.startswith(('local/notices/','local/xnb/')) or
                     entry in ('local/build_stardew_wiki.mjs','local/stardew_wiki_guide.mjs')):
                 source.extract(entry,common)
     mac_template(tmp,common/'ios-host.zip',[cache,game,work,dotnet.parent])
+    with zipfile.ZipFile(tmp) as archive:
+        identity = json.loads(archive.read('starduo-template.json'))['buildIdentity']
+    (common/'local'/STAMP).write_text(json.dumps(identity, sort_keys=True)+'\n')
     for name in ['VERSION','APP_BUILD','desktop/steam.json','desktop/pack.py']:
         copy(ROOT/name,common/name)
     copy(ROOT/'packaging/windows-steam.json',common/'desktop/content.json')
@@ -143,7 +147,7 @@ def architecture(arch, rid, node, python, folder, work, cache, dotnet, env, dige
     subprocess.run([dotnet,'publish',ROOT/'PortableBuilder/PortableBuilder.csproj','-c','Release',
                     '-r','osx-'+rid,'--self-contained','true','-o',tools,'--nologo','-m:1',
                     '-p:UseSharedCompilation=false','-p:StarDuoPrivateBuildRoot='+str(work/('obj-'+arch)),
-                    '-p:StarDuoHostSHA256='+digest],env=env,cwd=ROOT,check=True)
+                    *template_properties(work/'common/ios-host.zip')],env=env,cwd=ROOT,check=True)
     for file in (tools/'StarDuo.Builder',folder/'local/node',folder/'python/bin/python3'):
         subprocess.run(['lipo',file,'-verify_arch',arch],check=True)
     if digest.encode() not in (tools/'StarDuo.Builder.dll').read_bytes() or list(tools.rglob('*.pdb')):
@@ -211,6 +215,7 @@ def build(args):
                 copy(f,common/f.relative_to(folders['arm64']))
                 f.unlink()
                 other.unlink()
+        copy(common/'local'/STAMP, resources/STAMP)
         hashes={key:archive(folder,resources/(key+'.tar.xz')) for key,folder in folders.items()}
         (resources/'index.json').write_text(json.dumps(hashes,sort_keys=True))
         resources.rename(out)

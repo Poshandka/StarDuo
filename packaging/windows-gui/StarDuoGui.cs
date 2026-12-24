@@ -173,6 +173,9 @@ internal static class PackageJob
         string release = Path.Combine(kit, "VERSION");
         if (!File.Exists(program) || !ready || !File.Exists(release))
             throw new FileNotFoundException("请把打包助手放在完整解压的 Windows 离线工具包内，与 starduo.cmd 放在一起。");
+        if (!desktop && (File.Exists(Path.Combine(kit, "starduo.py")) ||
+            !File.Exists(Path.Combine(kit, "local", "StarDuoBuild.json"))))
+            throw new InvalidDataException("请将当期 Windows 助手完整解压到新文件夹，勿混入源码或旧工具。");
         string game = Folder(gamePath);
         if (!HasGame(game)) throw new DirectoryNotFoundException("请选择包含 Stardew Valley.dll 和 Content 的 Windows 游戏目录。\n在 Steam 中打开「已安装文件 → 浏览」即可找到。");
         string target = targetPath.Trim().Trim('"');

@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT))
 from make_portable_template import USER_ASSEMBLIES, player_generated
 from package_full_ipa import checked_member, digest, local_prefixes
 from starduo import deliver
+from scripts.build_identity import STAMP, release, validate_identity, validate_info
 from scripts.public_inputs import FRAMEWORK_NOTICES
 
 
@@ -24,10 +25,12 @@ def verify_template(template, paths):
         meta = json.loads(archive.read('starduo-template.json'))
         prefix = meta['appPrefix']
         info = plistlib.loads(archive.read(prefix + 'Info.plist'))
-        if (info['DTPlatformName'] != 'iphoneos' or info['UIDeviceFamily'] != [1, 2]
-                or info['CFBundleShortVersionString'] != (ROOT/'VERSION').read_text().strip()
-                or info['CFBundleVersion'] != (ROOT/'APP_BUILD').read_text().strip()):
-            raise ValueError('A matching universal iPhoneOS device template is required.')
+        current = release()
+        validate_info(info, current)
+        identity = meta.get('buildIdentity')
+        validate_identity(identity, 'template', current)
+        if json.loads(archive.read(prefix + STAMP)) != identity:
+            raise ValueError('The template metadata does not match the app.')
         catalog = json.loads((ROOT/'packaging/windows-steam.json').read_text())
         if (meta.get('format') != 'starduo-portable-host-v2' or meta['brandingIncluded']
                 or catalog['assemblies']['Stardew Valley.dll'] not in meta['supportedOriginalSHA256']
@@ -49,6 +52,22 @@ def verify_template(template, paths):
                 if checked_member(stream, prefixes, name) != entry['sha256']:
                     raise ValueError('Template checksum failed: ' + name)
 
+        return identity
+
+
+def template_properties(template):
+    # Pin the exact binary plist whose effective iPad declarations we validated.
+    # The portable host never rewrites it, including during Mac catalog conversion.
+    import hashlib
+    with zipfile.ZipFile(template) as z:
+        meta = json.loads(z.read('starduo-template.json'))
+        validate_identity(meta.get('buildIdentity'), 'template')
+        data = z.read(meta['appPrefix']+'Info.plist')
+        validate_info(plistlib.loads(data), meta['buildIdentity'])
+        return ['-p:StarDuoHostSHA256=' + digest(template),
+                '-p:StarDuoPlistSHA256=' + hashlib.sha256(data).hexdigest(),
+                '-p:StarDuoSourceId=' + meta['buildIdentity']['sourceId']]
+
 
 def require_x64(path):
     with path.open('rb') as stream:
@@ -62,7 +81,8 @@ def require_x64(path):
 
 def build_kit(template, output, work, dotnet, local_paths=(), *, windows10_compat=False):
     work.mkdir(parents=True, exist_ok=True)
-    verify_template(template, [work, dotnet.parent, *local_paths])
+    identity = verify_template(template, [work, dotnet.parent, *local_paths])
+    pins = template_properties(template)
     # Both apphosts reference the same StarDuo.Builder.dll. Keep CET on Windows 11.
     # The legacy switch only affects the default launcher in older command-line flows.
     def publish(folder, compat):
@@ -71,7 +91,7 @@ def build_kit(template, output, work, dotnet, local_paths=(), *, windows10_compa
                         '-r', 'win-x64', '--self-contained', 'true', '--nologo', '-o', target,
                         *(['-p:StarDuoWindows10Builder=true'] if compat else []),
                         '-p:StarDuoPrivateBuildRoot=' + str(work/(folder+'-build')),
-                        '-p:StarDuoHostSHA256=' + digest(template)], cwd=ROOT, check=True)
+                        *pins], cwd=ROOT, check=True)
         require_x64(target/'StarDuo.Builder.exe')
         return target
     tools = publish('tools', windows10_compat)
@@ -98,6 +118,8 @@ def build_kit(template, output, work, dotnet, local_paths=(), *, windows10_compa
                 archive.write(image, 'tools/art/' + image.name)
         archive.write(ROOT/'docs/WINDOWS.zh-CN.md', 'README.md')
         archive.write(ROOT/'VERSION', 'VERSION')
+        # Keep within the existing updater's allowlist (local/, tools/, desktop/).
+        archive.writestr('local/' + STAMP, json.dumps(identity, sort_keys=True)+'\n')
         for name in ['LICENSE', 'LICENSES.txt', 'Vendor/lz4/LICENSE', 'TextCopy.Ios/Upstream/LICENSE']:
             archive.write(ROOT/name, name)
         for file in sorted((ROOT/'licenses').glob('*.txt')):

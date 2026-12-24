@@ -14,6 +14,9 @@
     <Compile Include="../GameApiInspect/GameXmlSource.cs" Link="GameXmlSource.cs" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" />
     <AssemblyMetadata Include="StarDuoRelease" Value="$(StarDuoVersion)" />
+    <AssemblyMetadata Include="StarDuoBuild" Value="$(StarDuoBuildNumber)" />
+    <AssemblyMetadata Include="StarDuoSourceId" Value="$(StarDuoSourceId)" />
+    <AssemblyMetadata Include="StarDuoPlistSHA256" Value="$(StarDuoPlistSHA256)" />
     <EmbeddedResource Include="../packaging/mac-steam.json" LogicalName="MacSteam.json" />
     <EmbeddedResource Include="../packaging/windows-steam.json" LogicalName="WindowsSteam.json" />
     <EmbeddedResource Include="../packaging/dependencies.json" LogicalName="PublicDependencies.json" />

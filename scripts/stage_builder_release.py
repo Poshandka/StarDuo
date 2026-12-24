@@ -13,6 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts.build_mac_dmg import APP, mounted, verify_bundle
 from scripts.windows_kit import verify_template
+from scripts.check_latest import verify_windows
+from scripts.build_identity import release
 
 
 def stage(mac, windows, destination):
@@ -40,7 +42,9 @@ def stage(mac, windows, destination):
             target.chmod(0o644)
 
         image, kit = [assets / name for name in names]
+        current = release()
         with zipfile.ZipFile(kit) as z:
+            verify_windows(z, current)
             if (z.read('VERSION').decode().strip() != version or 'StarDuo Builder.exe' not in z.namelist()
                     or z.testzip() is not None):
                 raise ValueError('Expected the complete matching Windows builder.')
@@ -55,7 +59,7 @@ def stage(mac, windows, destination):
             verify_bundle(app)
             info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
             if (info['CFBundleIdentifier'] != 'org.starduo.builder.mac' or info['CFBundleVersion'] != build
-                    or info['CFBundleShortVersionString'] != version):
+                    or info['CFBundleShortVersionString'] != version or info.get('StarDuoSourceId') != current['sourceId']):
                 raise ValueError('Expected the matching Mac builder.')
 
         if set(assets.iterdir()) != {image, kit}:

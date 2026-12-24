@@ -12,6 +12,7 @@ import tempfile
 import zipfile
 
 from package_full_ipa import digest
+from scripts.build_identity import STAMP, release, validate_identity, validate_info
 
 ROOT = Path(__file__).resolve().parent
 
@@ -56,9 +57,10 @@ def main():
         # Windows creates the artwork, wiki and XML readers from its own Steam input.
         plist = app / 'Info.plist'
         info = plistlib.loads(plist.read_bytes())
-        if (info['CFBundleShortVersionString'] != (ROOT/'VERSION').read_text().strip()
-                or str(info['CFBundleVersion']) != (ROOT/'APP_BUILD').read_text().strip()):
-            raise ValueError('The host must match this source release and build.')
+        expected_build = release()
+        validate_info(info, expected_build)
+        identity = json.loads((app/STAMP).read_bytes())
+        validate_identity(identity, 'template', expected_build)
         for key in ('CFBundleIcons', 'CFBundleIcons~ipad'):
             primary = info[key]['CFBundlePrimaryIcon']
             primary.pop('CFBundleIconName', None)
@@ -101,7 +103,7 @@ def main():
                                     'externalAttributes': info.external_attr if info.external_attr < 2**31 else info.external_attr - 2**32})
                     archive.write(file, name)
             windows = json.loads((ROOT/'packaging/windows-steam.json').read_text())['assemblies']['Stardew Valley.dll']
-            metadata = {'format': 'starduo-portable-host-v2', 'appPrefix': 'Payload/' + app.name + '/',
+            metadata = {'buildIdentity': identity, 'format': 'starduo-portable-host-v2', 'appPrefix': 'Payload/' + app.name + '/',
                 'supportedOriginalSHA256': [windows],
                 'preparePlantableRule': b'OriginalBodyAttribute' in (args.app / 'StardewValley.GameData.dll').read_bytes(),
                 'prepareTileDraw': b'OriginalBodyAttribute' in (app / 'MonoGame.Framework.dll').read_bytes(),

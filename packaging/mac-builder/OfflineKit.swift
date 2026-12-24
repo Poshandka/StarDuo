@@ -63,6 +63,10 @@ final class OfflineKit {
                         failure: "离线组件展开失败，请检查构建缓存和剩余磁盘空间。")
                 }
                 try Task.checkCancellation()
+                let identityData = try Data(contentsOf: stage.appendingPathComponent("local/StarDuoBuild.json"))
+                guard let identity = try JSONSerialization.jsonObject(with: identityData) as? [String: Any],
+                      let sourceId = Bundle.main.object(forInfoDictionaryKey: "StarDuoSourceId") as? String,
+                      identity["sourceId"] as? String == sourceId else { throw IntegrityFailure() }
                 guard BuilderPython.compatible(stage.appendingPathComponent("python/bin/python3")) else {
                     throw BuilderPython.Failure("内置 Python 无法运行，请选择允许执行程序的本机缓存目录。")
                 }

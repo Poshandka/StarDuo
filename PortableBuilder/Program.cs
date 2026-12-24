@@ -19,6 +19,11 @@ static int Run(string[] arguments)
             return 0;
         }
         string kit = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
+        if (arguments is ["--check-kit"])
+        {
+            BuildIdentity.CheckKit(kit);
+            return 0;
+        }
         if (arguments is ["--check-frameworks" or "--prepare-frameworks", var keys])
             return LocalFrameworks.Inspect(kit, keys, arguments[0] == "--prepare-frameworks");
         if (arguments is ["--local-frameworks", _] or ["--local-frameworks", _, "--with-frameworks"]
@@ -56,7 +61,8 @@ static int Run(string[] arguments)
         string template = fromKit ? Path.Combine(kit, "ios-host.zip") : Required("--template");
         bool defaultOutput = fromKit && !options.ContainsKey("--output");
         var assembly = Assembly.GetExecutingAssembly();
-        var version = assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(x => x.Key == "StarDuoRelease").Value!;
+        var version = BuildIdentity.Version;
+        var identity = fromKit ? BuildIdentity.CheckKit(kit) : null;
         string output = defaultOutput ? Path.Combine(kit, "output", $"Stardew-{version}.ipa") : Required("--output");
         if ((!defaultOutput && File.Exists(output)) || !output.EndsWith(".ipa", StringComparison.OrdinalIgnoreCase))
             throw new IOException("Choose a new .ipa output path.");
@@ -77,9 +83,12 @@ static int Run(string[] arguments)
         using var manifestStream = metadata.Open();
         using var manifest = JsonDocument.Parse(manifestStream);
         var root = manifest.RootElement;
+        var host = BuildIdentity.Read(root.GetProperty("buildIdentity"));
+        if (fromKit && host != identity)
+            throw new InvalidDataException("The template and kit have different build identities.");
         string? format = root.GetProperty("format").GetString();
         bool buildLocalAssets = format == "starduo-portable-host-v2";
-        if ((!buildLocalAssets && (macKit || format != "starduo-portable-host-v1"))
+        if (!buildLocalAssets
             || root.GetProperty("gameAotIncluded").GetBoolean() || root.GetProperty("originalGameAssembliesIncluded").GetBoolean()
             || root.GetProperty("gameContentIncluded").GetBoolean()) throw new InvalidDataException("Invalid portable iOS template.");
         string prefix = root.GetProperty("appPrefix").GetString()!;
@@ -116,7 +125,15 @@ static int Run(string[] arguments)
             if (Hash(destination) != record.GetProperty("sha256").GetString()) throw new InvalidDataException("Host checksum failed: " + name);
         }
         if (seen.Count != expected.Count) throw new InvalidDataException("The portable host is incomplete.");
-        Console.WriteLine("Verified the iOS template. Preparing the local Steam game...");
+        string app = Path.Combine(unpacked, prefix.Replace('/', Path.DirectorySeparatorChar));
+        string stamp = Path.Combine(app, BuildIdentity.Name);
+        BuildIdentity.CheckPlist(Hash(Path.Combine(app, "Info.plist")));
+        if (BuildIdentity.ReadFile(stamp) != host)
+            throw new InvalidDataException("The app and template have different build identities.");
+        string method = macKit ? "mac-offline" : "windows-offline";
+        var delivered = host with { method = method, templateSHA256 = templateHash };
+        File.WriteAllText(stamp, JsonSerializer.Serialize(delivered));
+        Console.WriteLine($"Verified the iOS template {version} ({host.build}) {host.sourceId[..12]}. Preparing the local Steam game...");
         string[] dependencies = ["BmFont.dll", "GalaxyCSharp.dll", "Lidgren.Network.dll", "StardewValley.GameData.dll", "Steamworks.NET.dll",
             "System.Data.HashFunction.Core.dll", "System.Data.HashFunction.Interfaces.dll", "System.Data.HashFunction.xxHash.dll", "xTile.dll"];
         var inputHashes = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -131,7 +148,6 @@ static int Run(string[] arguments)
                 throw new InvalidDataException("Steam file differs from the supported version: " + name);
             inputHashes.Add(path, checksum);
         }
-        string app = Path.Combine(unpacked, prefix.Replace('/', Path.DirectorySeparatorChar));
         string runtime = Path.Combine(app, "GameRuntime"); Directory.CreateDirectory(runtime);
         string prepared = Path.Combine(work, "Stardew Valley.dll");
         bool prepareXml = buildLocalAssets || File.Exists(Path.Combine(runtime, "StarDuo.GameXmlSerializers.dll"));
@@ -240,11 +256,18 @@ static int Run(string[] arguments)
                         throw new InvalidDataException("iOS file permissions were lost: " + entry.Name);
             using (var archive = ZipFile.OpenRead(temporary))
             {
-                if (archive.Entries.Count != packaged.Count) throw new InvalidDataException("The IPA file list is incomplete.");
+                if (archive.Entries.Count != packaged.Count ||
+                    archive.Entries.Select(e => e.FullName).Distinct(StringComparer.OrdinalIgnoreCase).Count() != packaged.Count)
+                    throw new InvalidDataException("The IPA file list is incomplete or duplicated.");
+                using (var record = archive.GetEntry(prefix + BuildIdentity.Name)!.Open())
+                    if (JsonSerializer.Deserialize<BuildIdentity>(record) != delivered)
+                        throw new InvalidDataException("The IPA build identity changed during packaging.");
                 foreach (var entry in archive.Entries)
                 {
                     using var stream = entry.Open();
-                    if (Convert.ToHexStringLower(SHA256.HashData(stream)) != packaged[entry.FullName].Hash)
+                    string actual = Convert.ToHexStringLower(SHA256.HashData(stream));
+                    if (entry.FullName == prefix + "Info.plist") BuildIdentity.CheckPlist(actual);
+                    if (actual != packaged[entry.FullName].Hash)
                         throw new InvalidDataException("IPA verification failed: " + entry.FullName);
                 }
             }
@@ -252,7 +275,7 @@ static int Run(string[] arguments)
                 throw new IOException("Steam files changed during packaging. Run the command again after Steam finishes updating.");
             string ipaHash = Hash(temporary);
             output = Publish(temporary, output, defaultOutput);
-            var receipt = new { status = "passed", output = Path.GetFileName(output), bytes = new FileInfo(output).Length, sha256 = ipaHash,
+            var receipt = new { status = "passed", buildIdentity = delivered, output = Path.GetFileName(output), bytes = new FileInfo(output).Length, sha256 = ipaHash,
                 hostSHA256 = templateHash, originalSHA256 = originalHash, preparedSHA256 = preparedHash,
                 contentFiles = resources.Count, archiveFiles = packaged.Count, runtimeStrategy = "portable-interpreter",
                 macToolsInvoked = OperatingSystem.IsMacOS() && buildLocalAssets, gameFilesUploaded = false, gameInputsUnchanged = true,

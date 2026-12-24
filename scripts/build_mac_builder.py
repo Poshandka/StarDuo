@@ -10,6 +10,8 @@ from pathlib import Path
 import plistlib
 import shutil
 import stat
+import sys
+import tarfile
 import subprocess
 import tempfile
 import zipfile
@@ -131,6 +133,19 @@ def build(output, offline):
                     CFBundleShortVersionString=(ROOT/'VERSION').read_text().strip(), LSMinimumSystemVersion='15.0',
                     CFBundleIconFile='Builder.icns', NSHighResolutionCapable=True, SteamSHA256=game_hash,
                     CFBundleDevelopmentRegion='zh_CN', NSRemovableVolumesUsageDescription='读取你选择的 Steam 游戏文件并在本机生成安装包。')
+        sys.path.insert(0, str(ROOT))
+        from scripts.build_identity import STAMP, validate_identity
+        identity = json.loads((offline/STAMP).read_bytes())
+        validate_identity(identity, 'template')
+        with tarfile.open(offline/'common.tar.xz', mode='r|xz') as bundle:
+            for entry in bundle:
+                if entry.name == 'local/'+STAMP and entry.isfile() and entry.size < 4096:
+                    if json.load(bundle.extractfile(entry)) != identity:
+                        raise ValueError('Offline build identity mismatch.')
+                    break
+            else:
+                raise ValueError('Missing offline build identity.')
+        info['StarDuoSourceId'] = identity['sourceId']
         index = (offline/'index.json').read_bytes()
         hashes = json.loads(index)
         if set(hashes) != {'common','x86_64','arm64'}:

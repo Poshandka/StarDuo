@@ -217,6 +217,8 @@ changes = {
     'Button("Reset to tested defaults")': 'Button("恢复默认设置")',
     'Text("Brings back all settings this game was tested with.")': 'Text("恢复游戏语言、帧率显示和操作选项的默认值。")',
     'Text("Memory available")': 'Text("可用内存")',
+    '                    }\n                }\n                .listStyle(.insetGrouped)':
+        '                        PcBuildDetails()\n                    }\n                }\n                .listStyle(.insetGrouped)',
     'let h = GameHostingController(rootView: view)': 'let h = GameHostingController(rootView: view.environment(\\.locale, stardewSettingsLocale))',
     '''GeometryReader { geometry in
             HStack(spacing: 0) {

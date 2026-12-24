@@ -49,8 +49,10 @@ def package(app, output, work, *, local_paths=(), update_core_sha256=None):
     if output.suffix != '.ipa':
         raise ValueError('The output must be an .ipa file')
     info = plistlib.loads((app / 'Info.plist').read_bytes())
-    if info.get('DTPlatformName') != 'iphoneos' or info.get('UIDeviceFamily') != [1, 2]:
-        raise ValueError('A universal iPhoneOS device build is required')
+    from scripts.build_identity import STAMP, release, validate_identity, validate_info, validate_ipa
+    expected_build = release()
+    validate_info(info, expected_build)
+    validate_identity(json.loads((app/STAMP).read_bytes()), 'mac-source', expected_build)
     manifest_path = app / 'StarDuoFullPackage.json'
     update_only = update_core_sha256 is not None
     if update_only:
@@ -114,6 +116,7 @@ def package(app, output, work, *, local_paths=(), update_core_sha256=None):
                     if record['bytes'] != file.stat().st_size or record['sha256'] != entries[name]:
                         raise ValueError(f'Resource verification failed: {name}')
                 archive.write(file, name)
+        validate_ipa(temporary, expected_build, 'mac-source')
         with zipfile.ZipFile(temporary) as archive:
             if set(archive.namelist()) != set(entries):
                 raise ValueError('The IPA file list is incomplete')

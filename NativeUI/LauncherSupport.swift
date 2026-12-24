@@ -2,6 +2,45 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
+private struct PcPackageSource: Decodable {
+    let version, build, method, sourceId: String
+    let commit: String?
+    static let bundled: PcPackageSource? = {
+        guard let path = Bundle.main.url(forResource: "StarDuoBuild", withExtension: "json"),
+              let data = try? Data(contentsOf: path) else { return nil }
+        return try? JSONDecoder().decode(Self.self, from: data)
+    }()
+
+    var label: String {
+        switch method {
+        case "mac-source": return "Mac 源码编译"
+        case "windows-offline": return "Windows 离线版"
+        case "mac-offline": return "Mac 离线版"
+        default: return "未知来源"
+        }
+    }
+}
+
+struct PcBuildDetails: View {
+    private func row(_ title: String, _ value: String) -> some View {
+        LabeledContent(title) {
+            Text(verbatim: value).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+                .textSelection(.enabled)
+        }
+    }
+
+    var body: some View {
+        if let source = PcPackageSource.bundled {
+            row("打包版本", "\(source.version) (\(source.build))")
+            row("构建方式", source.label)
+            if let commit = source.commit { row("源码提交", String(commit.prefix(10))) }
+            row("源码指纹", String(source.sourceId.prefix(12)))
+        } else {
+            row("构建方式", "未记录")
+        }
+    }
+}
+
 struct PcLauncherLayout<Header: View, Rows: View>: View {
     let settingsDisabled: Bool
     @ViewBuilder let header: (Bool) -> Header
