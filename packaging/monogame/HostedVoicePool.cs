@@ -22,6 +22,11 @@ namespace Microsoft.Xna.Framework.Audio
         private static readonly bool stockDepth =
             Environment.GetEnvironmentVariable("STARDUO_AUDIO_LEGACY_DEPTH") == "1";
 
+        // A completed XACT clip has no more PCM to queue. Leave live
+        // streams and the dynamic audio API on their normal restart path.
+        internal static bool FinalBeforeRefill(bool xact, bool dynamicSound, bool finished)
+            => xact && !dynamicSound && finished;
+
         internal static int StreamDepth(int original, int sampleRate, int bytes)
             => !stockDepth && original == 3 && sampleRate >= 44100 && bytes >= 5L * sampleRate * 4
                 ? 5 : original;

@@ -176,9 +176,30 @@
 +            if (phase != 0) HostedTimeline.EndSourceStage(phase, SourceId, HostedTimeline.SourceStage.Unqueue);
          }
  
-@@ -716,5 +754,11 @@
+@@ -708,13 +746,32 @@
+                 if (!HasSourceId || !HasBufferIds)
+                     return;
+
++#if IOS
++                // Capture EOF *before* refill. A buffer queued below may be
++                // the final packet and must still play after an underrun.
++                bool alreadyDrained = HostedVoicePool.FinalBeforeRefill(_isXAct, _isDynamic, BufferFinished);
++#endif
+                 UnqueueProcessedBuffers();
+                 QueueBuffers();
+
+                 var alState = AL.GetSourceState(SourceId);
+                 ALHelper.CheckError("Failed to get source state.");
                  if (alState == ALSourceState.Stopped)
                  {
++#if IOS
++                    if (alreadyDrained)
++                    {
++                        if (HostedTimeline.Start() != 0)
++                            HostedTimeline.Add(HostedTimeline.Kind.EffectEnd, SourceId, TimesPlayed, BufferHead);
++                        return;
++                    }
++#endif
 +                    long phase = HostedTimeline.Start();
                      AL.SourcePlay(SourceId);
 +                    if (phase != 0)

@@ -12,6 +12,10 @@ internal static class VoiceChecks
 
     internal static void CheckPool()
     {
+        Check(HostedVoicePool.FinalBeforeRefill(true, false, true));
+        Check(!HostedVoicePool.FinalBeforeRefill(true, false, false));
+        Check(!HostedVoicePool.FinalBeforeRefill(false, false, true));
+        Check(!HostedVoicePool.FinalBeforeRefill(true, true, true));
         const int second = 44100 * 4;
         Check(HostedVoicePool.StreamDepth(3, 44100, second * 5 - 1) == 3);
         Check(HostedVoicePool.StreamDepth(3, 44100, second * 5) == 5);
