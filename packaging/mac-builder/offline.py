@@ -81,6 +81,16 @@ def inspect(args, work, kit, inputs, keys):
     return items
 
 
+def pc_root(contents):
+    primary = contents/'MacOS/Mods'
+    if primary.exists() or primary.is_symlink():
+        return primary
+    for other in (contents/'Mods', contents.parent/'Mods'):
+        if other.exists() or other.is_symlink():
+            return other
+    return primary
+
+
 def worker(args, work):
     # Use the same game catalog and hash validation as the source build.
     source = work/'source'
@@ -107,6 +117,13 @@ def worker(args, work):
     game, content = find_game(args.game)
     if inputs.sha256(game/'Stardew Valley.dll') != SUPPORTED_SHA256:
         raise ValueError('请使用受支持的原版 Steam 游戏。')
+    local = getattr(args, 'pc_mods', None)
+    if local:
+        sys.path.insert(0, str(HERE))
+        import pc_mods
+        print('正在检查电脑上的 Mod 和前置…', flush=True)
+        pc_mods.stage(pc_root(game.parent), args.target, args.frameworks,
+                      json.loads(local.read_bytes()), work/'pc-selected' if args.target == 'ipa' else work/'frameworks')
     if args.target == 'ipa':
         print('正在准备完整 IPA…', flush=True)
         # All helpers operate inside this run, including the serializer compiler.
@@ -114,6 +131,8 @@ def worker(args, work):
                           STARDUO_OFFLINE_FRAMEWORKS=str(work/'frameworks'))
         subprocess.run([kit/'tools/StarDuo.Builder', game.parent, '--output', work/'ready.ipa',
                         '--frameworks', args.frameworks], check=True)
+        if local:
+            pc_mods.attach(work/'ready.ipa', 'ipa', work/'pc-selected')
     else:
         print('正在准备 Mac 桌面版…', flush=True)
         desktop = kit/'desktop'
@@ -121,7 +140,7 @@ def worker(args, work):
         from pack import package
         package('mac', game, content, desktop/'runtime', work,
                 json.loads((desktop/'steam.json').read_bytes()), json.loads((desktop/'content.json').read_bytes()),
-                icon=game.parent/'Resources/App.icns', frameworks=work/'frameworks' if keys else None)
+                icon=game.parent/'Resources/App.icns', frameworks=work/'frameworks' if keys or local else None)
 
 
 def publish(archive, directory, version, target, cancelled):
@@ -155,6 +174,11 @@ def publish(archive, directory, version, target, cancelled):
 
 def main():
     os.umask(0o077)
+    if sys.argv[1:2] == ['--scan-pc']:
+        sys.path.insert(0, str(HERE))
+        import pc_mods
+        print(json.dumps(pc_mods.scan(pc_root(Path(sys.argv[2])), sys.argv[3], sys.argv[4])))
+        return
     # Child workers run in an isolated session. The parent owns the scratch tree.
     child = sys.argv[1:2] == ['--worker']
     argv = sys.argv[3:] if child else sys.argv[1:]
@@ -169,6 +193,7 @@ def main():
         parser.add_argument('frameworks')
     else:
         parser.add_argument('--frameworks', default='none')
+        parser.add_argument('--pc-mods', type=Path)
     args = parser.parse_args(argv[1:] if checking else argv)
     args.action = argv[0][2:] if checking else 'build'
     args.cache = args.cache.expanduser().resolve()

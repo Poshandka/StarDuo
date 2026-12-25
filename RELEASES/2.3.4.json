@@ -1,0 +1,18 @@
+{
+  "tag_name": "v2.3.4",
+  "buildIdentity": {
+    "version": "2.3.4",
+    "build": "286",
+    "sourceId": "e389628f02f2203c5cc2049abe9310da1755a2ef3fab3e9438cb299550e4d603"
+  },
+  "assets": [
+    {
+      "name": "StarDuo-2.3.4-Mac-Universal.dmg",
+      "digest": "sha256:5455b2f051f33c93da505ffb0ba5872e37c0742da5f090335a4c1db31e01e6eb"
+    },
+    {
+      "name": "StarDuo-2.3.4-Windows-x64.zip",
+      "digest": "sha256:8fdaba20a1938262699011a872c89afbb9201f0a1e490093959fef1db35575ff"
+    }
+  ]
+}

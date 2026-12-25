@@ -8,11 +8,28 @@ namespace StardewModdingAPI.Framework.ModLoading;
 /// <summary>Adapt only the inspected mod images, in SMAPI's in-memory copy.</summary>
 internal static class ExpansionCompatibility
 {
+    internal static readonly (string TypeName, string[] Methods)[] TextureReversePatches =
+    [
+        ("AlternativeTextures.Framework.Patches.Entities.CharacterPatch", ["DrawReversePatch"]),
+        ("AlternativeTextures.Framework.Patches.Buildings.BuildingPatch", ["ResetTextureReversePatch", "GetSourceRectReversePatch"])
+    ];
+
     internal static bool PrepareTextures(string id, string? version, ModuleDefinition module)
     {
-        if (id != "PeacefulEnd.AlternativeTextures" || version != "8.1.1"
-            || module.Mvid != new Guid("67fe10c8-89f0-4f1c-acd9-ad97a427f522"))
-            return false;
+        // Both inspected releases have the same three Harmony reverse stubs.
+        // Check all of them before changing any IL. Repacked DLLs stay on SMAPI's normal path.
+        if (id != "PeacefulEnd.AlternativeTextures" || !(version switch
+        {
+            "8.0.0" => module.Mvid == new Guid("21e8bfa0-ee41-484c-b7f7-cc117c99c484"),
+            "8.1.1" => module.Mvid == new Guid("67fe10c8-89f0-4f1c-acd9-ad97a427f522"),
+            _ => false
+        })) return false;
+        foreach (var (typeName, methods) in TextureReversePatches)
+        {
+            var type = module.GetType(typeName);
+            if (type == null || methods.Any(n => type.Methods.Count(m => m.Name == n && m.IsStatic && m.HasBody) != 1))
+                return false;
+        }
 
         // The fifth type in the Harmony lookup is int, but the 1.6.15
         // ResourceClump constructor takes int?. Don't change the game data.
@@ -62,7 +79,7 @@ internal static class ExpansionCompatibility
 
     internal static bool PrepareRidgeside(string id, string? version, ModuleDefinition module)
     {
-        if (id != "Rafseazz.RidgesideVillage" || version != "2.5.18"
+        if (id != "Rafseazz.RidgesideVillage" || version is not ("2.5.17" or "2.5.18")
             || module.Mvid != new Guid("29343b77-ed0f-4987-aecd-ea2d66d44acd"))
             return false;
 
@@ -77,7 +94,9 @@ internal static class ExpansionCompatibility
         if (path is null)
             return false;
         path.Operand = "Data/Quests";
-        AddPortraitToken(module);
+        // The inspected 2.5.17 and 2.5.18 DLLs are identical. Only the
+        // newer CP content declares the portrait option.
+        if (version == "2.5.18") AddPortraitToken(module);
         return true;
     }
 

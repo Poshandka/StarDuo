@@ -481,6 +481,15 @@ public sealed partial class ModLibrary
             if (ModCompanion.For(entry) is { } companion && byId.TryGetValue(companion.Id, out int pack)
                 && companion.Matches(next[pack]) && (explicitSelection || imported?.Contains(entry) == true))
                 pending.Push(pack);
+            // Only a deliberate selection opts in companion packs. A subsequent
+            // app update or reconciliation must not change a previous decision.
+            if (explicitSelection && ExpansionSet.For(entry) is { } set &&
+                set.All(part => !byId.TryGetValue(part.Id, out int other) ||
+                    ExpansionSet.Paired(set, entry, part, next[other])) &&
+                (!byId.TryGetValue(set[0].Id, out int main) || !byId.TryGetValue(set[1].Id, out int code) ||
+                    next[main].Version == next[code].Version))
+                foreach (var part in set)
+                    if (byId.TryGetValue(part.Id, out int other)) pending.Push(other);
             foreach (string id in ModDiagnosticView.RequiredIDs(entry))
             {
                 if (!byId.TryGetValue(id, out int required))

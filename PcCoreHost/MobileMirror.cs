@@ -38,7 +38,7 @@ internal static class MobileMirror
         // show the mirror's back button on them or steal hardware focus.
         bool textureSearch = current?.GetType().FullName is "AlternativeTextures.Framework.UI.PaintBucketMenu"
             or "AlternativeTextures.Framework.UI.SprayCanMenu" or "AlternativeTextures.Framework.UI.CatalogueMenu";
-        textureRevision = textureSearch && current!.GetType().Module.ModuleVersionId == MobileTextures.Supported
+        textureRevision = textureSearch && MobileTextures.Supports(current!.GetType().Module.ModuleVersionId)
             ? ++revision : 0;
         if (textureSearch || page is Page.Search or Page.Name)
         {

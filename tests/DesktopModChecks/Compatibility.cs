@@ -36,6 +36,35 @@ internal static class Compatibility
         }
 
         const string cp="Pathoschild.ContentPatcher";
+        const string sve="FlashShifter.SVECode", sveMain="FlashShifter.StardewValleyExpandedCP",
+            ftm="Esca.FarmTypeManager", cc="PeacefulEnd.CustomCompanions", space="spacechase0.SpaceCore";
+        Add(sve, "1.15.10");
+        check(Row(sve).DependencyWarning.Contains("FlashShifter.SVE-FTM"),"SVE code missing companion diagnosis");
+        Add(cp); Add(ftm);
+        Add(sveMain, "1.15.10", cp, json:"{}");
+        Add("FlashShifter.SVE-FTM", "1.15.10", ftm);
+        library.SetSelection(false);
+        library.SetEnabled(sve,true);
+        check(library.GetStates().All(s => s.Package.Enabled),"SVE code activates matching CP, FTM and installed loaders");
+        library.SetEnabled("FlashShifter.SVE-FTM",false);
+        library.ApplyBeforeGameStart();
+        check(!Row("FlashShifter.SVE-FTM").Selected,"no forced SVE reactivation on launch");
+        library=Open("rsv-set");
+        Add(cp); Add(cc); Add(ftm); Add(space);
+        Add("Rafseazz.RidgesideVillage","2.5.18",needs:new[]{cp,space});
+        Add("Rafseazz.RSVCP","2.5.18",cp,json:"{}");
+        Add("Rafseazz.RSVCC","2.5.17",cc,needs:new[]{space});
+        Add("Rafseazz.RSVFTM","2.5.17",ftm);
+        library.SetSelection(false);
+        library.SetEnabled("Rafseazz.RidgesideVillage",true);
+        check(library.GetStates().All(s => s.Package.Enabled),"RSV 2.5.18 activates matching 2.5.17 CC and FTM companions");
+        library=Open("sve-versions");
+        Add(sve, "1.15.10");
+        Add(sveMain, "1.15.11", cp,json:"{}");
+        library.SetSelection(false);
+        library.SetEnabled(sve,true);
+        check(!Row(sveMain).Selected && Row(sve).DependencyWarning.Contains("版本"), "do not pair mismatched SVE content");
+        library=Open("normal");
         Add(cp);
         library.SetEnabled(cp, false);
         Add("Test.Middle", needs: new[]{"pathoschild.contentpatcher"});

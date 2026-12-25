@@ -6,6 +6,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../../AssemblyPreparation/PreparedEntry.cs" Link="PreparedEntry.cs" />
+    <ProjectReference Include="../../../StarDuo.ModRuntime/StarDuo.ModRuntime.csproj" />
     <Compile Include="../../../packaging/smapi/ExpansionAssets.cs" Link="ExpansionAssets.cs" />
     <Compile Include="../../../packaging/smapi/RidgePanorama.cs" Link="RidgePanorama.cs" />
     <Compile Include="../../../packaging/smapi/ExpansionCompatibility.cs" Link="ExpansionCompatibility.cs" />

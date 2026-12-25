@@ -2,8 +2,8 @@ using Mono.Cecil;
 using Mono.Cecil.Cil;
 using StardewModdingAPI.Framework.ModLoading;
 
-if (args.Length != 4)
-    throw new ArgumentException("Expected the Steam DLL directory, SMAPI DLL directory, AlternativeTextures.dll and RidgesideVillage.dll.");
+if (args.Length is not (4 or 5))
+    throw new ArgumentException("Expected the Steam DLL directory, SMAPI DLL directory, AlternativeTextures.dll and RidgesideVillage.dll. Optionally add the 8.0.0 AlternativeTextures.dll.");
 
 using var resolver = new DefaultAssemblyResolver();
 resolver.AddSearchDirectory(args[0]);
@@ -32,24 +32,67 @@ ModuleDefinition RoundTrip(string file, string id, string version, Func<string, 
     return ModuleDefinition.ReadModule(new MemoryStream(buffer.ToArray()));
 }
 
-using var textures = RoundTrip(args[2], "PeacefulEnd.AlternativeTextures", "8.1.1", ExpansionCompatibility.PrepareTextures);
-var apply = textures.GetType("AlternativeTextures.Framework.Patches.StandardObjects.ResourceClumpPatch")
-    .Methods.Single(m => m.Name == "Apply");
-Check(apply.Body.Instructions.Count(i => i.OpCode == OpCodes.Ldtoken &&
-    i.Operand is TypeReference { FullName: "System.Nullable`1<System.Int32>" }) == 1, "ResourceClump nullable argument");
+void CheckTexturePatch(string file, string release)
+{
+    using var textures = RoundTrip(file, "PeacefulEnd.AlternativeTextures", release, ExpansionCompatibility.PrepareTextures);
+    var apply = textures.GetType("AlternativeTextures.Framework.Patches.StandardObjects.ResourceClumpPatch")
+        .Methods.Single(m => m.Name == "Apply");
+    Check(apply.Body.Instructions.Count(i => i.OpCode == OpCodes.Ldtoken &&
+        i.Operand is TypeReference { FullName: "System.Nullable`1<System.Int32>" }) == 1, "ResourceClump nullable argument");
 
-Check(textures.GetType("AlternativeTextures.Framework.UI.PaintBucketMenu").Methods.Single(m => m.Name == "draw")
-    .Body.Instructions.Count(i => i.Operand is MethodReference { Name: "Hint", DeclaringType.Name: "HostedTextureText" }) == 2,
-    "Keep the visible prompt and its sizing text in sync");
-var spray = textures.GetType("AlternativeTextures.Framework.UI.SprayCanMenu");
-Check(spray.Methods.Single(m => m.Name == "draw").Body.Instructions.Count(i =>
-    i.Operand is MethodReference { Name: "SprayLabel", DeclaringType.Name: "HostedTextureText" }) == 5,
-    "Spray picker labels");
-Check(HostedTextureText.ChineseSprayLabel("All") == "全选" && HostedTextureText.ChineseSprayLabel("unknown") == "unknown",
-    "Only known labels are translated");
-Check(textures.GetType("AlternativeTextures.AlternativeTextures").Fields.Any(f =>
-    f.Name == "_lastSprayCanTile" && f.FieldType.FullName == "Microsoft.Xna.Framework.Point" && !f.IsStatic && !f.IsInitOnly),
-    "Separate touch strokes on the same tile");
+    Check(textures.GetType("AlternativeTextures.Framework.UI.PaintBucketMenu").Methods.Single(m => m.Name == "draw")
+        .Body.Instructions.Count(i => i.Operand is MethodReference { Name: "Hint", DeclaringType.Name: "HostedTextureText" }) == 2,
+        "Keep the visible prompt and its sizing text in sync");
+    var spray = textures.GetType("AlternativeTextures.Framework.UI.SprayCanMenu");
+    Check(spray.Methods.Single(m => m.Name == "draw").Body.Instructions.Count(i =>
+        i.Operand is MethodReference { Name: "SprayLabel", DeclaringType.Name: "HostedTextureText" }) == 5,
+        "Spray picker labels");
+    Check(HostedTextureText.ChineseSprayLabel("All") == "全选" && HostedTextureText.ChineseSprayLabel("unknown") == "unknown",
+        "Only known labels are translated");
+    Check(textures.GetType("AlternativeTextures.AlternativeTextures").Fields.Any(f =>
+        f.Name == "_lastSprayCanTile" && f.FieldType.FullName == "Microsoft.Xna.Framework.Point" && !f.IsStatic && !f.IsInitOnly),
+        "Separate touch strokes on the same tile");
+    var main = textures.GetType("AlternativeTextures.AlternativeTextures");
+    var tools = textures.GetType("AlternativeTextures.Framework.Patches.Tools.ToolPatch");
+    foreach (string name in new[]{"LeftClickPaintBrush", "RightClickPaintBrush", "LeftClickSprayCan", "RightClickSprayCan"})
+        Check(main.Methods.Single(m => m.Name == name && !m.IsStatic).Parameters.Count == 3, "Touch binding " + name);
+    foreach (string name in new[]{"UsePaintBucket", "UseTextureCatalogue"})
+        Check(tools.Methods.Any(m => m.Name == name && m.IsStatic), "Tool binding " + name);
+    if (release == "8.0.0")
+    {
+        var factory = textures.GetType("AlternativeTextures.Framework.Patches.PatchTemplate");
+        foreach (string key in new[] { "PaintBucket", "Scissors", "PaintBrush", "SprayCan", "Catalogue" })
+        {
+            var create = factory.Methods.Single(m => m.Name == "Get" + key + "Tool" && m.IsStatic);
+            Check(create.Body.Instructions.Any(i => i.Operand as string == "AlternativeTextures." + key + "Flag"),
+                "8.0.0 tool marker " + key);
+        }
+    }
+    var attr = textures.ImportReference(typeof(StarDuo.ModRuntime.OriginalBodyAttribute).GetConstructor([typeof(string), typeof(string)])!);
+    var generated = textures.ImportReference(typeof(System.Runtime.CompilerServices.CompilerGeneratedAttribute).GetConstructor(Type.EmptyTypes)!);
+    foreach (var (typeName, names) in ExpansionCompatibility.TextureReversePatches)
+        foreach (var name in names)
+            PreparedEntry.Add(textures.GetType(typeName).Methods.Single(m => m.Name == name && m.IsStatic), attr, generated);
+    using var output = new MemoryStream();
+    textures.Write(output);
+    using var revised = ModuleDefinition.ReadModule(new MemoryStream(output.ToArray()));
+    foreach (var (typeName, names) in ExpansionCompatibility.TextureReversePatches)
+    {
+        var owner = revised.GetType(typeName);
+        foreach (var name in names)
+        {
+            var method = owner.Methods.Single(m => m.Name == name);
+            var marker = method.CustomAttributes.Single(a => a.AttributeType.FullName == typeof(StarDuo.ModRuntime.OriginalBodyAttribute).FullName);
+            Check(owner.Methods.Any(m => m.Name == (string)marker.ConstructorArguments[0].Value)
+                && owner.Fields.Any(f => f.Name == (string)marker.ConstructorArguments[1].Value), "Missing prepared entry for " + name);
+        }
+    }
+    Console.WriteLine("PASS Alternative Textures " + release + " reverse patch slots and mobile bindings");
+}
+
+CheckTexturePatch(args[2], "8.1.1");
+if (args.Length == 5) CheckTexturePatch(args[4], "8.0.0");
+
 // The macOS Steam distribution marks these managed libraries as x64. On
 // Apple silicon CoreCLR rejects the PE before the model checks can run.
 // Use an in-memory copy, keep the same assembly identity and MVID,
@@ -78,6 +121,17 @@ if (OperatingSystem.IsMacOS() && System.Runtime.InteropServices.RuntimeInformati
 AudioChecks.Run(Check);
 ExpansionTextChecks.Run(Check);
 RidgePanoramaChecks.Run(Check);
+
+// Both authors' packages contain the same DLL. Do not inject the 2.5.18
+// content token into the stock 2.5.17 configuration.
+using (var earlier = RoundTrip(args[3], "Rafseazz.RidgesideVillage", "2.5.17", ExpansionCompatibility.PrepareRidgeside))
+{
+    var quest = earlier.GetType("RidgesideVillage.Questing.QuestFactory").Methods.Single(m => m.Name == "GetRandomHandCraftedQuest");
+    Check(quest.Body.Instructions.Any(i => i.Operand is "Data/Quests") &&
+          !quest.Body.Instructions.Any(i => i.Operand is "data/quests"), "2.5.17 quest path");
+    Check(!earlier.GetType("RidgesideVillage.ModConfig").Fields.Any(f => f.Name == "PortraitStyle"), "Changed 2.5.17 config");
+    Console.WriteLine("PASS RSV 2.5.17 fixes quest path while preserving the original portrait config");
+}
 
 using var rsv = RoundTrip(args[3], "Rafseazz.RidgesideVillage", "2.5.18", ExpansionCompatibility.PrepareRidgeside);
 var quests = rsv.GetType("RidgesideVillage.Questing.QuestFactory").Methods.Single(m => m.Name == "GetRandomHandCraftedQuest");

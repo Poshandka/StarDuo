@@ -1,8 +1,8 @@
-# 在 Windows 上用 StarDuo 2.3.3 打包
+# 在 Windows 上用 StarDuo 2.3.4 打包
 
-安装 Windows Steam 版《星露谷物语》**1.6.15.24356**（Steam 构建 16826371）。Windows 10 和 Windows 11 x64（Intel 或 AMD）共用[同一份高性能离线助手](https://github.com/Poshandka/StarDuo/releases/download/v2.3.3/StarDuo-2.3.3-Windows-x64.zip)。助手会自动识别系统版本。打包在本机完成，无需 Mac、Xcode、Python 或 .NET SDK。
+安装 Windows Steam 版《星露谷物语》**1.6.15.24356**（Steam 构建 16826371）。Windows 10 和 Windows 11 x64（Intel 或 AMD）共用同一份 x64 离线助手。助手会自动识别系统版本。打包在本机完成，无需 Mac、Xcode、Python 或 .NET SDK。
 
-在 ZIP 所在的文件夹里打开 PowerShell，执行 `Get-FileHash .\StarDuo-2.3.3-Windows-x64.zip -Algorithm SHA256`。将结果与 GitHub 发布页中同名 ZIP 旁的 SHA-256 核对。若结果不一致，请停止解压并重新下载。
+在 ZIP 所在的文件夹里打开 PowerShell，执行 `Get-FileHash .\StarDuo-2.3.4-Windows-x64.zip -Algorithm SHA256`。将结果与随包校验文件或 GitHub 同一版本发布页的 SHA-256 核对。若结果不一致，请停止解压并重新下载。
 
 ## 用打包助手生成完整 IPA 或桌面版
 
@@ -14,10 +14,17 @@
 
 | 选择 | 成品 | 使用方法 |
 | --- | --- | --- |
-| 完整 IPA | `Stardew-2.3.3.ipa` | 内含游戏资源，需自行签名后安装到 iOS 或 iPadOS 18.0 及以上设备。 |
-| Windows 桌面版 | `Stardew-2.3.3-Windows-x64.zip` | 完整解压后双击 `Stardew\Stardew.exe`，保留旁边的文件。 |
+| 完整 IPA | `Stardew-2.3.4.ipa` | 内含游戏资源，需自行签名后安装到 iOS 或 iPadOS 18.0 及以上设备。 |
+| Windows 桌面版 | `Stardew-2.3.4-Windows-x64.zip` | 完整解压后双击 `Stardew\Stardew.exe`，保留旁边的文件。 |
 
 从源码制作的工具包如仅有 `Start-IPA.cmd`，双击它会通过系统的 .NET Framework 4.x 编译并打开同一个助手。若报告模板或校验错误，请重新完整解压同一版本的工具包，避免混用新旧文件。
+
+## 带上电脑里已安装的 Mod
+
+选好游戏后，点「PC Mod」查看游戏目录下的 `Mods`。只扫描已解压的 Mod，默认不带入。可以搜索、逐项勾选、全选可用项或清空。缺少前置、清单冲突、入口无效的条目会列出原因。补齐文件后点「重新扫描」。清单通过的代码 Mod 仍需在游戏中验证。
+
+- 勾选内容包会一起选中所需前置。取消某个前置时也会取消依赖它的项目。已有同名内置前置时，如需电脑里的版本和配置，请先取消对应的内置选项。星露谷扩展和里奇赛德村请各自使用同一发行包里的全部组件，另备所需的 Farm Type Manager 和 Custom Companions。
+- 只在本机打包。新 Mod 连同原有配置一起带入，成品可能含个人设置，请勿分发。首次导入后到游戏「Mod 管理」勾选启用。更新时请沿用原签名和应用标识覆盖安装，保留应用文稿，不要卸载或清空。已安装的同 ID 版本、配置和勾选状态以设备为准。要主动升级已有 Mod，请用「导入/更新」。电脑存档不随助手自动迁移。
 
 ## 用命令行生成完整 IPA（可选）
 
@@ -27,13 +34,22 @@
 .\starduo.cmd "D:\SteamLibrary\steamapps\common\Stardew Valley"
 ```
 
-成品在工具包内的 **output\Stardew-2.3.3.ipa**。重复运行会保留上次的文件，依次生成 `Stardew-2.3.3 (2).ipa`、`Stardew-2.3.3 (3).ipa`。可以在命令末尾加 `--output "D:\Output\Farm.ipa"` 指定一个新的文件名。
+成品在工具包内的 **output\Stardew-2.3.4.ipa**。重复运行会保留上次的文件，依次生成 `Stardew-2.3.4 (2).ipa`、`Stardew-2.3.4 (3).ipa`。可以在命令末尾加 `--output "D:\Output\Farm.ipa"` 指定一个新的文件名。
 
 工具包自带 x64 运行环境和对应的 iOS 模板。这个步骤可以断网完成，无需安装 .NET、Xcode 或连接 Mac。工具核对游戏程序、素材和成品，成功后显示完整路径和 SHA-256。用自己的签名方式安装到 iPhone 或 iPad，最低系统版本为 18.0。
 
-如果提示游戏版本或素材不匹配，请检查 Steam 里的游戏版本，再使用「验证游戏文件的完整性」。额外放入 Content 的非游戏文件也会影响校验。存档和个人 Mod 文件夹由玩家自己保管，游戏内可以再导入兼容 Mod。
+如果提示游戏版本不匹配，请先核对 Steam 版本。有「游戏素材检查」功能的图形助手在生成 IPA 和 Windows 桌面版时都会自动列出 `Content` 里的异常文件。命令行仍使用原有校验提示。
 
-工具包会从你的 Steam 游戏生成副屏百科、桌面图标和存档读写组件。这些内容只进入你自己生成的 IPA。想从源码重建离线工具包时可参考 [Mac 构建指南](https://github.com/Poshandka/StarDuo/blob/v2.3.3/docs/BUILD.zh-CN.md)。
+| 检查结果 | 建议操作 |
+| --- | --- |
+| 缺失、大小或内容不符 | 先备份替换过的素材，再到 Steam 的「属性 → 已安装文件」中验证游戏文件的完整性。 |
+| 多余 | 将确认属于自己的备份或自定义文件移到游戏目录以外，不能只改后缀。Steam 验证可能保留这些文件。 |
+| 路径大小写不同 | 按清单将文件或文件夹先改为临时名称，再改成箭头右侧的原版名称。 |
+| 无法读取、不支持的链接 | 关闭占用文件的程序，核对权限，使用已下载到本机的真实文件夹。 |
+
+可以复制清单或打开游戏目录。所有路径都相对于 `Content`，检查不上传、移动或删除游戏文件。处理后点「重新检查」，通过后点生成按钮。复查不自动生成成品。助手的「一键补齐」只处理助手组件和前置 Mod。无需清空存档或 `Mods` 文件夹。
+
+工具包会从你的 Steam 游戏生成副屏百科、桌面图标和存档读写组件。这些内容只进入你自己生成的 IPA。想从源码重建离线工具包时可参考 [Mac 构建指南](https://github.com/Poshandka/StarDuo/blob/main/docs/BUILD.zh-CN.md)。
 
 ### 可选的内置前置 Mod
 
@@ -53,14 +69,14 @@
 
 打开一次 Stardew，在「文件 → 我的 iPhone 或我的 iPad → Stardew」即可看到两个文件夹。将整个农场文件夹复制到 `Saves`，再从游戏标题页点「加载」。将 Mod ZIP 或解压后的文件夹复制到 `Mods`，回到 App 即会自动导入。在模组管理中勾选后，下次启动游戏时加载。
 
-- 启动游戏前打开「Mod管理 → 导入/更新」。可以选 ZIP 或解压后的 Mod 文件夹，也可以打开上级目录，勾选多个包后导入。更新时仅替换相同标识、版本号明确更高的正式版本，保留勾选状态和根目录的 `config.json`。通过「文件」自动导入时会跳过已装的 Mod。请另行备份自定义文件。[更新详情](https://github.com/Poshandka/StarDuo/blob/v2.3.3/README.md#mod-update)
+- 启动游戏前打开「Mod管理 → 导入/更新」。可以选 ZIP 或解压后的 Mod 文件夹，也可以打开上级目录，勾选多个包后导入。更新时仅替换相同标识、版本号明确更高的正式版本，保留勾选状态和根目录的 `config.json`。通过「文件」自动导入时会跳过已装的 Mod。请另行备份自定义文件。[更新详情](https://github.com/Poshandka/StarDuo/blob/main/README.md#mod-update)
 - 在「存档中心」点「导入农场文件夹」，进入 `角色名_数字` 目录后点「打开」。如果只传了两个文件，点「从存档文件导入」，同时勾选主存档和 `SaveGameInfo`。传来的是 ZIP 时先解压。导入成功后，从游戏标题页点「加载」。
 
 ## Windows 10 x64 提示 CET 错误
 
 通用包内的 `StarDuo Builder.exe` 和 `starduo.cmd` 自动使用适合当前系统的启动程序。请不要单独双击 `tools` 内的程序。
 
-如果旧工具包启动时报 `Your Windows doesn't fully support CET`，请在新的可写目录完整解压上面的 2.3.3 通用包，在该目录打开 PowerShell，先运行 `.\starduo.cmd --help`。看到 `Usage` 后，再运行上面的 Steam 目录命令。
+如果旧工具包启动时报 `Your Windows doesn't fully support CET`，请在新的可写目录完整解压上面的 2.3.4 通用包，在该目录打开 PowerShell，先运行 `.\starduo.cmd --help`。看到 `Usage` 后，再运行上面的 Steam 目录命令。
 
 Windows 10 启动程序采用微软提供的应用级 CET 选项。与常规程序相比，IPA 打包器少一层硬件栈保护，作用范围仅限本地进程。具体兼容性仍取决于 Windows 10 的系统构建号。[微软的 CET 兼容说明](https://learn.microsoft.com/en-us/dotnet/core/compatibility/interop/9.0/cet-support)
 
@@ -68,7 +84,7 @@ Windows 10 启动程序采用微软提供的应用级 CET 选项。与常规程�
 
 ## 用命令行生成 Windows 桌面版（可选）
 
-在源码目录或离线工具包内运行以下命令。源码会从固定来源获取构建工具，离线工具包已备好这些组件。完成后解压整个 `output\Stardew-2.3.3-Windows-x64.zip`，双击 `Stardew\Stardew.exe`。
+在源码目录或离线工具包内运行以下命令。源码会从固定来源获取构建工具，离线工具包已备好这些组件。完成后解压整个 `output\Stardew-2.3.4-Windows-x64.zip`，双击 `Stardew\Stardew.exe`。
 
 ```powershell
 .\starduo.cmd --desktop "D:\SteamLibrary\steamapps\common\Stardew Valley"
@@ -80,7 +96,7 @@ Windows 10 启动程序采用微软提供的应用级 CET 选项。与常规程�
 
 ## iOS 的 BCL 预编译档
 
-在 Mac 上运行 `python3 starduo.py "/你的/Steam/游戏目录" --windows-kit --aot-profile bcl` 可以重新生成工具包。把新工具包交给 Windows 用户后，原有的一条命令继续有效。已有工具包的原生宿主在 Mac 生成时就选定了档位。2.3.3 离线套件默认使用 `bcl`，需要旧编译配置时可显式传入 `--aot-profile game`。`bcl` 对公开预编译模块启用 LLVM，并额外预编译 `System.Linq` 和 `System.Collections`，两档都保留用户游戏和 Mod 的解释执行。完整 `all` 档仅用于 Mac 上为自己构建的 IPA。
+在 Mac 上运行 `python3 starduo.py "/你的/Steam/游戏目录" --windows-kit --aot-profile bcl` 可以重新生成工具包。把新工具包交给 Windows 用户后，原有的一条命令继续有效。已有工具包的原生宿主在 Mac 生成时就选定了档位。2.3.4 离线套件默认使用 `bcl`，需要旧编译配置时可显式传入 `--aot-profile game`。`bcl` 对公开预编译模块启用 LLVM，并额外预编译 `System.Linq` 和 `System.Collections`，两档都保留用户游戏和 Mod 的解释执行。完整 `all` 档仅用于 Mac 上为自己构建的 IPA。
 
 ## iOS 图标与双平台模板
 

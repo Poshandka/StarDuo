@@ -253,12 +253,12 @@ internal sealed class MobileWorld
             // A texture tool targets the touched pixels directly. Never turn that
             // tap into a chest action, harvest, tool swap or queued movement.
             if (name != "world.drag" && WorldInput && Game1.player.CurrentTool is GenericTool tool &&
-                MobileTextures.Owns(tool))
+                MobileTextures.TryResolve(tool, out var textureAction))
             {
                 CancelPointerWalk();
                 if (Game1.activeClickableMenu == null && !Game1.dialogueUp && !Game1.freezeControls &&
                     Game1.player.CanMove && !Game1.player.UsingTool && !Game1.player.isEating && MapTile(TileAt(point)))
-                    MobileTextures.Use(tool, (int)point.X, (int)point.Y, name == "world.hold");
+                    MobileTextures.Use(tool, textureAction, (int)point.X, (int)point.Y, name == "world.hold");
                 return true;
             }
 #endif

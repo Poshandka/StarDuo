@@ -1,6 +1,7 @@
 """Build the redistributable Windows x64 tools and their matching device template."""
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,24 @@ from package_full_ipa import checked_member, digest, local_prefixes
 from starduo import deliver
 from scripts.build_identity import STAMP, release, validate_identity, validate_info
 from scripts.public_inputs import FRAMEWORK_NOTICES
+
+
+def verify_content_index(gui):
+    """The GUI's diagnostic list must describe the same tree as both packagers."""
+    catalog = json.loads((gui.parent/'windows-steam.json').read_text())
+    hashes = {}
+    for line in (gui/'SteamContent.txt').read_text(encoding='utf-8').splitlines():
+        checksum, size, name = line.split(' ', 2)
+        if (not size.isdecimal() or len(checksum) != 64 or name in hashes
+                or '\\' in name or any(not p or p.startswith('.') for p in name.split('/'))):
+            raise ValueError('Invalid Windows Steam Content index.')
+        hashes[name] = checksum
+    digest = hashlib.sha256()
+    for name in sorted(hashes):
+        digest.update(('Content/' + name + '\0' + hashes[name] + '\n').encode())
+    if (len(hashes) != catalog['contentFiles'] or digest.hexdigest() != catalog['contentSHA256']
+            or len({name.lower() for name in hashes}) != len(hashes)):
+        raise ValueError('Windows GUI content index does not match the Steam catalog.')
 
 
 def verify_template(template, paths):
@@ -58,7 +77,6 @@ def verify_template(template, paths):
 def template_properties(template):
     # Pin the exact binary plist whose effective iPad declarations we validated.
     # The portable host never rewrites it, including during Mac catalog conversion.
-    import hashlib
     with zipfile.ZipFile(template) as z:
         meta = json.loads(z.read('starduo-template.json'))
         validate_identity(meta.get('buildIdentity'), 'template')
@@ -81,6 +99,8 @@ def require_x64(path):
 
 def build_kit(template, output, work, dotnet, local_paths=(), *, windows10_compat=False):
     work.mkdir(parents=True, exist_ok=True)
+    gui = ROOT/'packaging/windows-gui'
+    verify_content_index(gui)
     identity = verify_template(template, [work, dotnet.parent, *local_paths])
     pins = template_properties(template)
     # Both apphosts reference the same StarDuo.Builder.dll. Keep CET on Windows 11.
@@ -107,9 +127,12 @@ def build_kit(template, output, work, dotnet, local_paths=(), *, windows10_compa
     with zipfile.ZipFile(stage, 'x', zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         archive.write(template, 'ios-host.zip', zipfile.ZIP_STORED)
         archive.writestr('starduo.cmd', (ROOT/'starduo.cmd').read_text().replace('\n', '\r\n').encode('ascii'))
-        gui = ROOT/'packaging/windows-gui'
         archive.writestr('Start-IPA.cmd', (gui/'Start-IPA.cmd').read_text().replace('\n', '\r\n').encode('ascii'))
         archive.write(gui/'StarDuoGui.cs', 'tools/StarDuoGui.cs')
+        archive.write(gui/'PcMods.cs', 'tools/PcMods.cs')
+        archive.write(ROOT/'scripts/pc_mods.py', 'tools/pc_mods.py')
+        archive.write(gui/'SteamContent.cs', 'tools/SteamContent.cs')
+        archive.write(gui/'SteamContent.txt', 'tools/SteamContent.txt')
         archive.write(gui/'KitRepair.cs', 'tools/KitRepair.cs')
         archive.write(gui/'BuilderUpdate.cs', 'tools/BuilderUpdate.cs')
         archive.write(compatible/'StarDuo.Builder.exe', 'tools/StarDuo.Builder.Win10.exe')

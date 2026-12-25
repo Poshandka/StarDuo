@@ -93,6 +93,23 @@ public sealed record ModCatalogEntry(ModState State, string Name, ModRuntimeView
             report.Add("配套内容 " + companion.Id + "：" + (note.Length > 0 ? note : "已启用 " + pack!.Version));
             if (note.Length > 0) warnings.Add(companion.Id + "（" + note + "）");
         }
+        if (ExpansionSet.For(package) is { } set)
+        {
+            foreach (var part in set)
+            {
+                if (part.Matches(package) || ModDiagnosticView.RequiredIDs(package).Contains(part.Id, StringComparer.OrdinalIgnoreCase))
+                    continue;
+                var other = installed(part.Id);
+                var note = other == null ? "缺少配套组件，请导入同一完整发行包"
+                    : other.PendingDelete ? "待删除"
+                    : !ExpansionSet.Paired(set, package, part, other) ? "配套版本或前置不符，请核对完整包"
+                    : !other.Enabled ? "已停用，重新勾选扩展可一起启用" : "";
+                if (note.Length == 0) continue;
+                names.Add(part.Id);
+                report.Add("配套组件 " + part.Id + "：" + note);
+                warnings.Add(part.Id + "（" + note + "）");
+            }
+        }
         foreach (string id in ModDiagnosticView.RequiredIDs(package))
         {
             var dependency = installed(id);

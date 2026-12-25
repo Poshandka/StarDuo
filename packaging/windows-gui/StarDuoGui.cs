@@ -2,6 +2,7 @@
 // The offline kit's builder remains authoritative for all Steam and archive checks.
 using System;
 using System.ComponentModel;
+using System.Linq;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -124,12 +125,12 @@ internal static class PackageJob
 
     internal static bool HasGame(string path)
     {
-        return File.Exists(Path.Combine(path, "Stardew Valley.dll"))
-            && File.Exists(Path.Combine(path, "Content", "Maps", "Farm.xnb"));
+        // Farm.xnb may itself be missing. Let the content inspector explain it.
+        return File.Exists(Path.Combine(path, "Stardew Valley.dll"));
     }
 
     // Windows argv uses backslashes before a closing quote as escapes.
-    private static string Quote(string path)
+    internal static string Quote(string path)
     {
         if (path.Contains("\"")) throw new ArgumentException("文件夹路径不能包含双引号。");
         return "\"" + path + new string('\\', path.Length - path.TrimEnd('\\').Length) + "\"";
@@ -187,6 +188,7 @@ internal static class PackageJob
         if (desktop && output.StartsWith(toolset + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("请在工具包的 desktop 文件夹外保存 ZIP。");
 
+        SteamContent.Check(game, false, status);
         status(desktop ? "正在核对 Windows 离线工具…" : "正在核对 iOS 组件和游戏版本…");
         // The desktop script prints the final path to a pipe, which may be outside the system code page.
         string args = (desktop ? "-I -B -X utf8 " + Quote(script) + " --desktop " : "")
@@ -202,9 +204,12 @@ internal static class PackageJob
         {
             // Drain both pipes concurrently even when a child tool reports a long error.
             var stderr = process.StandardError.ReadToEndAsync();
+            bool checkingResources = false;
             string line;
             while ((line = process.StandardOutput.ReadLine()) != null)
             {
+                checkingResources = line.StartsWith("Copying and checking") ||
+                    line.StartsWith("Checking the Steam game");
                 if (line.StartsWith("Downloading ")) status("正在下载并校验前置 Mod…");
                 else if (line.StartsWith("Checking the Steam game")) status("正在校验游戏文件并制作桌面版…");
                 else if (line.StartsWith("Verified the iOS template")) status("正在准备游戏程序…");
@@ -216,6 +221,13 @@ internal static class PackageJob
             string details = stderr.GetAwaiter().GetResult().Trim();
             if (process.ExitCode != 0)
             {
+                // Includes same-length edits, which only the backend's SHA-256
+                // check can detect on the fast path. Keep unrelated errors intact.
+                if (checkingResources || details.Contains("Steam Content") ||
+                    details.Contains("Steam file verification failed") || details.Contains("game resources") ||
+                    details.IndexOf(Path.Combine(game, "Content") + Path.DirectorySeparatorChar,
+                        StringComparison.OrdinalIgnoreCase) >= 0)
+                    SteamContent.Check(game, true, status);
                 if (details.Length > 1400) details = details.Substring(details.Length - 1400);
                 throw new IOException(Hint(details) + "\n\n退出码 " + process.ExitCode + "\n" + details);
             }
@@ -226,7 +238,7 @@ internal static class PackageJob
     }
 }
 
-internal sealed class Packager : Form
+internal sealed partial class Packager : Form
 {
     [DllImport("user32.dll")] private static extern bool SetProcessDPIAware();
 
@@ -277,7 +289,7 @@ internal sealed class Packager : Form
     private string[] damaged = new string[0], frameworkState;
     private bool initialized, settingChecks, haveSelection;
     private string checkError;
-    private enum Work { Check, Prepare, Build }
+    private enum Work { Check, Prepare, Build, RecheckContent }
     private Work current;
     private readonly float scale;
     private readonly Font body, heading, action, small;
@@ -328,7 +340,10 @@ internal sealed class Packager : Form
         windows.Click += (s, e) => SelectProduct(true);
         Put(note, "", 56, 222, 608, 38).TextAlign = ContentAlignment.MiddleCenter;
         AddPath(game, "Steam 游戏文件夹", 310);
-        Put(pathHint, "可拖入 Stardew Valley 文件夹", 288, 278, 376, 26).TextAlign = ContentAlignment.MiddleRight;
+        Put(pathHint, "可拖入 Stardew Valley 文件夹", 274, 277, 210, 26).TextAlign = ContentAlignment.MiddleRight;
+        Put(pcButton, "PC Mod  0/0", 492, 269, 172, 36).Skin = images["wood"];
+        pcButton.Font = small;
+        pcButton.Click += (s, e) => ChoosePcMods();
         AddPath(target, "保存到", 396);
         tips.SetToolTip(target, "同名文件会自动编号");
         target.Text = Path.Combine(kit, "output");
@@ -356,6 +371,7 @@ internal sealed class Packager : Form
                 if (settingChecks) return;
                 SaveSelection();
                 ResetResult();
+                ScanMods(false);
             };
         }
 
@@ -450,6 +466,7 @@ internal sealed class Packager : Form
         Put(input, "", 69, y + 10, 474, 24);
         var choose = Put(new PixelButton(), "选择", 568, y, 96, 40);
         input.TextChanged += (sender, e) => {
+            if (input == game) ScanMods(true);
             choose.Text = String.IsNullOrWhiteSpace(input.Text) ? "选择" : "更改";
             ResetResult();
         };
@@ -649,6 +666,7 @@ internal sealed class Packager : Form
             ++chosen;
             if (ready && frameworkState[i] != "ready") ++missing;
         }
+        SetPcButton();
         release.Enabled = !busy && !String.IsNullOrEmpty(release.VersionText);
         pathHint.Visible = String.IsNullOrWhiteSpace(game.Text);
         environmentReady = ready && missing == 0 && !(busy && current == Work.Check);
@@ -682,7 +700,7 @@ internal sealed class Packager : Form
         tips.SetToolTip(prepare, damaged.Length != 0 ? "从已下载的同版本 ZIP 恢复缺少或损坏的组件。"
             : "联网下载并校验已选缺件，保留其他已缓存的 Mod。");
         prepare.Enabled = !busy && needsRepair;
-        build.Enabled = ready && !busy && game.Text.Trim().Length != 0 && target.Text.Trim().Length != 0;
+        build.Enabled = !modScanning && (scanFailure.Length == 0 || picked.Count == 0) && ready && !busy && game.Text.Trim().Length != 0 && target.Text.Trim().Length != 0;
         reveal.Visible = product != null && !busy;
         progress.Visible = busy;
         bool idle = !busy && product == null && String.IsNullOrEmpty(status.Text);
@@ -690,7 +708,7 @@ internal sealed class Packager : Form
         status.Visible = !idle;
         status.Bounds = busy || product != null ? Box(56, 565, 396, 28) : Box(56, 583, 396, 28);
         Invalidate(Box(56, 510, 22, 100));
-        build.Text = busy ? current == Work.Check ? "正在检测…" : current == Work.Prepare ? "正在补齐…" : "正在打包…"
+        build.Text = busy ? current == Work.Check || current == Work.RecheckContent ? "正在检测…" : current == Work.Prepare ? "正在补齐…" : "正在打包…"
                           : product != null ? "再次生成" : desktop ? "生成桌面版" : "生成完整 IPA";
         build.Glyph = product == null ? null : images["check"];
         build.Invalidate();
@@ -701,7 +719,7 @@ internal sealed class Packager : Form
         internal Work Action;
         internal bool Desktop;
         internal string Game, Output, Selection, Archive;
-        internal string[] Damaged, State;
+        internal string[] Damaged, State, LocalMods;
         internal string Product;
     }
 
@@ -720,6 +738,8 @@ internal sealed class Packager : Form
                 archive = dialog.FileName;
             }
         }
+        ++modGeneration;
+        modScanning = false;
         current = action;
         checkError = null;
         product = null;
@@ -727,7 +747,7 @@ internal sealed class Packager : Form
             ? "正在检查所需组件…" : "正在检查文件夹…";
         worker.RunWorkerAsync(new Request {
             Action = action, Desktop = desktop, Game = game.Text,
-            Output = target.Text, Selection = SelectedKeys(), Archive = archive
+            Output = target.Text, Selection = SelectedKeys(), Archive = archive, LocalMods = picked.ToArray()
         });
         UpdateControls();
     }
@@ -736,6 +756,11 @@ internal sealed class Packager : Form
     {
         var job = (Request)e.Argument;
         e.Result = job;
+        if (job.Action == Work.RecheckContent)
+        {
+            SteamContent.Check(PackageJob.Folder(job.Game), true, text => worker.ReportProgress(0, text));
+            return;
+        }
         if (job.Archive != null)
         {
             worker.ReportProgress(0, "正在从原始 ZIP 恢复工具…");
@@ -745,8 +770,8 @@ internal sealed class Packager : Form
         if (job.Damaged.Length != 0) return;
         if (job.Action == Work.Build)
         {
-            job.Product = PackageJob.Build(kit, job.Game, job.Output, text => worker.ReportProgress(0, text),
-                job.Desktop, job.Selection);
+            job.Product = PcMods.Build(kit, job.Game, job.Output, text => worker.ReportProgress(0, text),
+                job.Desktop, job.Selection, job.LocalMods);
             return;
         }
         if (job.Action == Work.Prepare && job.Selection != "none")
@@ -768,16 +793,25 @@ internal sealed class Packager : Form
                 checkError = e.Error.Message;
                 status.Text = "请完整解压工具包，再重新检测。";
             }
-            else status.Text = "未完成，请检查提示后重试。";
+            else status.Text = e.Error is SteamContentError ? "游戏素材未通过检查，请按清单处理。" : "未完成，请检查提示后重试。";
             UpdateControls();
-            if (current != Work.Check)
+            var mismatch = e.Error as SteamContentError;
+            if (mismatch != null) ShowContentIssues(mismatch);
+            else if (current != Work.Check)
             {
-                MessageBox.Show(this, e.Error.Message, current == Work.Build ? "打包未完成" : "补齐未完成",
+                MessageBox.Show(this, e.Error.Message, current == Work.RecheckContent ? "素材检查未完成" :
+                    current == Work.Build ? "打包未完成" : "补齐未完成",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             return;
         }
         var job = (Request)e.Result;
+        if (job.Action == Work.RecheckContent)
+        {
+            status.Text = "素材检查通过，可以重新生成。";
+            UpdateControls();
+            return;
+        }
         damaged = job.Damaged;
         if (damaged.Length > 0)
         {
@@ -800,8 +834,55 @@ internal sealed class Packager : Form
                 haveSelection = true;
             }
             status.Text = "";
+            ScanMods(false);
         }
         UpdateControls();
+    }
+
+    private void ShowContentIssues(SteamContentError issue)
+    {
+        using (var dialog = new Form {
+            Text = "StarDuo  ·  游戏素材检查", BackColor = Paper, ForeColor = Ink, Font = body,
+            StartPosition = FormStartPosition.CenterParent, ShowInTaskbar = false, MinimizeBox = false,
+            AutoScaleMode = AutoScaleMode.None, ClientSize = new Size(Px(682), Px(480))
+        })
+        {
+            dialog.MinimumSize = dialog.Size;
+            var title = new Label { Text = issue.Message, Bounds = Box(20, 16, 646, 30), Font = action };
+            var note = new Label { Text = "以下路径相对于 Content。助手未改动游戏文件。",
+                Bounds = Box(20, 51, 646, 28), UseMnemonic = false };
+            var list = new TextBox {
+                Text = issue.Details, Multiline = true, ReadOnly = true, WordWrap = true,
+                ScrollBars = ScrollBars.Vertical, BackColor = Field, ForeColor = Ink, MaxLength = 0,
+                Bounds = Box(20, 87, 642, 312), AccessibleName = "异常文件与处理方法",
+                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right
+            };
+            var copy = new PixelButton { Text = "复制清单", Bounds = Box(20, 418, 134, 42), Font = heading,
+                Skin = images["wood"], Anchor = AnchorStyles.Left | AnchorStyles.Bottom };
+            copy.Click += (s, e) => {
+                try { Clipboard.SetText(issue.Details); copy.Text = "已复制"; }
+                catch (ExternalException) { list.Focus(); list.SelectAll(); copy.Text = "按 Ctrl+C 复制"; }
+            };
+            var browse = new PixelButton { Text = "打开游戏目录", Bounds = Box(166, 418, 144, 42), Font = heading,
+                Skin = images["wood"], Anchor = AnchorStyles.Left | AnchorStyles.Bottom };
+            browse.Click += (s, e) => {
+                try
+                {
+                    Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(
+                        Environment.SpecialFolder.Windows), "explorer.exe"), "\"" +
+                        Path.GetDirectoryName(issue.Folder) + "\"") { UseShellExecute = false });
+                }
+                catch (Win32Exception ex) { MessageBox.Show(dialog, ex.Message, "无法打开游戏目录"); }
+            };
+            var retry = new PixelButton { Text = "重新检查", Bounds = Box(392, 418, 144, 42), Font = heading,
+                Skin = images["go"], ForeColor = Color.White, DialogResult = DialogResult.Retry, Anchor = AnchorStyles.Right | AnchorStyles.Bottom };
+            var close = new PixelButton { Text = "关闭", Bounds = Box(548, 418, 114, 42), Font = heading,
+                Skin = images["wood"], DialogResult = DialogResult.Cancel, Anchor = AnchorStyles.Right | AnchorStyles.Bottom };
+            dialog.Controls.AddRange(new Control[] { title, note, list, copy, browse, retry, close });
+            dialog.CancelButton = close;
+            dialog.Shown += (s, e) => { list.Select(0, 0); list.ScrollToCaret(); retry.Focus(); };
+            if (dialog.ShowDialog(this) == DialogResult.Retry) Begin(Work.RecheckContent);
+        }
     }
 
     private void Reveal()

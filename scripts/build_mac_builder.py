@@ -160,6 +160,7 @@ def build(output, offline):
             shutil.copyfile(archive,directory/archive.name)
         (directory/'index.json').write_bytes(index)
         info['OfflineKitIndexSHA256'] = hashlib.sha256(index).hexdigest()
+        shutil.copyfile(ROOT/'scripts/pc_mods.py', resources/'pc_mods.py')
         shutil.copyfile(GUI/'offline.py', resources/'offline.py')
         (app / 'Contents/Info.plist').write_bytes(plistlib.dumps(info))
         icons = work / 'Builder.iconset'
@@ -170,7 +171,7 @@ def build(output, offline):
         for arch in archs:
             subprocess.run(['xcrun', 'swiftc', '-parse-as-library', '-swift-version', '5', '-O',
                             '-target', arch+'-apple-macos15.0', '-file-prefix-map', str(ROOT)+'=/src',
-                            GUI/'Environment.swift', GUI/'OfflineKit.swift', GUI/'BuilderUpdate.swift', GUI/'Builder.swift', '-o', work/arch], check=True)
+                            GUI/'Environment.swift', GUI/'OfflineKit.swift', GUI/'BuilderUpdate.swift', GUI/'PCMods.swift', GUI/'Builder.swift', '-o', work/arch], check=True)
         subprocess.run(['xcrun', 'lipo', '-create', *(work/a for a in archs), '-output',
                         executables/'StarDuoBuilder'], check=True)
         normalize_modes(app)

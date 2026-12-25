@@ -1,15 +1,15 @@
 # 换肤与里奇赛德村回归
 
-使用本地 Steam 游戏程序集、SMAPI 4.5.2 及两份原始 Mod DLL。测试用 Mono.Cecil 读取、在内存里改写后再读回，不启动 Mod 或写入输入目录。输出和日志放在仓库外。Apple 芯片的 Mac 如遇标为 x64 的纯托管 GameData，测试会在内存里按 AnyCPU 加载它，并核对 MVID。Steam 目录和打包产物保持原样。
+使用本地 Steam 游戏程序集、SMAPI 4.5.2 及本机的原始 Mod DLL。测试用 Mono.Cecil 读取、在内存里改写后再读回，不启动 Mod 或写入输入目录。输出和日志放在仓库外。Apple 芯片的 Mac 如遇标为 x64 的纯托管 GameData，测试会在内存里按 AnyCPU 加载它，并核对 MVID。Steam 目录和打包产物保持原样。
 
 - `GAME` 和 `SMAPI` 分别指向游戏与 SMAPI 程序集目录。
-- `AT_DLL` 为 Alternative Textures 8.1.1 的 AlternativeTextures.dll。
-- `RSV_DLL` 为 Ridgeside Village 2.5.18 旧开发包的 RidgesideVillage.dll。具体 MVID 见 ExpansionCompatibility.cs。已修正的作者重编译版本不应命中。
+- `AT_DLL` 为 Alternative Textures 8.1.1 的 AlternativeTextures.dll。第 5 个参数可额外传入 8.0.0 原包 DLL，以核对反向补丁入口和旧版工具标记。
+- `RSV_DLL` 为 Ridgeside Village 2.5.17 原包或含相同 DLL 的 2.5.18 开发包中的 RidgesideVillage.dll。两种清单均检查任务资源路径，只有 2.5.18 增补头像选项。具体 MVID 见 ExpansionCompatibility.cs。已修正的作者重编译版本不应命中。
 - `WORK` 为测试专用输出目录。
 
 ```sh
 dotnet build tests/ModCompatibilityMatrix/ExpansionChecks -c Release --artifacts-path "$WORK"
-dotnet "$WORK/bin/ExpansionChecks/release/ExpansionChecks.dll" "$GAME" "$SMAPI" "$AT_DLL" "$RSV_DLL"
+dotnet "$WORK/bin/ExpansionChecks/release/ExpansionChecks.dll" "$GAME" "$SMAPI" "$AT_DLL" "$RSV_DLL" ${AT800_DLL:+"$AT800_DLL"}
 ```
 
 检查错误 ID、版本、MVID、重复改写、ResourceClump 的参数类型、任务资源路径和头像配置读取。游戏内回归另用独立存档执行以下步骤。
