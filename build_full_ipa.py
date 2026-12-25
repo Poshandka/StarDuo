@@ -163,6 +163,10 @@ def main():
         game_runtime = runtime / 'GameRuntime'
         game_runtime.mkdir(parents=True)
         shutil.copytree(runtime_source/'GameRuntime/smapi-internal', game_runtime/'smapi-internal')
+        tmx = runtime_source/'GameRuntime/smapi-internal/TMXTile.dll'
+        if tmx.is_file() and os.environ.get('STARDUO_STOCK_TMX') != '1':
+            run('prepare-tmx-static-lookup', [dotnet, preparation, 'tmx-lookup', tmx,
+                game_runtime/'smapi-internal/TMXTile.dll'])
         smapi_input = inputs/'StardewModdingAPI.dll'
         shutil.copy2(runtime_source/'GameRuntime/StardewModdingAPI.dll', smapi_input)
         run('prepare-smapi-content-hooks', [dotnet, preparation, 'smapi-hooks', smapi_input,

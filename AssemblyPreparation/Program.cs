@@ -8,9 +8,9 @@ using Attr = Mono.Cecil.MethodAttributes;
 
 bool portableTiles = args.Length == 3 && args[0] == "portable-tile-hooks";
 if (portableTiles) args[0] = "render-hooks";
-if (args.Length != 3 || args[0] is not ("instrument" or "data-hooks" or "render-hooks" or "xml-hooks" or "smapi-hooks" or "harmony" or "audit" or "dump" or "public-key" or "prepared-xml" or "source-symbols"))
+if (args.Length != 3 || args[0] is not ("instrument" or "data-hooks" or "render-hooks" or "xml-hooks" or "smapi-hooks" or "tmx-lookup" or "harmony" or "audit" or "dump" or "public-key" or "prepared-xml" or "source-symbols"))
 {
-    Console.Error.WriteLine("Usage: AssemblyPreparation instrument|data-hooks|render-hooks|xml-hooks|smapi-hooks|harmony|source-symbols <input assembly> <output file> | audit <game assembly> <framework assembly>");
+    Console.Error.WriteLine("Usage: AssemblyPreparation instrument|data-hooks|render-hooks|xml-hooks|smapi-hooks|tmx-lookup|harmony|source-symbols <input assembly> <output file> | audit <game assembly> <framework assembly>");
     return 64;
 }
 var source = Path.GetFullPath(args[1]);
@@ -31,6 +31,11 @@ resolver.AddSearchDirectory(Path.Combine(Path.GetDirectoryName(source)!, "smapi-
 using var assembly = AssemblyDefinition.ReadAssembly(source, new ReaderParameters { AssemblyResolver = resolver });
 var module = assembly.MainModule;
 if (portableTiles && assembly.Name.Name != "xTile") throw new ArgumentException("Expected xTile input.");
+if (args[0] == "tmx-lookup")
+{
+    Console.WriteLine(JsonSerializer.Serialize(new { StaticTmxLookup = TmxLookup.Prepare(source, target, assembly) }));
+    return 0;
+}
 if(args[0]=="prepared-xml")
 {
     int count=0;

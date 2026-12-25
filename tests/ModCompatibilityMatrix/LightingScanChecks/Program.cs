@@ -12,8 +12,8 @@ using StarDuo.Compatibility;
 
 // Pass the local Steam assembly directory and DynamicShader.dll. No game or
 // Mod binaries belong in this project. Run the real Scan twice in memory.
-if (args.Length != 2 || !Directory.Exists(args[0]) || !File.Exists(args[1]))
-    throw new ArgumentException("Expected Steam assemblies folder and DynamicShader.dll");
+if ((args.Length != 2 && args.Length < 5) || !Directory.Exists(args[0]) || !File.Exists(args[1]))
+    throw new ArgumentException("Expected Steam assemblies folder and DynamicShader.dll [original and prepared TMXTile.dll, map paths]");
 using (var file = File.OpenRead(args[1]))
     if (!LightingModules.MatchesImage("Nook.DynamicShader", file))
         throw new InvalidDataException("Unsupported DynamicShader build");
@@ -30,6 +30,7 @@ Assembly Load(string path, bool patched = false)
     if (mod.Architecture == TargetArchitecture.AMD64) mod.Architecture = TargetArchitecture.I386;
     if (path == args[1] && !LightingModules.Matches("Nook.DynamicShader", mod.Name, mod.Mvid))
         throw new InvalidDataException("Unexpected image identity");
+    if (args.Length >= 5 && path == args[3]) mod.Assembly.Name.Name += "InMemoryTest";
     if (patched)
     {
         mod.Assembly.Name.Name += "InMemoryTest";
@@ -51,6 +52,7 @@ var pair = new[] { Load(args[1]), Load(args[1], true) };
 Console.WriteLine(pair[0].ManifestModule.ModuleVersionId);
 Run(pair, visits);
 CompareCorners(pair);
+if (args.Length >= 5) ExpansionMaps.Compare(Load(args[2]), Load(args[3]), args[4..]);
 
 [MethodImpl(MethodImplOptions.NoInlining)]
 static void Run(Assembly[] pair, int[] visits)
