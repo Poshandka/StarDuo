@@ -33,7 +33,8 @@ public sealed record ModImportDuplicate(ModPackage Installed, string IncomingVer
 {
     public bool SameVersion => string.Equals(Installed.Version, IncomingVersion, StringComparison.Ordinal);
 
-    public string UpdateLabel => $"{Label(Installed.Name)} {Label(Installed.Version)} → {Label(IncomingVersion)}";
+    internal string? Supplement { get; init; }
+    public string UpdateLabel => Supplement is not null ? $"{Label(Installed.Name)} · {Supplement}（保留 {Label(Installed.Version)}）" : $"{Label(Installed.Name)} {Label(Installed.Version)} → {Label(IncomingVersion)}";
     public string SkipLabel => $"{Label(Installed.Name)} · {SkipReason ?? "有新版本，未替换"}（已有 {Label(Installed.Version)}，导入 {Label(IncomingVersion)}）";
 
     // Only replace a plain release with a demonstrably newer release. Leave
@@ -298,6 +299,18 @@ public sealed partial class ModLibrary
                             ReplacedKeys = (installed.ReplacedKeys ?? Array.Empty<string>()).Append(installed.Key).ToArray()
                         };
                         updates.Add(duplicate);
+                        continue;
+                    }
+                    if (updates is not null && !installed.PendingDelete &&
+                        StageSupplement(installed, imported[index], roots[index], staging) is { } repair)
+                    {
+                        roots[index] = repair.Folder;
+                        imported[index] = installed with
+                        {
+                            Key = imported[index].Key,
+                            ReplacedKeys = (installed.ReplacedKeys ?? Array.Empty<string>()).Append(installed.Key).ToArray()
+                        };
+                        updates.Add(duplicate with { Supplement = repair.Summary });
                         continue;
                     }
                     alreadyInstalled?.Add(installed);

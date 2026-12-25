@@ -37,7 +37,7 @@ Mac 源码版和两个平台的离线版均从本地 Steam 游戏生成星空标
 
 ### 为 Mac 和 Windows 生成同一版本的离线模板
 
-2.3.2 的 iOS 模板需要从本次构建中提取。维护者先用 Mac 生成 Windows 套件，再把其中的模板和校验值交给 Mac 助手。使用 `bcl` 时，LLVM 会优化公共预编译模块，集合和 LINQ 也会预编译。个人游戏程序集和 Mod 在设备端解释执行。
+2.3.3 的 iOS 模板需要从本次构建中提取。维护者先用 Mac 生成 Windows 套件，再把其中的模板和校验值交给 Mac 助手。使用 `bcl` 时，LLVM 会优化公共预编译模块，集合和 LINQ 也会预编译。个人游戏程序集和 Mod 在设备端解释执行。
 
 ```sh
 python3 starduo.py "$GAME" --windows-kit --aot-profile bcl --cache "$CACHE" -o "$OUT/windows.zip"

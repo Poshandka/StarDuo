@@ -222,6 +222,7 @@ if (args[0] is "instrument" or "data-hooks" or "render-hooks" or "xml-hooks" or 
             "System.Void StardewValley.FarmerTeam::.ctor()",
             "System.Void StardewValley.Locations.Mountain::.ctor(System.String,System.String)",
             ConstructorSites.JunimoConstructor,
+            .. ConstructorSites.TexturePostfixes,
         ]
         : [];
     var nonInstanced = module.GetType("StardewValley.NonInstancedStatic");

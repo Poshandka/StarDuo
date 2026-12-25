@@ -411,6 +411,14 @@ internal sealed partial class PcCompanion : DrawableGameComponent
                 if((mask&1)!=0&&(owner.lastButtons&1)==0)
                 {owner.actions.Enqueue(("native_dialogue_button",0,0));owner.consumedButtons|=1;}
             }
+#if !MACOS_PC_CORE
+            if((mask&2)!=0 && (owner.lastButtons&2)==0 && MobileMirror.TextureBackToken is > 0 and var token)
+            {
+                owner.actions.Enqueue(("native_texture_back",token,0));
+                owner.consumedButtons|=2;
+            }
+            else
+#endif
             if(CompanionMenus.Owns(CompanionMenus.Current)&&(mask&2)!=0)
             {
                 if((owner.lastButtons&2)==0)
@@ -546,6 +554,7 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         if(name is "hud.journal" or "hud.menu"){MobileHud.Open(name,world);return;}
         if(name=="hud.dismiss"){MobileHud.Dismiss(argument);return;}
         if(name=="hud.mirrorBack"){MobileMirror.Back(argument);return;}
+        if(name=="native_texture_back"){MobileMirror.BackTexture(argument);return;}
 #endif
         if(name.StartsWith("toolbar.",StringComparison.Ordinal)){HandleToolbar(name,argument);return;}
         if(modSettings.Handle(name,argument)){dirty=true;return;}
@@ -614,6 +623,10 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         if(name.StartsWith("host.press."))
         {
             var value=name[11..].ToUpperInvariant();Buttons button=value switch {"A"=>Buttons.A,"B"=>Buttons.B,"X"=>Buttons.Y,"Y"=>Buttons.X,"+"=>Buttons.Start,_=>Buttons.Back};
+#if !MACOS_PC_CORE
+            if(value=="B" && MobileMirror.TextureBackToken is > 0 and var token)
+            {MobileMirror.BackTexture(token);return;}
+#endif
             if(value=="B"&&CompanionMenus.Owns(CompanionMenus.Current))
             {CompanionMenus.Close();dirty=true;return;}
             if(value=="A"&&CompanionMenus.Current is DialogueBox dialogue)

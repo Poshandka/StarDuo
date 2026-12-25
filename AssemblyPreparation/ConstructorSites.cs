@@ -9,6 +9,27 @@ internal static class ConstructorSites
     internal const string JunimoConstructor =
         "System.Void StardewValley.Characters.Junimo::.ctor(Microsoft.Xna.Framework.Vector2,System.Int32,System.Boolean)";
 
+    // Alternative Textures uses only postfixes here. Keep the exact Steam
+    // overloads so no other constructor, prefix or transpiler gets enabled.
+    internal static readonly string[] TexturePostfixes =
+    [
+        "System.Void StardewValley.Object::.ctor(System.String,System.Int32,System.Boolean,System.Int32,System.Int32)",
+        "System.Void StardewValley.TerrainFeatures.GiantCrop::.ctor(System.String,Microsoft.Xna.Framework.Vector2)",
+        "System.Void StardewValley.TerrainFeatures.Grass::.ctor()",
+        "System.Void StardewValley.TerrainFeatures.Tree::.ctor(System.String)",
+        "System.Void StardewValley.TerrainFeatures.Tree::.ctor(System.String,System.Int32,System.Boolean)",
+        "System.Void StardewValley.TerrainFeatures.FruitTree::.ctor()",
+        "System.Void StardewValley.TerrainFeatures.FruitTree::.ctor(System.String,System.Int32)",
+        "System.Void StardewValley.TerrainFeatures.ResourceClump::.ctor(System.Int32,System.Int32,System.Int32,Microsoft.Xna.Framework.Vector2,System.Nullable`1<System.Int32>,System.String)",
+        "System.Void StardewValley.TerrainFeatures.Bush::.ctor(Microsoft.Xna.Framework.Vector2,System.Int32,StardewValley.GameLocation,System.Int32)",
+        "System.Void StardewValley.Characters.Child::.ctor(System.String,System.Boolean,System.Boolean,StardewValley.Farmer)",
+        "System.Void StardewValley.FarmAnimal::.ctor(System.String,System.Int64,System.Int64)",
+        "System.Void StardewValley.Characters.Horse::.ctor(System.Guid,System.Int32,System.Int32)",
+        "System.Void StardewValley.Characters.Pet::.ctor(System.Int32,System.Int32,System.String,System.String)",
+        "System.Void StardewValley.Monsters.Monster::.ctor(System.String,Microsoft.Xna.Framework.Vector2,System.Int32)",
+        "System.Void StardewValley.Buildings.Building::.ctor(System.String,Microsoft.Xna.Framework.Vector2)"
+    ];
+
     internal static void Prepare(ModuleDefinition module)
     {
         PrepareJunimoExit(module.GetType("StardewValley.Characters.Junimo").Methods

@@ -18,6 +18,8 @@ static void Refuse(Action change, string message)
 var work = Directory.CreateTempSubdirectory("mod-recovery-");
 try
 {
+    ExpansionPackages.CheckWarnings(work.FullName, Check);
+    ExpansionRepairChecks.Run(work.FullName, Check);
     var library = Path.Combine(work.FullName, "Library");
     ModLibrary Open() => new(library, Path.Combine(work.FullName, "Mods"));
     var catalog = Open();

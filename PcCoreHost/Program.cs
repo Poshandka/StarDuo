@@ -17,6 +17,10 @@ using ModLibrary = StarDuo.ModLibrary.ModLibrary;
 // attributes, so use the managed DynamicMethod generator for real Harmony IL.
 AppContext.SetData("MonoMod.DMDType","dynamicmethod");
 AppContext.SetData("StarDuo.LightingMapScan", (Func<object, int, int, ulong, ulong>)LightingMapScan.MixRange);
+AppContext.SetData("StarDuo.FillLightingLayer", (Action<object, int, int, int, object, object, int[], int[]>)LightingMapScan.Populate);
+AppContext.SetData("StarDuo.LightingMemoryHold", (Func<bool>)(() => Microsoft.Xna.Framework.Graphics.HostedWorldBudget.MemoryHold));
+if (Environment.GetEnvironmentVariable("STARDUO_ISOLATED_DEVICE_TEST") == "mods-expansions")
+    AppContext.SetData("StarDuo.LightingVisits", new int[5]);
 UIApplication.Main(args, null, typeof(CoreAppDelegate));
 
 [Register("StarDuoPcCoreAppDelegate")]
@@ -30,7 +34,12 @@ public sealed class CoreAppDelegate : UIApplicationDelegate
 #endif
     public override bool FinishedLaunching(UIApplication application, NSDictionary? launchOptions) => true;
 #if PRECOMPILED_PC_CORE
-    public override void ReceiveMemoryWarning(UIApplication application) => Microsoft.Xna.Framework.Graphics.HostedWorldBudget.MemoryWarning();
+    public override void ReceiveMemoryWarning(UIApplication application)
+    {
+        Microsoft.Xna.Framework.Graphics.HostedWorldBudget.MemoryWarning();
+        // UIApplication delivers this on the same main thread as iOS draws.
+        Microsoft.Xna.Framework.Graphics.HostedDynamicShader.ReleaseLightingSheets();
+    }
     public override void WillTerminate(UIApplication application)=>PcCompanion.Suspend();
 #endif
 }
@@ -144,6 +153,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
             "1" when LaunchSettings.IntegrationTest => "StarDuoDeviceValidation",
             "mods" => "StarDuoModValidation",
             "mods-missing" => "StarDuoModDependencyValidation",
+            "mods-expansions" => "StarDuoExpansionValidation",
             _ => null
         };
         if (deviceProfile is not null)

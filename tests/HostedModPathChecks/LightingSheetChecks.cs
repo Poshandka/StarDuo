@@ -73,6 +73,9 @@ internal static class LightingSheetChecks
         check(changing.Reads == 2, "reentrant write prevents publication");
         for (int i = 0; i < 8; ++i) Read(new Texture2D());
         Read(sheet);
-        check(sheet.Reads == 4, "oldest sheet evicted after eight different reads");
+        check(sheet.Reads == 4 && output[0].Value == 99, "oldest storage reused without old pixels");
+        HostedDynamicShader.ReleaseLightingSheets();
+        Read(sheet);
+        check(sheet.Reads == 5 && output[0].Value == 99, "fresh pixels after memory warning");
     }
 }

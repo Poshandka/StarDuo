@@ -72,10 +72,27 @@ diff --git a/src/SMAPI/Constants.cs b/src/SMAPI/Constants.cs
 diff --git a/src/SMAPI/Framework/ContentManagers/GameContentManager.cs b/src/SMAPI/Framework/ContentManagers/GameContentManager.cs
 --- a/src/SMAPI/Framework/ContentManagers/GameContentManager.cs
 +++ b/src/SMAPI/Framework/ContentManagers/GameContentManager.cs
-@@ -238,6 +238,14 @@ internal class GameContentManager : BaseContentManager
+@@ -231,5 +231,7 @@ internal class GameContentManager : BaseContentManager
+         // edit asset
+         AssetEditOperation[] editors = editOperations.OrderBy(p => p.Priority).ToArray();
++        ExpansionEditors pending = default;
++        bool mobile = OperatingSystem.IsIOS();
+         foreach (AssetEditOperation editor in editors)
+         {
+             IModMetadata mod = editor.Mod;
+@@ -238,6 +240,23 @@ internal class GameContentManager : BaseContentManager
              try
              {
++                var rsvAudio = OperatingSystem.IsIOS() && mod.Manifest.UniqueID == "Pathoschild.ContentPatcher"
++                    && editor.OnBehalfOf is { } sourcePack && sourcePack.Manifest.UniqueID == "Rafseazz.RSVCP"
++                    && info.NameWithoutLocale.IsEquivalentTo("Data/AudioChanges")
++                    ? RidgesideAudioCompatibility.Capture(sourcePack.Manifest.UniqueID, sourcePack.Manifest.Version.ToString(), sourcePack.DirectoryPath, asset.Data)
++                    : null;
                  editor.ApplyEdit(asset);
++                if (mobile && editor.OnBehalfOf is { } packOwner && mod.Manifest.UniqueID == "Pathoschild.ContentPatcher")
++                    pending.Edited(packOwner);
++                if (rsvAudio?.RestoreMissing(asset.Data) is > 0 and var missing)
++                    this.Monitor.Log($"Ridgeside Village: skipped {missing} missing music files in Assets/Music. Existing cues retained. Check the main mod package.", LogLevel.Warn);
 +                if (OperatingSystem.IsIOS() && asset.Data is IDictionary<string, StardewValley.GameData.Machines.MachineData> machines
 +                    && editor.OnBehalfOf?.Manifest is { } pack && mod.Manifest.UniqueID == "Pathoschild.ContentPatcher"
 +                    && info.NameWithoutLocale.IsEquivalentTo("Data/Machines"))
@@ -87,6 +104,12 @@ diff --git a/src/SMAPI/Framework/ContentManagers/GameContentManager.cs b/src/SMA
                  this.Monitor.Log($"{mod.DisplayName} edited {info.Name}{this.GetOnBehalfOfLabel(editor.OnBehalfOf)}.");
              }
              catch (Exception ex)
+@@ -268,3 +287,5 @@ internal class GameContentManager : BaseContentManager
+         // return result
++        if (mobile)
++            pending.Finish(info.NameWithoutLocale, asset.Data, this.Monitor);
+         return asset;
+     }
 diff --git a/src/SMAPI/Framework/ContentManagers/ModContentManager.cs b/src/SMAPI/Framework/ContentManagers/ModContentManager.cs
 index 503fd9845cfab89221eb5e629f07b4b9adb2c2b3..0313dcc15c574af126531bd55ff40d8ca4f03b22 100644
 --- a/src/SMAPI/Framework/ContentManagers/ModContentManager.cs

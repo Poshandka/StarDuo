@@ -13,12 +13,17 @@ namespace StardewModdingAPI.Framework.ModLoading;
 /// painted building fitting, and all per-visit texture and shadow bindings live.</summary>
 public static class LightingMapReuse
 {
-    // Two Int32 planes per layer. Bound their retained storage to 1 MiB per map.
+    // Two Int32 planes per layer. Share the original 2 MiB across both slots.
     private const int MaxLayerCells = 1024 * 1024 / (2 * sizeof(int));
     private const string Ns = "DynamicShader.Core.Rendering.Perspective.";
     private sealed class Slots
     {
-        internal Entry? Town, Farm;
+        internal Entry? Recent, Other;
+        internal void Trim()
+        {
+            if (Recent != null && Other != null && Recent.Cells + Other.Cells > 2 * MaxLayerCells)
+                Other = null;
+        }
     }
     private static readonly ConditionalWeakTable<object, Slots> Tables = new();
     internal static Func<float[], float[], bool>? SameInserts;
@@ -30,16 +35,19 @@ public static class LightingMapReuse
     private sealed class Entry
     {
         internal readonly WeakReference<object> Map;
-        internal readonly int Width, Height;
+        internal readonly int Width, Height, Cells;
+        internal readonly string Name;
         internal readonly bool Terrain;
         internal readonly Layer[] Layers;
         internal readonly object?[] Semantics;
         internal readonly IDictionary? Bases, Aliases;
         internal readonly IList? Buildings;
         internal object? Resolver;
-        internal Entry(object map, int width, int height, bool terrain, IList layers, IList rules,
+        internal Entry(string name, object map, int width, int height, bool terrain, IList layers, IList rules,
             IDictionary? bases, IList? buildings, IDictionary? aliases)
         {
+            Name = name;
+            Cells = checked(width * height * layers.Count);
             Map = new(map);
             Width = width;
             Height = height;
@@ -57,7 +65,10 @@ public static class LightingMapReuse
             for (int i = 0; i < layers.Count; ++i)
             {
                 var layer = layers[i]!;
-                Layers[i] = new(group.GetValue(layer)!, (int[])sheets.GetValue(layer)!, (int[])tiles.GetValue(layer)!);
+                int[] ids = (int[])sheets.GetValue(layer)!, pixels = (int[])tiles.GetValue(layer)!;
+                if (ids.Length != width * height || pixels.Length != ids.Length)
+                    throw new ArgumentException("Unexpected layer plane size.");
+                Layers[i] = new(group.GetValue(layer)!, ids, pixels);
             }
         }
 
@@ -108,7 +119,11 @@ public static class LightingMapReuse
         return true;
     }
 
-    public static void Clear(object owner) => Tables.Remove(owner);
+    public static void Clear(object owner)
+    {
+        Tables.Remove(owner);
+        if (Stats != null) Stats[4]++;
+    }
 
     public static object? Find(object owner, object location, object map, int width, int height, object layers,
         object rules, object? bases, bool terrain, object? buildings, object? aliases, out object? ticket)
@@ -116,20 +131,42 @@ public static class LightingMapReuse
         ticket = null;
         try
         {
+            if (LowMemory?.Invoke() == true)
+            {
+                Clear(owner);
+                return null;
+            }
             string? name = LocationName?.Invoke(location);
-            if (name is not ("Town" or "Farm") || width <= 0 || height <= 0 || (long)width * height > 20000
-                || layers is not IList { Count: > 0 and <= 8 } list || width * height * list.Count > MaxLayerCells
+            // The two large expansion maps can share the same layer budget
+            // as Farm/Town. Don't generalize to arbitrary scripted maps.
+            bool expansion = name is "Custom_BlueMoonVineyard" or "Custom_Ridgeside_RidgesideVillage";
+            if (name == null || (!expansion && name is not ("Town" or "Farm")) || width <= 0 || height <= 0
+                || (long)width * height > (expansion ? 30000 : 20000)
+                || layers is not IList { Count: > 0 and <= 12 } list || (!expansion && list.Count > 8)
+                || width * height * list.Count > (expansion ? 2 : 1) * MaxLayerCells
                 || rules is not IList { Count: <= 256 } semantics || bases is not (null or IDictionary { Count: <= 20000 })
                 || buildings is not (null or IList { Count: <= 1024 }) || aliases is not (null or IDictionary { Count: <= 20000 }))
                 return null;
+            if (Stats != null) Stats[1]++;
             var slots = Tables.GetValue(owner, _ => new Slots());
-            ref var slot = ref (name == "Town" ? ref slots.Town : ref slots.Farm);
-            var next = new Entry(map, width, height, terrain, list, semantics, (IDictionary?)bases,
+            var next = new Entry(name, map, width, height, terrain, list, semantics, (IDictionary?)bases,
                 (IList?)buildings, (IDictionary?)aliases);
-            if (slot?.Resolver != null && slot.Matches(next)) return slot.Resolver;
+            if (slots.Recent?.Name != name)
+            {
+                var previous = slots.Other;
+                slots.Other = slots.Recent;
+                slots.Recent = previous?.Name == name ? previous : null;
+            }
+            if (slots.Recent?.Resolver != null && slots.Recent.Matches(next))
+            {
+                if (Stats != null) Stats[2]++;
+                return slots.Recent.Resolver;
+            }
             // Publish a result only after Build succeeds. Nested calls or an
             // invalidation detach the pending ticket instead of reviving it.
-            ticket = slot = next;
+            ticket = slots.Recent = next;
+            slots.Trim();
+            if (Stats != null) Stats[3] = (next.Cells + (slots.Other?.Cells ?? 0)) * 8;
         }
         catch (Exception) { Clear(owner); }
         return null;
@@ -145,8 +182,54 @@ public static class LightingMapReuse
 
     public static ulong MixRange(object layer, int first, int last, ulong hash) => ScanRange!(layer, first, last, hash);
 
+    private static readonly Action<object, int, int, int, object, object, int[], int[]>? PopulateLayer =
+        AppContext.GetData("StarDuo.FillLightingLayer") as Action<object, int, int, int, object, object, int[], int[]>;
+    private static readonly Func<bool>? LowMemory = AppContext.GetData("StarDuo.LightingMemoryHold") as Func<bool>;
+    private static readonly int[]? Stats = AppContext.GetData("StarDuo.LightingVisits") as int[];
+
+    public static void Populate(object source, int group, int width, int height,
+        object lookup, object aliases, int[] sheets, int[] indices)
+    {
+        PopulateLayer!(source, group, width, height, lookup, aliases, sheets, indices);
+        if (Stats != null) Stats[0]++;
+    }
+
+    // BindScan is reached only for the verified MVID. Keep the constructor,
+    // including its initial contents. If the bridge is absent keep Scan intact.
+    private static void BindLayer(ModuleDefinition module, TypeDefinition owner)
+    {
+        if (PopulateLayer == null) return;
+        var method = owner.Methods.SingleOrDefault(m => m.Name == "Scan" && m.Parameters.Count == 4);
+        if (method == null || !method.HasBody || method.IsStatic || method.Body.HasExceptionHandlers ||
+            method.ReturnType.FullName != Ns + "TileLayerData" || method.Parameters[0].ParameterType.FullName != "xTile.Layers.Layer") return;
+        var result = module.GetType(Ns + "TileLayerData");
+        var indices = result.Fields.SingleOrDefault(f => f.Name == "TileIndex" && f.FieldType.FullName == "System.Int32[]");
+        var sheets = result.Fields.SingleOrDefault(f => f.Name == "SheetId" && f.FieldType.FullName == "System.Int32[]");
+        var lookup = owner.Fields.SingleOrDefault(f => f.Name == "_sheetIds");
+        var aliases = owner.Fields.SingleOrDefault(f => f.Name == "_frameAliases");
+        if (sheets == null || indices == null || lookup == null || aliases == null) return;
+        var body = method.Body;
+        body.SimplifyMacros();
+        var code = body.Instructions;
+        if (code.Count < 7 || code[4].OpCode != OpCodes.Newobj || code[4].Operand is not MethodReference ctor ||
+            ctor.DeclaringType != result || code[5].OpCode != OpCodes.Stloc || code[5].Operand is not VariableDefinition data ||
+            !code.Any(i => i.Operand is MethodReference { Name: "IdentityIndex" }) ||
+            !code.Any(i => i.Operand is MethodReference { Name: "TileKey" })) return;
+        var il = body.GetILProcessor();
+        while (code.Count > 6) il.Remove(code[^1]);
+        foreach (var arg in method.Parameters) il.Emit(OpCodes.Ldarg, arg);
+        il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldfld, lookup);
+        il.Emit(OpCodes.Ldarg_0); il.Emit(OpCodes.Ldfld, aliases);
+        il.Emit(OpCodes.Ldloc, data); il.Emit(OpCodes.Ldfld, sheets);
+        il.Emit(OpCodes.Ldloc, data); il.Emit(OpCodes.Ldfld, indices);
+        il.Emit(OpCodes.Call, module.ImportReference(typeof(LightingMapReuse).GetMethod(nameof(Populate))!));
+        il.Emit(OpCodes.Ldloc, data); il.Emit(OpCodes.Ret);
+        body.OptimizeMacros();
+    }
+
     internal static void BindScan(ModuleDefinition module, TypeDefinition owner)
     {
+        BindLayer(module, owner);
         if (ScanRange == null) return;
         // Retain the outer loops and the mod's scan cursor. Replace only the
         // inspected Mix loop, with its original start, limit and seed.

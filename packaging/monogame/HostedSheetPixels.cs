@@ -29,6 +29,13 @@ namespace Microsoft.Xna.Framework.Graphics
         [ThreadStatic] private static int nextSize;
         private const int MaxPixels = 12 * 1024 * 1024 / 4;
 
+        public static void ReleaseLightingSheets()
+        {
+            sheets = null;
+            sizes = null;
+            nextSize = 0;
+        }
+
         public static void ReadLightingSheet(Texture2D source, Color[] destination)
         {
             if (source.GetType() != typeof(Texture2D) || source.IsDisposed || source.Format != SurfaceFormat.Color
@@ -62,7 +69,7 @@ namespace Microsoft.Xna.Framework.Graphics
             source.HostedSheetToken = token = new object();
             source.GetData(destination);
             if (source.HostedSheetToken != token || source.IsDisposed) return;
-            Remember(token, (Color[])destination.Clone());
+            Remember(token, destination);
         }
 
         // A warp may upload a fresh Texture2D for the same atlas. Only keep
@@ -80,18 +87,26 @@ namespace Microsoft.Xna.Framework.Graphics
             if (rgba.Length != width * height) return;
             var token = new object();
             source.HostedSheetToken = token;
-            Remember(token, rgba.ToArray());
+            Remember(token, rgba);
         }
 
-        private static void Remember(object token, Color[] pixels)
+        private static void Remember(object token, ReadOnlySpan<Color> pixels)
         {
             var slots = sheets;
             int keep = 0, count = pixels.Length;
             while (keep < slots.Length - 1 && slots[keep] != null && count + slots[keep].Data.Length <= MaxPixels)
                 count += slots[keep++].Data.Length;
+            // Reuse only an evicted, privately owned array. No consumer ever
+            // gets a reference to it. Refresh every byte before publication.
+            Sheet reuse = null;
+            for (int i = keep; i < slots.Length && slots[i] != null; ++i)
+                if (slots[i].Data.Length == pixels.Length) { reuse = slots[i]; break; }
+            if (reuse == null) reuse = new Sheet { Data = new Color[pixels.Length] };
+            pixels.CopyTo(reuse.Data);
+            reuse.Token = token;
             Array.Clear(slots, keep, slots.Length - keep);
             Array.Copy(slots, 0, slots, 1, keep);
-            slots[0] = new Sheet { Token = token, Data = pixels };
+            slots[0] = reuse;
         }
     }
 }

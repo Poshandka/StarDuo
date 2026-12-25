@@ -17,6 +17,10 @@ internal static class LightingMapChecks
     internal static void Run(Action<bool, string> check)
     {
         AppContext.SetData("StarDuo.LightingMapScan", (Func<object, int, int, ulong, ulong>)((_, _, _, seed) => seed));
+        bool memoryHold = false;
+        AppContext.SetData("StarDuo.LightingMemoryHold", (Func<bool>)(() => memoryHold));
+        AppContext.SetData("StarDuo.FillLightingLayer",
+            (Action<object, int, int, int, object, object, int[], int[]>)((_, _, _, _, _, _, _, _) => { }));
         LightingMapReuse.LocationName = obj => (string)obj;
         bool same = true;
         LightingMapReuse.SameInserts = (_, _) => same;
@@ -81,6 +85,32 @@ internal static class LightingMapChecks
         check(FullTown(130, 110, 1) == null, "last tile on last layer invalidates");
         check(FullTown(128, 128) == null && ticket != null, "one MiB layer input bound");
         check(FullTown(129, 128) == null && ticket == null, "larger layer inputs bypass");
+        object? Expansion(string name, int w, int h, int n, int last = 0)
+        {
+            var planes = Enumerable.Range(0, n).Select(_ => new Layer(w*h)).ToArray();
+            planes[^1].TileIndex[^1] = last;
+            return LightingMapReuse.Find(owner, name, map, w, h, planes, rules,
+                null, true, null, null, out ticket);
+        }
+        const string village = "Custom_Ridgeside_RidgesideVillage", vineyard = "Custom_BlueMoonVineyard";
+        LightingMapReuse.Clear(owner);
+        check(Expansion(village,170,150,8)==null && ticket!=null, "large village fits shared budget");
+        LightingMapReuse.Remember(ground,ticket);
+        check(Expansion(vineyard,57,80,7)==null && ticket!=null, "vineyard fits alongside village");
+        var second = new object();
+        LightingMapReuse.Remember(second,ticket);
+        check(Expansion(village,170,150,8)==ground && Expansion(vineyard,57,80,7)==second, "both checked expansions survive revisit");
+        check(Expansion(village,170,150,8,1)==null, "village tile change invalidates");
+        check(Expansion(village,170,150,11)==null && ticket==null, "oversize village not retained");
+        check(Expansion("Custom_Unknown",57,80,7)==null && ticket==null, "other maps unchanged");
+        check(Expansion(village,170,150,10)==null && ticket!=null, "one map can take most of two MiB");
+        LightingMapReuse.Remember(ground,ticket);
+        check(Expansion(vineyard,57,80,7)==null, "shared limit evicts older record");
+        memoryHold=true;
+        check(Expansion(village,170,150,10)==null && ticket==null, "pressure drops cached plans");
+        memoryHold=false;
+        check(Expansion(village,170,150,10)==null && ticket!=null, "fresh read after pressure");
+
         // Optional private fixture. No DLL is distributed in this suite.
         if (Environment.GetEnvironmentVariable("STARDUO_TEST_LIGHTING_DLL") is not { Length: > 0 } path) return;
         using var resolver = new DefaultAssemblyResolver();
@@ -104,6 +134,8 @@ internal static class LightingMapChecks
         using var compiled = ModuleDefinition.ReadModule(output);
         var calls = compiled.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody)
             .SelectMany(m => m.Body.Instructions).Select(i => i.Operand).OfType<MethodReference>().ToArray();
+        check(calls.Count(m => m.Name == "Populate" && m.DeclaringType.Name == "LightingMapReuse") == 1,
+            "cold layer bridge in verified binary");
         check(calls.Count(m => m.Name == "MixRange") == 2, "both signature loops bound");
         check(calls.Count(m => m.Name == "stardewResolveGround") == 1, "ground reuse call");
         check(calls.Count(m => m.Name == "ReadLightingSheet") == 5, "only full atlas reads");

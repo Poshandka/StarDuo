@@ -236,6 +236,9 @@ public static class HostedPatchCompatibility
         if (!OperatingSystem.IsIOS())
             return false;
 
+        if (ExpansionCompatibility.PrepareRidgeside(modId, modVersion, module))
+            return true;
+
         if (PrepareLocalizedMods(modId, module) || VirtualKeyboardCompatibility.Prepare(modId, module) || HostedMovePreview.Prepare(modId, module) ||
             SpriteDrawCompatibility.TryApply(modId, module))
             return true;
@@ -343,6 +346,12 @@ public static class HostedPatchCompatibility
         (string TypeName, string[] Methods)[] reversePatches;
         if (modId == "PeacefulEnd.FashionSense" && (module.Mvid == FashionSense750 || module.Mvid == FashionSense760))
             reversePatches = FashionReversePatches;
+        else if (ExpansionCompatibility.PrepareTextures(modId, modVersion, module))
+            reversePatches =
+            [
+                ("AlternativeTextures.Framework.Patches.Entities.CharacterPatch", ["DrawReversePatch"]),
+                ("AlternativeTextures.Framework.Patches.Buildings.BuildingPatch", ["ResetTextureReversePatch", "GetSourceRectReversePatch"])
+            ];
         else if (modId == "ACharles.DialogueUnboxed" && module.Mvid == DialogueUnboxed)
         {
             SizeUnboxedDialogue(module);

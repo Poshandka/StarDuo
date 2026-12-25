@@ -248,7 +248,21 @@ internal sealed class MobileWorld
             if(!CanNavigate||Game1.fadeToBlackAlpha>0||(pressedLocation!=null&&pressedLocation!=Game1.currentLocation))return true;
             var manual=GamePad.GetHostedManualState();
             if(manual.ThumbSticks.Left.LengthSquared()>.01f)return true;
-            pending=true;pendingPoint=WorldPoint((ulong)argument);pendingLocation=Game1.currentLocation;
+            var point=WorldPoint((ulong)argument);
+#if !MACOS_PC_CORE
+            // A texture tool targets the touched pixels directly. Never turn that
+            // tap into a chest action, harvest, tool swap or queued movement.
+            if (name != "world.drag" && WorldInput && Game1.player.CurrentTool is GenericTool tool &&
+                MobileTextures.Owns(tool))
+            {
+                CancelPointerWalk();
+                if (Game1.activeClickableMenu == null && !Game1.dialogueUp && !Game1.freezeControls &&
+                    Game1.player.CanMove && !Game1.player.UsingTool && !Game1.player.isEating && MapTile(TileAt(point)))
+                    MobileTextures.Use(tool, (int)point.X, (int)point.Y, name == "world.hold");
+                return true;
+            }
+#endif
+            pending=true;pendingPoint=point;pendingLocation=Game1.currentLocation;
             pendingQuiet=name=="world.drag";pendingHeld=name=="world.hold";
             pendingTapItem=name=="world.tap"?Game1.player.ActiveObject:null;
             requestTime=name=="world.tap"?queuedAt:0;

@@ -12,6 +12,9 @@ internal static class MobileMirror
     private static Page page;
     private static TextBox? input;
     private static long revision;
+    private static long textureRevision;
+    internal static long TextureBackToken => textureRevision != 0 && ReferenceEquals(observed, Game1.activeClickableMenu)
+        ? textureRevision : 0;
 
     [DllImport("__Internal", EntryPoint = "starduo_mirror_navigation")]
     private static extern void ShowNavigation(int page, long revision);
@@ -31,16 +34,21 @@ internal static class MobileMirror
             "FashionSense.Framework.UI.NameMenu" => Page.Name,
             _ => Page.None
         };
-        if (page == Page.None && previous == Page.None) return;
-        if (page is Page.Search or Page.Name)
+        // These AT menus focus their search box before the first draw. Don't
+        // show the mirror's back button on them or steal hardware focus.
+        bool textureSearch = current?.GetType().FullName is "AlternativeTextures.Framework.UI.PaintBucketMenu"
+            or "AlternativeTextures.Framework.UI.SprayCanMenu" or "AlternativeTextures.Framework.UI.CatalogueMenu";
+        textureRevision = textureSearch && current!.GetType().Module.ModuleVersionId == MobileTextures.Supported
+            ? ++revision : 0;
+        if (textureSearch || page is Page.Search or Page.Name)
         {
-            string field = page == Page.Search ? "_searchBox" : "_textBox";
+            string field = page == Page.Name ? "_textBox" : "_searchBox";
             input = current!.GetType().GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(current) as TextBox;
             // The desktop search grabs keyboard focus in its constructor. Leave the
             // previews visible on touch devices until the player taps the actual box.
-            if (page == Page.Search) EndEditing();
+            if (page == Page.Search || (textureSearch && !HostedInputDevices.Active)) EndEditing();
         }
-        ShowNavigation((int)page, ++revision);
+        if (page != Page.None || previous != Page.None) ShowNavigation((int)page, ++revision);
     }
 
     internal static void FocusAt(long position)
@@ -50,6 +58,16 @@ internal static class MobileMirror
         int y = (int)((position & 65535) * Game1.uiViewport.Height / 65535);
         if (x >= input.X && x < input.X + input.Width && y >= input.Y && y < input.Y + input.Height)
             input.Selected = true;
+    }
+
+    internal static void BackTexture(long token)
+    {
+        // AT handles Escape but ignores the game's default B mapping (E).
+        // SprayCanMenu persists its selection and radius only in this handler.
+        if (token == 0 || token != TextureBackToken || observed is null || observed.GetChildMenu() != null) return;
+        EndEditing();
+        if (observed.readyToClose()) observed.receiveKeyPress(Keys.Escape);
+        Update();
     }
 
     internal static void Back(long token)

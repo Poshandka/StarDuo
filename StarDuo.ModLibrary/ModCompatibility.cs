@@ -39,6 +39,11 @@ public sealed partial class ModLibrary
             try
             {
                 string folder = Path.Combine(packages, p.Key);
+                if (Is("Rafseazz.RSVCP") && MissingRidgesideMusic(folder) is > 0 and var count)
+                    warnings.Add($"里奇赛德村缺少 {count} 个音乐文件。请在「导入/更新」选择作者主包补齐，勿用 1.5.6 旧音乐包。");
+                if (p.Enabled && Is("PeacefulEnd.AlternativeTextures") &&
+                    !enabled.Values.Any(x => string.Equals(x.ContentPackFor, p.UniqueID, StringComparison.OrdinalIgnoreCase)))
+                    warnings.Add("未启用 Alternative Textures 贴图包。要更换外观，请添加并启用含目标物品的贴图包。");
                 if (Is("ofts.jojaExp") && p.Version == "1.1.0")
                 {
                     foreach (string name in new[] { "objects.png", "JPad.png", "menu.png" })
@@ -97,6 +102,47 @@ public sealed partial class ModLibrary
                 && Matches("lighting", "68e77812e49205a7c0617577d5ce70976ed7f1e1deb565c9ce49a27e1259fbe1");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    // Some RSV source archives ship the CP data without the music. Only
+    // check literal local references from its known, unconditional manifest.
+    // Never remove content patches, substitute sounds or change enabled mods.
+    private static int MissingRidgesideMusic(string folder) =>
+        RidgesideMusicNames(folder).Count(name => !LocalFile(folder, "Assets/Music/" + name));
+
+    private static IEnumerable<string> RidgesideMusicNames(string folder)
+    {
+        var directory = Path.Combine(folder, "Data");
+        var path = Path.Combine(directory, "Music.json");
+        if (!File.Exists(path) || new FileInfo(path).Length > 256 * 1024 ||
+            (File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0 ||
+            (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) return Array.Empty<string>();
+        using var doc = ReadManifest(path);
+        if (!Property(doc.RootElement, "Changes", out var changes) || changes.ValueKind != JsonValueKind.Array)
+            return Array.Empty<string>();
+        const string prefix = "{{AbsoluteFilePath: Assets/Music/";
+        var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var change in changes.EnumerateArray())
+        {
+            if (String(change, "Target") != "Data/AudioChanges" || String(change, "Action") != "EditData" ||
+                Property(change, "When", out _) || Property(change, "Enabled", out _) ||
+                !Property(change, "Entries", out var entries) || entries.ValueKind != JsonValueKind.Object) continue;
+            foreach (var entry in entries.EnumerateObject())
+            {
+                if (!Property(entry.Value, "FilePaths", out var media) || media.ValueKind != JsonValueKind.Array) continue;
+                foreach (var item in media.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.String || item.GetString() is not { Length: <= 210 } value ||
+                        !value.StartsWith(prefix, StringComparison.Ordinal) ||
+                        !value.EndsWith(".ogg}}", StringComparison.OrdinalIgnoreCase)) continue;
+                    var name = value[prefix.Length..^2];
+                    if (name.IndexOfAny(new[] { '/', '\\', ':', '{', '}', '*', '?' }) >= 0 || name.Any(char.IsControl)) continue;
+                    files.Add(name);
+                    if (files.Count > 128) return Array.Empty<string>();
+                }
+            }
+        }
+        return files;
     }
 
     private static string? MissingAsset(string folder, Action<string>? trackLoad)

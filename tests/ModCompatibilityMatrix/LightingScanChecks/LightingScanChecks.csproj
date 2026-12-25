@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../StarDuo.ModLibrary/LightingModules.cs" Link="LightingModules.cs" />
+    <Compile Include="../../../packaging/smapi/LightingMapReuse.cs" Link="LightingMapReuse.cs" />
+    <Compile Include="../../../PcCoreHost/LightingMapScan.cs" Link="LightingMapScan.cs" />
+    <!-- Resolve Steam's local managed xTile image in memory on Apple silicon. -->
+    <Reference Include="xTile" HintPath="$(Game)/xTile.dll" Private="false" />
+    <PackageReference Include="Mono.Cecil" Version="0.11.6" />
+  </ItemGroup>
+</Project>
