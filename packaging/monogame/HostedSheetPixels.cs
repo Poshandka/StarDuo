@@ -34,6 +34,8 @@ namespace Microsoft.Xna.Framework.Graphics
         [ThreadStatic] private static int nextSize;
         private const int MaxBytes = 12 * 1024 * 1024;
         private const int MaxPixels = MaxBytes / 4;
+        // Reserve both numerical result slots inside the original 12 MiB.
+        private const int SheetBudget = MaxBytes - HostedLightingKernels.TerrainBudget;
         private const int WorkspaceBytes = 1024 * 1024;
         private const int MinPackedPixels = 32768;
         [ThreadStatic] private static byte[] workspace;
@@ -102,7 +104,7 @@ namespace Microsoft.Xna.Framework.Graphics
                     for (int i = 0; i < sheets.Length && sheets[i] != null; ++i)
                     {
                         retained += sheets[i].Bytes;
-                        if (retained <= MaxBytes - ArtBytes) continue;
+                        if (retained <= SheetBudget - ArtBytes) continue;
                         Array.Clear(sheets, i, sheets.Length - i);
                         break;
                     }
@@ -171,6 +173,7 @@ namespace Microsoft.Xna.Framework.Graphics
 
         public static void ReleaseLightingSheets()
         {
+            HostedLightingKernels.ReleaseTerrain();
             catalog = null;
             sheets = null;
             sizes = null;
@@ -249,7 +252,7 @@ namespace Microsoft.Xna.Framework.Graphics
             var slots = sheets;
             int packed = TryPack(pixels);
             int bytes = packed > 0 ? packed : pixels.Length * 4;
-            int budget = catalog == null ? MaxBytes : MaxBytes - ArtBytes;
+            int budget = catalog == null ? SheetBudget : SheetBudget - ArtBytes;
             if (bytes > budget - WorkspaceBytes) workspace = null;
             if (bytes > budget) return;
             int keep = 0, used = bytes + (workspace?.Length ?? 0);

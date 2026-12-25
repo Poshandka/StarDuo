@@ -6,6 +6,72 @@ namespace Microsoft.Xna.Framework.Graphics
     // map classification and screen-space projection stay with the mod.
     public static class HostedLightingKernels
     {
+        // The verified SolveCorners kernel depends only on these four inputs.
+        // Store no location, mutable mod array or GPU object. A lookup returns
+        // a private result: the subsequent gully pass may change the corners.
+        internal const int TerrainBudget = 1024 * 1024;
+        private sealed class Solve
+        {
+            internal int Width, Height;
+            internal byte[] Kind;
+            internal float[] Rise, Corners;
+        }
+        [ThreadStatic] private static Solve first, second;
+        public static int[] TerrainCounters { private get; set; }
+        private static readonly bool SkipReuse =
+            Environment.GetEnvironmentVariable("STARDUO_REBUILD_CORNERS") == "1";
+
+        internal static void ReleaseTerrain() { first = second = null; }
+
+        private static bool Eligible(int width, int height, byte[] kind, float[] rise)
+        {
+            if (SkipReuse || width < 1 || height < 1 || kind == null || rise == null ||
+                kind.Length != width * (long)height || rise.Length != kind.Length) return false;
+            long bytes = 5L * kind.Length + 4L * (width + 1L) * (height + 1L);
+            return bytes <= TerrainBudget / 2 - 256;
+        }
+
+        private static bool Same(Solve slot, int width, int height, byte[] kind, float[] rise)
+        {
+            return slot != null && slot.Width == width && slot.Height == height &&
+                slot.Kind.AsSpan().SequenceEqual(kind) &&
+                System.Runtime.InteropServices.MemoryMarshal.AsBytes(slot.Rise.AsSpan())
+                    .SequenceEqual(System.Runtime.InteropServices.MemoryMarshal.AsBytes(rise.AsSpan()));
+        }
+
+        public static float[] FindCorners(int width, int height, byte[] kind, float[] rise)
+        {
+            var stats = TerrainCounters;
+            if (stats != null) ++stats[0];
+            if (!Eligible(width, height, kind, rise)) return null;
+            if (!Same(first, width, height, kind, rise))
+            {
+                if (!Same(second, width, height, kind, rise)) return null;
+                var swap = first;
+                first = second;
+                second = swap;
+            }
+            if (stats != null) ++stats[1];
+            return (float[])first.Corners.Clone();
+        }
+
+        public static float[] SaveCorners(float[] result, int width, int height, byte[] kind, float[] rise)
+        {
+            if (!Eligible(width, height, kind, rise) || result == null ||
+                (width + 1L) * (height + 1L) != result.Length) return result;
+            var slot = second;
+            second = first;
+            if (slot == null || slot.Width != width || slot.Height != height)
+                slot = new Solve { Width = width, Height = height, Kind = new byte[kind.Length],
+                    Rise = new float[rise.Length], Corners = new float[result.Length] };
+            Array.Copy(kind, slot.Kind, kind.Length);
+            Array.Copy(rise, slot.Rise, rise.Length);
+            Array.Copy(result, slot.Corners, result.Length);
+            first = slot;
+            if (TerrainCounters != null) ++TerrainCounters[2];
+            return result;
+        }
+
         // One weighted, in-place SOR solve on a grid of (width+1) x (height+1)
         // vertices. This must visit neighbors and update vertices in the original
         // order. Parallel rows, SIMD reductions or a Jacobi pass change the mesh.

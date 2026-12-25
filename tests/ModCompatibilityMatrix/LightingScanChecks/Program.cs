@@ -1,3 +1,4 @@
+using Kernel = Microsoft.Xna.Framework.Graphics.HostedLightingKernels;
 using Mono.Cecil;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -32,6 +33,7 @@ Assembly Load(string path, bool patched = false)
     if (patched)
     {
         mod.Assembly.Name.Name += "InMemoryTest";
+        LightingKernelCompatibility.Apply(mod, typeof(Kernel));
         LightingMapReuse.BindScan(mod, mod.GetType("DynamicShader.Core.Rendering.Perspective.PerspectiveTileHeights"));
     }
     using var stream = new MemoryStream();
@@ -48,6 +50,7 @@ var visits = new int[5]; AppContext.SetData("StarDuo.LightingVisits", visits);
 var pair = new[] { Load(args[1]), Load(args[1], true) };
 Console.WriteLine(pair[0].ManifestModule.ModuleVersionId);
 Run(pair, visits);
+CompareCorners(pair);
 
 [MethodImpl(MethodImplOptions.NoInlining)]
 static void Run(Assembly[] pair, int[] visits)
@@ -97,4 +100,48 @@ static void Run(Assembly[] pair, int[] visits)
     }
     if (visits[0] != checks) throw new Exception("bridge did not execute");
     Console.WriteLine($"PASS {checks} layers, {slots} cell pairs, {count} animation aliases. Real xTile and both DynamicShader ILs.");
+}
+
+static void CompareCorners(Assembly[] pair)
+{
+    const string type = "DynamicShader.Core.Rendering.Perspective.TerrainElevation";
+    var solve = pair.Select(a => a.GetType(type, true)!.GetMethod("SolveCorners",
+        BindingFlags.Static | BindingFlags.NonPublic)!).ToArray();
+    var counts = new int[3];
+    Kernel.TerrainCounters = counts;
+    var rng = new Random(286);
+    int points = 0;
+    foreach (var (w, h) in new[] { (1, 1), (21, 8), (9, 31), (171, 142) })
+    {
+        Kernel.ReleaseTerrain();
+        var kind = Enumerable.Range(0, w*h).Select(_ => (byte)rng.Next(3)).ToArray();
+        var rise = kind.Select(_ => (float)rng.Next(7)).ToArray();
+        object[] args = [w,h,kind,rise];
+        float[] Solve(int i) => (float[])solve[i].Invoke(null, args)!;
+        void Equal(float[] a, float[] b)
+        {
+            if (!a.Select(BitConverter.SingleToInt32Bits).SequenceEqual(b.Select(BitConverter.SingleToInt32Bits)))
+                throw new Exception("DS corners changed");
+            points += a.Length;
+        }
+        var original = Solve(0);
+        int hits = counts[1];
+        var first = Solve(1);
+        Equal(original, first);
+        first[0] = float.NaN;
+        Equal(original, Solve(1));
+        if (counts[1] != hits + 1) throw new Exception("no corner cache hit");
+        kind[0] ^= 1;
+        Equal(Solve(0), Solve(1));
+        rise[0] += 1;
+        Equal(Solve(0), Solve(1));
+        if (counts[1] != hits + 1) throw new Exception("reused stale corners");
+        rise[0] -= 1;
+        Equal(Solve(0), Solve(1));
+        if (counts[1] != hits + 2) throw new Exception("second slot lost");
+        Kernel.ReleaseTerrain();
+        if (Kernel.FindCorners(w,h,kind,rise) != null) throw new Exception("memory trim ignored");
+    }
+    if (counts[0] != 24 || counts[2] != 12) throw new Exception("unexpected solver calls");
+    Console.WriteLine($"PASS {points} identical DS corner values. {counts[1]} warm hits, in-place edits, eviction and ownership.");
 }

@@ -21,7 +21,7 @@ internal static class LightingKernelCompatibility
         if (method != null && host.GetMethod("RelaxHeights", new[] { typeof(int), typeof(int),
             typeof(float[]), typeof(float[]), typeof(float[]), typeof(float[]), typeof(int),
             typeof(float), typeof(float) }) is { IsStatic: true } relax && relax.ReturnType == typeof(bool))
-            BindHeightSweeps(method, module.ImportReference(relax));
+            BindHeightSweeps(method, module.ImportReference(relax), host);
         BindTransform(module, host, "Water.River.RiverShoreField", "TransformLine", "RiverLine",
             "Values", "Result", "Sites", "Boundaries");
         BindTransform(module, host, "Water.ShoreDistanceField", "TransformDistanceLine", "ShoreLine",
@@ -320,7 +320,7 @@ internal static class LightingKernelCompatibility
 
     // Keep the mod's classification, edge weights, initial grid, convergence
     // settings and outer reweighting. Only move the repeated inner relaxation.
-    private static void BindHeightSweeps(MethodDefinition method, MethodReference relax)
+    private static void BindHeightSweeps(MethodDefinition method, MethodReference relax, Type host)
     {
         if (!method.IsStatic || !method.HasBody || method.Body.HasExceptionHandlers ||
             method.ReturnType.FullName != "System.Single[]" ||
@@ -360,6 +360,31 @@ internal static class LightingKernelCompatibility
         Emit(il.Create(OpCodes.Call, relax));
         Emit(il.Create(OpCodes.Brtrue, done));
         Emit(il.Create(OpCodes.Ldc_I4_0));
+
+        // Only extend the verified pure method with one terminal return.
+        // Never cache the enclosing terrain builder, location or gully state.
+        var ret = body.Instructions.Last();
+        var types = new[] { typeof(int), typeof(int), typeof(byte[]), typeof(float[]) };
+        if (ret.OpCode == OpCodes.Ret && body.Instructions.Count(i => i.OpCode == OpCodes.Ret) == 1 &&
+            !body.Instructions.Any(i => i.Operand == ret || i.Operand is Instruction[] edges && edges.Contains(ret)) &&
+            host.GetMethod("FindCorners", types) is { IsStatic: true } find && find.ReturnType == typeof(float[]) &&
+            host.GetMethod("SaveCorners", new[] { typeof(float[]) }.Concat(types).ToArray()) is { IsStatic: true } save &&
+            save.ReturnType == typeof(float[]))
+        {
+            var start = body.Instructions[0];
+            void Load(Instruction before)
+            {
+                foreach (var parameter in method.Parameters)
+                    il.InsertBefore(before, il.Create(OpCodes.Ldarg, parameter));
+            }
+            Load(start);
+            il.InsertBefore(start, il.Create(OpCodes.Call, method.Module.ImportReference(find)));
+            il.InsertBefore(start, il.Create(OpCodes.Dup));
+            il.InsertBefore(start, il.Create(OpCodes.Brtrue, ret));
+            il.InsertBefore(start, il.Create(OpCodes.Pop));
+            Load(ret);
+            il.InsertBefore(ret, il.Create(OpCodes.Call, method.Module.ImportReference(save)));
+        }
         body.OptimizeMacros();
     }
 }

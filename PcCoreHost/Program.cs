@@ -25,12 +25,20 @@ if (Environment.GetEnvironmentVariable("STARDUO_ISOLATED_DEVICE_TEST") == "mods-
     AppContext.SetData("StarDuo.LightingVisits", visits);
     // The isolated expansion route needs evidence of actual hits. Emit one
     // cumulative sample only when a map lookup or eviction took place.
+    var corners = new int[3];
+    Microsoft.Xna.Framework.Graphics.HostedLightingKernels.TerrainCounters = corners;
+    int solves = 0;
     var catalog = new int[3];
     Microsoft.Xna.Framework.Graphics.HostedDynamicShader.CatalogCounters = catalog;
     int previous = -1, cleared = -1, requests = 0;
     HostedFrameMetrics.Completed += () =>
     {
         if (!HostedTimeline.Enabled) return;
+        if (solves != corners[0])
+        {
+            solves = corners[0];
+            HostedTimeline.Add(HostedTimeline.Kind.LightingCorners, solves, corners[1], corners[2]);
+        }
         if (requests != catalog[0])
         {
             requests = catalog[0];
