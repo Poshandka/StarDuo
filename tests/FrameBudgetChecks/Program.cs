@@ -547,6 +547,56 @@ internal static class Program
                 Check(rate == 60, "did not re-evaluate a new scene");
                 break;
             }
+            case "paired-lighting":
+            case "paired-hot":
+            case "paired-memory":
+            case "paired-underwater":
+            case "paired-skips":
+            case "paired-no-depth":
+            {
+                HostedWorldBudget.Automatic = false;
+                HostedFrameMetrics.Thermal = 0;
+                var link = new HostedFramePacing { SupportsForty = true };
+                int rate = 60;
+                double now = 0;
+                void Draw(double gap, double work, double extra, bool drew = true)
+                {
+                    int requested = rate;
+                    now += gap;
+                    if (args[0] != "paired-no-depth") HostedFrameMetrics.SetEffectTarget(3, 653, 450);
+                    HostedFrameMetrics.SetRadianceQuality(1, .9f, 1175, 810, false, "test");
+                    rate = link.Observe(60, true, 0, gap, work + extra, extra, drew);
+                    HostedFrameMetrics.End(requested, rate, link.Reason, drew, gap, extra > 0 ? 2 : 1,
+                        .005 + extra, work - .005, 0, 0, extra, now);
+                }
+                for (int i = 0; i < 60; ++i) Draw(.04, .030, .006);
+                Check(rate == 30, "overload did not reach 30 Hz");
+                if (args[0] == "paired-memory") { HostedWorldBudget.MemoryWarning(); HostedWorldBudget.Elapse(.1); }
+                if (args[0] == "paired-hot") HostedFrameMetrics.Thermal = 1;
+                for (int i = 0; i < 360 && rate == 30; ++i)
+                {
+                    // A third of projected halves are >25 ms. The average fits.
+                    Draw(1d/30, args[0] == "paired-underwater" ? .023 : i%3 == 0 ? .0201 : .0186,
+                        .0105, args[0] != "paired-skips" || i%9 != 0);
+                    if (i < 88) Check(rate == 30, "paired trial started too early");
+                }
+                if (args[0] != "paired-lighting")
+                {
+                    Check(rate == 30, "invalid paired trial");
+                    break;
+                }
+                Check(rate == 40, "low-overhead alternating pair rejected");
+                for (int i=0; i<140; ++i) Draw(.025, .0188, i%2 == 0 ? 0 : .0105);
+                Check(rate == 40, "timely alternating update cadence rejected");
+                for (int i=0; i<90; ++i) Draw(1d/30, .019, .0105);
+                Check(rate == 30, "declined paired trial not revoked");
+                for (int i=0; i<680; ++i)
+                {
+                    Draw(1d/30, .019, .0105);
+                    Check(rate == 30, "retried a declined trial without lower cost");
+                }
+                break;
+            }
             case "near-forty":
             {
                 HostedWorldBudget.Automatic = false;

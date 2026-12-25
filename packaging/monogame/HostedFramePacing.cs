@@ -348,14 +348,19 @@ namespace Microsoft.Xna.Framework
                         bool canDrawForty = complete && retryFortyAfter <= 0 && fortyCost < retryFortyBudget &&
                             overFortyBudget * 10 <= frames;
                         headroom = canDrawForty ? headroom + 1 : 0;
-                        // A borderline case needs six clean seconds, and must
-                        // not override a failed trial, heat or memory pressure.
-                        nearForty = complete && late == 0 && !warm && HostedFrameMetrics.Thermal == 0 &&
-                            !Graphics.HostedWorldBudget.MemoryHold && !Graphics.HostedWorldBudget.Holding &&
+                        // Compare the projected 1/2-step pair with the real 25 ms
+                        // budget. In a dual-lit scene the two-step half often costs
+                        // 29 ms. Don't reject that pair just for a few slow halves.
+                        // Require complete delivery with measured extra steps and no
+                        // heat, memory hold, target transition or rejected trial.
+                        bool paired = HostedFrameMetrics.DualLightingVisible &&
+                            extraFrames * 4 >= frames * 3 && fortyCost < .0248 &&
+                            overFortyBudget * 2 <= frames;
+                        nearForty = complete && late == 0 && safe &&
                             retryFortyAfter <= 0 && retryFortyBudget == FortyRecoveryBudget &&
-                            extraFrames > 0 && fortyCost < .0245 && overFortyBudget * 4 <= frames
+                            extraFrames > 0 && (paired || fortyCost < .0245 && overFortyBudget * 4 <= frames)
                             ? nearForty + 1 : 0;
-                        if (headroom >= 4 || nearForty >= 10) next = 40;
+                        if (headroom >= 4 || nearForty >= (paired ? 6 : 10)) next = 40;
                     }
                     next = Math.Min(next, ceiling);
                     if (next != rate)
