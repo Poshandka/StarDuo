@@ -74,6 +74,7 @@ if (OperatingSystem.IsMacOS() && System.Runtime.InteropServices.RuntimeInformati
         System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath(Path.Combine(args[0], name)));
 }
 AudioChecks.Run(Check);
+ExpansionTextChecks.Run(Check);
 
 using var rsv = RoundTrip(args[3], "Rafseazz.RidgesideVillage", "2.5.18", ExpansionCompatibility.PrepareRidgeside);
 var quests = rsv.GetType("RidgesideVillage.Questing.QuestFactory").Methods.Single(m => m.Name == "GetRandomHandCraftedQuest");

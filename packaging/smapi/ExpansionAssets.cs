@@ -206,3 +206,65 @@ internal static class ExpansionDialogue {
         return raw.Substring(0,i)+text+raw.Substring(j);
     }
 }
+
+// Use the final CP asset and its originating pack's current language. Never
+// import strings from another pack, or replace a translator's existing text.
+internal static class ExpansionText
+{
+    private static bool Missing(string? value, string key) =>
+        value == "(no translation:" + key + ")" || value == "(no translation: " + key + ")"
+        || value == "[no translation:" + key + "]" || value == "{{i18n:" + key + "}}";
+
+    private static string? Lookup(Func<string, string?> read, string wrong, string correct)
+    {
+        if (read(wrong) != null) return null;
+        var value = read(correct);
+        return string.IsNullOrWhiteSpace(value) || value.Contains("{{", StringComparison.Ordinal)
+            || value.Contains("no translation:", StringComparison.OrdinalIgnoreCase) ? null : value;
+    }
+
+    internal static int Jukebox(IDictionary<string, JukeboxTrackData> tracks, Func<string, string?> read)
+    {
+        const string id = "FlashShifter.StardewValleyExpandedCP_SDVMagicalShoes";
+        const string wrong = "Music.MagiclaShoes";
+        if (tracks.IsReadOnly || !tracks.TryGetValue(id, out var row) || row == null
+            || !Missing(row.Name, wrong) || Lookup(read, wrong, "Music.MagicShoes") is not { } title)
+            return 0;
+        row.Name = title;
+        return 1;
+    }
+
+    internal static int Roommate(IDictionary<string, string> rows, Func<string, string?> read)
+    {
+        const string wrong = "Apples.RoommateDialogue.cs.0010";
+        if (rows.IsReadOnly || !rows.TryGetValue("NPC.cs.4498", out var line) || !Missing(line, wrong)
+            || Lookup(read, wrong, "Apples.RoommateDialogue.cs.010") is not { } text)
+            return 0;
+        rows["NPC.cs.4498"] = text;
+        return 1;
+    }
+
+    internal static int Jio(IDictionary<string, string> rows, Func<string, string?> read)
+    {
+        // The original line includes a random gift and a second speech bubble.
+        // Only replace the missing lead-in. Keep every control code after it.
+        const string wrong = "Jio.MarriageDialogue.funReturn.Jio.1-1";
+        if (rows.IsReadOnly || !rows.TryGetValue("funReturn_Jio", out var line) || string.IsNullOrEmpty(line)) return 0;
+        int gift = line.IndexOf("[Rafseazz.RSVCP_Arugula_Roll ", StringComparison.Ordinal);
+        if (gift <= 0 || !Missing(line.Substring(0, gift), wrong)
+            || Lookup(read, wrong, "Jio.MarriageDialogue.funReturn_Jio.1-1") is not { } first
+            || first.IndexOfAny(new[] { '[', ']' }) >= 0)
+            return 0;
+        rows["funReturn_Jio"] = first + line.Substring(gift);
+        return 1;
+    }
+
+    internal static int Zayne(IDictionary<string, string> rows, Func<string, string?> read)
+    {
+        // Neither the default nor the zh pack supplies this date-specific key.
+        // No override lets the game choose its regular dialogue for that day.
+        const string missing = "Zayne.MarriageDialogue.winter_14";
+        return !rows.IsReadOnly && rows.TryGetValue("winter_14", out var line)
+            && Missing(line, missing) && read(missing) == null && rows.Remove("winter_14") ? 1 : 0;
+    }
+}

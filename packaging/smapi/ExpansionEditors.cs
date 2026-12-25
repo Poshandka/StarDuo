@@ -10,7 +10,7 @@ namespace StardewModdingAPI.Framework.ContentManagers;
 internal struct ExpansionEditors
 {
     private IModMetadata? ridge;
-    private bool expanded;
+    private IModMetadata? expanded;
 
     internal void Edited(IModMetadata owner)
     {
@@ -20,34 +20,48 @@ internal struct ExpansionEditors
                 ridge = owner;
                 break;
             case "FlashShifter.StardewValleyExpandedCP" when owner.Manifest.Version.ToString() == "1.15.11":
-                expanded = true;
+                expanded = owner;
                 break;
         }
     }
 
+    private static string? Localized(IContentPack pack, string key)
+    {
+        var value = pack.Translation.Get(key);
+        return value.HasValue() ? value.ToString() : null;
+    }
+
     internal void Finish(IAssetName name, object data, IMonitor monitor)
     {
-        if (ridge == null && !expanded) return;
+        if (ridge == null && expanded == null) return;
         try
         {
             int n = 0;
             if (ridge != null && data is IDictionary<string, AudioCueData> cues && name.IsEquivalentTo("Data/AudioChanges"))
                 n = ExpansionAssets.Stream(cues, ridge.DirectoryPath);
-            else if (expanded && data is IDictionary<string, LocationData> maps && name.IsEquivalentTo("Data/Locations"))
+            else if (expanded != null && data is IDictionary<string, LocationData> maps && name.IsEquivalentTo("Data/Locations"))
                 n = ExpansionVenue.Apply(maps);
+            else if (expanded?.ContentPack is { } music && data is IDictionary<string, JukeboxTrackData> tracks
+                && name.IsEquivalentTo("Data/JukeboxTracks"))
+                n = ExpansionText.Jukebox(tracks, key => Localized(music, key));
             else if (data is IDictionary<string, string> rows && !rows.IsReadOnly)
             {
-                if (expanded && (name.IsEquivalentTo("Characters/schedules/Susan") || name.IsEquivalentTo("Characters/schedules/ScarlettFake")))
+                if (expanded != null && (name.IsEquivalentTo("Characters/schedules/Susan") || name.IsEquivalentTo("Characters/schedules/ScarlettFake")))
                     n = ExpansionSchedules.Apply(rows, name.IsEquivalentTo("Characters/schedules/Susan"));
                 else if (ridge != null && name.IsEquivalentTo("Data/Festivals/fall20"))
                     n = ExpansionAssets.Festival(rows);
-                else if (ridge?.ContentPack is { } pack && name.IsEquivalentTo("Data/Events/Custom_Ridgeside_RidgeFalls")
+                else if (expanded?.ContentPack is { } room && name.IsEquivalentTo("Strings/StringsFromCSFiles"))
+                    n = ExpansionText.Roommate(rows, key => Localized(room, key));
+                else if (ridge?.ContentPack is { } pack
                     && pack.Manifest.Version.ToString() == "2.5.18")
-                    n = ExpansionDialogue.Apply(rows, key =>
-                    {
-                        var value = pack.Translation.Get(key);
-                        return value.HasValue() ? value.ToString() : null;
-                    });
+                {
+                    if (name.IsEquivalentTo("Data/Events/Custom_Ridgeside_RidgeFalls"))
+                        n = ExpansionDialogue.Apply(rows, key => Localized(pack, key));
+                    else if (name.IsEquivalentTo("Characters/Dialogue/MarriageDialogueJio"))
+                        n = ExpansionText.Jio(rows, key => Localized(pack, key));
+                    else if (name.IsEquivalentTo("Characters/Dialogue/MarriageDialogueZayne"))
+                        n = ExpansionText.Zayne(rows, key => Localized(pack, key));
+                }
             }
             if (n > 0) monitor.Log($"StarDuo expansions: adjusted {n} entries in {name}.", LogLevel.Trace);
         }
