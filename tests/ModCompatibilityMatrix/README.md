@@ -182,3 +182,7 @@ python3 -B tests/test_gc_trace_summary.py
 7 到 8 的完全暂停区间。0 和 5 仅用于标记收集代别，不能把并发回收全程算成暂停。
 间隔来自相邻的 SMAPI Rendered 时间戳。回调各阶段为墙钟耗时，不能推导 GPU 时间。
 测试记录缺失、截断或未覆盖老年代回收时，不能据此断言没有暂停。
+
+### 空闲地点的变动检测回归
+
+用独立 iOS 测试存档运行 `writewatchverify`，再以同一存档运行 `reloadwatchverify`。第二次启动时应记录 `Location watchers passed`。探针在未注册的临时房间内检查增删、箱内堆叠原地变化、掉落物和连续两次空快照。这个房间不会写入存档。

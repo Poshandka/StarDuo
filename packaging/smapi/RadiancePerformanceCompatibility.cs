@@ -163,6 +163,11 @@ public static class RadiancePerformanceCompatibility
         Add(il.Create(OpCodes.Call,soft)); Add(il.Create(OpCodes.Call,Hook(nameof(EffectiveTarget))));
         Add(il.Create(OpCodes.Ret));
         choose.Body.OptimizeMacros();
+        // The controller is installed only for the verified iOS module.
+        // Share immutable atlas copies with DynamicShader. Metering, render
+        // targets, partial strips and other readbacks remain live.
+        if (typeof(Game).Assembly.GetType("Microsoft.Xna.Framework.Graphics.HostedDynamicShader") is { } native)
+            LightingMapReuse.BindSheetReads(module, native, radiance: true);
         return "applied";
     }
 

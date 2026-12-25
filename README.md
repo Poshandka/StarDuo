@@ -1,6 +1,6 @@
 # StarDuo 2.3.4 开发版
 
-[构建 283](APP_BUILD) · [开发记录](RELEASES/2.3.4.md) · [正式版 2.3.3 说明](RELEASES/2.3.3.md) · [下载 2.3.3 打包助手](https://github.com/Poshandka/StarDuo/releases/tag/v2.3.3) · [English](README.en.md)
+[构建 284](APP_BUILD) · [开发记录](RELEASES/2.3.4.md) · [正式版 2.3.3 说明](RELEASES/2.3.3.md) · [下载 2.3.3 打包助手](https://github.com/Poshandka/StarDuo/releases/tag/v2.3.3) · [English](README.en.md)
 
 在 iPad 或展开的 Duo 上竖着玩《星露谷物语》，上半屏看农场，下半屏整理背包、看地图、和村民对话，虚拟按键放在副屏两侧。普通 iPhone 可以横屏游玩，也可以给同一局域网里的 iPad、Mac 或 Windows 电脑当副屏。
 

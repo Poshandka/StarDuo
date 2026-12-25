@@ -9,7 +9,8 @@ namespace Microsoft.Xna.Framework
     public static class HostedTimeline
     {
         public enum Kind { Update, FrameGap, Scene, AtlasDraw, AtlasRead, CompanionBuild, StatePublish, NativeSlots, StreamQueue,
-            AudioRestart, AudioRefill, CueStart, CueSubmit, AssetRead, WaveRead, OggWait, WorldTargets, WorldBudget, AudioVoice, CueLock, CompanionImages, SyncReadback, DefaultDepth, ReadbackIssue, ReadbackReady, ImageCompletion, AudioPhase, EffectReplay, EffectBuffer }
+            AudioRestart, AudioRefill, CueStart, CueSubmit, AssetRead, WaveRead, OggWait, WorldTargets, WorldBudget, AudioVoice, CueLock, CompanionImages, SyncReadback, DefaultDepth, ReadbackIssue, ReadbackReady, ImageCompletion, AudioPhase, EffectReplay, EffectBuffer,
+            LightingGround, LightingSheet }
 
         public readonly struct Entry
         {

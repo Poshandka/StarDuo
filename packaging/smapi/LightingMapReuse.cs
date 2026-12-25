@@ -125,6 +125,23 @@ public static class LightingMapReuse
         if (Stats != null) Stats[4]++;
     }
 
+    private static bool IsExpansion(string? name)
+        => name is "Custom_BlueMoonVineyard" or "Custom_Ridgeside_RidgesideVillage";
+
+    // RenderRuntime invalidates location data even for an unrelated Maps/ asset.
+    // Still force the renderer to rescan. Keep only completed candidates for the
+    // two expansion maps, subject to the full Matches check on the next Build.
+    // An outstanding ticket must not be able to republish after invalidation.
+    public static void RefreshAssets(object owner)
+    {
+        if (!Tables.TryGetValue(owner, out var slots)) return;
+        if (LowMemory?.Invoke() == true) { Clear(owner); return; }
+        static Entry? Keep(Entry? e) => e?.Resolver != null && IsExpansion(e.Name) ? e : null;
+        slots.Recent = Keep(slots.Recent);
+        slots.Other = Keep(slots.Other);
+        if (slots.Recent == null && slots.Other == null) Clear(owner);
+    }
+
     public static object? Find(object owner, object location, object map, int width, int height, object layers,
         object rules, object? bases, bool terrain, object? buildings, object? aliases, out object? ticket)
     {
@@ -139,7 +156,7 @@ public static class LightingMapReuse
             string? name = LocationName?.Invoke(location);
             // The two large expansion maps can share the same layer budget
             // as Farm/Town. Don't generalize to arbitrary scripted maps.
-            bool expansion = name is "Custom_BlueMoonVineyard" or "Custom_Ridgeside_RidgesideVillage";
+            bool expansion = IsExpansion(name);
             if (name == null || (!expansion && name is not ("Town" or "Farm")) || width <= 0 || height <= 0
                 || (long)width * height > (expansion ? 30000 : 20000)
                 || layers is not IList { Count: > 0 and <= 12 } list || (!expansion && list.Count > 8)
@@ -262,7 +279,7 @@ public static class LightingMapReuse
         }
     }
 
-    internal static void BindSheetReads(ModuleDefinition module, Type native)
+    internal static void BindSheetReads(ModuleDefinition module, Type native, bool radiance = false)
     {
         if (native.GetMethod("ReadLightingSheet") is not { IsStatic: true } read) return;
         var target = module.ImportReference(read);
@@ -270,7 +287,9 @@ public static class LightingMapReuse
         {
             var outer = type;
             while (outer.DeclaringType != null) outer = outer.DeclaringType;
-            if (outer.Name is not ("WaterTileArtMaskCache" or "NightEmission" or "GullyWallArt" or "UprightSheetCache"))
+            if (radiance
+                ? outer.FullName is not ("SDVRadiance.SheetReadback" or "SDVRadiance.WaterPaths")
+                : outer.Name is not ("WaterTileArtMaskCache" or "NightEmission" or "GullyWallArt" or "UprightSheetCache"))
                 continue;
             foreach (var method in type.Methods.Where(m => m.HasBody))
                 foreach (var site in method.Body.Instructions)
@@ -283,6 +302,33 @@ public static class LightingMapReuse
                         site.Operand = target;
                     }
         }
+    }
+
+    // Only the verified renderer's blanket asset notification may retain a
+    // candidate. Config changes, explicit resets and session end still call
+    // Invalidate and drop everything. Refuse a changed reset body.
+    private static void BindAssetRefresh(ModuleDefinition module, MethodDefinition invalidate)
+    {
+        var body = invalidate.Body;
+        if (body.HasExceptionHandlers || body.Instructions.Count != 4 ||
+            body.Instructions[0].OpCode != OpCodes.Ldarg_0 || body.Instructions[1].OpCode != OpCodes.Ldnull ||
+            body.Instructions[2].OpCode != OpCodes.Stfld || body.Instructions[3].OpCode != OpCodes.Ret ||
+            body.Instructions[2].Operand is not FieldReference { Name: "_map", FieldType.FullName: "xTile.Map" } map)
+            return;
+        var handler = module.GetType(Ns + "PerspectiveRenderer")?.Methods
+            .FirstOrDefault(m => m.Name == "InvalidateLocationData" && m.HasBody);
+        var call = handler?.Body.Instructions.FirstOrDefault(i => i.OpCode == OpCodes.Callvirt && i.Operand == invalidate);
+        if (call == null) return;
+        var refresh = new MethodDefinition("stardewRefreshAssets", MethodAttributes.Assembly, module.TypeSystem.Void);
+        invalidate.DeclaringType.Methods.Add(refresh);
+        var il = refresh.Body.GetILProcessor();
+        il.Emit(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Ldnull);
+        il.Emit(OpCodes.Stfld, map);
+        il.Emit(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Call, module.ImportReference(typeof(LightingMapReuse).GetMethod(nameof(RefreshAssets))!));
+        il.Emit(OpCodes.Ret);
+        call.Operand = refresh;
     }
 
     internal static void Bind(ModuleDefinition module, MethodDefinition build)
@@ -307,7 +353,9 @@ public static class LightingMapReuse
             caller.InsertAfter(tail, op);
             tail = op;
         }
-        var reset = owner.Methods.Single(m => m.Name == "Invalidate").Body;
+        var invalidate = owner.Methods.Single(m => m.Name == "Invalidate");
+        BindAssetRefresh(module, invalidate);
+        var reset = invalidate.Body;
         var entry = reset.Instructions[0];
         var before = reset.GetILProcessor();
         before.InsertBefore(entry, before.Create(OpCodes.Ldarg_0));

@@ -20,7 +20,20 @@ AppContext.SetData("StarDuo.LightingMapScan", (Func<object, int, int, ulong, ulo
 AppContext.SetData("StarDuo.FillLightingLayer", (Action<object, int, int, int, object, object, int[], int[]>)LightingMapScan.Populate);
 AppContext.SetData("StarDuo.LightingMemoryHold", (Func<bool>)(() => Microsoft.Xna.Framework.Graphics.HostedWorldBudget.MemoryHold));
 if (Environment.GetEnvironmentVariable("STARDUO_ISOLATED_DEVICE_TEST") == "mods-expansions")
-    AppContext.SetData("StarDuo.LightingVisits", new int[5]);
+{
+    var visits = new int[5];
+    AppContext.SetData("StarDuo.LightingVisits", visits);
+    // The isolated expansion route needs evidence of actual hits. Emit one
+    // cumulative sample only when a map lookup or eviction took place.
+    int previous = -1, cleared = -1;
+    HostedFrameMetrics.Completed += () =>
+    {
+        if (!HostedTimeline.Enabled || (previous == visits[1] && cleared == visits[4])) return;
+        previous = visits[1];
+        cleared = visits[4];
+        HostedTimeline.Add(HostedTimeline.Kind.LightingGround, previous, visits[2], cleared);
+    };
+}
 UIApplication.Main(args, null, typeof(CoreAppDelegate));
 
 [Register("StarDuoPcCoreAppDelegate")]

@@ -147,6 +147,7 @@ public sealed partial class MatrixProbe : Mod
                     if (reloading && token == "loopverify") CheckTranspilers();
                     if (reloading && token == "menuverify") CheckConstructorEffects();
                     if (reloading && token == "gameverify") CheckGameEffects();
+                    if (reloading && token == "watchverify") CheckLocationWatchers();
                     if (token is "caskverify" or "cartdry" or "cartwet" or "trialcaskcheck" or "trialtrackcheck") CheckContentEffects();
                     if (reloading && token is ("jojaoriginal" or "jojasame")) CheckJoja();
                     if (ChildScenario && !token.StartsWith("cp", StringComparison.Ordinal)) CheckChildDialogue();

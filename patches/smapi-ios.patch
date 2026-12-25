@@ -620,3 +620,167 @@ diff --git a/src/SMAPI/Framework/ContentManagers/BaseContentManager.cs b/src/SMA
          IAssetName parsedAssetName = this.Coordinator.ParseAssetName(this.PrenormalizeRawAssetName(assetName), allowLocales: this.TryLocalizeKeys);
          return this.LoadLocalized<T>(parsedAssetName, language, true);
      }
+diff --git a/src/SMAPI/Framework/StateTracking/FieldWatchers/NetCollectionWatcher.cs b/src/SMAPI/Framework/StateTracking/FieldWatchers/NetCollectionWatcher.cs
+--- a/src/SMAPI/Framework/StateTracking/FieldWatchers/NetCollectionWatcher.cs
++++ b/src/SMAPI/Framework/StateTracking/FieldWatchers/NetCollectionWatcher.cs
+@@ -6,7 +6,9 @@
+ /// <summary>A watcher which detects changes to a Netcode collection.</summary>
+ /// <typeparam name="TValue">The value type within the collection.</typeparam>
+-internal class NetCollectionWatcher<TValue> : BaseDisposableWatcher, ICollectionWatcher<TValue>
++internal class NetCollectionWatcher<TValue> : BaseDisposableWatcher, ICollectionWatcher<TValue>, IHostedLocationEvents
+     where TValue : class, INetObject<INetSerializable>
+ {
++    public HostedLocationChanges? HostedChanges { private get; set; }
++
+     /*********
+     ** Fields
+@@ -72,4 +74,7 @@
+         if (!this.IsDisposed)
+         {
++            // Preserve the normal disposed-watcher checks.
++            if (this.HostedChanges != null)
++                this.HostedChanges.Pending = true;
+             this.Field.OnValueAdded -= this.OnValueAdded;
+             this.Field.OnValueRemoved -= this.OnValueRemoved;
+@@ -87,4 +92,6 @@
+     private void OnValueAdded(TValue value)
+     {
++        if (this.HostedChanges != null)
++            this.HostedChanges.Pending = true;
+         this.AddedImpl.Add(value);
+     }
+@@ -94,4 +101,6 @@
+     private void OnValueRemoved(TValue value)
+     {
++        if (this.HostedChanges != null)
++            this.HostedChanges.Pending = true;
+         this.RemovedImpl.Add(value);
+     }
+diff --git a/src/SMAPI/Framework/StateTracking/FieldWatchers/NetDictionaryWatcher.cs b/src/SMAPI/Framework/StateTracking/FieldWatchers/NetDictionaryWatcher.cs
+--- a/src/SMAPI/Framework/StateTracking/FieldWatchers/NetDictionaryWatcher.cs
++++ b/src/SMAPI/Framework/StateTracking/FieldWatchers/NetDictionaryWatcher.cs
+@@ -10,5 +10,5 @@
+ /// <typeparam name="TSerialDict">The serializable dictionary type that can store the keys and values.</typeparam>
+ /// <typeparam name="TSelf">The net field instance type.</typeparam>
+-internal class NetDictionaryWatcher<TKey, TValue, TField, TSerialDict, TSelf> : BaseDisposableWatcher, IDictionaryWatcher<TKey, TValue>
++internal class NetDictionaryWatcher<TKey, TValue, TField, TSerialDict, TSelf> : BaseDisposableWatcher, IDictionaryWatcher<TKey, TValue>, IHostedLocationEvents
+     where TKey : notnull
+     where TField : class, INetObject<INetSerializable>, new()
+@@ -16,4 +16,6 @@
+     where TSelf : NetDictionary<TKey, TValue, TField, TSerialDict, TSelf>
+ {
++    public HostedLocationChanges? HostedChanges { private get; set; }
++
+     /*********
+     ** Fields
+@@ -80,4 +82,7 @@
+         if (!this.IsDisposed)
+         {
++            // Preserve the normal disposed-watcher checks.
++            if (this.HostedChanges != null)
++                this.HostedChanges.Pending = true;
+             this.Field.OnValueAdded -= this.OnValueAdded;
+             this.Field.OnValueRemoved -= this.OnValueRemoved;
+@@ -95,4 +100,6 @@
+     private void OnValueAdded(TKey key, TValue value)
+     {
++        if (this.HostedChanges != null)
++            this.HostedChanges.Pending = true;
+         this.PairsAdded[key] = value;
+     }
+@@ -103,4 +110,6 @@
+     private void OnValueRemoved(TKey key, TValue value)
+     {
++        if (this.HostedChanges != null)
++            this.HostedChanges.Pending = true;
+         this.PairsRemoved.TryAdd(key, value);
+     }
+diff --git a/src/SMAPI/Framework/StateTracking/LocationTracker.cs b/src/SMAPI/Framework/StateTracking/LocationTracker.cs
+--- a/src/SMAPI/Framework/StateTracking/LocationTracker.cs
++++ b/src/SMAPI/Framework/StateTracking/LocationTracker.cs
+@@ -12,4 +12,16 @@
+ namespace StardewModdingAPI.Framework.StateTracking;
+
++// All seven net watchers receive changes synchronously from their own
++// collection. One flag per location, no new event subscriptions or roots.
++internal sealed class HostedLocationChanges
++{
++    internal bool Pending = true;
++}
++
++internal interface IHostedLocationEvents
++{
++    HostedLocationChanges? HostedChanges { set; }
++}
++
+ /// <summary>Tracks changes to a location's data.</summary>
+ internal class LocationTracker : IWatcher
+@@ -20,4 +32,10 @@
+     /// <summary>The underlying watchers.</summary>
+     private readonly List<IWatcher> Watchers = [];
++    private readonly HostedLocationChanges? HostedChanges;
++
++    // Inventory counts can change without a collection event. Always poll
++    // locations with chests, and keep the original multiplayer path.
++    internal bool HostedQuiet => this.HostedChanges?.Pending == false
++        && this.ChestWatchers.Count == 0 && Game1.multiplayerMode == Game1.singlePlayer && !Context.IsSplitScreen;
+
+
+@@ -88,4 +106,11 @@
+         ]);
+
++        if (OperatingSystem.IsIOS() && this.Watchers.All(p => p is IHostedLocationEvents))
++        {
++            this.HostedChanges = new HostedLocationChanges();
++            foreach (IHostedLocationEvents watcher in this.Watchers)
++                watcher.HostedChanges = this.HostedChanges;
++        }
++
+         this.UpdateChestWatcherList(added: location.Objects.Pairs, removed: Array.Empty<KeyValuePair<Vector2, SObject>>());
+     }
+@@ -94,4 +119,7 @@
+     public void Update()
+     {
++        if (this.HostedQuiet)
++            return;
++
+         foreach (IWatcher watcher in this.Watchers)
+             watcher.Update();
+@@ -106,4 +134,9 @@
+     public void Reset()
+     {
++        if (this.HostedQuiet)
++            return;
++        if (this.HostedChanges != null)
++            this.HostedChanges.Pending = false;
++
+         foreach (IWatcher watcher in this.Watchers)
+             watcher.Reset();
+diff --git a/src/SMAPI/Framework/StateTracking/Snapshots/LocationSnapshot.cs b/src/SMAPI/Framework/StateTracking/Snapshots/LocationSnapshot.cs
+--- a/src/SMAPI/Framework/StateTracking/Snapshots/LocationSnapshot.cs
++++ b/src/SMAPI/Framework/StateTracking/Snapshots/LocationSnapshot.cs
+@@ -11,4 +11,6 @@
+ internal class LocationSnapshot
+ {
++    private bool HostedEmpty;
++
+     /*********
+     ** Accessors
+@@ -56,4 +58,11 @@
+     public void Update(LocationTracker watcher)
+     {
++        // Run the first quiet pass to clear the previous diff. Only a
++        // second quiet pass may reuse the now-empty snapshot.
++        bool quiet = watcher.HostedQuiet;
++        if (quiet && this.HostedEmpty)
++            return;
++        this.HostedEmpty = false;
++
+         // main lists
+         this.Buildings.Update(watcher.BuildingsWatcher);
+@@ -72,4 +81,5 @@
+                 this.ChestItems[tracker.Chest] = changes;
+         }
++        this.HostedEmpty = quiet;
+     }
+ }

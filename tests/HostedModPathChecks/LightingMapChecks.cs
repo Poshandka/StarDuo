@@ -100,7 +100,23 @@ internal static class LightingMapChecks
         var second = new object();
         LightingMapReuse.Remember(second,ticket);
         check(Expansion(village,170,150,8)==ground && Expansion(vineyard,57,80,7)==second, "both checked expansions survive revisit");
+        LightingMapReuse.RefreshAssets(owner);
+        check(Expansion(village,170,150,8)==ground && Expansion(vineyard,57,80,7)==second,
+            "map asset notifications retain verified, unchanged expansion plans");
         check(Expansion(village,170,150,8,1)==null, "village tile change invalidates");
+        LightingMapReuse.RefreshAssets(owner);
+        LightingMapReuse.Remember(ground, ticket);
+        check(Expansion(village,170,150,8,1)==null, "asset refresh invalidates pending build");
+        LightingMapReuse.Clear(owner);
+        check(Expansion(vineyard,57,80,7)==null, "explicit reset evicts even a matching expansion");
+        LightingMapReuse.Remember(second,ticket);
+        memoryHold=true;
+        LightingMapReuse.RefreshAssets(owner);
+        memoryHold=false;
+        check(Expansion(vineyard,57,80,7)==null, "asset refresh respects pressure even before a build");
+        Prime();
+        LightingMapReuse.RefreshAssets(owner);
+        check(Read()==null,"non-expansion refresh still evicts");
         check(Expansion(village,170,150,11)==null && ticket==null, "oversize village not retained");
         check(Expansion("Custom_Unknown",57,80,7)==null && ticket==null, "other maps unchanged");
         check(Expansion(village,170,150,10)==null && ticket!=null, "one map can take most of two MiB");
@@ -138,7 +154,28 @@ internal static class LightingMapChecks
             "cold layer bridge in verified binary");
         check(calls.Count(m => m.Name == "MixRange") == 2, "both signature loops bound");
         check(calls.Count(m => m.Name == "stardewResolveGround") == 1, "ground reuse call");
+        var renderer = compiled.GetType(ns + "PerspectiveRenderer");
+        bool Invokes(string method, string target) => renderer.Methods.Single(m => m.Name == method).Body.Instructions
+            .Any(i => i.Operand is MethodReference r && r.Name == target && r.DeclaringType.Name == "PerspectiveTileHeights");
+        check(Invokes("InvalidateLocationData", "stardewRefreshAssets") &&
+            calls.Count(m => m.Name == "stardewRefreshAssets") == 1 &&
+            Invokes("ClearSessionState", "Invalidate") && Invokes("SetRoofsEnabled", "Invalidate"),
+            "only soft asset invalidation may recheck expansion plans");
         check(calls.Count(m => m.Name == "ReadLightingSheet") == 5, "only full atlas reads");
+        if (Environment.GetEnvironmentVariable("STARDUO_TEST_RADIANCE_DLL") is not { Length: > 0 } rad) return;
+        resolver.AddSearchDirectory(Path.GetDirectoryName(Path.GetFullPath(rad))!);
+        using var light = ModuleDefinition.ReadModule(rad, new ReaderParameters { AssemblyResolver = resolver });
+        check(light.Mvid == StarDuo.Compatibility.LightingModules.Radiance, "Radiance test DLL");
+        LightingMapReuse.BindSheetReads(light, typeof(LightingMapChecks), radiance: true);
+        using var encoded = new MemoryStream();
+        light.Write(encoded);
+        encoded.Position = 0;
+        using var patched = ModuleDefinition.ReadModule(encoded);
+        var readSites = patched.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody)
+            .SelectMany(m => m.Body.Instructions.Where(i => i.Operand is MethodReference { Name: "ReadLightingSheet" })
+                .Select(_ => m.DeclaringType.FullName+"."+m.Name)).Order().ToArray();
+        check(readSites.SequenceEqual(new[] { "SDVRadiance.SheetReadback.Read", "SDVRadiance.WaterPaths.SheetPixels" }),
+            "only Radiance water and atlas reads share the copy");
     }
 
     public static void ReadLightingSheet(object texture, object destination) { }
