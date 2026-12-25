@@ -57,7 +57,7 @@ Check(textures.GetType("AlternativeTextures.AlternativeTextures").Fields.Any(f =
 if (OperatingSystem.IsMacOS() && System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture
     == System.Runtime.InteropServices.Architecture.Arm64)
 {
-    foreach (string name in new[] { "MonoGame.Framework.dll", "StardewValley.GameData.dll" })
+    foreach (string name in new[] { "MonoGame.Framework.dll", "StardewValley.GameData.dll", "xTile.dll" })
     {
         using var data = ModuleDefinition.ReadModule(Path.Combine(args[0], name),
             new ReaderParameters { AssemblyResolver = resolver });
@@ -77,6 +77,7 @@ if (OperatingSystem.IsMacOS() && System.Runtime.InteropServices.RuntimeInformati
 }
 AudioChecks.Run(Check);
 ExpansionTextChecks.Run(Check);
+RidgePanoramaChecks.Run(Check);
 
 using var rsv = RoundTrip(args[3], "Rafseazz.RidgesideVillage", "2.5.18", ExpansionCompatibility.PrepareRidgeside);
 var quests = rsv.GetType("RidgesideVillage.Questing.QuestFactory").Methods.Single(m => m.Name == "GetRandomHandCraftedQuest");

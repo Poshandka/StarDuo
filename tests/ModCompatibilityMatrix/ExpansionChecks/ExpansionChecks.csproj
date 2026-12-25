@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../../packaging/smapi/ExpansionAssets.cs" Link="ExpansionAssets.cs" />
+    <Compile Include="../../../packaging/smapi/RidgePanorama.cs" Link="RidgePanorama.cs" />
     <Compile Include="../../../packaging/smapi/ExpansionCompatibility.cs" Link="ExpansionCompatibility.cs" />
     <Compile Include="../../../packaging/smapi/RidgesideAudioCompatibility.cs" Link="RidgesideAudioCompatibility.cs" />
     <Reference Include="StardewValley.GameData" HintPath="$(Game)/StardewValley.GameData.dll">
@@ -17,7 +18,9 @@
     <Reference Include="MonoGame.Framework" HintPath="$(Game)/MonoGame.Framework.dll">
       <Private Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">false</Private>
     </Reference>
-    <Reference Include="xTile" HintPath="$(Game)/xTile.dll" />
+    <Reference Include="xTile" HintPath="$(Game)/xTile.dll">
+      <Private Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">false</Private>
+    </Reference>
     <PackageReference Include="Mono.Cecil" Version="0.11.6" />
   </ItemGroup>
 </Project>

@@ -139,6 +139,9 @@ public static class PhoneBuildingRoofs
     {
         try
         {
+            if (RidgePanorama.IsCliff(location.Name)
+                && SCore.Instance?.GetLoadedContentPack("Rafseazz.RSVCP")?.Manifest.Version.ToString() == "2.5.18")
+                RidgePanorama.TryFit(location.Map, sheetIds, semantics);
             FitDesertCliffs(location, sheetIds, semantics);
             if (!roofsEnabled || buildings is not { Count: > 0 } || !location.IsOutdoors) return;
             var pack = SCore.Instance?.GetLoadedContentPack(PackId);

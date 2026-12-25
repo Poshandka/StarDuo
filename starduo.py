@@ -89,6 +89,7 @@ def prepare_sources(downloads, deps, env):
     shutil.copyfile(ROOT/'packaging/smapi/LightingKernelCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/LightingKernelCompatibility.cs')
     shutil.copyfile(ROOT/'packaging/smapi/LightingMapReuse.cs', smapi/'src/SMAPI/Framework/ModLoading/LightingMapReuse.cs')
     shutil.copyfile(ROOT/'packaging/smapi/PhoneBuildingRoofs.cs', smapi/'src/SMAPI/Framework/ModLoading/PhoneBuildingRoofs.cs')
+    shutil.copyfile(ROOT/'packaging/smapi/RidgePanorama.cs', smapi/'src/SMAPI/Framework/ModLoading/RidgePanorama.cs')
     shutil.copyfile(ROOT/'packaging/smapi/OasisGround.cs', smapi/'src/SMAPI/Framework/ModLoading/OasisGround.cs')
     shutil.copyfile(ROOT/'packaging/smapi/PhoneBuildingProjection.cs', smapi/'src/SMAPI/Framework/ModLoading/PhoneBuildingProjection.cs')
     shutil.copyfile(ROOT/'packaging/smapi/SpaceCoreCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/SpaceCoreCompatibility.cs')
