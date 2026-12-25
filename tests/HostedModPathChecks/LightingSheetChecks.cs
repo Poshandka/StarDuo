@@ -40,6 +40,61 @@ internal static class LightingSheetChecks
 {
     private sealed class RenderTarget : Texture2D { }
 
+    private static void Catalog(Action<bool, string> check)
+    {
+        HostedDynamicShader.ReleaseLightingSheets();
+        var texture = new Texture2D
+        {
+            Width = 528, Height = 528,
+            Pixels = Enumerable.Range(0, 528 * 528).Select(i => new Color(i + 1)).ToArray()
+        };
+        var visit = new Dictionary<Texture2D, Color[]>();
+        Color[] Tile(int x, int y)
+        {
+            var pixels = HostedDynamicShader.ReadCatalogTile(texture, visit, new(x, y, 16, 16), out int w, out var r);
+            if (w != 16 || r != new Rectangle(0, 0, 16, 16)) throw new Exception("invalid catalog stride");
+            for (int k=0; k<256; ++k)
+                if (pixels[k] != texture.Pixels[x + k%16 + (y + k/16)*texture.Width]) throw new Exception("misaligned light");
+            return pixels;
+        }
+        var original = Tile(512, 512);
+        Tile(1, 7);
+        check(texture.Reads == 1 && visit.Count == 1, "one shared full read across misses");
+        visit.Clear();
+        check(ReferenceEquals(original, Tile(512, 512)) && visit.Count == 0, "revisit needs no full sheet");
+        var before = Tile(0, 0);
+        visit.Clear();
+        texture.Upload(72);
+        check(Tile(0, 0)[0].Value == 72 && before[0].Value == 1, "same-size change invalidates art");
+        texture.Upload(83);
+        HostedDynamicShader.ReadCatalogTile(texture, visit, new(0, 0, 16, 16), out _, out _);
+        visit.Clear();
+        check(Tile(0, 0)[0].Value == 83, "old visit cannot poison a new upload");
+        for (int i=0; i<1089; ++i) Tile((i%33)*16, (i/33)*16);
+        visit.Clear();
+        Tile(0, 0);
+        check(visit.Count == 1 && original[255] == texture.Pixels[^1], "bounded eviction preserves outstanding pixels");
+        visit.Clear();
+        int reads = texture.Reads;
+        texture.GraphicsDeviceResetting();
+        Tile(0, 0);
+        check(texture.Reads == reads+1, "reset invalidates catalog tiles");
+        visit.Clear();
+        HostedDynamicShader.ReleaseLightingSheets();
+        Tile(0, 0);
+        check(texture.Reads == reads+2, "low memory flushes catalog tiles");
+        visit.Clear();
+        var target = new RenderTarget { Width=16, Height=16, Pixels=new Color[256] };
+        for (int i=0;i<2;++i)
+        {
+            visit.Clear();
+            var whole = HostedDynamicShader.ReadCatalogTile(target, visit, new(0, 0, 16, 16), out _, out _);
+            check(ReferenceEquals(whole,visit[target]), "render targets keep the original path");
+        }
+        check(target.Reads == 2, "never cache dynamic lighting");
+        HostedDynamicShader.ReleaseLightingSheets();
+    }
+
     internal static void Run(Action<bool, string> check)
     {
         string? library = Environment.GetEnvironmentVariable("STARDUO_TEST_LZ4_DLL");
@@ -51,6 +106,7 @@ internal static class LightingSheetChecks
         }
         var output = new Color[2];
         void Read(Texture2D texture) => HostedDynamicShader.ReadLightingSheet(texture, output);
+        Catalog(check);
         var sheet = new Texture2D();
         Read(sheet);
         output[0] = new(70);

@@ -143,7 +143,7 @@ internal static class LightingMapChecks
             FieldAttributes.Assembly, module.TypeSystem.Object));
         LightingMapReuse.Bind(module, build);
         LightingMapReuse.BindScan(module, heights);
-        LightingMapReuse.BindSheetReads(module, typeof(LightingMapChecks));
+        LightingMapReuse.BindSheetReads(module, typeof(Microsoft.Xna.Framework.Graphics.HostedDynamicShader));
         using var output = new MemoryStream();
         module.Write(output);
         output.Position = 0;
@@ -162,6 +162,9 @@ internal static class LightingMapChecks
             Invokes("ClearSessionState", "Invalidate") && Invokes("SetRoofsEnabled", "Invalidate"),
             "only soft asset invalidation may recheck expansion plans");
         check(calls.Count(m => m.Name == "ReadLightingSheet") == 5, "only full atlas reads");
+        check(calls.Count(m => m.Name == "ReadCatalogTile") == 1 &&
+            calls.Count(m => m.Name.StartsWith("<Build>g__PixelsOf|", StringComparison.Ordinal)) == 1,
+            "only local catalog reads move, day/night and English fallback stay intact");
         if (Environment.GetEnvironmentVariable("STARDUO_TEST_RADIANCE_DLL") is not { Length: > 0 } rad) return;
         resolver.AddSearchDirectory(Path.GetDirectoryName(Path.GetFullPath(rad))!);
         using var light = ModuleDefinition.ReadModule(rad, new ReaderParameters { AssemblyResolver = resolver });

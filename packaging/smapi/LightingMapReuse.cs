@@ -279,9 +279,76 @@ public static class LightingMapReuse
         }
     }
 
+    // NightEmission.Build consults a large map sheet before looking at any
+    // catalog rectangles. Defer that one read to the existing in-bounds branch.
+    // The two local sheet consumers can use a compact tile. EnglishPixels and
+    // the map's separate day/night pairs keep their original sheets and rects.
+    private static void BindCatalog(ModuleDefinition module, MethodReference tile)
+    {
+        var build = module.GetType(Ns + "NightEmission")?.Methods.FirstOrDefault(m => m.Name == "Build" && m.HasBody);
+        if (build == null || tile.Parameters.Count != 5) return;
+        var body = build.Body;
+        var v = body.Variables;
+        var code = body.Instructions;
+        if (v.Count < 32 || v[20].VariableType.FullName != tile.Parameters[0].ParameterType.FullName ||
+            v[21].VariableType.FullName != tile.ReturnType.FullName ||
+            v[29].VariableType.FullName != tile.Parameters[2].ParameterType.FullName ||
+            tile.Parameters[3].ParameterType.FullName != "System.Int32&" ||
+            tile.Parameters[4].ParameterType.FullName != v[29].VariableType.FullName + "&") return;
+
+        var field = code.Select(i => i.Operand).OfType<FieldReference>().FirstOrDefault(f => f.Name == "sheetPixels");
+        if (field == null || field.FieldType.FullName != tile.Parameters[1].ParameterType.FullName ||
+            field.DeclaringType.FullName != v[0].VariableType.FullName) return;
+        body.SimplifyMacros();
+        try
+        {
+            var reads = code.Where(i => i.Operand is MethodReference m && m.Name.StartsWith("<Build>g__PixelsOf|", StringComparison.Ordinal)).ToArray();
+            var uses = code.Where(i => i.OpCode == OpCodes.Ldloc && i.Operand == v[21]).ToArray();
+            var inside = code.FirstOrDefault(i => i.Operand is MethodReference { Name: "Contains" } &&
+                i.Previous?.Operand == v[29] && i.Next?.OpCode == OpCodes.Brfalse)?.Next?.Next;
+            if (inside == null || reads.Length != 2 || uses.Length != 2 ||
+                reads[0].Previous?.Previous?.Operand != v[20] || reads[0].Previous.Operand != v[0] ||
+                reads[0].Next?.OpCode != OpCodes.Stloc || reads[0].Next.Operand != v[21] ||
+                code.IndexOf(inside) >= code.IndexOf(uses[0]) ||
+                uses.Any(u => u.Next?.Operand != v[20] || u.Next.Next?.Operand is not MethodReference { Name: "get_Width" }
+                    || u.Next.Next.Next?.Operand != v[29])) return;
+
+            var stride = new VariableDefinition(module.TypeSystem.Int32);
+            var local = new VariableDefinition(v[29].VariableType);
+            v.Add(stride);
+            v.Add(local);
+            // Keep branch targets entering the original sheet lookup valid.
+            for (var op = reads[0].Previous.Previous; op != reads[0].Next.Next; op = op.Next)
+            {
+                op.OpCode = OpCodes.Nop;
+                op.Operand = null;
+            }
+            var il = body.GetILProcessor();
+            void Emit(Instruction i) => il.InsertBefore(inside, i);
+            Emit(il.Create(OpCodes.Ldloc, v[20]));
+            Emit(il.Create(OpCodes.Ldloca, v[0]));
+            Emit(il.Create(OpCodes.Ldfld, field));
+            Emit(il.Create(OpCodes.Ldloc, v[29]));
+            Emit(il.Create(OpCodes.Ldloca, stride));
+            Emit(il.Create(OpCodes.Ldloca, local));
+            Emit(il.Create(OpCodes.Call, tile));
+            Emit(il.Create(OpCodes.Stloc, v[21]));
+            foreach (var use in uses)
+            {
+                use.Next.Operand = stride;
+                use.Next.Next.OpCode = OpCodes.Nop;
+                use.Next.Next.Operand = null;
+                use.Next.Next.Next.Operand = local;
+            }
+        }
+        finally { body.OptimizeMacros(); }
+    }
+
     internal static void BindSheetReads(ModuleDefinition module, Type native, bool radiance = false)
     {
         if (native.GetMethod("ReadLightingSheet") is not { IsStatic: true } read) return;
+        if (!radiance && native.GetMethod("ReadCatalogTile") is { IsStatic: true } tile)
+            BindCatalog(module, module.ImportReference(tile));
         var target = module.ImportReference(read);
         foreach (var type in module.GetTypes())
         {

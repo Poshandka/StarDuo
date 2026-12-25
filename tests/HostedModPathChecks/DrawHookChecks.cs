@@ -236,7 +236,7 @@ internal static class DrawHookChecks
 
 namespace Microsoft.Xna.Framework
 {
-    public readonly struct Rectangle { }
+    public readonly record struct Rectangle(int X, int Y, int Width, int Height);
 }
 namespace SDVRadiance
 {

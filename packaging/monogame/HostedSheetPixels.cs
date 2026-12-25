@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
+using System.Collections.Generic;
 
 namespace Microsoft.Xna.Framework.Graphics
 {
@@ -37,6 +38,90 @@ namespace Microsoft.Xna.Framework.Graphics
         private const int MinPackedPixels = 32768;
         [ThreadStatic] private static byte[] workspace;
         private static bool codecUnavailable;
+
+        // The renderer tests only a few 16px lights in each multi-MiB atlas.
+        // Keep immutable copies of those exact texels, not a Texture2D or map.
+        // Reserve 1 MiB of pixels plus room for the fixed index from the same
+        // 12 MiB pool. No new admission for mutable render targets.
+        private const int ArtCapacity = 1024;
+        private const int ArtBytes = 1536 * 1024;
+        [ThreadStatic] private static CatalogTiles catalog;
+        private sealed class CatalogTiles
+        {
+            internal readonly Dictionary<(object, int, int), Color[]> Tiles = new(ArtCapacity);
+            internal readonly (object, int, int)[] Keys = new (object, int, int)[ArtCapacity];
+            // Never publish an old visit's pixels under a new upload token.
+            internal readonly System.Runtime.CompilerServices.ConditionalWeakTable<Color[], object> Origins = new();
+            internal int Next;
+        }
+
+        // Only the isolated expansion route installs the three counters.
+        public static int[] CatalogCounters { private get; set; }
+        private static readonly bool LegacyArt =
+            Environment.GetEnvironmentVariable("STARDUO_FULL_LIGHTING_CATALOG") == "1";
+
+        // 'visit' is the original per-build dictionary shared with PairGlow.
+        // The original match, English fallback and glow calculations are
+        // untouched. English artwork keeps its original coordinates.
+        public static Color[] ReadCatalogTile(Texture2D texture, Dictionary<Texture2D, Color[]> visit,
+            Rectangle rect, out int stride, out Rectangle local)
+        {
+            stride = texture.Width;
+            local = rect;
+            bool eligible = !LegacyArt && texture.GetType() == typeof(Texture2D) &&
+                !texture.IsDisposed && texture.Format == SurfaceFormat.Color &&
+                rect.Width == 16 && rect.Height == 16 && rect.X >= 0 && rect.Y >= 0 &&
+                rect.X <= stride - 16 && rect.Y <= texture.Height - 16 &&
+                (long)stride * texture.Height <= MaxPixels;
+            var counts = CatalogCounters;
+            if (counts != null) ++counts[0];
+            var token = texture.HostedSheetToken;
+            if (eligible && token != null && catalog != null &&
+                catalog.Tiles.TryGetValue((token, rect.X, rect.Y), out var hot))
+            {
+                stride = 16;
+                local = new Rectangle(0, 0, 16, 16);
+                if (counts != null) ++counts[1];
+                return hot;
+            }
+            bool fresh = !visit.TryGetValue(texture, out var sheet);
+            if (fresh)
+            {
+                if (counts != null) ++counts[2];
+                sheet = new Color[stride * texture.Height];
+                token = ReadSheet(texture, sheet);
+                visit[texture] = sheet;
+            }
+            if (!eligible || token == null || texture.HostedSheetToken != token) return sheet;
+            if (!fresh && (catalog == null || !catalog.Origins.TryGetValue(sheet, out var origin) || origin != token))
+                return sheet;
+            if (catalog == null)
+            {
+                int retained = workspace?.Length ?? 0;
+                if (sheets != null)
+                    for (int i = 0; i < sheets.Length && sheets[i] != null; ++i)
+                    {
+                        retained += sheets[i].Bytes;
+                        if (retained <= MaxBytes - ArtBytes) continue;
+                        Array.Clear(sheets, i, sheets.Length - i);
+                        break;
+                    }
+                catalog = new CatalogTiles();
+            }
+            var cache = catalog;
+            if (fresh) cache.Origins.Add(sheet, token);
+            var copy = new Color[256];
+            for (int y = 0; y < 16; ++y)
+                Array.Copy(sheet, (rect.Y + y) * stride + rect.X, copy, y * 16, 16);
+            var key = (token, rect.X, rect.Y);
+            if (cache.Keys[cache.Next].Item1 != null) cache.Tiles.Remove(cache.Keys[cache.Next]);
+            cache.Keys[cache.Next] = key;
+            cache.Next = (cache.Next + 1) % ArtCapacity;
+            cache.Tiles[key] = copy;
+            stride = 16;
+            local = new Rectangle(0, 0, 16, 16);
+            return copy;
+        }
 
         // Reuse the native codec already shipped for the game. The workspace
         // counts against the same 12 MiB, never against a second cache. Only
@@ -86,6 +171,7 @@ namespace Microsoft.Xna.Framework.Graphics
 
         public static void ReleaseLightingSheets()
         {
+            catalog = null;
             sheets = null;
             sizes = null;
             workspace = null;
@@ -93,13 +179,16 @@ namespace Microsoft.Xna.Framework.Graphics
         }
 
         public static void ReadLightingSheet(Texture2D source, Color[] destination)
+            => ReadSheet(source, destination);
+
+        private static object ReadSheet(Texture2D source, Color[] destination)
         {
             if (source.GetType() != typeof(Texture2D) || source.IsDisposed || source.Format != SurfaceFormat.Color
                 || destination == null || destination.Length != (long)source.Width * source.Height
                 || destination.Length > MaxPixels || destination.Length == 0)
             {
                 source.GetData(destination);
-                return;
+                return null;
             }
             var slots = sheets ?? (sheets = new Sheet[24]);
             if (sizes == null) sizes = new long[16];
@@ -124,14 +213,17 @@ namespace Microsoft.Xna.Framework.Graphics
                         Array.Copy(slots, 0, slots, 1, i);
                         slots[0] = hit;
                     }
-                    return;
+                    return token;
                 }
             }
 
-            source.HostedSheetToken = token = new object();
+            // An LRU eviction is not a texture write. Keep the identity for
+            // cached catalog tiles until SetData or device reset retires it.
+            if (token == null) source.HostedSheetToken = token = new object();
             source.GetData(destination);
-            if (source.HostedSheetToken != token || source.IsDisposed || !ReferenceEquals(slots, sheets)) return;
+            if (source.HostedSheetToken != token || source.IsDisposed || !ReferenceEquals(slots, sheets)) return null;
             Remember(token, destination);
+            return token;
         }
 
         // A warp may upload a fresh Texture2D for the same atlas. Only keep
@@ -157,12 +249,14 @@ namespace Microsoft.Xna.Framework.Graphics
             var slots = sheets;
             int packed = TryPack(pixels);
             int bytes = packed > 0 ? packed : pixels.Length * 4;
-            if (bytes > MaxBytes - WorkspaceBytes) workspace = null;
+            int budget = catalog == null ? MaxBytes : MaxBytes - ArtBytes;
+            if (bytes > budget - WorkspaceBytes) workspace = null;
+            if (bytes > budget) return;
             int keep = 0, used = bytes + (workspace?.Length ?? 0);
             int plain = packed > 0 ? 0 : 1;
             while (keep < slots.Length - 1 && slots[keep] is Sheet current)
             {
-                if (used + current.Bytes > MaxBytes || (current.Packed == null && ++plain > 8)) break;
+                if (used + current.Bytes > budget || (current.Packed == null && ++plain > 8)) break;
                 used += current.Bytes;
                 ++keep;
             }
