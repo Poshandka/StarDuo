@@ -48,10 +48,10 @@ namespace Microsoft.Xna.Framework.Graphics
         [ThreadStatic] private static CatalogTiles catalog;
         private sealed class CatalogTiles
         {
-            internal readonly Dictionary<(object, int, int), Color[]> Tiles = new(ArtCapacity);
+            internal readonly Dictionary<(object, int, int), Color[]> Tiles = new Dictionary<(object, int, int), Color[]>(ArtCapacity);
             internal readonly (object, int, int)[] Keys = new (object, int, int)[ArtCapacity];
             // Never publish an old visit's pixels under a new upload token.
-            internal readonly System.Runtime.CompilerServices.ConditionalWeakTable<Color[], object> Origins = new();
+            internal readonly System.Runtime.CompilerServices.ConditionalWeakTable<Color[], object> Origins = new System.Runtime.CompilerServices.ConditionalWeakTable<Color[], object>();
             internal int Next;
         }
 
