@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using StardewValley.GameData;
 using StardewValley.GameData.Locations;
+using StardewValley.GameData.FarmAnimals;
 
 namespace StardewModdingAPI.Framework.ContentManagers;
 
@@ -223,15 +224,81 @@ internal static class ExpansionText
             || value.Contains("no translation:", StringComparison.OrdinalIgnoreCase) ? null : value;
     }
 
+    private const string ExpandedPrefix = "FlashShifter.StardewValleyExpandedCP_";
+
     internal static int Jukebox(IDictionary<string, JukeboxTrackData> tracks, Func<string, string?> read)
     {
-        const string id = "FlashShifter.StardewValleyExpandedCP_SDVMagicalShoes";
-        const string wrong = "Music.MagiclaShoes";
-        if (tracks.IsReadOnly || !tracks.TryGetValue(id, out var row) || row == null
-            || !Missing(row.Name, wrong) || Lookup(read, wrong, "Music.MagicShoes") is not { } title)
+        if (tracks.IsReadOnly) return 0;
+        return Title("SDVMagicalShoes", "Music.MagiclaShoes", "Music.MagicShoes")
+            + Title("HaruhiViolinSolo", "Music.HaruhViolinSolo", "Music.HaruhiViolinSolo");
+
+        int Title(string suffix, string wrong, string correct)
+        {
+            if (!tracks.TryGetValue(ExpandedPrefix + suffix, out var row) || row == null
+                || !Missing(row.Name, wrong) || Lookup(read, wrong, correct) is not { } title)
+                return 0;
+            row.Name = title;
+            return 1;
+        }
+    }
+
+    internal static int AnimalShop(IDictionary<string, FarmAnimalData> animals, Func<string, string?> read)
+    {
+        if (animals.IsReadOnly) return 0;
+        return Hint("Camel", "barn") + Hint("Goose", "coop");
+
+        int Hint(string suffix, string building)
+        {
+            string wrong = "animals." + building;
+            if (!animals.TryGetValue(ExpandedPrefix + suffix, out var animal) || animal == null
+                || !Missing(animal.ShopMissingBuildingDescription, wrong)
+                || Lookup(read, wrong, "animal." + building) is not { } text)
+                return 0;
+            animal.ShopMissingBuildingDescription = text;
+            return 1;
+        }
+    }
+
+    internal static int Garden(IDictionary<string, LocationData> maps, Func<string, string?> read)
+    {
+        if (maps.IsReadOnly || !maps.TryGetValue("Custom_Garden", out var garden) || garden == null
+            || !Missing(garden.DisplayName, "Garden")
+            || Lookup(read, "Garden", "LocationData.Custom_Garden") is not { } name)
             return 0;
-        row.Name = title;
+        garden.DisplayName = name;
         return 1;
+    }
+
+    // Only known copies of a named location. Do not guess names for unrelated
+    // cutscene maps or change any ID, map asset, event condition, or warp.
+    private static readonly (string Variant, string Original)[] RidgeLocations =
+    {
+        ("RSVCliff_AlissaDate", "RSVCliff"), ("RSVCliff_FayeDate", "RSVCliff"),
+        ("RidgesideVillage_CookOff", "RidgesideVillage"), ("RidgesideVillage_Fashion", "RidgesideVillage"),
+        ("Ridge_KennethDate_OFF", "Ridge"), ("Ridge_KennethDate_ON", "Ridge"),
+        ("PurpleMansion_Ball", "PurpleMansion"), ("RSVTheRide_static", "RSVTheRide"),
+        ("RSVSummitHouseNew", "RSVSummitHouse"),
+        ("AguarCaveFixed", "AguarCave"), ("AguarCaveFixed_alt", "AguarCave")
+    };
+
+    internal static int RidgeNames(IDictionary<string, LocationData> maps, Func<string, string?> read)
+    {
+        if (maps.IsReadOnly) return 0;
+        const string prefix = "Custom_Ridgeside_";
+        int count = 0;
+        foreach (var (variant, original) in RidgeLocations)
+        {
+            string id = prefix + variant;
+            if (!maps.TryGetValue(id, out var row) || row == null) continue;
+            string wrong = id + ".Name";
+            if (Missing(row.DisplayName, wrong)
+                && Lookup(read, wrong, prefix + original + ".Name") is { } name)
+            {
+                row.DisplayName = name;
+                count++;
+            }
+        }
+        return count;
     }
 
     internal static int Roommate(IDictionary<string, string> rows, Func<string, string?> read)

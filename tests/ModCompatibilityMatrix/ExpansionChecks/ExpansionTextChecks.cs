@@ -1,5 +1,7 @@
 using StardewModdingAPI.Framework.ContentManagers;
 using StardewValley.GameData;
+using StardewValley.GameData.FarmAnimals;
+using StardewValley.GameData.Locations;
 
 internal static class ExpansionTextChecks
 {
@@ -22,6 +24,43 @@ internal static class ExpansionTextChecks
             && ExpansionText.Jukebox(tracks, Get) == 0, "only fix track title, once");
         existing.Name = "user title";
         check(ExpansionText.Jukebox(tracks, Get) == 0 && existing.Name == "user title", "keep other music editor");
+        const string prefix = "FlashShifter.StardewValleyExpandedCP_";
+        const string violin = prefix + "HaruhiViolinSolo";
+        tracks[violin] = new() { Name = "(no translation:Music.HaruhViolinSolo)" };
+        translations["Music.HaruhiViolinSolo"] = "correct title";
+        check(ExpansionText.Jukebox(tracks, Get) == 1 && tracks[violin].Name == "correct title"
+            && tracks[id].Name == "user title" && ExpansionText.Jukebox(tracks, Get) == 0, "independent song titles");
+        var animals = new Dictionary<string, FarmAnimalData>
+        {
+            [prefix + "Camel"] = new() { ShopMissingBuildingDescription = "(no translation:animals.barn)", RequiredBuilding = "required" },
+            [prefix + "Goose"] = new() { ShopMissingBuildingDescription = "(no translation:animals.coop)" }
+        };
+        translations["animal.barn"] = "stable";
+        translations["animal.coop"] = "house";
+        translations["animals.coop"] = "future wording";
+        check(ExpansionText.AnimalShop(animals, Get) == 1 && animals[prefix+"Camel"].RequiredBuilding == "required"
+            && animals[prefix+"Camel"].ShopMissingBuildingDescription == "stable"
+            && animals[prefix+"Goose"].ShopMissingBuildingDescription == "(no translation:animals.coop)", "respect author override");
+        translations.Remove("animals.coop");
+        check(ExpansionText.AnimalShop(animals, Get) == 1 && animals[prefix+"Goose"].ShopMissingBuildingDescription == "house"
+            && ExpansionText.AnimalShop(animals, Get) == 0, "animal shop housing description");
+        const string cliff = "Custom_Ridgeside_RSVCliff_AlissaDate";
+        const string other = "Custom_Ridgeside_RSVCliff_MyDate";
+        var maps = new Dictionary<string, LocationData>
+        {
+            [cliff] = new() { DisplayName = "(no translation:" + cliff + ".Name)" },
+            [other] = new() { DisplayName = "(no translation:" + other + ".Name)" },
+            ["Custom_Garden"] = new() { DisplayName = "(no translation:Garden)" }
+        };
+        translations["Custom_Ridgeside_RSVCliff.Name"] = "the cliff";
+        translations["LocationData.Custom_Garden"] = "the garden";
+        check(ExpansionText.RidgeNames(maps, Get) == 1 && maps[cliff].DisplayName == "the cliff"
+            && maps[other].DisplayName == "(no translation:" + other + ".Name)" && ExpansionText.RidgeNames(maps, Get) == 0,
+            "known event map names only");
+        check(ExpansionText.Garden(maps, Get) == 1 && maps["Custom_Garden"].DisplayName == "the garden"
+            && ExpansionText.Garden(maps, Get) == 0, "garden name");
+        maps[cliff].DisplayName = "custom";
+        check(ExpansionText.RidgeNames(maps, Get) == 0 && maps[cliff].DisplayName == "custom", "other editors win");
         const string first = "(no translation:Jio.MarriageDialogue.funReturn.Jio.1-1)";
         const string gift = "[Rafseazz.RSVCP_Arugula_Roll ItemB]#$b#another line";
         var rows = new Dictionary<string,string>

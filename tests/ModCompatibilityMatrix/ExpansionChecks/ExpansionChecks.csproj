@@ -14,7 +14,9 @@
       <Private Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">false</Private>
     </Reference>
     <Reference Include="Stardew Valley" HintPath="$(Game)/Stardew Valley.dll" />
-    <Reference Include="MonoGame.Framework" HintPath="$(Game)/MonoGame.Framework.dll" />
+    <Reference Include="MonoGame.Framework" HintPath="$(Game)/MonoGame.Framework.dll">
+      <Private Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">false</Private>
+    </Reference>
     <Reference Include="xTile" HintPath="$(Game)/xTile.dll" />
     <PackageReference Include="Mono.Cecil" Version="0.11.6" />
   </ItemGroup>

@@ -1,6 +1,6 @@
 # StarDuo 2.3.4 development build
 
-[Build 281](APP_BUILD) · [Development notes in Chinese](RELEASES/2.3.4.md) · [Stable 2.3.3 release notes](RELEASES/2.3.3.md) · [Download 2.3.3 builders](https://github.com/Poshandka/StarDuo/releases/tag/v2.3.3) · [简体中文](README.md)
+[Build 282](APP_BUILD) · [Development notes in Chinese](RELEASES/2.3.4.md) · [Stable 2.3.3 release notes](RELEASES/2.3.3.md) · [Download 2.3.3 builders](https://github.com/Poshandka/StarDuo/releases/tag/v2.3.3) · [简体中文](README.md)
 
 Play Stardew Valley on an iPad or unfolded Duo in portrait with the farm on top, a touch screen below and controls on either side of it. A standard iPhone can play in landscape or serve as a second screen for an iPad, Mac or Windows PC on the same local network.
 

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using StardewValley.GameData;
 using StardewValley.GameData.Locations;
+using StardewValley.GameData.FarmAnimals;
 
 namespace StardewModdingAPI.Framework.ContentManagers;
 
@@ -39,8 +40,17 @@ internal struct ExpansionEditors
             int n = 0;
             if (ridge != null && data is IDictionary<string, AudioCueData> cues && name.IsEquivalentTo("Data/AudioChanges"))
                 n = ExpansionAssets.Stream(cues, ridge.DirectoryPath);
-            else if (expanded != null && data is IDictionary<string, LocationData> maps && name.IsEquivalentTo("Data/Locations"))
-                n = ExpansionVenue.Apply(maps);
+            else if (data is IDictionary<string, LocationData> maps && name.IsEquivalentTo("Data/Locations"))
+            {
+                if (expanded != null) n = ExpansionVenue.Apply(maps);
+                if (expanded?.ContentPack is { } garden)
+                    n += ExpansionText.Garden(maps, key => Localized(garden, key));
+                if (ridge?.ContentPack is { } locations && locations.Manifest.Version.ToString() == "2.5.18")
+                    n += ExpansionText.RidgeNames(maps, key => Localized(locations, key));
+            }
+            else if (expanded?.ContentPack is { } shop && data is IDictionary<string, FarmAnimalData> animals
+                && name.IsEquivalentTo("Data/FarmAnimals"))
+                n = ExpansionText.AnimalShop(animals, key => Localized(shop, key));
             else if (expanded?.ContentPack is { } music && data is IDictionary<string, JukeboxTrackData> tracks
                 && name.IsEquivalentTo("Data/JukeboxTracks"))
                 n = ExpansionText.Jukebox(tracks, key => Localized(music, key));

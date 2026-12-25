@@ -50,28 +50,30 @@ Check(HostedTextureText.ChineseSprayLabel("All") == "全选" && HostedTextureTex
 Check(textures.GetType("AlternativeTextures.AlternativeTextures").Fields.Any(f =>
     f.Name == "_lastSprayCanTile" && f.FieldType.FullName == "Microsoft.Xna.Framework.Point" && !f.IsStatic && !f.IsInitOnly),
     "Separate touch strokes on the same tile");
-// The macOS Steam distribution marks this managed library as x64. On
-// Apple silicon CoreCLR rejects the PE before the audio checks can run.
+// The macOS Steam distribution marks these managed libraries as x64. On
+// Apple silicon CoreCLR rejects the PE before the model checks can run.
 // Use an in-memory copy, keep the same assembly identity and MVID,
 // and never apply this to mixed-mode code or to a Mod.
 if (OperatingSystem.IsMacOS() && System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture
     == System.Runtime.InteropServices.Architecture.Arm64)
 {
-    const string name = "StardewValley.GameData.dll";
-    using var data = ModuleDefinition.ReadModule(Path.Combine(args[0], name),
-        new ReaderParameters { AssemblyResolver = resolver });
-    if (data.Architecture == TargetArchitecture.AMD64)
+    foreach (string name in new[] { "MonoGame.Framework.dll", "StardewValley.GameData.dll" })
     {
-        Check(data.Name == name && data.Attributes.HasFlag(ModuleAttributes.ILOnly), "Expected Steam IL-only GameData");
-        using var stream = new MemoryStream();
-        data.Architecture = TargetArchitecture.I386;
-        data.Write(stream);
-        stream.Position = 0;
-        var assembly = System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromStream(stream);
-        Check(assembly.ManifestModule.ModuleVersionId == data.Mvid, "GameData test image changed");
+        using var data = ModuleDefinition.ReadModule(Path.Combine(args[0], name),
+            new ReaderParameters { AssemblyResolver = resolver });
+        if (data.Architecture == TargetArchitecture.AMD64)
+        {
+            Check(data.Name == name && data.Attributes.HasFlag(ModuleAttributes.ILOnly), "Expected Steam IL-only image " + name);
+            using var stream = new MemoryStream();
+            data.Architecture = TargetArchitecture.I386;
+            data.Write(stream);
+            stream.Position = 0;
+            var assembly = System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromStream(stream);
+            Check(assembly.ManifestModule.ModuleVersionId == data.Mvid, "Test image changed " + name);
+        }
+        else
+            System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath(Path.Combine(args[0], name)));
     }
-    else
-        System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath(Path.Combine(args[0], name)));
 }
 AudioChecks.Run(Check);
 ExpansionTextChecks.Run(Check);
