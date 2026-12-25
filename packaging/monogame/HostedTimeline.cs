@@ -10,7 +10,7 @@ namespace Microsoft.Xna.Framework
     {
         public enum Kind { Update, FrameGap, Scene, AtlasDraw, AtlasRead, CompanionBuild, StatePublish, NativeSlots, StreamQueue,
             AudioRestart, AudioRefill, CueStart, CueSubmit, AssetRead, WaveRead, OggWait, WorldTargets, WorldBudget, AudioVoice, CueLock, CompanionImages, SyncReadback, DefaultDepth, ReadbackIssue, ReadbackReady, ImageCompletion, AudioPhase, EffectReplay, EffectBuffer,
-            LightingGround, LightingSheet }
+            LightingGround, LightingSheet, LightingCatalog, EffectDepth }
 
         public readonly struct Entry
         {

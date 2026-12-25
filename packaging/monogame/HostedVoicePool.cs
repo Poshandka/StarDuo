@@ -16,6 +16,16 @@ namespace Microsoft.Xna.Framework.Audio
             Environment.GetEnvironmentVariable("STARDUO_AUDIO_LEGACY_RECYCLE") != "1" &&
             Environment.GetEnvironmentVariable("STARDUO_AUDIO_LEGACY_INSTANCES") != "1";
 
+        // Only called for iOS stereo 16-bit XACT. Three 16 KiB chunks cover
+        // 279 ms at 44.1 kHz. Five cover 464 ms across a pair of slow refills.
+        // Re-evaluate on every play: a pooled music instance may next play a UI cue.
+        private static readonly bool stockDepth =
+            Environment.GetEnvironmentVariable("STARDUO_AUDIO_LEGACY_DEPTH") == "1";
+
+        internal static int StreamDepth(int original, int sampleRate, int bytes)
+            => !stockDepth && original == 3 && sampleRate >= 44100 && bytes >= 5L * sampleRate * 4
+                ? 5 : original;
+
         internal static int EffectSlot(int count, bool forXAct)
         {
             return count > 1 && forXAct && rotateInstances ? 0 : count - 1;

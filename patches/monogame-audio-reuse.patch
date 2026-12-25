@@ -50,13 +50,49 @@
              }
 --- a/MonoGame.Framework/Platform/Audio/SoundEffectInstance.OAL.cs
 +++ b/MonoGame.Framework/Platform/Audio/SoundEffectInstance.OAL.cs
-@@ -164,4 +164,5 @@
+@@ -163,21 +163,37 @@
+
          private void PlatformPlay()
          {
 +            long phase = HostedTimeline.Start();
++            int depth = DefaultBufferCount;
++#if IOS
++            if (_isXAct && !_isDynamic && _effect.SpringFormat == ALFormat.Stereo16)
++                depth = HostedVoicePool.StreamDepth(depth, _effect.Spring.SampleRate, _effect.Spring.Length);
++#endif
              if (!HasBufferIds)
              {
-@@ -186,5 +187,7 @@
+-                BufferIds = AL.GenBuffers(DefaultBufferCount);
++                BufferIds = AL.GenBuffers(depth);
+                 ALHelper.CheckError("Failed to create SoundEffectInstance buffers.");
+
+                 HasBufferIds = true;
+                 BufferData = new byte[DefaultBufferSize];
+             }
++            else if (BufferIds.Length < depth)
++            {
++                // A pooled instance can change from a short cue to a long
++                // stream. Retain its original handles until PlatformDispose.
++                int[] expanded = new int[depth];
++                BufferIds.CopyTo(expanded, 0);
++                int[] extra = AL.GenBuffers(depth - BufferIds.Length);
++                ALHelper.CheckError("Failed to extend SoundEffectInstance buffers.");
++                extra.CopyTo(expanded, BufferIds.Length);
++                BufferIds = expanded;
++            }
+
+             for (int i = 0; i < 4; ++i)
+                 FilterState[i] = 0.0f;
+
+-            BuffersAvailable = new int[DefaultBufferCount];
+-            for (int i = 0; i < DefaultBufferCount; ++i)
+-                BuffersAvailable[i] = BufferIds[i];
++            BuffersAvailable = new int[depth];
++            Array.Copy(BufferIds, BuffersAvailable, depth);
+
+             BufferHead = 0;
+             BufferFinished = false;
+@@ -186,5 +202,7 @@
              SourceId = 0;
              HasSourceId = false;
 +            if (phase != 0) HostedTimeline.EndSourceStage(phase, 0, HostedTimeline.SourceStage.Prepare);
@@ -64,7 +100,7 @@
 +            phase = HostedTimeline.Start();
              HasSourceId = true;
  
-@@ -207,9 +210,17 @@
+@@ -207,9 +225,18 @@
              AL.Source(SourceId, ALSourcef.Gain, _alVolume);
              ALHelper.CheckError("Failed to set source volume.");
 +            if (phase != 0) phase = HostedTimeline.EndSourceStage(phase, SourceId, HostedTimeline.SourceStage.Properties);
@@ -77,12 +113,13 @@
 +            {
 +                HostedTimeline.EndSourceStage(phase, SourceId, HostedTimeline.SourceStage.Bind);
 +                HostedTimeline.RecordEffectBuffer(SourceId, BufferIds[0], _isPooled, _isXAct);
++                if (depth != DefaultBufferCount) HostedTimeline.Add(HostedTimeline.Kind.EffectDepth, SourceId, depth, _effect.Spring.SampleRate);
 +            }
              QueueBuffers();
 +            phase = HostedTimeline.Start();
  
  			// Pitch
-@@ -219,6 +230,8 @@
+@@ -219,6 +246,8 @@
              ApplyReverb ();
              ApplyFilter ();
 +            if (phase != 0) phase = HostedTimeline.EndSourceStage(phase, SourceId, HostedTimeline.SourceStage.Effects);
@@ -91,13 +128,13 @@
 +            if (phase != 0) HostedTimeline.EndSourceStage(phase, SourceId, HostedTimeline.SourceStage.Start);
              ALHelper.CheckError("Failed to play source.");
  
-@@ -263,4 +276,5 @@
+@@ -263,4 +292,5 @@
                  if (HasSourceId && AL.IsSource(SourceId))
                  {
 +                    long phase = HostedTimeline.Start();
                      // ARTHUR 6/24/2021: It seems that sound sources aren't properly resetting their values, causing sounds to be distorted (pitched incorrectly) when recycled.
                      AL.Source(SourceId, ALSourceb.Looping, false);
-@@ -268,6 +282,8 @@
+@@ -268,6 +298,8 @@
                      AL.Source(SourceId, ALSourcef.Pitch, 1.0F);
                      AL.Source(SourceId, ALSourcef.Gain, 1.0F);
 +                    if (phase != 0) phase = HostedTimeline.EndSourceStage(phase, SourceId, HostedTimeline.SourceStage.Reset);
@@ -106,19 +143,19 @@
 +                    if (phase != 0) HostedTimeline.EndSourceStage(phase, SourceId, HostedTimeline.SourceStage.Stop);
                      ALHelper.CheckError("Failed to stop source.");
  
-@@ -475,4 +491,5 @@
+@@ -475,4 +507,5 @@
          private unsafe bool QueueBuffer(int bufferId)
          {
 +            long phase = HostedTimeline.Start();
              int springLength = _effect.Spring.Length;
  
-@@ -536,4 +553,5 @@
+@@ -536,4 +569,5 @@
              if (_filterEnabled)
                  FilterBuffer();
 +            if (phase != 0) phase = HostedTimeline.EndSourceStage(phase, SourceId, HostedTimeline.SourceStage.ReadFilter);
  
              fixed (byte* bufferPtr = BufferData)
-@@ -541,6 +559,8 @@
+@@ -541,6 +575,8 @@
                  AL.alBufferData((uint)bufferId, (int)_effect.SpringFormat, (IntPtr)bufferPtr, DefaultBufferSize, _effect.Spring.SampleRate);
              }
 +            if (phase != 0) phase = HostedTimeline.EndSourceStage(phase, SourceId, HostedTimeline.SourceStage.Upload);
@@ -127,19 +164,19 @@
 +            if (phase != 0) HostedTimeline.EndSourceStage(phase, SourceId, HostedTimeline.SourceStage.Enqueue);
  
              return true;
-@@ -691,4 +711,5 @@
+@@ -691,4 +727,5 @@
          private void UnqueueProcessedBuffers()
          {
 +            long phase = HostedTimeline.Start();
              int processed;
              AL.GetSource(SourceId, ALGetSourcei.BuffersProcessed, out processed);
-@@ -700,4 +721,5 @@
+@@ -700,4 +737,5 @@
                  ALHelper.CheckError("Failed to unqueue buffers.");
              }
 +            if (phase != 0) HostedTimeline.EndSourceStage(phase, SourceId, HostedTimeline.SourceStage.Unqueue);
          }
  
-@@ -716,5 +738,11 @@
+@@ -716,5 +754,11 @@
                  if (alState == ALSourceState.Stopped)
                  {
 +                    long phase = HostedTimeline.Start();

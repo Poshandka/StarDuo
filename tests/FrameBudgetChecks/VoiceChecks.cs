@@ -12,6 +12,14 @@ internal static class VoiceChecks
 
     internal static void CheckPool()
     {
+        const int second = 44100 * 4;
+        Check(HostedVoicePool.StreamDepth(3, 44100, second * 5 - 1) == 3);
+        Check(HostedVoicePool.StreamDepth(3, 44100, second * 5) == 5);
+        Check(HostedVoicePool.StreamDepth(3, 48000, 48000 * 4 * 5) == 5);
+        Check(HostedVoicePool.StreamDepth(3, 44100, 1024) == 3);
+        Check(HostedVoicePool.StreamDepth(3, 22050, second * 5) == 3);
+        Check(HostedVoicePool.StreamDepth(4, 44100, second * 5) == 4);
+        Check(HostedVoicePool.StreamDepth(3, int.MaxValue, int.MaxValue) == 3);
         foreach (int size in new[] { 1, 2, 32, 256 })
         foreach (bool rotate in new[] { false, true })
         {
