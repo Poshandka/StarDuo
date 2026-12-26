@@ -9,9 +9,17 @@ public sealed partial class ModLibrary
     private (string Folder, string Summary)? StageSupplement(ModPackage current, ModPackage source, string donor, string staging)
     {
         const string rsv = "Rafseazz.RSVCP";
-        if (current.UniqueID is not (rsv or "FlashShifter.StardewValleyExpandedCP" or "PeacefulEnd.AlternativeTextures" or "Rafseazz.RidgesideVillage")
-            || current.UniqueID != source.UniqueID || current.ContentPackFor != source.ContentPackFor ||
+        if (current.UniqueID != source.UniqueID || current.ContentPackFor != source.ContentPackFor ||
             current.EntryDll != source.EntryDll) return null;
+        // Expansion components own separate i18n folders. Never borrow a sibling's locale.
+        bool supported = current.UniqueID switch
+        {
+            rsv or "FlashShifter.StardewValleyExpandedCP" or "PeacefulEnd.AlternativeTextures" or "Rafseazz.RidgesideVillage" => true,
+            "FlashShifter.SVECode" => current.EntryDll == "StardewValleyExpanded.dll",
+            "Rafseazz.RSVCC" => current.ContentPackFor == "PeacefulEnd.CustomCompanions",
+            _ => false
+        };
+        if (!supported) return null;
         bool same = current.Version == source.Version;
         bool music = current.UniqueID == rsv && current.ContentPackFor == "Pathoschild.ContentPatcher"
             && current.Version is "2.5.17" or "2.5.18" && (same || source.Version == "2.5.17");

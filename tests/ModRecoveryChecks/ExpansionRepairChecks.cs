@@ -4,8 +4,60 @@ using StarDuo.ModLibrary;
 
 internal static class ExpansionRepairChecks
 {
+    private static void CheckComponentTranslations(string work, Action<bool, string> check)
+    {
+        foreach (var (id, version, dll) in new[] {
+            ("FlashShifter.SVECode", "1.15.11", true), ("Rafseazz.RSVCC", "2.5.17", false) })
+        {
+            const string entry = "StardewValleyExpanded.dll";
+            string root = Path.Combine(work, id);
+            var lib = new ModLibrary(root, root + "-active");
+            var skipped = new List<ModImportDuplicate>();
+            var changed = new List<ModImportDuplicate>();
+
+            MemoryStream Pack(bool donor, string original = "base", string? locale = null)
+            {
+                var bytes = new MemoryStream();
+                using (var zip = new ZipArchive(bytes, ZipArchiveMode.Create, true))
+                {
+                    void Add(string name, object value)
+                    {
+                        using var file = zip.CreateEntry("Fixture/" + name).Open();
+                        JsonSerializer.Serialize(file, value);
+                    }
+                    Add("manifest.json", new { UniqueID = id, Name = id, Version = version,
+                        EntryDll = dll ? entry : null, ContentPackFor = dll ? null : new { UniqueID = "PeacefulEnd.CustomCompanions" } });
+                    Add(dll ? entry : "content.json", new { donor });
+                    Add("config.json", new { donor });
+                    Add("i18n/default.json", new { intro = original });
+                    if (locale != null) Add("i18n/" + locale + ".json", new { intro = "你好" });
+                }
+                bytes.Position = 0;
+                return bytes;
+            }
+
+            string FileOf(ModPackage p, string name) => Path.Combine(root, "Packages", p.Key, name);
+            var first = lib.ImportZip(Pack(false)).Single();
+            lib.SetEnabled(id, false);
+            check(lib.ImportMissingWithDetails(Pack(true, locale: "zh"), skipped).Count == 0
+                && lib.ImportOrUpdate(Pack(true, "changed", "zh"), skipped, changed).Count == 0
+                && changed.Count == 0, id + " ignores scans and incompatible source text");
+            var result = lib.ImportOrUpdate(Pack(true, locale: "zh"), skipped, changed);
+            check(result.Count == 1 && changed.Single().UpdateLabel.Contains("补入简体中文"), id + " accepts manual matching translation");
+            var current = result.Single();
+            check(!current.Enabled && current.Version == version && File.Exists(FileOf(current, "i18n/zh.json"))
+                && new[] { "config.json", "i18n/default.json", dll ? entry : "content.json" }.All(name =>
+                    File.ReadAllBytes(FileOf(current, name)).SequenceEqual(File.ReadAllBytes(FileOf(first, name)))),
+                id + " preserves installed files and selection");
+            File.Move(FileOf(current, "i18n/zh.json"), FileOf(current, "i18n/zh-CN.json"));
+            check(lib.ImportOrUpdate(Pack(true, locale: "zh"), skipped, changed).Count == 0 && changed.Count == 1,
+                id + " preserves regional translation");
+        }
+    }
+
     internal static void Run(string work, Action<bool, string> check)
     {
+        CheckComponentTranslations(work, check);
         // Windows packs can include uppercase filenames which Fashion Sense
         // opens directly instead of using SMAPI's case-resolving content API.
         foreach (bool known in new[] { true, false })
