@@ -43,8 +43,29 @@ internal static class DebrisBoundsPreparation
         {
             InsertBoundsCheck(debris);
             SettledDebrisPreparation.Insert(debris);
+            PrepareBounceSound(debris);
         }
         finally { debris.Body.OptimizeMacros(); }
+    }
+
+    // Just the local, unpositioned shiny4 bounce. The pickup/coin path,
+    // the explosion, the physics and the multiplayer event remain intact.
+    private static void PrepareBounceSound(MethodDefinition update)
+    {
+        if (!PreparedEntry.SupportsDrops(update.Module)) return;
+        var cue = update.Body.Instructions.SingleOrDefault(i => i.OpCode == OpCodes.Ldstr && Equals(i.Operand, "shiny4"));
+        var start = cue?.Previous;
+        if (start?.OpCode != OpCodes.Ldarg || start.Operand != update.Parameters[1] ||
+            start.Previous?.OpCode != OpCodes.Brfalse || start.Previous.Operand is not Instruction after ||
+            after.Previous?.OpCode != OpCodes.Callvirt ||
+            after.Previous.Operand is not MethodReference { Name:"playSound", DeclaringType.FullName:"StardewValley.GameLocation" }
+            || after.Previous.Previous?.OpCode != OpCodes.Ldc_I4 || !Equals(after.Previous.Previous.Operand, 0))
+            return;
+        var il = update.Body.GetILProcessor();
+        il.InsertBefore(start, il.Create(OpCodes.Ldarg_2));
+        il.InsertBefore(start, il.Create(OpCodes.Call, update.Module.ImportReference(typeof(DebrisCapacity)
+            .GetMethod(nameof(DebrisCapacity.PlayBounce))!)));
+        il.InsertBefore(start, il.Create(OpCodes.Brfalse, after));
     }
 
     private static ILProcessor NewBody(TypeDefinition type, string name)

@@ -705,6 +705,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
             StarDuo.ModRuntime.DebrisCapacity.BindInventory(DebrisInventory.Reject, DebrisInventory.RejectFrom);
             StarDuo.ModRuntime.DebrisCapacity.SingleFarmer = DebrisInventory.SingleFarmer;
             StarDuo.ModRuntime.DebrisCapacity.SingleFarmerAt = DebrisInventory.SingleFarmerAt;
+            StarDuo.ModRuntime.DebrisCapacity.BounceAllowed = new DebrisAudio().Allow;
             StarDuo.ModRuntime.DebrisCapacity.ReadCentre = DebrisBounds.TryCentre;
             StarDuo.ModRuntime.DebrisCapacity.ChunkBounds = DebrisBounds.Check;
             StarDuo.ModRuntime.DebrisCapacity.RestingTile = DebrisBounds.TryGetRestingTile;

@@ -32,6 +32,7 @@ public static class ManagedDetours
     internal static volatile bool OreTextPatched;
     internal static volatile bool PresencePatched;
     internal static volatile bool DebrisTargetPatched;
+    internal static volatile bool BounceAudioPatched;
     private static int selectorPolicy;
     internal static string? SelectorBlocker;
     internal static bool AuditedTrashOnly => Volatile.Read(ref selectorPolicy) == 1;
@@ -199,6 +200,12 @@ public static class ManagedDetours
             || owner == "Microsoft.Xna.Framework.Graphics.SpriteFont" && method.Name == "MeasureString"
             || owner is "VisibleArtifactSpots.ModConfig" or "VisibleArtifactSpots.ModEntry")
             OreTextPatched = true;
+        if ((owner == "StardewValley.Debris" && method.Name == "updateChunks") ||
+            (owner == "StardewValley.GameLocation" && method.Name == "playSound") ||
+            owner is "StardewValley.Audio.SoundsHelper" or "StardewValley.Network.NetAudio" or
+                "StardewValley.SoundBankWrapper" or "StardewValley.CueWrapper" or
+                "Microsoft.Xna.Framework.Audio.Cue" or "Microsoft.Xna.Framework.Audio.SoundBank")
+            BounceAudioPatched = true;
         if ((owner is "StardewValley.Debris" && method.Name is ("get_Chunks" or "approximatePosition" or "updateChunks"))
             || owner?.StartsWith("Netcode.NetObjectShrinkList`", StringComparison.Ordinal) == true
             || owner?.StartsWith("Netcode.NetArray`", StringComparison.Ordinal) == true

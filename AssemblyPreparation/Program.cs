@@ -373,6 +373,7 @@ if (args[0] == "instrument" && assembly.Name.Name == "Stardew Valley")
             + Sites("StardewValley.Debris",typeof(DebrisCapacity),nameof(DebrisCapacity.GetSingleFarmerAt)),
         centre = Sites("StardewValley.Debris",typeof(DebrisCapacity),nameof(DebrisCapacity.TryCentre)),
         bounds = Sites("StardewValley.Debris",typeof(DebrisCapacity),nameof(DebrisCapacity.CheckChunkBounds)),
+        bounce = Sites("StardewValley.Debris",typeof(DebrisCapacity),nameof(DebrisCapacity.PlayBounce)),
         resting = Sites("StardewValley.Debris",typeof(DebrisCapacity),nameof(DebrisCapacity.TryGetRestingTile)),
         position = Sites("StardewValley.Network.NetPosition",typeof(ManagedDetours),"get_PositionReadUnmodified")
     };

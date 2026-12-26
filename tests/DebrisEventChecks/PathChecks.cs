@@ -59,7 +59,47 @@ internal static class PathChecks
         var farmers = typeof(GameLocation).GetField("farmers",Any)!;
         farmers.SetValue(mine,Activator.CreateInstance(farmers.FieldType,Any,null,new object[]{mine},null));
         CompareLocation(mine,farmer);
+        CheckBounce(mine,detached);
         CompareCapacity(farmer);
+    }
+
+    private static void CheckBounce(GameLocation map, GameLocation other)
+    {
+        var gate = new DebrisAudio();
+        long start = System.Diagnostics.Stopwatch.Frequency;
+        Expect(gate.Begin(map, 1, start), "first bounce");
+        for (int i = 1; i <= 100; i++)
+            Expect(!gate.Begin(map, 1, start + i), "same-step bounce cluster");
+        Expect(gate.Begin(map, 2, start + 101), "next catch-up step");
+        Expect(gate.Begin(other, 2, start + 102), "location switch");
+        Expect(gate.Begin(other, 2, start + 102 + start / 80), "long step");
+        Expect(gate.Begin(other, 2, start), "clock discontinuity");
+        Expect(DebrisCapacity.PlayBounce(map), "no audio host");
+        var originalMode = Game1.multiplayerMode;
+        var sounds = Game1.sounds;
+        var bank = Game1.soundBank;
+        try
+        {
+            Game1.sounds = (StardewValley.Audio.SoundsHelper)RuntimeHelpers.GetUninitializedObject(typeof(StardewValley.Audio.SoundsHelper));
+            Game1.soundBank = (SoundBankWrapper)RuntimeHelpers.GetUninitializedObject(typeof(SoundBankWrapper));
+            DebrisCapacity.BounceAllowed = new DebrisAudio().Allow;
+            bool bypass = (Environment.GetEnvironmentVariable("STARDUO_DEBRIS_DISABLE") ?? "").Split(',').Contains("bounce");
+            Expect(DebrisCapacity.PlayBounce(map) && DebrisCapacity.PlayBounce(map) == bypass, "host bounce bypass");
+            Expect(DebrisCapacity.PlayBounce(other), "not current location");
+            Game1.multiplayerMode = 2;
+            Expect(DebrisCapacity.PlayBounce(map), "local multiplayer host");
+            Game1.multiplayerMode = 0;
+            Game1.sounds = null!;
+            Expect(DebrisCapacity.PlayBounce(map), "missing game sound path");
+        }
+        finally
+        {
+            DebrisCapacity.BounceAllowed = null;
+            Game1.sounds = sounds;
+            Game1.soundBank = bank;
+            Game1.multiplayerMode = originalMode;
+        }
+        Console.WriteLine("PASS same-step bounce isolation, time, world, multiplayer and missing audio");
     }
 
     private static void CheckGetterDispatch()

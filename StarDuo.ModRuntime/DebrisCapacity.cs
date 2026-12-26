@@ -23,7 +23,7 @@ public static class DebrisCapacity
 
     // Process-only diagnostics. No launcher preference, save state or Mod patch flags are changed.
     [Flags]
-    private enum Bypass { None=0, Capacity=1, Collector=2, Bounds=4, Position=8, Resting=16, Tile=32, Overlay=64, Bag=128, Centre=256, Count=512, Preview=1024, Scan=2048 }
+    private enum Bypass { None=0, Capacity=1, Collector=2, Bounds=4, Position=8, Resting=16, Tile=32, Overlay=64, Bag=128, Centre=256, Count=512, Preview=1024, Scan=2048, Bounce=4096 }
     private static readonly Bypass disabled = ReadDisabled();
     private static Bypass ReadDisabled()
     {
@@ -34,10 +34,21 @@ public static class DebrisCapacity
                 "capacity" => Bypass.Capacity, "collector" => Bypass.Collector, "bounds" => Bypass.Bounds,
                 "position" => Bypass.Position, "resting" => Bypass.Resting, "tile" => Bypass.Tile,
                 "overlay" => Bypass.Overlay, "bag" => Bypass.Bag, "centre" => Bypass.Centre,
-                "count" => Bypass.Count, "preview" => Bypass.Preview, "scan" => Bypass.Scan, _ => Bypass.None
+                "count" => Bypass.Count, "preview" => Bypass.Preview, "scan" => Bypass.Scan,
+                "bounce" => Bypass.Bounce, _ => Bypass.None
             };
         return result;
     }
+    public static Predicate<object>? BounceAllowed { get; set; }
+    private static int bounceRequests, bounceMerged;
+    public static bool PlayBounce(object location)
+    {
+        bool play = (disabled & Bypass.Bounce) != 0 || ManagedDetours.BounceAudioPatched ||
+            BounceAllowed?.Invoke(location) != false;
+        if (Recording) { bounceRequests++; if (!play) bounceMerged++; }
+        return play;
+    }
+
     public static bool LocalPresenceEnabled => (disabled & Bypass.Collector) == 0 && !ManagedDetours.PresencePatched;
     internal static bool PreviewAllowed => (disabled & Bypass.Preview) == 0;
     internal static int PreviewHits, PreviewRolls;
@@ -138,6 +149,7 @@ public static class DebrisCapacity
             if (skipped[i]>0) nativeReasons[((Skip)i).ToString()]=skipped[i];
         Array.Clear(skipped,0,skipped.Length);
         var window = new { disabledPaths=disabled.ToString(), nativeReasons,
+            bounceRequests, bounceMerged, bouncePatched=ManagedDetours.BounceAudioPatched,
             localPresenceEnabled=LocalPresenceEnabled, presencePatched=ManagedDetours.PresencePatched,
             tilePatched=ManagedDetours.DebrisTilePatched, prefixHits, prefixMisses,
             selectorAudited = ManagedDetours.AuditedTrashOnly, selectorBlocker = ManagedDetours.SelectorBlocker,
@@ -149,6 +161,7 @@ public static class DebrisCapacity
             capacityPatch = ManagedDetours.CapacityPatch, selectorPatch = ManagedDetours.SelectorPatch, boundsPatch = ManagedDetours.BoundsPatch };
         PreviewHits = PreviewRolls = 0;
         capacity = denied = selectors = singles = coordinates = bounds = capacityPatched = selectorPatched = boundsPatched = 0;
+        bounceRequests = bounceMerged = 0;
         prefixHits = prefixMisses = 0;
         scanStarts = skippedSlots = 0;
         centres = centreHits = slotReuse = slotLookup = 0;
