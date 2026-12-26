@@ -4,12 +4,12 @@
 
 适用于 macOS 15 及以上的 Intel 和 Apple 芯片 Mac。准备自己安装的 macOS Steam 版《星露谷物语》**1.6.15.24356**，建议预留 4 GB。离线模板自带工具，无需安装 Xcode、Python、Node.js 或 .NET SDK。游戏文件留在本机。
 
-1. [下载 Mac 通用版 DMG](https://github.com/Poshandka/StarDuo/releases/download/v2.3.5/StarDuo-2.3.5-Mac-Universal.dmg)，按[校验和首次打开指引](#mac-first-open)把 `StarDuo Builder.app` 拷贝到「应用程序」。首次启动时，请等待助手展开本机需要的工具。
+1. [下载 Mac 通用版 DMG](https://github.com/Poshandka/StarDuo/releases/download/v2.3.6/StarDuo-2.3.6-Mac-Universal.dmg)，按[校验和首次打开指引](#mac-first-open)把 `StarDuo Builder.app` 拷贝到「应用程序」。首次启动时，请等待助手展开本机需要的工具。
 2. 给 iPhone 或 iPad 打包选「完整 IPA」，在 Mac 上玩选「Mac 桌面版」。
 3. 在 Steam 游戏库里右键《星露谷物语》，点「属性 → 已安装文件 → 浏览」。把游戏文件夹拖入助手，或点「选择」。助手也能识别对应的游戏 `.app` 和 `Contents` 目录。
 4. 想全程断网，就取消勾选还没缓存的前置 Mod。需要 Content Patcher、SpaceCore 或 GMCM 时，勾选后点「一键补齐」联网下载并校验。已下载的前置可以离线复用，助手只把勾选的项目放入成品。
 5. 等待环境检测完成，确认「保存到」位于游戏目录之外，点绿色生成按钮。完成后点「在访达中显示」。默认存到「下载」，重名时自动编号。在「环境详情」里可以重新检测，点「构建缓存」可将缓存改到外接盘。
-6. `Stardew-2.3.5.ipa` 需自行签名后安装到 iOS 或 iPadOS 18.0 及以上设备。更新前备份存档和 Mod，沿用相同的签名身份和应用标识覆盖安装。桌面版请完整解压 `Stardew-2.3.5-Mac.zip`，打开 `Stardew.app`。Apple 芯片运行 Steam 的 x64 游戏程序需 Rosetta。
+6. `Stardew-2.3.6.ipa` 需自行签名后安装到 iOS 或 iPadOS 18.0 及以上设备。更新前备份存档和 Mod，沿用相同的签名身份和应用标识覆盖安装。桌面版请完整解压 `Stardew-2.3.6-Mac.zip`，打开 `Stardew.app`。Apple 芯片运行 Steam 的 x64 游戏程序需 Rosetta。
 
 打包前可点「PC Mod」，从游戏目录的 `Mods` 或应用内的 `Contents/MacOS/Mods` 选择已解压的包。助手会标出依赖问题。设备中已存在同一 ID 的 Mod 时，保留原版本和配置。详见[带上电脑里已安装的 Mod](../packaging/mac-builder/README.md#带上电脑里已安装的-mod)。
 
@@ -24,10 +24,10 @@
 从上方下载 DMG 即可，无需另下校验文件。若原包在「下载」文件夹，请在终端运行以下命令。
 
 ```sh
-shasum -a 256 "$HOME/Downloads/StarDuo-2.3.5-Mac-Universal.dmg"
+shasum -a 256 "$HOME/Downloads/StarDuo-2.3.6-Mac-Universal.dmg"
 ```
 
-将结果与 GitHub 发布页同名 DMG 的 SHA-256 或[安装包校验记录](../RELEASES/2.3.5.json)中的摘要逐字核对。若不一致，请停止安装。校验值只说明文件与参考版本一致，无法证明发布者身份或保证软件安全。
+将结果与 GitHub 发布页同名 DMG 的 SHA-256 或[安装包校验记录](../RELEASES/2.3.6.json)中的摘要逐字核对。若不一致，请停止安装。校验值只说明文件与参考版本一致，无法证明发布者身份或保证软件安全。
 
 <details>
 <summary>旧版 2.3（构建 275）的校验值</summary>
@@ -103,7 +103,7 @@ Mac 上同时装有多个 Xcode 时，可以只为这次构建指定安装位置
 DEVELOPER_DIR="/Applications/Xcode-26.3.app/Contents/Developer" python3 starduo.py "/自己的 Steam 游戏库/steamapps/common/Stardew Valley"
 ```
 
-通常输出是 `~/Downloads/Stardew-2.3.5.ipa`。想指定文件名时，使用 `-o` 和一个尚不存在的路径。用自己的签名工具安装。iPhone 和 iPad 共用这个文件。
+通常输出是 `~/Downloads/Stardew-2.3.6.ipa`。想指定文件名时，使用 `-o` 和一个尚不存在的路径。用自己的签名工具安装。iPhone 和 iPad 共用这个文件。
 
 ### 命令会做什么
 
@@ -128,7 +128,7 @@ Windows 玩家可以直接打开工具包里的 `StarDuo Builder.exe`。使用�
 python3 starduo.py --windows-kit "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"
 ```
 
-成品在下载文件夹，文件名为 `StarDuo-2.3.5-Windows-x64.zip`。默认采用 `bcl` 档生成可复用的 iOS 模板并导出 Windows x64 程序，按 SHA-256 将两者配对。玩家使用工具包时只读取自己 Windows Steam 安装里的游戏程序和资源。从源码生成的工具包提供 `Start-IPA.cmd`，双击后编译并打开图形助手。发布时可附带预编译的 `StarDuo Builder.exe`。Windows 打包时可在本机按需获取三个前置 Mod，后续可从缓存离线复用。图标、副屏百科和存档读写组件在玩家自己的 Windows 电脑上生成，完整 IPA 留在本地。
+成品在下载文件夹，文件名为 `StarDuo-2.3.6-Windows-x64.zip`。默认采用 `bcl` 档生成可复用的 iOS 模板并导出 Windows x64 程序，按 SHA-256 将两者配对。玩家使用工具包时只读取自己 Windows Steam 安装里的游戏程序和资源。从源码生成的工具包提供 `Start-IPA.cmd`，双击后编译并打开图形助手。正式发布包须附带预编译的 `StarDuo Builder.exe`。Windows 打包时可在本机按需获取三个前置 Mod，后续可从缓存离线复用。图标、副屏百科和存档读写组件在玩家自己的 Windows 电脑上生成，完整 IPA 留在本地。
 
 当前源码默认在同一个工具包中放入常规与 Windows 10 兼容启动程序，共用运行时和模板。助手与 `starduo.cmd` 按系统自动选择。旧的 `--windows10-compat` 参数仅为兼容先前构建流程保留，正常制作统一包时省略。
 
@@ -144,9 +144,9 @@ python3 starduo.py --windows-kit "$HOME/Library/Application Support/Steam/steama
 
 ```sh
 python3 scripts/stage_builder_release.py \
-  "/path/to/StarDuo-2.3.5-Mac-Universal.dmg" \
-  "/path/to/StarDuo-2.3.5-Windows-x64.zip" \
-  "/path/to/release-assets" --pins RELEASES/2.3.5.json
+  "/path/to/StarDuo-2.3.6-Mac-Universal.dmg" \
+  "/path/to/StarDuo-2.3.6-Windows-x64.zip" \
+  "/path/to/release-assets" --pins RELEASES/2.3.6.json
 ```
 
 把校验记录随源码提交。GitHub Release 只上传输出目录中的 DMG 与 ZIP，保留原文件名和内容。脚本本身不会上传。发布后在新的干净克隆里对两个下载文件分别执行 `python3 scripts/check_latest.py --installer "文件路径"`。如果正式版还没有跟上主分支，等待对应的正式包再核对。

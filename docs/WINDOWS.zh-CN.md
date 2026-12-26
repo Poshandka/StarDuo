@@ -1,8 +1,8 @@
-# 在 Windows 上用 StarDuo 2.3.5 打包
+# 在 Windows 上用 StarDuo 2.3.6 打包
 
 安装 Windows Steam 版《星露谷物语》**1.6.15.24356**（Steam 构建 16826371）。Windows 10 和 Windows 11 x64（Intel 或 AMD）共用同一份 x64 离线助手。助手会自动识别系统版本。打包在本机完成，无需 Mac、Xcode、Python 或 .NET SDK。
 
-在 ZIP 所在的文件夹里打开 PowerShell，执行 `Get-FileHash .\StarDuo-2.3.5-Windows-x64.zip -Algorithm SHA256`。将结果与随包校验文件或 GitHub 同一版本发布页的 SHA-256 核对。若结果不一致，请停止解压并重新下载。
+在 ZIP 所在的文件夹里打开 PowerShell，执行 `Get-FileHash .\StarDuo-2.3.6-Windows-x64.zip -Algorithm SHA256`。将结果与随包校验文件或 GitHub 同一版本发布页的 SHA-256 核对。若结果不一致，请停止解压并重新下载。
 
 ## 用打包助手生成完整 IPA 或桌面版
 
@@ -14,8 +14,8 @@
 
 | 选择 | 成品 | 使用方法 |
 | --- | --- | --- |
-| 完整 IPA | `Stardew-2.3.5.ipa` | 内含游戏资源，需自行签名后安装到 iOS 或 iPadOS 18.0 及以上设备。 |
-| Windows 桌面版 | `Stardew-2.3.5-Windows-x64.zip` | 完整解压后双击 `Stardew\Stardew.exe`，保留旁边的文件。 |
+| 完整 IPA | `Stardew-2.3.6.ipa` | 内含游戏资源，需自行签名后安装到 iOS 或 iPadOS 18.0 及以上设备。 |
+| Windows 桌面版 | `Stardew-2.3.6-Windows-x64.zip` | 完整解压后双击 `Stardew\Stardew.exe`，保留旁边的文件。 |
 
 从源码制作的工具包如仅有 `Start-IPA.cmd`，双击它会通过系统的 .NET Framework 4.x 编译并打开同一个助手。若报告模板或校验错误，请重新完整解压同一版本的工具包，避免混用新旧文件。
 
@@ -34,7 +34,7 @@
 .\starduo.cmd "D:\SteamLibrary\steamapps\common\Stardew Valley"
 ```
 
-成品在工具包内的 **output\Stardew-2.3.5.ipa**。重复运行会保留上次的文件，依次生成 `Stardew-2.3.5 (2).ipa`、`Stardew-2.3.5 (3).ipa`。可以在命令末尾加 `--output "D:\Output\Farm.ipa"` 指定一个新的文件名。
+成品在工具包内的 **output\Stardew-2.3.6.ipa**。重复运行会保留上次的文件，依次生成 `Stardew-2.3.6 (2).ipa`、`Stardew-2.3.6 (3).ipa`。可以在命令末尾加 `--output "D:\Output\Farm.ipa"` 指定一个新的文件名。
 
 工具包自带 x64 运行环境和对应的 iOS 模板。这个步骤可以断网完成，无需安装 .NET、Xcode 或连接 Mac。工具核对游戏程序、素材和成品，成功后显示完整路径和 SHA-256。用自己的签名方式安装到 iPhone 或 iPad，最低系统版本为 18.0。
 
@@ -76,7 +76,7 @@
 
 通用包内的 `StarDuo Builder.exe` 和 `starduo.cmd` 自动使用适合当前系统的启动程序。请不要单独双击 `tools` 内的程序。
 
-如果旧工具包启动时报 `Your Windows doesn't fully support CET`，请在新的可写目录完整解压上面的 2.3.5 通用包，在该目录打开 PowerShell，先运行 `.\starduo.cmd --help`。看到 `Usage` 后，再运行上面的 Steam 目录命令。
+如果旧工具包启动时报 `Your Windows doesn't fully support CET`，请在新的可写目录完整解压上面的 2.3.6 通用包，在该目录打开 PowerShell，先运行 `.\starduo.cmd --help`。看到 `Usage` 后，再运行上面的 Steam 目录命令。
 
 Windows 10 启动程序采用微软提供的应用级 CET 选项。与常规程序相比，IPA 打包器少一层硬件栈保护，作用范围仅限本地进程。具体兼容性仍取决于 Windows 10 的系统构建号。[微软的 CET 兼容说明](https://learn.microsoft.com/en-us/dotnet/core/compatibility/interop/9.0/cet-support)
 
@@ -84,7 +84,7 @@ Windows 10 启动程序采用微软提供的应用级 CET 选项。与常规程�
 
 ## 用命令行生成 Windows 桌面版（可选）
 
-在源码目录或离线工具包内运行以下命令。源码会从固定来源获取构建工具，离线工具包已备好这些组件。完成后解压整个 `output\Stardew-2.3.5-Windows-x64.zip`，双击 `Stardew\Stardew.exe`。
+在源码目录或离线工具包内运行以下命令。源码会从固定来源获取构建工具，离线工具包已备好这些组件。完成后解压整个 `output\Stardew-2.3.6-Windows-x64.zip`，双击 `Stardew\Stardew.exe`。
 
 ```powershell
 .\starduo.cmd --desktop "D:\SteamLibrary\steamapps\common\Stardew Valley"
@@ -96,7 +96,7 @@ Windows 10 启动程序采用微软提供的应用级 CET 选项。与常规程�
 
 ## iOS 的 BCL 预编译档
 
-在 Mac 上运行 `python3 starduo.py "/你的/Steam/游戏目录" --windows-kit --aot-profile bcl` 可以重新生成工具包。把新工具包交给 Windows 用户后，原有的一条命令继续有效。已有工具包的原生宿主在 Mac 生成时就选定了档位。2.3.5 离线套件默认使用 `bcl`，需要旧编译配置时可显式传入 `--aot-profile game`。`bcl` 对公开预编译模块启用 LLVM，并额外预编译 `System.Linq` 和 `System.Collections`，两档都保留用户游戏和 Mod 的解释执行。完整 `all` 档仅用于 Mac 上为自己构建的 IPA。
+在 Mac 上运行 `python3 starduo.py "/你的/Steam/游戏目录" --windows-kit --aot-profile bcl` 可以重新生成工具包。把新工具包交给 Windows 用户后，原有的一条命令继续有效。已有工具包的原生宿主在 Mac 生成时就选定了档位。2.3.6 离线套件默认使用 `bcl`，需要旧编译配置时可显式传入 `--aot-profile game`。`bcl` 对公开预编译模块启用 LLVM，并额外预编译 `System.Linq` 和 `System.Collections`，两档都保留用户游戏和 Mod 的解释执行。完整 `all` 档仅用于 Mac 上为自己构建的 IPA。
 
 ## iOS 图标与双平台模板
 
