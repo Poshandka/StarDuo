@@ -16,11 +16,15 @@ using ModLibrary = StarDuo.ModLibrary.ModLibrary;
 // assemblies cannot access private game fields on Mono, even with access-check
 // attributes, so use the managed DynamicMethod generator for real Harmony IL.
 AppContext.SetData("MonoMod.DMDType","dynamicmethod");
+AppContext.SetData("StarDuo.ImageOverlay", (Func<Microsoft.Xna.Framework.Graphics.Texture2D, Color[], int, Rectangle, byte, bool>)HostedImageOverlay.Apply);
 AppContext.SetData("StarDuo.LightingMapScan", (Func<object, int, int, ulong, ulong>)LightingMapScan.MixRange);
 AppContext.SetData("StarDuo.FillLightingLayer", (Action<object, int, int, int, object, object, int[], int[]>)LightingMapScan.Populate);
 AppContext.SetData("StarDuo.LightingMemoryHold", (Func<bool>)(() => Microsoft.Xna.Framework.Graphics.HostedWorldBudget.MemoryHold));
 if (Environment.GetEnvironmentVariable("STARDUO_ISOLATED_DEVICE_TEST") == "mods-expansions")
 {
+    HostedImageOverlay.Measure = true;
+    if (Environment.GetEnvironmentVariable("STARDUO_QA_ORIGINAL_OVERLAY") == "1")
+        AppContext.SetData("StarDuo.ImageOverlay", null);
     var visits = new int[5];
     AppContext.SetData("StarDuo.LightingVisits", visits);
     // The isolated expansion route needs evidence of actual hits. Emit one
@@ -234,7 +238,6 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
         }
         Environment.SetEnvironmentVariable("DM_SAVE", savePath);
         sharedMods = new SharedModFolder(documentRoot);
-        Environment.SetEnvironmentVariable("DM_LANG", "zh-Hans");
         AppContext.SetSwitch("StarDuo.VirtualKeyboard.Tablet", UIDevice.CurrentDevice.UserInterfaceIdiom == UIUserInterfaceIdiom.Pad);
         StarDuo.ModRuntime.TabletUiScale.PixelsPerPoint = UIDevice.CurrentDevice.UserInterfaceIdiom == UIUserInterfaceIdiom.Pad
             ? (float)windowScene.Screen.Scale : 0f;
@@ -594,7 +597,12 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
                 report["lanCompressionSelfTest"] = new { inputBytes = input.Length, packedBytes = packed.Length, passed = true };
             }
             Step("lanCodecInitialization");
+            // LauncherSettings.apply writes libc after .NET captured its environment.
+            // Use the same choice for the game, SMAPI and managed Mod code.
             var selectedLanguage = NativeLauncher.Language;
+            Environment.SetEnvironmentVariable("DM_LANG", selectedLanguage);
+            StarDuo.ModRuntime.ProfilePaths.LauncherSelectedLanguage = true;
+            report["requestedGameLanguage"] = selectedLanguage;
             StardewValley.LocalizedContentManager.CurrentLanguageCode = selectedLanguage.Split('-')[0] switch
             {
                 "ja" => StardewValley.LocalizedContentManager.LanguageCode.ja,
@@ -881,6 +889,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
             if (!recordedPlayable && PcCompanion.FarmerCanMove)
             {
                 justPlayable = recordedPlayable = true;
+                owner.report["gameLanguageAtControl"] = StardewValley.LocalizedContentManager.CurrentLanguageCode.ToString();
                 double elapsed = NativeLauncher.PlayElapsedMilliseconds();
                 if(elapsed<0)elapsed=Stopwatch.GetElapsedTime(owner.playRequested).TotalMilliseconds;
                 owner.report["playToControlMilliseconds"] = Math.Round(elapsed, 2);
@@ -890,6 +899,36 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
                     owner.report["resume"] = outcome;
             }
 #endif
+            if (HostedImageOverlay.Measure && (draws == 1 || justPlayable))
+            {
+                var sample = HostedImageOverlay.Snapshot();
+                if (draws == 1) owner.report["overlayAtFirstFrame"] = sample;
+                if (justPlayable)
+                {
+                    owner.report["overlayAtControl"] = sample;
+                    owner.report["scheduleSearches"] = StarDuo.ModRuntime.ScheduleQueueMetrics.Searches;
+                    owner.report["scheduleQueueEnabled"] = StarDuo.ModRuntime.ScheduleQueueMetrics.Enabled;
+#if PRECOMPILED_PC_CORE
+                    // Opt-in, isolated save only, after the timed load. Never export dialogue.
+                    if (Environment.GetEnvironmentVariable("STARDUO_QA_LANGUAGE") == "1")
+                    {
+                        foreach (string key in new[] { "Characters/Dialogue/Abigail", "Data/Events/Town", "Data/Events/Farm" })
+                        {
+                            try
+                            {
+                                var data = StardewValley.Game1.content.Load<Dictionary<string, string>>(key);
+                                owner.report["languageCheck:" + key] = new {
+                                    entries = data.Count,
+                                    latin = data.Values.Count(v => v?.Any(char.IsAsciiLetter) == true),
+                                    han = data.Values.Count(v => v?.Any(c => c is >= '一' and <= '鿿') == true)
+                                };
+                            }
+                            catch (Exception ex) { owner.report["languageCheck:" + key] = ex.GetType().Name; }
+                        }
+                    }
+#endif
+                }
+            }
             if (draws == 1 || justPlayable || draws % 120 == 0)
             {
                 var now = Stopwatch.GetTimestamp();

@@ -285,6 +285,7 @@ public sealed partial class ModLibrary
                 if (roots.Any(parent => IsWithin(modRoot, parent))) continue;
                 var entry = ParseManifest(manifest) with { Enabled=enabled };
                 NormalizePackPaths(modRoot, entry);
+                SupplyBabyPigTexture(modRoot, entry);
                 roots.Add(modRoot);
                 imported.Add(entry);
             }
@@ -608,11 +609,13 @@ public sealed partial class ModLibrary
         var selected = entries.Where(entry => entry.Enabled && !entry.PendingDelete).ToArray();
         foreach (var entry in selected)
         {
-            if (!Directory.Exists(Path.Combine(packages, entry.Key)))
+            string folder = Path.Combine(packages, entry.Key);
+            if (!Directory.Exists(folder))
                 throw new InvalidDataException("找不到已安装模组的文件夹：" + entry.Name);
             if (entry.UniqueID == "leroymilo.USJB" && entry.Version == "2.5.1" &&
                 entry.ContentPackFor == "Pathoschild.ContentPatcher")
-                SupplyBuildingImages(Path.Combine(packages, entry.Key));
+                SupplyBuildingImages(folder);
+            SupplyBabyPigTexture(folder, entry);
             // Dependency versions, optional dependencies and load failures are
             // resolved by SMAPI itself, which can skip one broken Mod safely.
         }

@@ -59,6 +59,62 @@ public sealed partial class ModLibrary
         }
     }
 
+    // Em's Farm Animals 1.4 loads BabyYorkshire for its own skins, but asks for
+    // YorkshireBaby when editing Animals/BabyPig. Add only the missing alias in
+    // our copy. Recheck before launch for packages imported by older releases.
+    private void SupplyBabyPigTexture(string folder, ModPackage entry)
+    {
+        if (entry is not { UniqueID: "RivalRabbit.EmsFarmAnimalsCP", Version: "1.4",
+            ContentPackFor: "Pathoschild.ContentPatcher", EntryDll: null }) return;
+
+        const string alias = "YorkshireBaby.png";
+        static T? Child<T>(DirectoryInfo parent, string name) where T : FileSystemInfo
+        {
+            var matches = parent.EnumerateFileSystemInfos()
+                .Where(f => f.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+            return matches.Length == 1 && (matches[0].Attributes & FileAttributes.ReparsePoint) == 0
+                ? matches[0] as T : null;
+        }
+        try
+        {
+            var pack = new DirectoryInfo(folder);
+            if (((File.GetAttributes(root) | File.GetAttributes(packages) | pack.Attributes) & FileAttributes.ReparsePoint) != 0
+                || Child<DirectoryInfo>(pack, "assets") is not { } assets
+                || Child<DirectoryInfo>(assets, "pig") is not { } pigs
+                || pigs.EnumerateFileSystemInfos().Any(f => f.Name.Equals(alias, StringComparison.OrdinalIgnoreCase))
+                || Child<FileInfo>(pack, "manifest.json") is not { Length: <= 65536 } manifest
+                || Child<DirectoryInfo>(pack, "data") is not { } data
+                || Child<FileInfo>(data, "pig.json") is not { Length: 2215 } patch
+                || Child<FileInfo>(pigs, "BabyYorkshire.png") is not { Length: 3161 } source) return;
+
+            // Files may have changed since the catalog was written.
+            using var doc = ReadManifest(manifest.FullName);
+            var m = doc.RootElement;
+            if (String(m, "UniqueID") != entry.UniqueID || String(m, "Version") != entry.Version ||
+                String(m, "EntryDll") != null || !Property(m, "ContentPackFor", out var parent) ||
+                String(parent, "UniqueID") != entry.ContentPackFor ||
+                Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(patch.FullName))) !=
+                    "CC9C2E9AE2D2CF8F1C51C59F24D0255CFA3AA7EBDF195BC6C206721BD6E2AEC3") return;
+            byte[] image = File.ReadAllBytes(source.FullName);
+            if (Convert.ToHexString(SHA256.HashData(image)) !=
+                "709BAEDAE6BCEC00D493A1EF3A63F53E60E7468CBD092BDE72D23DD2658D147E") return;
+
+            string temporary = Path.Combine(pigs.FullName, ".pig-" + Guid.NewGuid().ToString("N"));
+            var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write);
+            try
+            {
+                using (output) output.Write(image);
+                File.Move(temporary, Path.Combine(pigs.FullName, alias), overwrite: false);
+            }
+            catch { File.Delete(temporary); throw; }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException
+            or ArgumentException or NotSupportedException)
+        {
+            Console.WriteLine("StarDuo: 未补入幼猪贴图，保留原文件。 " + e.GetType().Name);
+        }
+    }
+
     // Runs before activating the selected pack, never while SMAPI is using it.
     // Only add the exact missing group from the local, hash-checked private build.
     // A directory rename publishes the whole group or nothing.

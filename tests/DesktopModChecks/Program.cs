@@ -36,6 +36,7 @@ var work = Directory.CreateTempSubdirectory("mod-sources-");
 try
 {
     Compatibility.Run(work.FullName, Check);
+    BabyPigChecks.Run(work.FullName, Check);
     UpdateChecks.Run(work.FullName, Check, Package);
     string library = Path.Combine(work.FullName, "Library");
     var mods = new ModLibrary(library, Path.Combine(work.FullName,"Mods"), new ImportLimits(50,4096,512));

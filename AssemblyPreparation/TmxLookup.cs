@@ -30,22 +30,41 @@ internal static class TmxLookup
         var layer = tile.Parameters[0].ParameterType;
         var sprite = tile.Body.Instructions.Select(i => i.Operand).OfType<MethodReference>()
             .Single(m => m.Name == ".ctor" && m.DeclaringType.FullName == "xTile.Tiles.StaticTile").DeclaringType;
+        // A sparse map can use tiles from many distant tilesets. Allocate
+        // only the pages it actually touches. Even a dense map is bounded.
+        const int pageBits = 8, pageSize = 1 << pageBits, limit = 1 << 16;
         var slots = new ArrayType(sprite);
-        const int limit = 8192;
+        var pages = new ArrayType(slots);
         var resolve = new MethodDefinition("ResolveStaticGid", MethodAttributes.Private | MethodAttributes.HideBySig,
             tile.ReturnType);
         type.Methods.Add(resolve);
         foreach (var arg in tile.Parameters) resolve.Parameters.Add(new ParameterDefinition(arg.ParameterType));
-        var cache = new ParameterDefinition(slots);
+        var cache = new ParameterDefinition(pages);
         resolve.Parameters.Add(cache);
         var temp = new VariableDefinition(tile.ReturnType);
         var proto = new VariableDefinition(sprite);
+        var page = new VariableDefinition(slots);
         resolve.Body.Variables.Add(temp);
         resolve.Body.Variables.Add(proto);
+        resolve.Body.Variables.Add(page);
         var il = resolve.Body.GetILProcessor();
         var slow = il.Create(OpCodes.Ldarg_0);
         var done = il.Create(OpCodes.Ldloc, temp);
         var nonzero = il.Create(OpCodes.Ldarg_3);
+        var lookup = il.Create(OpCodes.Ldloc, page);
+        void PageAddress()
+        {
+            il.Emit(OpCodes.Ldarg, cache);
+            il.Emit(OpCodes.Ldarg_3);
+            il.Emit(OpCodes.Ldc_I4, pageBits);
+            il.Emit(OpCodes.Shr_Un);
+        }
+        void SlotIndex()
+        {
+            il.Emit(OpCodes.Ldarg_3);
+            il.Emit(OpCodes.Ldc_I4, pageSize - 1);
+            il.Emit(OpCodes.And);
+        }
         // A zero GID already returns null before any map access.
         il.Emit(OpCodes.Ldarg_3);
         il.Emit(OpCodes.Brtrue, nonzero);
@@ -54,15 +73,28 @@ internal static class TmxLookup
         il.Append(nonzero);
         il.Emit(OpCodes.Ldc_I4, limit);
         il.Emit(OpCodes.Bge_Un, slow);
-        il.Emit(OpCodes.Ldarg, cache);
-        il.Emit(OpCodes.Ldarg_3);
+        PageAddress();
+        il.Emit(OpCodes.Ldelem_Ref);
+        il.Emit(OpCodes.Stloc, page);
+        il.Emit(OpCodes.Ldloc, page);
+        il.Emit(OpCodes.Brtrue, lookup);
+        PageAddress();
+        il.Emit(OpCodes.Ldc_I4, pageSize);
+        il.Emit(OpCodes.Newarr, sprite);
+        il.Emit(OpCodes.Dup);
+        il.Emit(OpCodes.Stloc, page);
+        il.Emit(OpCodes.Stelem_Ref);
+        il.Emit(OpCodes.Br, slow);
+        il.Append(lookup);
+        SlotIndex();
         il.Emit(OpCodes.Ldelem_Ref);
         il.Emit(OpCodes.Stloc, proto);
         il.Emit(OpCodes.Ldloc, proto);
         il.Emit(OpCodes.Brfalse, slow);
 
         // StaticTile.Clone creates a distinct tile bound to the current layer.
-        // Copy both metadata properties created by this exact TMX reader.
+        // The pinned loader writes two Int32 zeros for an unflagged GID.
+        // Keep both writes on the fresh tile without reading the prototype.
         var clone = new MethodReference("Clone", tile.ReturnType, sprite) { HasThis = true };
         clone.Parameters.Add(new ParameterDefinition(layer));
         il.Emit(OpCodes.Ldloc, proto);
@@ -73,8 +105,7 @@ internal static class TmxLookup
         foreach (string name in new[] { "RotationValue", "Flip" })
         {
             il.Emit(OpCodes.Ldloc, temp);
-            il.Emit(OpCodes.Ldloc, proto);
-            il.Emit(OpCodes.Call, extensions.Single(m => m.Name == "Get" + name));
+            il.Emit(OpCodes.Ldc_I4_0);
             il.Emit(OpCodes.Call, extensions.Single(m => m.Name == "Set" + name));
         }
         il.Emit(OpCodes.Br, done);
@@ -87,8 +118,8 @@ internal static class TmxLookup
         il.Emit(OpCodes.Ldarg_3);
         il.Emit(OpCodes.Ldc_I4, limit);
         il.Emit(OpCodes.Bge_Un, done);
-        il.Emit(OpCodes.Ldarg, cache);
-        il.Emit(OpCodes.Ldarg_3);
+        il.Emit(OpCodes.Ldloc, page);
+        SlotIndex();
         il.Emit(OpCodes.Ldloc, temp);
         il.Emit(OpCodes.Isinst, sprite);
         il.Emit(OpCodes.Stelem_Ref);
@@ -96,16 +127,15 @@ internal static class TmxLookup
         il.Emit(OpCodes.Ret);
         resolve.Body.OptimizeMacros();
 
-        // At most 64 KiB of references per parse. Nothing survives a reload,
-        // an exception, or a change of content pack. Flagged, animated and
-        // high-numbered tiles still execute the original lookup every time.
+        // The table dies with this parse. Flagged, animated and out-of-range
+        // GIDs always execute the original lookup.
         load.Body.SimplifyMacros();
-        var table = new VariableDefinition(slots);
+        var table = new VariableDefinition(pages);
         load.Body.Variables.Add(table);
         var at = load.Body.Instructions[0];
         il = load.Body.GetILProcessor();
-        il.InsertBefore(at, il.Create(OpCodes.Ldc_I4, limit));
-        il.InsertBefore(at, il.Create(OpCodes.Newarr, sprite));
+        il.InsertBefore(at, il.Create(OpCodes.Ldc_I4, limit / pageSize));
+        il.InsertBefore(at, il.Create(OpCodes.Newarr, slots));
         il.InsertBefore(at, il.Create(OpCodes.Stloc, table));
         foreach (var call in calls)
         {
@@ -113,7 +143,49 @@ internal static class TmxLookup
             call.Operand = resolve;
         }
         load.Body.OptimizeMacros();
+        foreach (var name in new[] { "TMXTile.TMXData", "TMXTile.TMXChunk" })
+            ReserveDecodedTiles(module.GetType(name));
         assembly.Write(target, new WriterParameters { DeterministicMvid = true, Timestamp = 0 });
         return true;
+    }
+
+    // Each decoder starts with a fresh list. Use the actual split array or
+    // decompressed bytes as the bound, never dimensions supplied in the XML.
+    private static void ReserveDecodedTiles(TypeDefinition owner)
+    {
+        var decode = owner.Methods.Single(m => m.Name == "decode");
+        var tiles = owner.Methods.Single(m => m.Name == "get_Tiles");
+        var module = owner.Module;
+        var capacity = new MethodReference("set_Capacity", module.TypeSystem.Void, tiles.ReturnType) { HasThis = true };
+        capacity.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32));
+        decode.Body.SimplifyMacros();
+        var code = decode.Body.Instructions;
+        var split = code.Single(i => i.Operand is MethodReference { Name: "Split" });
+        var bytes = (VariableDefinition)code.Single(i => i.OpCode == OpCodes.Ldlen).Previous.Operand;
+        // All compression paths join at the initialization of the byte index.
+        var loop = code.Single(i => i.OpCode == OpCodes.Br && i.Previous.OpCode == OpCodes.Stloc
+            && i.Previous.Previous.OpCode == OpCodes.Ldc_I4 && i.Previous.Previous.Operand is 0);
+        var il = decode.Body.GetILProcessor();
+        // CSV stack is [list, parts]. Preserve both for the original Select/AddRange.
+        var parts = new VariableDefinition(((MethodReference)split.Operand).ReturnType);
+        decode.Body.Variables.Add(parts);
+        var afterSplit = split.Next;
+        il.InsertBefore(afterSplit, il.Create(OpCodes.Stloc, parts));
+        il.InsertBefore(afterSplit, il.Create(OpCodes.Dup));
+        il.InsertBefore(afterSplit, il.Create(OpCodes.Ldloc, parts));
+        il.InsertBefore(afterSplit, il.Create(OpCodes.Ldlen));
+        il.InsertBefore(afterSplit, il.Create(OpCodes.Conv_I4));
+        il.InsertBefore(afterSplit, il.Create(OpCodes.Callvirt, capacity));
+        il.InsertBefore(afterSplit, il.Create(OpCodes.Ldloc, parts));
+        // Keep BitConverter and the original handling of a partial last GID.
+        il.InsertBefore(loop, il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(loop, il.Create(OpCodes.Call, tiles));
+        il.InsertBefore(loop, il.Create(OpCodes.Ldloc, bytes));
+        il.InsertBefore(loop, il.Create(OpCodes.Ldlen));
+        il.InsertBefore(loop, il.Create(OpCodes.Conv_I4));
+        il.InsertBefore(loop, il.Create(OpCodes.Ldc_I4_2));
+        il.InsertBefore(loop, il.Create(OpCodes.Shr_Un));
+        il.InsertBefore(loop, il.Create(OpCodes.Callvirt, capacity));
+        decode.Body.OptimizeMacros();
     }
 }

@@ -32,7 +32,7 @@ void starduo_launcher_paths(const char *root, const char *save) {
     NSCAssert(root && root[0] && save && save[0], @"Launcher paths are required");
     setenv("DM_ROOT", root, 1);
     setenv("DM_SAVE", save, 1);
-    setenv("DM_LANG", "zh-Hans", 1);
+    setenv("DM_LANG", "zh-Hans", 0);
 }
 const char *starduo_launcher_language(void) { return getenv("DM_LANG"); }
 

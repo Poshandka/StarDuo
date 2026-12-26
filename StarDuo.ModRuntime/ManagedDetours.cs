@@ -118,6 +118,19 @@ public static class ManagedDetours
     public static MethodBase OriginalSourceForInspection(MethodBase method)
         => !method.IsConstructor && method.GetCustomAttribute<OriginalBodyAttribute>() is { } mapping ? FindOriginalBody(method, mapping) : method;
 
+    // Only MethodCopier's direct call goes here. Keep the original IL for
+    // inspection, transpilers, inner patches and reverse patches.
+    public static MethodBase ForwardedSource(MethodBase source)
+    {
+        if (source is not MethodInfo { Name: "__StarDuo_Original_06001d5a", IsStatic: true } original ||
+            original.DeclaringType is not { FullName: "StardewValley.Pathfinding.PathFindController" } owner)
+            return source;
+        var guard = owner.GetMethod("__StarDuo_ScheduleSearch",
+            BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly, null,
+            original.GetParameters().Select(p => p.ParameterType).ToArray(), null);
+        return guard?.ReturnType == original.ReturnType ? guard : source;
+    }
+
     private static MethodInfo FindOriginalBody(MethodBase method, OriginalBodyAttribute mapping)
         => method.DeclaringType!.GetMethod(mapping.MethodName, Members)
             ?? throw new MissingMethodException(method.DeclaringType.FullName, mapping.MethodName);
@@ -139,6 +152,10 @@ public static class ManagedDetours
         Console.WriteLine($"[StarDuo detour] {method.DeclaringType?.FullName}.{method.Name} -> {target.Name}");
         var callback = target.CreateDelegate(slot.FieldType);
         var owner = method.DeclaringType?.FullName;
+        // Keep the original queue for all subsequent searches once a Mod
+        // observes or changes any part of its behavior.
+        if (owner == "StardewValley.Pathfinding.PriorityQueue")
+            ScheduleQueueMetrics.Patched = true;
         if (!GeodePreviewBridge.Modified && TouchesPreview(owner, method, patchInfo))
             GeodePreviewBridge.Modified = true;
         if (owner is "DynamicShader.Core.Rendering.DepthOfFieldRenderer" or

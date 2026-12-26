@@ -182,6 +182,20 @@ if (args[0] is "instrument" or "data-hooks" or "render-hooks" or "xml-hooks" or 
         var folderCall = getData.Body.Instructions.Single(i => i.OpCode == OpCodes.Call
             && i.Operand is MethodReference { FullName: "System.String System.Environment::GetFolderPath(System.Environment/SpecialFolder)" });
         folderCall.Operand = module.ImportReference(typeof(ProfilePaths).GetMethod(nameof(ProfilePaths.GetFolderPath))!);
+        // The title reads preferences again when additional languages are ready.
+        // Keep all non-language settings and the existing in-game language menu.
+        var titleUpdate = module.GetType("StardewValley.Menus.TitleMenu")?.Methods
+            .SingleOrDefault(m => m.Name == "update" && m.Parameters.Count == 1 && m.HasBody);
+        var applyLanguage = titleUpdate?.Body.Instructions.FirstOrDefault(i =>
+            i.OpCode == OpCodes.Ldc_I4_1 && i.Previous?.OpCode == OpCodes.Ldc_I4_0 &&
+            i.Next?.Operand is MethodReference { FullName: "System.Void StardewValley.StartupPreferences::loadPreferences(System.Boolean,System.Boolean)" });
+        if (applyLanguage != null)
+        {
+            titleUpdate!.Body.SimplifyMacros();
+            applyLanguage.OpCode = OpCodes.Call;
+            applyLanguage.Operand = module.ImportReference(typeof(ProfilePaths).GetMethod(nameof(ProfilePaths.ApplySavedLanguage))!);
+            titleUpdate.Body.OptimizeMacros();
+        }
         ToolbarHoverPreparation.Prepare(game);
         ConstructorSites.Prepare(module);
         MenuTextPreparation.Prepare(game);
@@ -266,7 +280,10 @@ if (args[0] is "instrument" or "data-hooks" or "render-hooks" or "xml-hooks" or 
         }
     }
     if (selectedHooks is null && assembly.Name.Name == "Stardew Valley")
+    {
         MonsterScanPreparation.Prepare(module);
+        ScheduleQueuePreparation.Prepare(module);
+    }
     if (selectedHooks is { Count: > 0 })
         throw new MissingMethodException("Missing managed detour entry points: " + string.Join(", ", selectedHooks));
     if (constructorHooks.Count > 0)

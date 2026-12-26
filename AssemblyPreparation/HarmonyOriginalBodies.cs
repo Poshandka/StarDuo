@@ -106,6 +106,8 @@ internal static class HarmonyOriginalBodies
         BeforeCopy(Instruction.Create(OpCodes.Ldarg_0));
         BeforeCopy(Instruction.Create(OpCodes.Ldarg_1));
         BeforeCopy(Instruction.Create(OpCodes.Ldfld, source));
+        BeforeCopy(Instruction.Create(OpCodes.Call, module.ImportReference(
+            typeof(ManagedDetours).GetMethod(nameof(ManagedDetours.ForwardedSource))!)));
         BeforeCopy(Instruction.Create(OpCodes.Stfld, forwarded));
         BeforeCopy(Instruction.Create(OpCodes.Ret));
 

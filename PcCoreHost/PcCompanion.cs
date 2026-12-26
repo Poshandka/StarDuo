@@ -108,7 +108,7 @@ internal sealed partial class PcCompanion : DrawableGameComponent
     private int? lastAtlasHash;
     private long inventoryImageRevision;
     private long revision;
-    private bool attached,localVisible,remoteVisible,dirty=true,pointerDown,languageSet;
+    private bool attached,localVisible,remoteVisible,dirty=true,pointerDown;
 #if MACOS_PC_CORE
     private bool? localPauseWhenUnfocused;
 #endif
@@ -449,11 +449,6 @@ internal sealed partial class PcCompanion : DrawableGameComponent
             else if(drewFirstFrame || checkpoint.IsRestoring)worldHooks.Dequeue()();
         }
         ticks++;
-        if(!languageSet && Ready && Game1.menuTexture!=null && Game1.smallFont!=null)
-        {
-            LocalizedContentManager.CurrentLanguageCode=LocalizedContentManager.LanguageCode.zh;
-            languageSet=true;
-        }
 #if !MACOS_PC_CORE
         if((!attached || ticks%30==0) && Game.Services.GetService(typeof(UIViewController)) is UIViewController controller && controller.View?.Window!=null)
         {

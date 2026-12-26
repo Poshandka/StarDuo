@@ -661,7 +661,16 @@ diff --git a/src/SMAPI/Framework/Rendering/SDisplayDevice.cs b/src/SMAPI/Framewo
 diff --git a/src/SMAPI/Framework/ContentManagers/BaseContentManager.cs b/src/SMAPI/Framework/ContentManagers/BaseContentManager.cs
 --- a/src/SMAPI/Framework/ContentManagers/BaseContentManager.cs
 +++ b/src/SMAPI/Framework/ContentManagers/BaseContentManager.cs
-@@ -133,6 +133,19 @@
+@@ -18,6 +18,8 @@
+ /// <summary>A content manager which handles reading files from a SMAPI mod folder with support for unpacked files.</summary>
+ internal abstract class BaseContentManager : LocalizedContentManager, IContentManager
+ {
++    private static readonly char[] InvalidAssetPathChars = Path.GetInvalidPathChars();
++
+     /*********
+     ** Fields
+     *********/
+@@ -133,6 +135,19 @@
      /// <inheritdoc />
      public sealed override T Load<T>(string assetName, LanguageCode language)
      {
@@ -681,6 +690,13 @@ diff --git a/src/SMAPI/Framework/ContentManagers/BaseContentManager.cs b/src/SMA
          IAssetName parsedAssetName = this.Coordinator.ParseAssetName(this.PrenormalizeRawAssetName(assetName), allowLocales: this.TryLocalizeKeys);
          return this.LoadLocalized<T>(parsedAssetName, language, true);
      }
+@@ -198,5 +213,5 @@
+         // throwing other types like ArgumentException here.
+         if (string.IsNullOrWhiteSpace(assetName))
+             throw new SContentLoadException(ContentLoadErrorType.InvalidName, "The asset key or local path is empty.");
+-        if (assetName.Intersect(Path.GetInvalidPathChars()).Any())
++        if (assetName.IndexOfAny(InvalidAssetPathChars) >= 0)
+             throw new SContentLoadException(ContentLoadErrorType.InvalidName, "The asset key or local path contains invalid characters.");
 diff --git a/src/SMAPI/Framework/StateTracking/FieldWatchers/NetCollectionWatcher.cs b/src/SMAPI/Framework/StateTracking/FieldWatchers/NetCollectionWatcher.cs
 --- a/src/SMAPI/Framework/StateTracking/FieldWatchers/NetCollectionWatcher.cs
 +++ b/src/SMAPI/Framework/StateTracking/FieldWatchers/NetCollectionWatcher.cs
@@ -845,3 +861,100 @@ diff --git a/src/SMAPI/Framework/StateTracking/Snapshots/LocationSnapshot.cs b/s
 +        this.HostedEmpty = quiet;
      }
  }
+diff --git a/src/SMAPI/Framework/Content/AssetDataForImage.cs b/src/SMAPI/Framework/Content/AssetDataForImage.cs
+--- a/src/SMAPI/Framework/Content/AssetDataForImage.cs
++++ b/src/SMAPI/Framework/Content/AssetDataForImage.cs
+@@ -160,6 +160,12 @@
+             target.SetData(0, targetArea, sourceData, firstPixel, pixelCount);
+             return;
+         }
++
++        // Keep all editor hooks, bounds checks, extraction and non-overlay modes.
++        if (patchMode == PatchMode.Overlay && OperatingSystem.IsIOS()
++            && AppContext.GetData("StarDuo.ImageOverlay") is Func<Texture2D, Color[], int, Rectangle, byte, bool> apply
++            && apply(target, sourceData, firstPixel, targetArea, AssetDataForImage.MinOpacity))
++            return;
+
+         // skip transparent pixels at the start & end (e.g. large spritesheet with a few sprites replaced)
+         int startIndex = -1;
+diff --git a/src/SMAPI.Toolkit/Utilities/PathUtilities.cs b/src/SMAPI.Toolkit/Utilities/PathUtilities.cs
+--- a/src/SMAPI.Toolkit/Utilities/PathUtilities.cs
++++ b/src/SMAPI.Toolkit/Utilities/PathUtilities.cs
+@@ -59,5 +59,11 @@
+         if (string.IsNullOrEmpty(assetName))
+             return assetName;
+
++        // The overwhelmingly common key is already canonical. Preserve Trim
++        // and the original split/join for repeated, trailing and mixed separators.
++        if (assetName[0] != '/' && assetName[assetName.Length - 1] != '/' && assetName.IndexOf('\\') < 0
++            && assetName.IndexOf("//", StringComparison.Ordinal) < 0)
++            return assetName;
++
+         return string.Join(PathUtilities.PreferredAssetSeparator.ToString(), PathUtilities.GetSegments(assetName)); // based on MonoGame's ContentManager.Load<T> logic
+     }
+diff --git a/src/SMAPI/Framework/Events/ManagedEventHandler.cs b/src/SMAPI/Framework/Events/ManagedEventHandler.cs
+--- a/src/SMAPI/Framework/Events/ManagedEventHandler.cs
++++ b/src/SMAPI/Framework/Events/ManagedEventHandler.cs
+@@ -12,6 +12,9 @@
+     *********/
+     /// <summary>The event handler method.</summary>
+     public EventHandler<TEventArgs> Handler { get; }
++
++    /// <summary>Reuse only the registered callback. Each raise supplies its own arguments, including nested raises.</summary>
++    public Action<TEventArgs> InvokeWithNullSender => field ??= args => this.Handler(null, args);
+
+     /// <summary>The order in which the event handler was registered, relative to other handlers for this event.</summary>
+     public int RegistrationOrder { get; }
+diff --git a/src/SMAPI/Framework/Events/ManagedEvent.cs b/src/SMAPI/Framework/Events/ManagedEvent.cs
+--- a/src/SMAPI/Framework/Events/ManagedEvent.cs
++++ b/src/SMAPI/Framework/Events/ManagedEvent.cs
+@@ -136,7 +136,7 @@
+
+             try
+             {
+-                invoke(handler.SourceMod, args => handler.Handler(null, args));
++                invoke(handler.SourceMod, handler.InvokeWithNullSender);
+             }
+             catch (Exception ex)
+             {
+diff --git a/src/SMAPI/Framework/Content/AssetDataForMap.cs b/src/SMAPI/Framework/Content/AssetDataForMap.cs
+--- a/src/SMAPI/Framework/Content/AssetDataForMap.cs
++++ b/src/SMAPI/Framework/Content/AssetDataForMap.cs
+@@ -111,6 +111,12 @@
+         // apply tiles
+         bool replaceAll = patchMode == PatchMapMode.Replace;
+         bool replaceByLayer = patchMode == PatchMapMode.ReplaceByLayer;
++
++        // Reuse only successful layer lookups within this patch. Keep the live source
++        // enumeration, lazy AddLayer, property copies and tile writes in their original order.
++        var layerSlots = OperatingSystem.IsIOS() && (sourceArea.Value.Width > 1 || sourceArea.Value.Height > 1)
++            ? new (Layer? Source, Layer? Target)[source.Layers.Count]
++            : Array.Empty<(Layer? Source, Layer? Target)>();
+         for (int x = 0; x < sourceArea.Value.Width; x++)
+         {
+             for (int y = 0; y < sourceArea.Value.Height; y++)
+@@ -127,14 +133,22 @@
+                 }
+
+                 // merge layers
++                int slot = -1;
+                 foreach (Layer sourceLayer in source.Layers)
+                 {
+-                    // get layer
+-                    if (!sourceToTargetLayers.TryGetValue(sourceLayer, out Layer? targetLayer))
++                    // Reordered, added and custom layers still go through the original dictionary.
++                    slot++;
++                    Layer? targetLayer;
++                    if (slot < layerSlots.Length && ReferenceEquals(layerSlots[slot].Source, sourceLayer)
++                        && layerSlots[slot].Target is Layer matched)
++                        targetLayer = matched;
++                    else if (!sourceToTargetLayers.TryGetValue(sourceLayer, out targetLayer))
+                     {
+                         target.AddLayer(targetLayer = new Layer(sourceLayer.Id, target, target.Layers[0].LayerSize, Layer.m_tileSize));
+                         sourceToTargetLayers[sourceLayer] = target.GetLayer(sourceLayer.Id);
+                     }
++                    else if (slot < layerSlots.Length && sourceLayer.GetType() == typeof(Layer))
++                        layerSlots[slot] = (sourceLayer, targetLayer);
+
+                     // copy layer properties
+                     targetLayer.Properties.CopyFrom(sourceLayer.Properties);

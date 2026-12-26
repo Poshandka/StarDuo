@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="MonoGame.Framework" HintPath="$(GameInputDir)/MonoGame.Framework.dll" />
+    <Compile Include="../../PcCoreHost/HostedImageOverlay.cs" Link="HostedImageOverlay.cs" />
+    <Compile Include="$(ReferenceRoot)/Reference.cs;$(ReferenceRoot)/OriginalPaths.cs;$(ReferenceRoot)/src/SMAPI.Toolkit/Utilities/PathUtilities.cs" />
+  </ItemGroup>
+  <Target Name="CheckReference" BeforeTargets="BeforeBuild" Condition="'$(ReferenceRoot)' == ''">
+    <Error Text="Run tests/ImageOverlayChecks/check.py with the pinned SMAPI source archive." />
+  </Target>
+</Project>
