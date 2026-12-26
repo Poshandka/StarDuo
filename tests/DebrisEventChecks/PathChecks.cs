@@ -422,17 +422,37 @@ internal static class PathChecks
         var list = new Debris().Chunks;
         var count = list.GetType().GetMethod("__StarDuo_DropCount", Any)?.CreateDelegate<Func<int>>(list);
         Expect(count != null, "single count missing");
+        var at = list.GetType().GetMethod("__StarDuo_DropAt", Any)!.CreateDelegate<Func<int,Chunk>>(list);
+        static (Chunk?,string?) Read(Func<int,Chunk> get, int index)
+        {
+            try { return (get(index), null); }
+            catch (ArgumentOutOfRangeException error) { return (null,error.ParamName); }
+        }
         var reader = typeof(Debris).GetMethod("__StarDuo_ReadSingleChunk", Any);
         var originalSlot = list.GetType().GetMethod("__StarDuo_OnlyPhysicalSlot", Any)!.CreateDelegate<Func<Chunk?>>(list);
         Expect(reader?.IsStatic == true && !reader.ContainsGenericParameters, "single slot entry must be closed");
         void Check()
         {
             Expect(count!() == list.Count, "live draw list count");
+            for (int i = -1; i <= list.Count; i++)
+            {
+                var actual = Read(at, i);
+                var expected = Read(index => list[index], i);
+                Expect(ReferenceEquals(actual.Item1, expected.Item1) && actual.Item2 == expected.Item2,
+                    "live update index " + i);
+            }
             Expect(ReferenceEquals(reader!.Invoke(null, new object[] {list}), originalSlot()), "live physical slot");
         }
         Check();
         var one = new Chunk();
         list.Add(one);
+        Check();
+        // The same physical slot may change without the list size changing.
+        var fields = ((Netcode.NetArray<Chunk, Netcode.NetRef<Chunk>>)list.GetType()
+            .GetField("array", Any)!.GetValue(list)!).Fields;
+        fields[0].Value = new Chunk();
+        Check();
+        fields[0].Value = one;
         Check();
         var visual = typeof(Chunk).GetMethod("GetVisualPosition", Any)!;
         var read = visual.CreateDelegate<Func<Vector2>>(one);
