@@ -2,6 +2,8 @@
 
 [正式构建 292](APP_BUILD) · [更新说明](RELEASES/2.3.6.md) · [下载正式版打包助手（构建 292）](https://github.com/Poshandka/StarDuo/releases/tag/v2.3.6) · [English](README.en.md)
 
+[开发手册](CONTRIBUTING.md) · [任务表](BACKLOG.md) · [已知问题](KNOWN_ISSUES.md) · [版本记录](CHANGELOG.md)
+
 在 iPad 或展开的 Duo 上竖着玩《星露谷物语》，上半屏看农场，下半屏整理背包、看地图、和村民对话，虚拟按键放在副屏两侧。普通 iPhone 可以横屏游玩，也可以给同一局域网里的 iPad、Mac 或 Windows 电脑当副屏。
 
 **2.3.6** 修复了选择英文后，读档进入农场又变回中文的问题。改进含大量地图、贴图和村民日程的 Mod 组合的加载，并兼容特定版本的幼猪贴图。请使用新版助手重新生成并安装 IPA。

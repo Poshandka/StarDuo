@@ -7,3 +7,10 @@ Use the one-command entry point in README.md. Keep VERSION and APP_BUILD consist
 - Mac 从源码编译使用 README 的 `python3 starduo.py "<Steam 目录>" --require-latest`。构建前和交付前都会核对官方 main。固定的共享界面和资源读取器按脚本获取，不能把它们所属的旧发布包当作 iOS 模板。
 - Windows 制作 IPA 使用当前正式版对应的 Windows ZIP，Mac 离线版使用对应 DMG。下载完整安装包，在干净源码目录执行 `python3 scripts/check_latest.py --installer "<安装包>"`，校验 GitHub 最新发布和附件摘要。Windows 可使用可信的 Python 3.12+。通过后在独立新目录解压或安装，按 README 操作。勿把任何离线组件合并进源码目录，勿复制旧 tools、ios-host.zip 或只改版本号。若主分支领先已发布模板，请报告缺口，禁止自动退回旧模板。
 - 用 `python3 scripts/check_latest.py --ipa "<成品路径>" --method mac-source` 核对最终 IPA。离线助手改用 `mac-offline` 或 `windows-offline`。检查 StarDuoBuild.json 与 Info.plist，确认版本、构建、来源、源码指纹和 iPad 四方向。用同一份 IPA 签名，核对签名后成品再安装。保留用户原存档与 Mod，报告实际使用的文件和验证范围。
+
+## 本地开发、验证与版本管理
+
+- 先读 [开发手册](CONTRIBUTING.md)、[任务表](BACKLOG.md) 和 [已知问题](KNOWN_ISSUES.md)。运行 `python3 tools/workflow.py status`，核对真实工作区、提交、版本与未提交文件。优先保留用户工作，已有独立工程继续使用原位置。
+- 先把需求写成有复现条件和验收目标的任务，关联编号。每个任务一个短分支和独立提交。`develop` 做集成，`main` 保留正式基线。除非用户明确要求，本地工作不推送、不改网盘、不安装到设备。
+- 按 [分层回归](docs/TESTING.md) 从源码外的新输出目录运行 `python3 tools/regress.py --out "$out"`。说明通过、跳过和未测范围。回归、私有输入和证据不随源码上传。
+- 新的可交付应用才递增构建号。正式冻结、附件、来源、回退和归档遵循 [发布清单](docs/RELEASE.md)。本地检查不能替代最新版在线核验。

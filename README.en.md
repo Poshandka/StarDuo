@@ -2,6 +2,8 @@
 
 [Build 292](APP_BUILD) · [Release notes in Chinese](RELEASES/2.3.6.md) · [Download the released builders (build 292)](https://github.com/Poshandka/StarDuo/releases/tag/v2.3.6) · [简体中文](README.md)
 
+[Development workflow (Chinese)](CONTRIBUTING.md) · [Known issues](KNOWN_ISSUES.md) · [Change log](CHANGELOG.md)
+
 Play Stardew Valley on an iPad or unfolded Duo in portrait with the farm on top, a touch screen below and controls on either side of it. A standard iPhone can play in landscape or serve as a second screen for an iPad, Mac or Windows PC on the same local network.
 
 **2.3.6** fixes a language reset after loading a farm, improves loading for mods with many maps, textures and NPC schedules, and addresses a missing piglet texture in a specific content pack. Rebuild and reinstall your IPA to get these changes.
