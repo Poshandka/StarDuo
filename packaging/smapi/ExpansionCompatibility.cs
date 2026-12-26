@@ -16,12 +16,13 @@ internal static class ExpansionCompatibility
 
     internal static bool PrepareTextures(string id, string? version, ModuleDefinition module)
     {
-        // Both inspected releases have the same three Harmony reverse stubs.
+        // The inspected releases have the same three Harmony reverse stubs.
         // Check all of them before changing any IL. Repacked DLLs stay on SMAPI's normal path.
         if (id != "PeacefulEnd.AlternativeTextures" || !(version switch
         {
             "8.0.0" => module.Mvid == new Guid("21e8bfa0-ee41-484c-b7f7-cc117c99c484"),
-            "8.1.1" => module.Mvid == new Guid("67fe10c8-89f0-4f1c-acd9-ad97a427f522"),
+            "8.1.1" => module.Mvid == new Guid("67fe10c8-89f0-4f1c-acd9-ad97a427f522")
+                    || module.Mvid == new Guid("b033af9b-044e-47b1-9eab-b2e0fdc8b957"),
             _ => false
         })) return false;
         foreach (var (typeName, methods) in TextureReversePatches)

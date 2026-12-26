@@ -5,6 +5,96 @@ namespace StarDuo.ModLibrary;
 
 public sealed partial class ModLibrary
 {
+    private string? supportRoot;
+
+    // Changes are scoped to the exact upstream content.json. Leave translated, newer
+    // and locally edited packs alone. Keep missing overlays conditional so dropping
+    // an original file in later restores it without reimporting or editing JSON.
+    private const string JapaneseContent = "8E9C032669C5C5B01ED503A46C9FA8FFF7366D05C828A86A5D9FE36AC4CCF52A";
+    private static void GuardOptionalImages(string folder, ModPackage entry)
+    {
+        string content = Path.Combine(folder, "content.json");
+        if (!File.Exists(content) || new FileInfo(content).Length > 262144) return;
+        byte[] bytes = File.ReadAllBytes(content);
+        string hash = Convert.ToHexString(SHA256.HashData(bytes));
+        string text = System.Text.Encoding.UTF8.GetString(bytes);
+        string replacement;
+        switch (entry.UniqueID, entry.Version, hash)
+        {
+            case ("nuupon.sss", "1.6.4-beta", "FC2BED173DCED4EB640CCAEBFF2BF05E11B1F1609F092907076BA9ED688FA1F6"):
+                // Only Pastel provides Mid. Never borrow a different colour scheme.
+                const string cursor = "assets/{{recolor}}/{{SeasonStage}}/cursors2.png";
+                string pastel = Path.Combine(folder, "assets", "Pastel");
+                string mid = Path.Combine(pastel, "Mid", "Cursors2.png");
+                if (File.Exists(mid) && new FileInfo(mid).Length == 17036 &&
+                    Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(mid))) ==
+                    "0A5F76607F3D19115B6912277BC53CC03C8C6D107236A7CEDA947038C6042E73")
+                    foreach (string phase in new[] { "Early", "Late" })
+                    {
+                        string target = Path.Combine(pastel, phase);
+                        if (Directory.Exists(target) && !LocalFile(folder, "assets/Pastel/" + phase + "/cursors2.png"))
+                            File.Copy(mid, Path.Combine(target, "cursors2.png"));
+                    }
+                replacement = WithCondition(cursor);
+                break;
+            case ("yri.ProjectYellogRidgesideVillage", "1.0.0", "162DD48CA49C9C788E72D6D2887512CFF0F7244534E0ED5885288185FABA1F78"):
+                const string map = "assets/LooseSprites/RSVMap.png";
+                if (LocalFile(folder, map)) return;
+                replacement = WithCondition(map);
+                break;
+            case ("leroymilo.USJB", "2.5.1", JapaneseContent):
+                if (LocalFile(folder, "assets/Craftables/content.json")) return;
+                replacement = text.Replace("\"Craftables\": \"true\",",
+                    "\"HasFile: assets/Craftables/content.json\": \"true\", \"Craftables\": \"true\",", StringComparison.Ordinal);
+                break;
+            default: return;
+        }
+        if (replacement != text)
+            File.WriteAllBytes(content, System.Text.Encoding.UTF8.GetBytes(replacement));
+
+        string WithCondition(string asset)
+        {
+            string field = "\"FromFile\": \"" + asset + "\"";
+            return text.Replace(field, "\"When\": { \"HasFile: " + asset + "\": \"true\" }, " + field, StringComparison.Ordinal);
+        }
+    }
+
+    // Runs before activating the selected pack, never while SMAPI is using it.
+    // Only add the exact missing group from the local, hash-checked private build.
+    // A directory rename publishes the whole group or nothing.
+    private void SupplyBuildingImages(string folder)
+    {
+        if (supportRoot == null) return;
+        string source = Path.Combine(supportRoot, "Craftables");
+        if (!Directory.Exists(source)) return;
+        string assets = Path.Combine(folder, "assets");
+        string target = Path.Combine(assets, "Craftables");
+        string manifest = Path.Combine(folder, "content.json");
+        try
+        {
+            if (!Directory.Exists(assets) || !File.Exists(manifest) ||
+                new DirectoryInfo(folder).LinkTarget != null || new DirectoryInfo(assets).LinkTarget != null ||
+                new FileInfo(manifest).LinkTarget != null || new FileInfo(manifest).Length > 262144 ||
+                Directory.EnumerateFileSystemEntries(assets).Any(f => Path.GetFileName(f).Equals("Craftables", StringComparison.OrdinalIgnoreCase))) return;
+            // Accept either the exact original or the same manifest with our HasFile condition.
+            string hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(manifest)));
+            if (hash != JapaneseContent && hash != "F93FEA8544189C63CBD7D1C5C84175A60BC6F5B2218A057FF9D85B2CBD6F1F46") return;
+            string incoming = Path.Combine(assets, ".support-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(incoming);
+            try
+            {
+                foreach (string name in new[]{ "Craftables.png", "Statue_Black.png", "Statue_White.png", "content.json" })
+                    File.Copy(Path.Combine(source, name), Path.Combine(incoming, name));
+                Directory.Move(incoming, target);
+            }
+            finally { if (Directory.Exists(incoming)) Directory.Delete(incoming, true); }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Console.WriteLine("StarDuo: 日式建筑的可选贴图未补入，保留现有贴图。 " + e.GetType().Name);
+        }
+    }
+
     // Called by the two background manager refresh paths, never by the draw
     // loop. Recheck files on each refresh, including a replacement in Files.
     private IEnumerable<ModState> InspectPackages(IReadOnlyList<ModState> states)
@@ -53,7 +143,10 @@ public sealed partial class ModLibrary
                             break;
                         }
                 }
-                if (string.Equals(p.ContentPackFor, "Pathoschild.ContentPatcher", StringComparison.OrdinalIgnoreCase)
+                if (Is("yri.ProjectYellogRidgesideVillage") && p.Version == "1.0.0" &&
+                    !LocalFile(folder, "assets/LooseSprites/RSVMap.png"))
+                    warnings.Add("未附 RSVMap.png，里奇赛德地图沿用原图，其他贴图仍可使用。");
+                else if (string.Equals(p.ContentPackFor, "Pathoschild.ContentPatcher", StringComparison.OrdinalIgnoreCase)
                     && MissingAsset(folder, p.Enabled ? TrackLoad : null) is { } missing)
                     warnings.Add("未找到内容包文件 " + missing + "，请检查原压缩包。");
 

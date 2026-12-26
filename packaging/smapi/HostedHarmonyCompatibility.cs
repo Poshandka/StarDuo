@@ -8,18 +8,141 @@ using Mono.Cecil.Cil;
 namespace StardewModdingAPI.Framework.ModLoading;
 
 // Use the same typed managed dispatch as the precompiled game. Only prepare targets
-// identified by local patch declarations or explicit Harmony lookup sites.
+// identified by local patch declarations, explicit lookup sites or verified Mod builds.
 internal static class HostedHarmonyCompatibility
 {
     private const string Mapping = "StarDuo.ModRuntime.OriginalBodyAttribute";
 
-    internal static int Prepare(ModuleDefinition module)
+    internal static int Prepare(ModuleDefinition module, string? modId = null, string? version = null)
     {
-        if (module.Assembly.Name.HasPublicKey || (module.Attributes & ModuleAttributes.StrongNameSigned) != 0
-            || !module.AssemblyReferences.Any(a => a.Name == "0Harmony" && a.Version.Major == 2))
+        if (module.Assembly.Name.HasPublicKey || (module.Attributes & ModuleAttributes.StrongNameSigned) != 0)
+            return 0;
+
+        var known = KnownTarget(module, modId, version);
+        bool local = module.AssemblyReferences.Any(a => a.Name == "0Harmony" && a.Version.Major == 2);
+        bool external = module.Mvid == new Guid("87be113b-5804-40fe-a7fd-32595d2b3191")
+            && modId == "Annosz.UiInfoSuite2" && version == "2.3.7";
+        if (!local && known == null && !external)
             return 0;
 
         var targets = new HashSet<MethodDefinition>();
+        if (known != null)
+            targets.Add(known);
+        if (local)
+            CollectLocalTargets(module, targets);
+
+        // GMCM Layered Groups patches the menu after construction and
+        // refreshes the scrollbar. Never admit arbitrary Mod constructors.
+        MethodDefinition? menuCtor = null;
+        if (known?.Name == "get_ModName")
+        {
+            menuCtor = module.GetType("GenericModConfigMenu.Framework.ModConfigMenu")?.Methods
+                .SingleOrDefault(m => m.IsConstructor && !m.IsStatic && m.Parameters.Count == 6 && m.HasBody);
+            if (menuCtor != null && menuCtor.Body.Instructions.Count(i => i.OpCode == OpCodes.Ret) == 1
+                && menuCtor.Body.Instructions.Last().OpCode == OpCodes.Ret)
+                targets.Add(menuCtor);
+            var scroll = module.GetType("SpaceShared.UI.Table")?.Methods
+                .SingleOrDefault(m => m.Name == "UpdateScrollbar" && !m.HasParameters && !m.IsStatic);
+            if (scroll != null)
+                targets.Add(scroll);
+        }
+
+        // A patch owned by a second Mod isn't discoverable by inspecting
+        // local Harmony attributes. Keep foreign targets pinned to known DLLs.
+        void Include(string type, params string[] methods)
+        {
+            var host = module.GetType(type);
+            if (host == null) return;
+            foreach (var method in host.Methods)
+                if (methods.Contains(method.Name)) targets.Add(method);
+        }
+        if (known?.Name == "get_ModName")
+        {
+            Include("GenericModConfigMenu.Framework.ModConfigMenu", "gameWindowSizeChanged", "draw", "update", "receiveLeftClick", "receiveScrollWheelAction", "performHoverAction");
+            Include("GenericModConfigMenu.Framework.SpecificModConfigMenu", "draw");
+        }
+        if (external)
+            Include("UIInfoSuite2.UIElements.LocationOfTownsfolk", "GetMapCoordinatesForNPC", "DrawNPC");
+        if (modId == "PeacefulEnd.AlternativeTextures" && version == "8.1.1"
+            && (module.Mvid == new Guid("b033af9b-044e-47b1-9eab-b2e0fdc8b957") ||
+                module.Mvid == new Guid("67fe10c8-89f0-4f1c-acd9-ad97a427f522")))
+        {
+            const string standard = "AlternativeTextures.Framework.Patches.StandardObjects.";
+            Include(standard + "ObjectPatch", "DrawPlacementBoundsPrefix", "PlacementActionPostfix");
+            Include(standard + "FurniturePatch", "DrawPrefix", "DrawInMenuPrefix");
+            Include(standard + "BedFurniturePatch", "DrawPrefix");
+        }
+        if (modId == "tlitookilakin.HappyHomeDesigner" && version == "2.7.1"
+            && module.Mvid == new Guid("9708b56a-29d0-4229-a38a-dee5fd2d66fc"))
+            Include("HappyHomeDesigner.Patches.AltTex", "ObjectDraw");
+
+        if (modId == "leroymilo.FurnitureFramework" && version == "3.3.0"
+            && module.Mvid == new Guid("621ade53-2cf7-4038-af76-3151ec89ef0e"))
+            Include("FurnitureFramework.Data.FType.FType", "IsClicked");
+
+        int prepared = 0;
+        MethodReference? attribute = null, generated = null;
+        foreach (var method in targets)
+        {
+            if (!Eligible(method, method == menuCtor))
+                continue;
+            attribute ??= module.ImportReference(Type.GetType(Mapping + ", StarDuo.ModRuntime", true)!
+                .GetConstructor([typeof(string), typeof(string)])!);
+            generated ??= module.ImportReference(typeof(CompilerGeneratedAttribute).GetConstructor(Type.EmptyTypes)!);
+            PreparedEntry.Add(method, attribute, generated, constructorPostfix: method == menuCtor);
+            prepared++;
+        }
+        return prepared;
+    }
+
+    private static MethodDefinition? KnownTarget(ModuleDefinition module, string? modId, string? version)
+    {
+        // GMCM has no Harmony reference. GMCMModNameI18n resolves the getter
+        // by name after GMCM has loaded, too late to prepare its assembly.
+        if (modId == "spacechase0.GenericModConfigMenu" && version == "1.16.0"
+            && module.Assembly.Name.Name == "GenericModConfigMenu"
+            && module.Mvid == new Guid("567d4091-c2e8-4a12-ad8c-85234d6b25af"))
+        {
+            var getter = module.GetType("GenericModConfigMenu.Framework.ModConfig")?.Properties
+                .FirstOrDefault(p => p.Name == "ModName")?.GetMethod;
+            if (getter is { Name: "get_ModName", IsGetter: true, IsStatic: false, HasParameters: false }
+                && getter.ReturnType.MetadataType == MetadataType.String)
+                return getter;
+        }
+
+        // World Atlas 1.2.1 finds this method in NPC Map Locations by name
+        // after its own UI Info Suite patches. Prepare only the verified overload.
+        if (modId == "Bouhm.NPCMapLocations" && version == "3.5.2"
+            && module.Assembly.Name.Name == "NPCMapLocations"
+            && module.Mvid == new Guid("2ebc189a-c32d-4662-b645-373390cd9ff8"))
+        {
+            return module.GetType("NPCMapLocations.ModEntry")?.Methods
+                .FirstOrDefault(m => m.Name == "GetWorldMapPosition" &&
+                    m.ReturnType.FullName == "NPCMapLocations.Framework.WorldMapPosition" &&
+                    m.Parameters.Count == 4 && m.Parameters[0].ParameterType.MetadataType == MetadataType.String &&
+                    m.Parameters[1].ParameterType.MetadataType == MetadataType.Int32 &&
+                    m.Parameters[2].ParameterType.MetadataType == MetadataType.Int32 &&
+                    m.Parameters[3].ParameterType.FullName == "System.Collections.Generic.HashSet`1<System.String>");
+        }
+
+        // MMAP calls Harmony.ReversePatch with a dynamically constructed
+        // HarmonyMethod instead of decorating its local stand-in.
+        if (modId == "mushymato.MMAP" && module.Assembly.Name.Name == "MiscMapActionsProperties"
+            && ((version == "1.15.1" && module.Mvid == new Guid("1234a739-296b-4b6e-a73f-7b86e97d1094"))
+             || (version == "1.15.2" && module.Mvid == new Guid("afcb94a4-2ba0-4b40-ad69-6b74d67cdc85"))))
+        {
+            return module.GetType("MiscMapActionsProperties.Framework.Location.LightRays")?.Methods
+                .FirstOrDefault(m => m.Name == "IslandForestLocation_DrawRays_ReversePatch" && m.IsStatic
+                    && m.ReturnType.MetadataType == MetadataType.Void && m.Parameters.Count == 2
+                    && m.Parameters[0].ParameterType.FullName == "StardewValley.GameLocation"
+                    && m.Parameters[1].ParameterType.FullName == "Microsoft.Xna.Framework.Graphics.SpriteBatch");
+        }
+
+        return null;
+    }
+
+    private static void CollectLocalTargets(ModuleDefinition module, HashSet<MethodDefinition> targets)
+    {
         foreach (var type in module.GetTypes())
         {
             ReadLocalTargets(type, module, targets);
@@ -32,20 +155,6 @@ internal static class HostedHarmonyCompatibility
                     targets.Add(method);
             }
         }
-
-        int prepared = 0;
-        MethodReference? attribute = null, generated = null;
-        foreach (var method in targets)
-        {
-            if (!Eligible(method))
-                continue;
-            attribute ??= module.ImportReference(Type.GetType(Mapping + ", StarDuo.ModRuntime", true)!
-                .GetConstructor([typeof(string), typeof(string)])!);
-            generated ??= module.ImportReference(typeof(CompilerGeneratedAttribute).GetConstructor(Type.EmptyTypes)!);
-            PreparedEntry.Add(method, attribute, generated);
-            prepared++;
-        }
-        return prepared;
     }
 
     private static bool IsHarmony(CustomAttribute a, string name) =>
@@ -310,10 +419,10 @@ internal static class HostedHarmonyCompatibility
         }
     }
 
-    private static bool Eligible(MethodDefinition method)
+    private static bool Eligible(MethodDefinition method, bool constructorPostfix)
     {
-        if (!method.HasBody || method.IsConstructor || method.HasGenericParameters || method.IsAbstract
-            || method.IsPInvokeImpl || (method.IsSpecialName && !method.IsGetter && !method.IsSetter)
+        if (!method.HasBody || (method.IsConstructor && !constructorPostfix) || method.HasGenericParameters || method.IsAbstract
+            || method.IsPInvokeImpl || (method.IsSpecialName && !constructorPostfix && !method.IsGetter && !method.IsSetter)
             || method.CallingConvention != MethodCallingConvention.Default
             || method.Name.StartsWith("__StarDuo_", StringComparison.Ordinal)
             || method.ReturnType.IsByReference || !SafeType(method.ReturnType)

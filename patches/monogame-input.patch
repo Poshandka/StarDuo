@@ -212,3 +212,51 @@ diff --git a/MonoGame.Framework/Platform/Input/GamePad.Hosted.cs b/MonoGame.Fram
 +            HostedFrameMetrics.End(callbackRate, rate, _pacing.Reason, presented, continuous ? gap : 0,
                  Game.DisplayUpdates, Game.DisplayUpdateTicks / frequency, Game.DisplayDrawTicks / frequency,
                  (dispatchEnd - tickEnd) / frequency, (end - dispatchEnd) / frequency, extraUpdates / frequency, end / frequency);
+diff --git a/MonoGame.Framework/GameWindow.cs b/MonoGame.Framework/GameWindow.cs
+--- a/MonoGame.Framework/GameWindow.cs
++++ b/MonoGame.Framework/GameWindow.cs
+@@ -160,4 +160,3 @@
+ #endif
+-#if WINDOWS || WINDOWS_UAP || DESKTOPGL || ANGLE
++#if WINDOWS || WINDOWS_UAP || DESKTOPGL || ANGLE || IOS
+-
+         /// <summary>
+@@ -252,3 +251,17 @@
+ #endif
+-#if WINDOWS || WINDOWS_UAP || DESKTOPGL || ANGLE
++#if IOS
++        internal void DispatchHostedKeys(Input.KeyboardState previous, Input.KeyboardState current)
++        {
++            if (KeyDown == null && KeyUp == null) return;
++            for (int code = 1; code < 256; code++)
++            {
++                var key = (Input.Keys)code;
++                bool down = current.IsKeyDown(key);
++                if (previous.IsKeyDown(key) == down) continue;
++                if (down) OnKeyDown(new InputKeyEventArgs(key));
++                else OnKeyUp(new InputKeyEventArgs(key));
++            }
++        }
++#endif
++#if WINDOWS || WINDOWS_UAP || DESKTOPGL || ANGLE || IOS
+         internal void OnKeyDown(InputKeyEventArgs e)
+diff --git a/MonoGame.Framework/Game.cs b/MonoGame.Framework/Game.cs
+--- a/MonoGame.Framework/Game.cs
++++ b/MonoGame.Framework/Game.cs
+@@ -971,5 +971,9 @@
+             Microsoft.Xna.Framework.Input.Mouse.AdvancePointerFrame();
+             Microsoft.Xna.Framework.Input.GamePad.AdvanceHostedInput();
++            var previousKeys = Input.Keyboard.GetState();
+             Microsoft.Xna.Framework.Input.Keyboard.AdvanceHostedKeys();
++            var currentKeys = Input.Keyboard.GetState();
++            if (previousKeys != currentKeys)
++                Window.DispatchHostedKeys(previousKeys, currentKeys);
+ #endif
+             AssertNotDisposed();
+diff --git a/MonoGame.Framework/MonoGame.Framework.iOS.csproj b/MonoGame.Framework/MonoGame.Framework.iOS.csproj
+--- a/MonoGame.Framework/MonoGame.Framework.iOS.csproj
++++ b/MonoGame.Framework/MonoGame.Framework.iOS.csproj
+@@ -59,2 +59,3 @@
+     <Compile Include="Platform\Input\Keyboard.Default.cs" />
++    <Compile Include="Platform/Input/InputKeyEventArgs.cs" />
+     <Compile Include="Platform\Input\KeyboardInput.iOS.cs" />

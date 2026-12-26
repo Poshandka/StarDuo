@@ -30,8 +30,39 @@ internal static class ConstructorSites
         "System.Void StardewValley.Buildings.Building::.ctor(System.String,Microsoft.Xna.Framework.Vector2)"
     ];
 
+    // World Atlas 1.2.1 only replaces the first position lookup. Give
+    // that call its own patchable method, keeping base initialization and
+    // the fallback-to-farm lookup in the real MapPage constructor.
+    private static void PrepareMapLookup(ModuleDefinition module)
+    {
+        var page = module.GetType("StardewValley.Menus.MapPage");
+        var ctor = page.Methods.Single(m => m.IsConstructor && !m.IsStatic && m.Parameters.Count == 4);
+        var lookup = ctor.Body.Instructions.Single(i => i.OpCode == OpCodes.Call && i.Previous?.OpCode == OpCodes.Ldloc_0 &&
+            i.Operand is MethodReference { Name: "GetPositionData", DeclaringType.FullName: "StardewValley.WorldMaps.WorldMapManager" });
+        var original = (MethodReference)lookup.Operand;
+        if (original.HasThis || original.Parameters.Count != 2 ||
+            original.Parameters[0].ParameterType.FullName != "StardewValley.GameLocation" ||
+            original.Parameters[1].ParameterType.FullName != "Microsoft.Xna.Framework.Point")
+            throw new InvalidOperationException("Unexpected world map lookup signature.");
+        var method = new MethodDefinition("StarDuoMapPosition", MethodAttributes.Private | MethodAttributes.Static, original.ReturnType);
+        page.Methods.Add(method);
+        foreach (var arg in original.Parameters)
+            method.Parameters.Add(new ParameterDefinition(arg.ParameterType));
+        var il = method.Body.GetILProcessor();
+        method.Body.InitLocals = true;
+        method.Body.Variables.Add(new VariableDefinition(method.Parameters[1].ParameterType));
+        il.Emit(OpCodes.Ldarg_1);
+        il.Emit(OpCodes.Stloc_0);
+        il.Emit(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Ldloc_0);
+        il.Emit(OpCodes.Call, original);
+        il.Emit(OpCodes.Ret);
+        lookup.Operand = method;
+    }
+
     internal static void Prepare(ModuleDefinition module)
     {
+        PrepareMapLookup(module);
         PrepareJunimoExit(module.GetType("StardewValley.Characters.Junimo").Methods
             .Single(m => m.FullName == JunimoConstructor));
 

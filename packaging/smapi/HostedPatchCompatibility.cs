@@ -231,10 +231,111 @@ public static class HostedPatchCompatibility
         }
     }
 
+    // Split only the verified World Atlas patch. Its transpiler looks for
+    // ldloc.0 / call GetPositionData and the postfix needs the completed menu.
+    public static System.Reflection.MethodInfo PatchMapPage(Harmony harmony, System.Reflection.MethodBase ctor,
+        HarmonyMethod? prefix, HarmonyMethod postfix, HarmonyMethod transpiler, HarmonyMethod? finalizer)
+    {
+        if (ctor.DeclaringType != typeof(StardewValley.Menus.MapPage) || !ctor.IsConstructor
+            || prefix != null || finalizer != null || transpiler?.method?.Name != "ctorTranspiler"
+            || postfix?.method?.Name != "ctorPostfix")
+            throw new NotSupportedException("Unexpected World Atlas constructor patch.");
+        var lookup = AccessTools.DeclaredMethod(ctor.DeclaringType, "StarDuoMapPosition")
+            ?? throw new MissingMethodException("Rebuild the iOS game core for World Atlas 1.2.1.");
+        harmony.Patch(lookup, transpiler: transpiler);
+        return harmony.Patch(ctor, postfix: postfix);
+    }
+
+    private static bool PrepareAtlas(ModuleDefinition module)
+    {
+        var source = module.GetType("WorldAtlas.VanillaLoader")?.Methods.SingleOrDefault(m => m.Name == "VanillaPatches");
+        if (source?.HasBody != true) return false;
+        var site = source.Body.Instructions.FirstOrDefault(i => i.OpCode == OpCodes.Callvirt &&
+            i.Operand is MethodReference { Name: "Patch", DeclaringType.FullName: "HarmonyLib.Harmony", Parameters.Count: 5 });
+        if (site == null || !source.Body.Instructions.TakeWhile(i => i != site)
+            .Any(i => i.OpCode == OpCodes.Ldstr && i.Operand is "ctorTranspiler")) return false;
+        site.OpCode = OpCodes.Call;
+        site.Operand = module.ImportReference(typeof(HostedPatchCompatibility).GetMethod(nameof(PatchMapPage))!);
+        return true;
+    }
+
+    // Furniture Framework 3.3.0 puts Vector2 into local 20 in the
+    // replacement IL. This is Fence on the supported Steam build. Consume
+    // the vector by value, leaving the original coordinate calculation,
+    // click filter, labels and IsClicked call intact.
+    public static Microsoft.Xna.Framework.Point FurniturePoint(Microsoft.Xna.Framework.Vector2 pixel)
+        => pixel.ToPoint();
+
+    private static bool PrepareFurnitureClick(ModuleDefinition module)
+    {
+        var patch = module.GetType("FurnitureFramework.FFHarmony.Patches.LocationTranspilers")
+            ?.Methods.SingleOrDefault(m => m.Name == "checkAction" && m.HasBody);
+        if (patch == null) return false;
+        var code = patch.Body.Instructions;
+        var pair = code.Where(i => i.OpCode == OpCodes.Ldsfld &&
+            i.Operand is FieldReference { Name: "Stloc_S" or "Ldloca_S", DeclaringType.FullName: "System.Reflection.Emit.OpCodes" }
+            && i.Next?.OpCode == OpCodes.Ldc_I4_S && i.Next.Operand is sbyte slot && slot == 20 && i.Next.Next?.OpCode == OpCodes.Box).ToArray();
+        var convert = code.SingleOrDefault(i => i.OpCode == OpCodes.Ldstr && i.Operand is "ToPoint");
+        if (pair.Length != 2 || convert?.Previous?.Previous?.OpCode != OpCodes.Ldtoken
+            || convert.Previous.Previous.Operand is not TypeReference { FullName: "Microsoft.Xna.Framework.Vector2" }
+            || pair[1].Offset >= convert.Offset || !code.Any(i => i.OpCode == OpCodes.Ldstr && i.Operand is "IsClicked"))
+            return false;
+        foreach (var op in pair)
+        {
+            op.Operand = module.ImportReference(typeof(System.Reflection.Emit.OpCodes).GetField("Nop")!);
+            op.Next.OpCode = OpCodes.Ldnull;
+            op.Next.Operand = null;
+            op.Next.Next.OpCode = OpCodes.Nop;
+            op.Next.Next.Operand = null;
+        }
+        convert.Previous.Previous.Operand = module.ImportReference(typeof(HostedPatchCompatibility));
+        convert.Operand = nameof(FurniturePoint);
+        return true;
+    }
+
+    // UIKit owns composition and candidates. Only the verified desktop
+    // version needs a replacement for SDL_Init/Win32 callbacks. Keep the
+    // author's config and localization, then opt in non-TextBox subscribers.
+    public static void EnableNativeInputMethod(Mod mod)
+    {
+        AppContext.SetSwitch("StarDuo.NativeModInput", true);
+        mod.Monitor.Log("iOS 使用系统输入法和候选栏，桌面 SDL 输入法界面不可用。", LogLevel.Info);
+    }
+
+    private static bool PrepareInputMethod(ModuleDefinition module)
+    {
+        var entry = module.GetType("InputMethodFix.ModEntry")?.Methods.SingleOrDefault(m => m.Name == "Entry" && m.HasBody);
+        if (entry == null || entry.Body.HasExceptionHandlers) return false;
+        var code = entry.Body.Instructions;
+        var init = code.SingleOrDefault(i => i.OpCode == OpCodes.Call &&
+            i.Operand is MethodReference { Name: "InitIME", DeclaringType.FullName: "InputMethodFix.ModEntry" });
+        if (init?.Previous?.OpCode != OpCodes.Ldarg_0 ||
+            init.Previous.Previous?.Operand is not MethodReference { Name: "Init", DeclaringType.FullName: "InputMethodFix.Localization" })
+            return false;
+        init.Operand = module.ImportReference(typeof(HostedPatchCompatibility).GetMethod(nameof(EnableNativeInputMethod))!);
+        while (code.Last() != init) code.RemoveAt(code.Count - 1);
+        code.Add(Instruction.Create(OpCodes.Ret));
+        return true;
+    }
+
     internal static bool Prepare(string modId, string? modVersion, ModuleDefinition module)
     {
         if (!OperatingSystem.IsIOS())
             return false;
+
+        if (modId == "leroymilo.FurnitureFramework" && modVersion == "3.3.0"
+            && module.Mvid == new Guid("621ade53-2cf7-4038-af76-3151ec89ef0e"))
+        {
+            bool click = PrepareFurnitureClick(module);
+            return HostedFurnitureAppearance.PrepareFramework(module) || click;
+        }
+        if (modId == "Cyrilly.InputMethodFix" && modVersion == "1.0.7"
+            && module.Mvid == new Guid("56e2d755-3422-49da-9d55-a62379f77d9d"))
+            return PrepareInputMethod(module);
+
+        if (modId == "AlanBF.WorldAtlas" && modVersion == "1.2.1"
+            && module.Mvid == new Guid("4a19ae34-fad1-4983-9395-13f646fb827b"))
+            return PrepareAtlas(module);
 
         if (ExpansionCompatibility.PrepareRidgeside(modId, modVersion, module))
             return true;
@@ -347,7 +448,10 @@ public static class HostedPatchCompatibility
         if (modId == "PeacefulEnd.FashionSense" && (module.Mvid == FashionSense750 || module.Mvid == FashionSense760))
             reversePatches = FashionReversePatches;
         else if (ExpansionCompatibility.PrepareTextures(modId, modVersion, module))
+        {
+            HostedFurnitureAppearance.PrepareBucket(module);
             reversePatches = ExpansionCompatibility.TextureReversePatches;
+        }
         else if (modId == "ACharles.DialogueUnboxed" && module.Mvid == DialogueUnboxed)
         {
             SizeUnboxedDialogue(module);

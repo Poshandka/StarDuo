@@ -5,8 +5,112 @@ using System.Diagnostics;
 
 internal static class ModApiChecks
 {
+    private static void CheckKnownTargets(Action<bool, string> check)
+    {
+        // GMCM itself doesn't reference Harmony. The name translation Mod
+        // finds its getter only after both assemblies have been loaded.
+        using var gmcm = AssemblyDefinition.CreateAssembly(new("GenericModConfigMenu", new Version(1, 16, 0, 0)),
+            "GenericModConfigMenu.dll", ModuleKind.Dll);
+        var module = gmcm.MainModule;
+        module.Mvid = new Guid("567d4091-c2e8-4a12-ad8c-85234d6b25af");
+        var config = new TypeDefinition("GenericModConfigMenu.Framework", "ModConfig", TypeAttributes.Public, module.TypeSystem.Object);
+        module.Types.Add(config);
+        var getter = new MethodDefinition("get_ModName", MethodAttributes.Public | MethodAttributes.SpecialName, module.TypeSystem.String);
+        config.Methods.Add(getter);
+        config.Properties.Add(new PropertyDefinition("ModName", PropertyAttributes.None, module.TypeSystem.String) { GetMethod = getter });
+        getter.Body.GetILProcessor().Emit(OpCodes.Ldstr, "Untranslated");
+        getter.Body.GetILProcessor().Emit(OpCodes.Ret);
+        Verify(module, "spacechase0.GenericModConfigMenu", "1.16.0", getter);
+
+        using var npcAssembly = AssemblyDefinition.CreateAssembly(new("NPCMapLocations", new Version(3, 5, 2, 0)),
+            "NPCMapLocations.dll", ModuleKind.Dll);
+        var npc = npcAssembly.MainModule;
+        npc.Mvid = new Guid("2ebc189a-c32d-4662-b645-373390cd9ff8");
+        var npcHost = new TypeDefinition("NPCMapLocations", "ModEntry", TypeAttributes.Public, npc.TypeSystem.Object);
+        npc.Types.Add(npcHost);
+        var position = new TypeDefinition("NPCMapLocations.Framework", "WorldMapPosition", TypeAttributes.Public, npc.TypeSystem.Object);
+        npc.Types.Add(position);
+        var npcLookup = new MethodDefinition("GetWorldMapPosition", MethodAttributes.Public, position);
+        npcHost.Methods.Add(npcLookup);
+        foreach (var type in new[] { npc.TypeSystem.String, npc.TypeSystem.Int32, npc.TypeSystem.Int32, npc.ImportReference(typeof(HashSet<string>)) })
+            npcLookup.Parameters.Add(new ParameterDefinition(type));
+        npcLookup.Body.GetILProcessor().Emit(OpCodes.Ldnull);
+        npcLookup.Body.GetILProcessor().Emit(OpCodes.Ret);
+        Verify(npc, "Bouhm.NPCMapLocations", "3.5.2", npcLookup);
+
+        using var mmap = AssemblyDefinition.CreateAssembly(new("MiscMapActionsProperties", new Version(1, 15, 2, 0)),
+            "MiscMapActionsProperties.dll", ModuleKind.Dll);
+        var map = mmap.MainModule;
+        map.AssemblyReferences.Add(new AssemblyNameReference("0Harmony", new Version(2, 4, 3, 0)));
+        var owner = new TypeDefinition("MiscMapActionsProperties.Framework.Location", "LightRays", TypeAttributes.Public, map.TypeSystem.Object);
+        map.Types.Add(owner);
+        var target = new MethodDefinition("IslandForestLocation_DrawRays_ReversePatch",
+            MethodAttributes.Private | MethodAttributes.Static, map.TypeSystem.Void);
+        owner.Methods.Add(target);
+        target.Parameters.Add(new ParameterDefinition(new TypeReference("StardewValley", "GameLocation", map, map)));
+        target.Parameters.Add(new ParameterDefinition(new TypeReference("Microsoft.Xna.Framework.Graphics", "SpriteBatch", map, map)));
+        target.Body.GetILProcessor().Emit(OpCodes.Ret);
+        map.Mvid = new Guid("1234a739-296b-4b6e-a73f-7b86e97d1094");
+        Verify(map, "mushymato.MMAP", "1.15.1", target);
+        map.Mvid = new Guid("afcb94a4-2ba0-4b40-ad69-6b74d67cdc85");
+        Verify(map, "mushymato.MMAP", "1.15.2", target);
+
+        // Harmony can supply a Cecil MethodDefinition or MethodReference.
+        // Reflection on the hidden DeclaringType property is ambiguous for the former.
+        var detect = typeof(StarDuo.ModRuntime.TranspiledLoops).GetMethod("HasFurnitureLookup",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        var optimizer = new TypeDefinition("MiscMapActionsProperties.Framework.Wheels", "Optimization",
+            TypeAttributes.Public, map.TypeSystem.Object);
+        map.Types.Add(optimizer);
+        var lookup = new MethodDefinition("CheckFurnitureTileProperties", MethodAttributes.Static, map.TypeSystem.String);
+        optimizer.Methods.Add(lookup);
+        lookup.Parameters.Add(new ParameterDefinition(target.Parameters[0].ParameterType));
+        foreach (var type in new[] { map.TypeSystem.Int32, map.TypeSystem.Int32, map.TypeSystem.String, map.TypeSystem.String })
+            lookup.Parameters.Add(new ParameterDefinition(type));
+        var call = Instruction.Create(OpCodes.Call, lookup);
+        var sample = new MethodDefinition("TileProperty", MethodAttributes.Static, map.TypeSystem.Void);
+        sample.Body.Instructions.Add(call);
+        bool Matched() => (bool)detect.Invoke(null, new object[] { sample.Body })!;
+        check(Matched(), "recognize MMAP furniture lookup definition");
+        var reference = new MethodReference(lookup.Name, lookup.ReturnType, optimizer);
+        foreach (var arg in lookup.Parameters)
+            reference.Parameters.Add(new ParameterDefinition(arg.ParameterType));
+        call.Operand = reference;
+        check(Matched(), "recognize MMAP furniture lookup reference");
+        reference.DeclaringType = owner;
+        check(!Matched(), "skip unrelated furniture lookup");
+        reference.DeclaringType = optimizer;
+        reference.Parameters.RemoveAt(1);
+        check(!Matched(), "skip furniture lookup with different signature");
+
+        void Verify(ModuleDefinition original, string id, string version, MethodDefinition expected)
+        {
+            using var stream = new MemoryStream();
+            original.Write(stream);
+            stream.Position = 0;
+            using var input = ModuleDefinition.ReadModule(stream);
+            int Prepare() => HostedHarmonyCompatibility.Prepare(input, id, version);
+            check(HostedHarmonyCompatibility.Prepare(input, "other", version) == 0, id + " owner");
+            check(HostedHarmonyCompatibility.Prepare(input, id, "1.0.0") == 0, id + " version");
+            input.Mvid = Guid.Empty;
+            check(Prepare() == 0, id + " unknown build");
+            input.Mvid = original.Mvid;
+            input.Attributes |= ModuleAttributes.StrongNameSigned;
+            check(Prepare() == 0, id + " signed");
+            input.Attributes &= ~ModuleAttributes.StrongNameSigned;
+            var method = input.GetType(expected.DeclaringType.FullName).Methods.Single();
+            method.Parameters.Add(new ParameterDefinition(input.TypeSystem.Boolean));
+            check(Prepare() == 0, id + " wrong signature");
+            method.Parameters.RemoveAt(method.Parameters.Count - 1);
+            check(Prepare() == 1 && Prepare() == 0, id + " prepares once");
+            check(method.CustomAttributes.Count(a => a.AttributeType.FullName == "StarDuo.ModRuntime.OriginalBodyAttribute") == 1,
+                id + " managed entry point");
+        }
+    }
+
     internal static void Run(Action<bool, string> check, string home)
     {
+        CheckKnownTargets(check);
         using var dll = AssemblyDefinition.CreateAssembly(new("LocalHooks", new Version(1, 0)), "LocalHooks.dll", ModuleKind.Dll);
         var module = dll.MainModule;
         var harmony = new AssemblyNameReference("0Harmony", new Version(2, 4, 3, 0));

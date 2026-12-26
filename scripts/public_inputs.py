@@ -90,6 +90,29 @@ def stage_framework_mods(runtime, cache, *, include_archives=True, frameworks=No
             shutil.copyfile(downloads[FRAMEWORK_PINS[mod_id]], archives/(mod_id+'.zip'))
 
 
+def stage_mod_support(runtime, source):
+    """Opt-in local resources for a private iOS build. Never fetch or copy the rest of this directory."""
+    files = {
+        'FurnitureFramework.3.3.0.zip': '6ec59790e38de26e37abb75753baf4b4ef373ad1655c160f42c758e0d06eef00',
+        'Craftables/content.json': 'd8a2577f0cab21d589cdbe095a1d74d34b29090975728d445b11b8349d54a9e2',
+        'Craftables/Craftables.png': 'dd18ae2956d7b3012279cae4dcd1db2ac4cd4a66e794d303b82bbfb5adae27c3',
+        'Craftables/Statue_Black.png': 'e1d7fb398740a18f8f9c0cbd7882c96f23055f6cb54015c19a0dbb145e167137',
+        'Craftables/Statue_White.png': '1979bab2b62ce7861b7f26dabea68a0d6d54d80a92c94d88f24b9c375cc33c17',
+    }
+    if source.is_symlink() or (source/'Craftables').is_symlink():
+        raise ValueError('Use local support files, not links.')
+    for name, expected in files.items():
+        path = source/name
+        if path.is_symlink() or not path.is_file() or sha256(path) != expected:
+            raise ValueError('Missing or unexpected local support file: ' + name)
+    for name, expected in files.items():
+        dest = runtime/'OptionalModSupport'/name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source/name, dest)
+        if sha256(dest) != expected:
+            raise ValueError('Changed local support file: ' + name)
+
+
 def unzip(source, target, *, prefix=True, keep=None):
     target.mkdir(parents=True, exist_ok=True)
     selected = set(keep) if keep is not None else None

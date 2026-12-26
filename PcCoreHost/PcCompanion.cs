@@ -114,7 +114,8 @@ internal sealed partial class PcCompanion : DrawableGameComponent
 #endif
     private bool visible=>localVisible||remoteVisible;
     private int pointerX,pointerY;
-    private TextBox? focusedText;
+    private IKeyboardSubscriber? focusedText;
+    private string inputBuffer = "";
     private long textSession;
     private int dialogueHash=int.MinValue;
     private bool dialogueAwaitingPublication;
@@ -524,7 +525,11 @@ internal sealed partial class PcCompanion : DrawableGameComponent
 #if !MACOS_PC_CORE
         MobileMirror.Update();
 #endif
-        var subscriber=Game1.keyboardDispatcher?.Subscriber as TextBox;
+        var subscriber=Game1.keyboardDispatcher?.Subscriber;
+        // Only the mobile Input Method Fix adapter opts custom Mod fields
+        // into native IME. Standard game text boxes retain their own text.
+        if(subscriber is not TextBox && subscriber!=null &&
+           !(AppContext.TryGetSwitch("StarDuo.NativeModInput",out bool enabled) && enabled)) subscriber=null;
         if(subscriber?.Selected!=true)subscriber=null;
         if(subscriber!=focusedText)
         {
@@ -532,7 +537,8 @@ internal sealed partial class PcCompanion : DrawableGameComponent
 #if !MACOS_PC_CORE
             HostedInputDevices.Editing = subscriber != null;
 #endif
-            NativeKeyboardFocus(subscriber==null?0:textSession,subscriber?.Text??"");
+            inputBuffer="";
+            NativeKeyboardFocus(subscriber==null?0:textSession,(subscriber as TextBox)?.Text??"");
         }
         if(ticks%(visible&&Game1.activeClickableMenu is BobberBar?2:6)==0)dirty=true;
         base.Update(gameTime);
@@ -571,7 +577,25 @@ internal sealed partial class PcCompanion : DrawableGameComponent
                     chat.setText(name[12..]); // Chat uses a list of snippets, not TextBox.Text.
                 else
 #endif
-                    focusedText.Text=name[12..];
+                if(focusedText is TextBox field) field.Text=name[12..];
+                else
+                {
+                    // Non-TextBox subscribers expose input methods only. Use
+                    // the difference of committed text for this session. Never
+                    // deliver a suffix to another field after a focus change.
+                    string next=name[12..];
+                    int common=0;
+                    while(common<next.Length && common<inputBuffer.Length && next[common]==inputBuffer[common])common++;
+                    if(common>0 && char.IsHighSurrogate(next[common-1]))common--;
+                    for(int n=inputBuffer.Length;n>common;n--)
+                    {
+                        if(!focusedText.Selected || !ReferenceEquals(focusedText,Game1.keyboardDispatcher?.Subscriber))return;
+                        focusedText.RecieveCommandInput('\b');
+                    }
+                    if(common<next.Length && focusedText.Selected && ReferenceEquals(focusedText,Game1.keyboardDispatcher?.Subscriber))
+                        focusedText.RecieveTextInput(next[common..]);
+                    inputBuffer=next;
+                }
             }
             else if(name=="native_text_done") focusedText.Selected=false;
             else if(name=="native_text_return") focusedText.RecieveCommandInput('\r');

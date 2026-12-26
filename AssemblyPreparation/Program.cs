@@ -140,6 +140,7 @@ if (args[0] is "instrument" or "data-hooks" or "render-hooks" or "xml-hooks" or 
             "System.Xml.Serialization.FieldModel System.Xml.Serialization.StructModel::GetPropertyModel(System.Reflection.PropertyInfo)"
         ],
         ("smapi-hooks", "StardewModdingAPI") => [
+            "System.Object StardewModdingAPI.Framework.ContentManagers.ModContentManager::HandleUnknownFileType(StardewModdingAPI.IAssetName,System.IO.FileInfo,System.Type)",
             "StardewModdingAPI.IRawTextureData StardewModdingAPI.Framework.ContentManagers.ModContentManager::LoadRawImageData(System.IO.FileInfo,System.Boolean)",
             "StardewModdingAPI.Framework.Content.AssetName StardewModdingAPI.Framework.ContentCoordinator::ParseAssetName(System.String,System.Boolean)",
             "Microsoft.Xna.Framework.Graphics.Texture2D StardewModdingAPI.Framework.InternalExtensions::SetName(Microsoft.Xna.Framework.Graphics.Texture2D,StardewModdingAPI.IAssetName)"
@@ -226,6 +227,16 @@ if (args[0] is "instrument" or "data-hooks" or "render-hooks" or "xml-hooks" or 
             "System.Void StardewValley.Friendship::.ctor()",
             "System.Void StardewValley.FarmerTeam::.ctor()",
             "System.Void StardewValley.Locations.Mountain::.ctor(System.String,System.String)",
+            // Custom Farm Loader, Easy Farm Switcher and World Atlas.
+            // Only these constructors' final, initialized instances can be patched.
+            "System.Void StardewValley.Locations.FarmHouse::.ctor(System.String,System.String)",
+            "System.Void StardewValley.Menus.OptionsPage::.ctor(System.Int32,System.Int32,System.Int32,System.Int32)",
+            "System.Void StardewValley.Menus.MapPage::.ctor(System.Int32,System.Int32,System.Int32,System.Int32)",
+            "System.Void StardewValley.Menus.LoadGameMenu::.ctor(System.String)",
+            // Convenient Inventory registers postfixes on both of these. Keep
+            // the separate storage layout hook for the capacity prefix.
+            "System.Void StardewValley.Menus.ItemGrabMenu::.ctor(System.Collections.Generic.IList`1<StardewValley.Item>,System.Object)",
+            "System.Void StardewValley.Menus.ItemGrabMenu::.ctor(System.Collections.Generic.IList`1<StardewValley.Item>,System.Boolean,System.Boolean,StardewValley.Menus.InventoryMenu/highlightThisItem,StardewValley.Menus.ItemGrabMenu/behaviorOnItemSelect,System.String,StardewValley.Menus.ItemGrabMenu/behaviorOnItemSelect,System.Boolean,System.Boolean,System.Boolean,System.Boolean,System.Boolean,System.Int32,StardewValley.Item,System.Int32,System.Object,StardewValley.Menus.ItemExitBehavior,System.Boolean)",
             ConstructorSites.JunimoConstructor,
             .. ConstructorSites.TexturePostfixes,
         ]

@@ -1,0 +1,440 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using Microsoft.Xna.Framework.Graphics;
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+using StardewModdingAPI.Events;
+using StardewValley;
+using StardewValley.Objects;
+
+namespace StardewModdingAPI.Framework.ModLoading;
+
+/// <summary>Let a hand-held AT paint bucket choose between FF's own artwork for a single item.</summary>
+public static class HostedFurnitureAppearance
+{
+    private const string Key = "Starduo.FurnitureAppearance";
+    private const string TypeName = "FurnitureFramework.Data.FType.FType";
+    private static MethodInfo? lookup;
+    private static FieldInfo? variants;
+    private static bool bucketReady;
+
+    // Both adapters run on SMAPI's in-memory modules. An unrecognised build keeps its own behaviour.
+    internal static bool PrepareBucket(ModuleDefinition image)
+    {
+        if (image.Mvid != new Guid("b033af9b-044e-47b1-9eab-b2e0fdc8b957")
+            && image.Mvid != new Guid("67fe10c8-89f0-4f1c-acd9-ad97a427f522")) return false;
+        var tools = image.GetType("AlternativeTextures.Framework.Patches.Tools.ToolPatch");
+        var use = tools?.Methods.SingleOrDefault(m => m.Name == "UsePaintBucket" && m.IsStatic && m.HasBody
+            && m.ReturnType.MetadataType == MetadataType.Boolean && m.Parameters.Select(p => p.ParameterType.FullName)
+                .SequenceEqual(new[] { "StardewValley.GameLocation", "System.Int32", "System.Int32", "StardewValley.Farmer", "System.Boolean" }));
+        var cancel = tools?.Methods.SingleOrDefault(m => m.Name == "CancelUsing" && m.IsStatic && m.HasBody
+            && m.ReturnType.MetadataType == MetadataType.Boolean && m.Parameters.Count == 1
+            && m.Parameters[0].ParameterType.FullName == "StardewValley.Farmer");
+        if (use == null || cancel == null || Calls(use, nameof(TryPaint))) return false;
+        // AT otherwise resolves the desk's hidden slot container as the target.
+        var start = use.Body.Instructions.First();
+        Prefix(use, Instruction.Create(OpCodes.Ldarg, use.Parameters[4]), Instruction.Create(OpCodes.Brtrue, start),
+            Instruction.Create(OpCodes.Ldarg_0), Instruction.Create(OpCodes.Ldarg_1), Instruction.Create(OpCodes.Ldarg_2),
+            Instruction.Create(OpCodes.Ldarg_3), Hook(image, nameof(TryPaint)), Instruction.Create(OpCodes.Brfalse, start),
+            Instruction.Create(OpCodes.Ldarg_3), Instruction.Create(OpCodes.Call, cancel), Instruction.Create(OpCodes.Ret));
+        PrepareSingleSplit(image);
+        PreparePackAliases(image);
+        bucketReady = true;
+        return true;
+    }
+
+    // The 8.1.1 split-file loader registers only Textures[0] when the pack shipped
+    // a single PNG. GetTexture silently returns that same image for every missing
+    // index. Correct the runtime count only on that branch of the known pack.
+    private static void PrepareSingleSplit(ModuleDefinition image)
+    {
+        var model = image.GetType("AlternativeTextures.Framework.Models.AlternativeTextureModel");
+        var stitch = image.GetType("AlternativeTextures.AlternativeTextures")?.Methods.SingleOrDefault(m =>
+            m.Name == "StitchTexturesToModel" && m.HasBody && !m.IsStatic && m.Parameters.Count == 4
+            && m.Parameters[0].ParameterType == model && m.ReturnType.MetadataType == MetadataType.Boolean);
+        if (model == null || stitch == null || Calls(stitch, nameof(SplitCount))) return;
+        var id = model.Properties.SingleOrDefault(p => p.Name == "TextureId" && p.PropertyType.MetadataType == MetadataType.String);
+        var count = model.Properties.SingleOrDefault(p => p.Name == "Variations" && p.PropertyType.MetadataType == MetadataType.Int32);
+        var manual = model.Properties.SingleOrDefault(p => p.Name == "ManualVariations"
+            && p.PropertyType.FullName.StartsWith("System.Collections.Generic.List`1<", StringComparison.Ordinal));
+        var store = stitch.Body.Instructions.SingleOrDefault(i => i.OpCode == OpCodes.Callvirt &&
+            i.Operand is MethodReference { Name: "set_Item", DeclaringType.FullName:
+                "System.Collections.Generic.Dictionary`2<System.Int32,Microsoft.Xna.Framework.Graphics.Texture2D>" }
+            && i.Previous?.Previous?.OpCode == OpCodes.Ldc_I4_0 &&
+            i.Previous.Previous.Previous?.Operand is MethodReference { Name: "get_Textures" });
+        if (store?.Next == null || id?.GetMethod == null || count?.GetMethod == null || count.SetMethod == null || manual?.GetMethod == null) return;
+        var il = stitch.Body.GetILProcessor();
+        var next = store.Next;
+        il.InsertBefore(next, il.Create(OpCodes.Ldarg_1));
+        foreach (var get in new[] { id.GetMethod, count.GetMethod, manual.GetMethod })
+        {
+            il.InsertBefore(next, il.Create(OpCodes.Ldarg_1));
+            il.InsertBefore(next, il.Create(OpCodes.Callvirt, get));
+        }
+        il.InsertBefore(next, Hook(image, nameof(SplitCount)));
+        il.InsertBefore(next, il.Create(OpCodes.Callvirt, count.SetMethod));
+    }
+
+    public static int SplitCount(string textureId, int declared, IList? manual) =>
+        declared == 2 && manual is { Count: 0 }
+        && string.Equals(textureId, "AT.Gintyann_Sunflowerfurniture.Furniture_Blue Armchair", StringComparison.OrdinalIgnoreCase)
+            ? 1 : declared;
+
+    // AT 8.1.1 normalises several desktop names *before* using them as unique
+    // dictionary keys. Give known colliding assets distinct slots before tokens
+    // and the paint menus are built. Scope temporary state to one load invocation.
+    private static void PreparePackAliases(ModuleDefinition image)
+    {
+        if (image.Mvid != new Guid("b033af9b-044e-47b1-9eab-b2e0fdc8b957")) return;
+        var entry = image.GetType("AlternativeTextures.AlternativeTextures");
+        var load = entry?.Methods.SingleOrDefault(m => m.Name == "LoadContentPacks" && m.HasBody);
+        var manager = entry?.Fields.SingleOrDefault(f => f.Name == "textureManager" && f.IsStatic);
+        var known = image.GetType("AlternativeTextures.Framework.Managers.TextureManager")?.Methods.SingleOrDefault(m =>
+            m.Name == "DoesObjectHaveAlternativeTextureById" && !m.IsStatic && m.Parameters.Count == 1
+            && m.Parameters[0].ParameterType.MetadataType == MetadataType.String && m.ReturnType.MetadataType == MetadataType.Boolean);
+        var character = image.GetType("AlternativeTextures.Framework.Patches.PatchTemplate")?.Methods.SingleOrDefault(m =>
+            m.Name == "GetCharacterName" && m.HasBody && m.IsStatic && m.Parameters.Count == 1
+            && m.Parameters[0].ParameterType.FullName == typeof(Character).FullName);
+        if (load == null || manager == null || known == null || character == null || Calls(load, nameof(RegisterVariant))) return;
+        var add = load.Body.Instructions.SingleOrDefault(i => i.OpCode == OpCodes.Callvirt &&
+            i.Operand is MethodReference { Name: "AddAlternativeTexture", DeclaringType.FullName: "AlternativeTextures.Framework.Managers.TextureManager" });
+        var read = load.Body.Instructions.SingleOrDefault(i => i.Operand is GenericInstanceMethod { Name: "ReadJsonFile" } g
+            && g.GenericArguments.SingleOrDefault()?.FullName == "AlternativeTextures.Framework.Models.AlternativeTextureModel");
+        var duck = character.Body.Instructions.SingleOrDefault(i => i.OpCode == OpCodes.Ldstr && i.Operand is "White Chicken"
+            && i.Next?.Operand is MethodReference { Name: "Concat" });
+        if (add?.Previous?.Operand is not VariableDefinition model || read?.Previous?.Operand is not VariableDefinition path
+            || read.Previous.Previous.OpCode != OpCodes.Ldloc_2 || load.Body.Variables[2].VariableType.FullName != typeof(IContentPack).FullName
+            || duck?.Next == null || !load.Body.InitLocals) return;
+        var scratch = new VariableDefinition(image.TypeSystem.Object);
+        load.Body.Variables.Add(scratch);
+        // Widen the two short jumps over this insertion before Cecil writes offsets.
+        foreach (var branch in load.Body.Instructions)
+            if (branch.OpCode == OpCodes.Br_S && branch.Operand is Instruction dest &&
+                branch.Offset < add.Offset && dest.Offset > add.Offset) branch.OpCode = OpCodes.Br;
+        var il = load.Body.GetILProcessor();
+        il.InsertBefore(add, il.Create(OpCodes.Ldloc_2));
+        il.InsertBefore(add, il.Create(OpCodes.Ldloc, path));
+        il.InsertBefore(add, il.Create(OpCodes.Ldloc, model));
+        il.InsertBefore(add, il.Create(OpCodes.Ldloca, scratch));
+        il.InsertBefore(add, Hook(image, nameof(RegisterVariant)));
+
+        // AT normally uses BabyWhite Chicken for ducks too. Only change the
+        // duck branch if the actual dedicated atlas was successfully registered.
+        var next = duck.Next;
+        il = character.Body.GetILProcessor();
+        il.InsertBefore(next, il.Create(OpCodes.Ldsfld, manager));
+        il.InsertBefore(next, il.Create(OpCodes.Brfalse_S, next));
+        il.InsertBefore(next, il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(next, il.Create(OpCodes.Ldsfld, manager));
+        il.InsertBefore(next, il.Create(OpCodes.Ldstr, Animals + ".Character_BabyDuck"));
+        il.InsertBefore(next, il.Create(OpCodes.Callvirt, known));
+        il.InsertBefore(next, Hook(image, nameof(DuckName)));
+    }
+
+    private const string Animals = "RivalRabbit.EmsFarmAnimalsAT";
+
+    public static string DuckName(string original, Character animal, bool registered)
+    {
+        if (!registered) return original;
+        if (animal.modData.TryGetValue("AlternativeTextureOwner", out string? owner)
+            && !string.IsNullOrEmpty(owner) && !string.Equals(owner, "Stardew.Default", StringComparison.OrdinalIgnoreCase) && !string.Equals(owner, Animals, StringComparison.OrdinalIgnoreCase))
+            return original;
+        if (animal.modData.TryGetValue("AlternativeTextureVariation", out string? value))
+        {
+            if (!int.TryParse(value, out int index) || index is < -1 or >= 12) return original;
+            // A duck with an explicit pre-upgrade selection keeps that appearance
+            // until its owner resets it to the default in AT.
+            if (index >= 0 && animal.modData.TryGetValue("AlternativeTextureName", out string? id)
+                && string.Equals(id, Animals + ".Character_BabyWhite Chicken", StringComparison.OrdinalIgnoreCase)) return original;
+        }
+        return "Duck";
+    }
+
+    public static void RegisterVariant(IContentPack pack, string path, object model, ref object? batch)
+    {
+        string owner = pack.Manifest.UniqueID;
+        if (owner != Animals && owner != "Yellog.YWB") return;
+        path = path.Replace('\\', '/');
+        bool duck = owner == Animals && path.Equals("Textures/BabyDuck/texture.json", StringComparison.OrdinalIgnoreCase)
+            && pack.Manifest.Version.ToString() == "1.3.0";
+        if (!duck && (owner != "Yellog.YWB" || pack.Manifest.Version.ToString() != "1.0.3"
+            || !path.StartsWith("Textures/Buildings/", StringComparison.OrdinalIgnoreCase))) return;
+
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        var type = model.GetType();
+        PropertyInfo? Property(string name) => type.GetProperty(name, flags);
+        if (Property("TextureId")?.GetValue(model) is not string id ||
+            Property("ManualVariations")?.GetValue(model) is not IList { Count: 0 } ||
+            Property("Textures")?.GetValue(model) is not Dictionary<int, Texture2D> textures ||
+            Property("Variations")?.GetValue(model) is not int count || count != textures.Count) return;
+        if (duck)
+        {
+            if (id != Animals + ".Character_BabyWhite Chicken" || count != 12
+                || !textures.Values.All(t => t is { Width: 64, Height: 224, IsDisposed: false })) return;
+            Property("ItemName")!.SetValue(model, "BabyDuck");
+            Property("ModelName")!.SetValue(model, "Character_BabyDuck");
+            Property("TextureId")!.SetValue(model, Animals + ".Character_BabyDuck");
+            return;
+        }
+
+        // Only the measured 1.0.3 layouts below have oversized or transposed
+        // metadata. Other buildings can include a second panel for paint masks.
+        if (count == 1 && textures.TryGetValue(0, out var png) && !png.IsDisposed
+            && Property("TextureWidth")?.GetValue(model) is int width
+            && Property("TextureHeight")?.GetValue(model) is int height)
+        {
+            bool mismatched = (width, height, png.Width, png.Height) switch
+            {
+                (192,128,96,128) => id.StartsWith("Yellog.YWB.Building_Deluxe Coop_", StringComparison.OrdinalIgnoreCase),
+                (224,128,112,128) => id.StartsWith("Yellog.YWB.Building_Deluxe Barn_", StringComparison.OrdinalIgnoreCase),
+                (1112,128,112,128) => id.Equals("Yellog.YWB.Building_Big Shed_Spring", StringComparison.OrdinalIgnoreCase),
+                (144,192,192,144) => id.StartsWith("Yellog.YWB.Building_FlashShifter.StardewValleyExpandedCP_Winery_", StringComparison.OrdinalIgnoreCase),
+                _ => false
+            };
+            if (mismatched)
+            {
+                Property("TextureWidth")!.SetValue(model, png.Width);
+                Property("TextureHeight")!.SetValue(model, png.Height);
+                return;
+            }
+        }
+
+        // Slot 0 was Stone in the shipped pack. Make the order independent of
+        // directory enumeration and reuse already loaded textures without copying.
+        string[] parts = path.Split('/');
+        if (parts.Length != 5 || parts[0] != "Textures" || parts[1] != "Buildings" || parts[4] != "texture.json"
+            || parts[3] is not ("Spring" or "Summer" or "Fall" or "Winter")
+            || parts[2] is not ("Log_Cabin" or "Plank_Cabin" or "Stone_Cabin")
+            || !id.Equals("Yellog.YWB.Building_Cabin_" + parts[3], StringComparison.OrdinalIgnoreCase)
+            || count != 1 || !textures.TryGetValue(0, out var art) || art.IsDisposed || art.Width != 240 || art.Height != 112) return;
+        batch ??= new Dictionary<string, Dictionary<string, Texture2D>>(StringComparer.OrdinalIgnoreCase);
+        var seasons = (Dictionary<string, Dictionary<string, Texture2D>>)batch;
+        if (!seasons.TryGetValue(id, out var group)) seasons[id] = group = new(StringComparer.Ordinal);
+        group[parts[2]] = art;
+        if (group.Count != 3 || group.Values.Any(t => t.IsDisposed || t.Width != art.Width || t.Height != art.Height)) return;
+        textures[0] = group["Stone_Cabin"];
+        textures[1] = group["Log_Cabin"];
+        textures[2] = group["Plank_Cabin"];
+        Property("Variations")!.SetValue(model, textures.Count);
+    }
+
+    internal static bool PrepareFramework(ModuleDefinition image)
+    {
+        if (image.Mvid != new Guid("621ade53-2cf7-4038-af76-3151ec89ef0e")) return false;
+        var type = image.GetType(TypeName);
+        var host = image.GetType("FurnitureFramework.ModEntry");
+        var init = host?.Methods.SingleOrDefault(m => m.Name == "Entry" && m.HasBody && !m.IsStatic);
+        var input = host?.Methods.SingleOrDefault(m => m.Name == "OnButtonPressed" && m.HasBody && !m.IsStatic
+            && m.Parameters.Count == 2 && m.Parameters[1].ParameterType.FullName == typeof(ButtonPressedEventArgs).FullName);
+        var field = type?.Fields.SingleOrDefault(f => f.Name == "Variants" && f.FieldType.FullName.StartsWith("System.Collections.Generic.Dictionary`2<System.String,", StringComparison.Ordinal));
+        if (init == null || input == null || type == null || field == null || Calls(init, nameof(Register))) return false;
+        var sites = new List<(MethodDefinition method, Instruction id)>();
+        foreach (string name in new[] { "GetSourceImage", "GetOffset" })
+        {
+            var method = type.Methods.SingleOrDefault(m => m.Name == name && m.HasBody && !m.IsStatic &&
+                m.Parameters.Count == 1 && m.Parameters[0].ParameterType.FullName == typeof(Furniture).FullName);
+            var id = method?.Body.Instructions.SingleOrDefault(i => i.OpCode == OpCodes.Callvirt &&
+                i.Operand is MethodReference { Name: "get_ItemId", DeclaringType.FullName: "StardewValley.Item" });
+            if (method == null || id == null || id.Previous?.OpCode != OpCodes.Ldarg_1 ||
+                id.Previous.Previous?.Operand != field || id.Next?.Operand is not MethodReference { Name: "get_Item" }) return false;
+            sites.Add((method, id));
+        }
+        var seatQueries = new List<MethodDefinition>();
+        foreach (string name in new[] { "GetSittingDirection", "GetSittingDepth" })
+        {
+            var seat = type.Methods.SingleOrDefault(m => m.Name == name && m.HasBody && !m.IsStatic
+                && m.ReturnType.MetadataType == MetadataType.Void && m.Parameters.Count == 3
+                && m.Parameters[0].ParameterType.FullName == typeof(Furniture).FullName
+                && m.Parameters[1].ParameterType.FullName == typeof(Farmer).FullName
+                && m.Parameters[2].ParameterType.FullName == (name == "GetSittingDirection" ? "System.Int32&" : "System.Single&"));
+            if (seat == null || !seat.Body.Instructions.Any(i => i.OpCode == OpCodes.Ldfld
+                && i.Operand is FieldReference { Name: "sittingFarmers", DeclaringType.FullName: "StardewValley.Objects.Furniture" }))
+                return false;
+            seatQueries.Add(seat);
+        }
+        // StopSitting can remove the local farmer before FF's postfix queries direction.
+        // Leave the original game's ref result intact once the seat assignment has gone.
+        foreach (var seat in seatQueries)
+            Prefix(seat, Instruction.Create(OpCodes.Ldarg_1), Instruction.Create(OpCodes.Ldarg_2), Hook(image, nameof(HasSeat)),
+                Instruction.Create(OpCodes.Brtrue, seat.Body.Instructions.First()), Instruction.Create(OpCodes.Ret));
+
+        // Substitute only the lookup key for artwork. FF still owns drawing, seats, slots and collision.
+        foreach (var (method, id) in sites)
+        {
+            var il = method.Body.GetILProcessor();
+            var next = id.Next;
+            il.InsertBefore(next, Instruction.Create(OpCodes.Ldarg_1));
+            il.InsertBefore(next, Instruction.Create(OpCodes.Ldarg_0));
+            il.InsertBefore(next, Instruction.Create(OpCodes.Ldfld, field));
+            il.InsertBefore(next, Hook(image, nameof(Artwork)));
+        }
+        Prefix(init, Instruction.Create(OpCodes.Ldarg_0), Hook(image, nameof(Register)));
+        Prefix(input, Instruction.Create(OpCodes.Ldarg_2), Hook(image, nameof(ReserveBucket)),
+            Instruction.Create(OpCodes.Brfalse, input.Body.Instructions.First()), Instruction.Create(OpCodes.Ret));
+        return true;
+    }
+
+    private static bool Calls(MethodDefinition method, string name) => method.Body.Instructions.Any(i =>
+        i.Operand is MethodReference call && call.Name == name && call.DeclaringType.FullName == typeof(HostedFurnitureAppearance).FullName);
+    private static Instruction Hook(ModuleDefinition image, string name) => Instruction.Create(OpCodes.Call,
+        image.ImportReference(typeof(HostedFurnitureAppearance).GetMethod(name)!));
+    private static void Prefix(MethodDefinition method, params Instruction[] ops)
+    {
+        var il = method.Body.GetILProcessor();
+        var first = method.Body.Instructions.First();
+        foreach (var op in ops) il.InsertBefore(first, op);
+    }
+
+    public static void Register(Mod owner)
+    {
+        var assembly = owner.GetType().Assembly;
+        var type = assembly.GetType(TypeName);
+        variants = type?.GetField("Variants");
+        lookup = type == null ? null : assembly.GetType("FurnitureFramework.Data.FPack.FPack")?
+            .GetMethod("TryGetType", new[] { typeof(Furniture), type.MakeByRefType() });
+    }
+
+    public static bool HasSeat(Furniture item, Farmer? who) =>
+        who != null && item.sittingFarmers.ContainsKey(who.UniqueMultiplayerID);
+
+    public static string Artwork(string id, Furniture item, IDictionary family)
+    {
+        // No per-frame reflection, menu work or changes to the inventory item.
+        if (family.Count > 1 && item.modData.TryGetValue(Key, out string? chosen)
+            && !string.IsNullOrEmpty(chosen) && family.Contains(chosen)) return chosen;
+        return id;
+    }
+
+    private static IDictionary? Family(Furniture item)
+    {
+        if (lookup == null || variants == null) return null;
+        object?[] args = [item, null];
+        if (lookup.Invoke(null, args) is true && args[1] != null && variants.GetValue(args[1]) is IDictionary group
+            && group.Count > 1 && group.Contains(item.ItemId)) return group;
+        return null;
+    }
+
+    private static bool UsingBucket(Farmer? who) => bucketReady && lookup != null && who?.CurrentTool is { } tool &&
+        tool.modData.ContainsKey("AlternativeTextures.PaintBucketFlag");
+
+    // FF processes its slot keys before game tools. Never take an object while painting its table.
+    public static bool ReserveBucket(ButtonPressedEventArgs e)
+    {
+        if (!Context.IsWorldReady || Game1.activeClickableMenu != null || !UsingBucket(Game1.player)) return false;
+        var pixel = e.Cursor.AbsolutePixels;
+        return Target(Game1.currentLocation, (int)pixel.X, (int)pixel.Y, out _) != null;
+    }
+
+    private static Furniture? Target(GameLocation location, int x, int y, out IDictionary? options)
+    {
+        options = null;
+        Furniture? hit = null;
+        foreach (var item in location.furniture)
+        {
+            if (!item.boundingBox.Value.Contains(x, y) || item.isTemporarilyInvisible) continue;
+            if (hit != null && item.boundingBox.Value.Bottom < hit.boundingBox.Value.Bottom) continue;
+            if (Family(item) is not { } family) continue;
+            hit = item;
+            options = family;
+        }
+        return hit;
+    }
+
+    private static string Label(string id, bool chinese)
+    {
+        const string prefix = "cranie.FF.pastorallife.";
+        string? title = chinese && id.StartsWith(prefix, StringComparison.Ordinal) ? id[prefix.Length..] switch
+        {
+            "SZ_desk" => "普通书桌",
+            "SZ_desk (with cushion)" => "坐垫书桌",
+            "ZS_potted plants" => "盆栽",
+            "ZS_a book" => "一本书",
+            "ZS_twos books" => "两本书",
+            "ZS_old books" => "旧书",
+            "ZS_a pile of books" => "一摞书",
+            "ZS_another pile of books" => "另一摞书",
+            "ZS_flower baskets" => "花篮",
+            "ZS_gift boxes" => "礼盒",
+            "ZS_small gift boxes" => "小礼盒",
+            "ZS_storage baskets" => "收纳篮",
+            "ZS_handbags" => "手提包",
+            "ZS1_feather pen" => "羽毛笔",
+            "ZS1_cup" => "杯子",
+            "ZS3_vase" => "花瓶",
+            "ZS3_rabbit doll" => "兔子玩偶",
+            "ZS4_little rabbit doll" => "小兔玩偶",
+            "ZS4_shoes" => "鞋子",
+            _ => null
+        } : null;
+        return title ?? ItemRegistry.GetData("(F)" + id)?.DisplayName ?? id;
+    }
+
+    public static bool TryPaint(GameLocation location, int x, int y, Farmer who)
+    {
+        if (who != Game1.player || Game1.currentLocation != location || !UsingBucket(who)
+            || Game1.activeClickableMenu != null || Game1.eventUp || Game1.currentMinigame != null) return false;
+        var item = Target(location, x, y, out var family);
+        if (item == null || family == null) return false;
+        var records = Game1.content.Load<Dictionary<string,string>>("Data/Furniture");
+        var styles = family.Keys.Cast<string>().Where(records.ContainsKey).OrderBy(id => id, StringComparer.Ordinal).ToArray();
+        if (styles.Length < 2 || !styles.Contains(item.ItemId)) return false;
+        var tool = who.CurrentTool;
+        string originalId = item.ItemId;
+        string current = Artwork(originalId, item, family);
+        bool chinese = LocalizedContentManager.CurrentLanguageCode == LocalizedContentManager.LanguageCode.zh;
+        IDictionary? ActiveFamily()
+        {
+            if (who != Game1.player || Game1.currentLocation != location || who.CurrentTool != tool || !UsingBucket(who)
+                || Game1.eventUp || Game1.currentMinigame != null || !location.furniture.Contains(item)
+                || item.ItemId != originalId || Family(item) is not { } latest || Artwork(originalId, item, latest) != current)
+                return null;
+            return latest;
+        }
+        void Page(int first)
+        {
+            const int pageSize = 4;
+            var answers = new List<Response>();
+            for (int i = first; i < Math.Min(styles.Length, first + pageSize); i++)
+            {
+                string label = Label(styles[i], chinese);
+                if (styles[i] == originalId && current != originalId) label += chinese ? "（原款）" : " (original)";
+                if (current == styles[i]) label += chinese ? "（当前）" : " (active)";
+                answers.Add(new Response("Style" + i, label));
+            }
+            if (first > 0) answers.Add(new Response("Prev", chinese ? "上一页" : "Previous"));
+            if (first + pageSize < styles.Length) answers.Add(new Response("Next", chinese ? "下一页" : "Next"));
+            answers.Add(new Response("Cancel", chinese ? "取消" : "Cancel"));
+            string prompt = chinese ? "选择家具外观" : "Choose furniture style";
+            if (styles.Length > pageSize) prompt += $"  {first / pageSize + 1}/{(styles.Length + pageSize - 1) / pageSize}";
+            location.createQuestionDialogue(prompt, answers.ToArray(), (player, answer) =>
+            {
+                if (answer == "Cancel" || player != who || ActiveFamily() is not { } latest) return;
+                if (answer is "Prev" or "Next")
+                {
+                    int page = first + (answer == "Prev" ? -pageSize : pageSize);
+                    if (page < 0 || page >= styles.Length) return;
+                    // answerDialogue clears location.afterQuestion *after* our handler.
+                    // Open the next page only after the old dialogue finishes closing.
+                    Game1.afterDialogues += () =>
+                    {
+                        if (Game1.activeClickableMenu == null && location.afterQuestion == null && ActiveFamily() != null)
+                            Page(page);
+                    };
+                    return;
+                }
+                for (int i = first; i < Math.Min(styles.Length, first + pageSize); i++)
+                {
+                    if (answer != "Style" + i || !latest.Contains(styles[i])) continue;
+                    if (styles[i] == originalId) item.modData.Remove(Key);
+                    else item.modData[Key] = styles[i];
+                    break;
+                }
+            });
+        }
+        Page(0);
+        return true;
+    }
+}

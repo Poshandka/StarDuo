@@ -6,6 +6,71 @@ internal static class ExpansionRepairChecks
 {
     internal static void Run(string work, Action<bool, string> check)
     {
+        // Windows packs can include uppercase filenames which Fashion Sense
+        // opens directly instead of using SMAPI's case-resolving content API.
+        foreach (bool known in new[] { true, false })
+        {
+            using var incoming = new MemoryStream();
+            using (var zip = new ZipArchive(incoming, ZipArchiveMode.Create, true))
+            {
+                using (var output = zip.CreateEntry("Mod/manifest.json").Open())
+                    JsonSerializer.Serialize(output, new { UniqueID="Jedone.halloweenhatpack",
+                        Version=known ? "1.0.0" : "1.0.1", Name="Fixture",
+                        ContentPackFor=new { UniqueID="PeacefulEnd.FashionSense" } });
+                zip.CreateEntry("Mod/Hats/Example/Hat.json").Open().Dispose();
+                using var png = zip.CreateEntry("Mod/Hats/Example/Hat.png").Open();
+                png.WriteByte(42);
+            }
+            incoming.Position = 0;
+            string packRoot = Path.Combine(work, "hat-case-" + known);
+            var imported = new ModLibrary(packRoot, packRoot + "-mods").ImportZip(incoming).Single();
+            var files = Directory.GetFiles(Path.Combine(packRoot,"Packages",imported.Key,"Hats","Example"));
+            string expected = known ? "hat" : "Hat";
+            check(files.Length == 2 && files.Any(f => Path.GetFileName(f) == expected + ".json")
+                && File.ReadAllBytes(files.Single(f => Path.GetFileName(f) == expected + ".png")).SequenceEqual(new byte[]{42}),
+                known ? "known Fashion Sense pack has lowercase image and metadata" : "unknown Fashion Sense revision unchanged");
+        }
+        {
+            // No real mod assemblies or artwork. Verify restore from local resources
+            // when the optional framework isn't in the initial library.
+            const string framework = "leroymilo.FurnitureFramework";
+            const string owner = "Example.Furniture";
+            string bundle = Path.Combine(work, "offline");
+            var optional = Directory.CreateDirectory(Path.Combine(bundle, "OptionalModSupport"));
+            var library = new ModLibrary(Path.Combine(work, "lazy"), Path.Combine(work, "lazy-active"));
+            static MemoryStream MakeFixture(string id, string version)
+            {
+                var archive = new MemoryStream();
+                using (var zip = new ZipArchive(archive, ZipArchiveMode.Create, true))
+                {
+                    using var stream = zip.CreateEntry("manifest.json").Open();
+                    JsonSerializer.Serialize(stream, new { Name = "Example", UniqueID = id, Version = version,
+                        ContentPackFor = new { UniqueID = id == owner ? framework : "Example.Other" } });
+                }
+                archive.Position = 0;
+                return archive;
+            }
+            File.WriteAllBytes(Path.Combine(optional.FullName, "FurnitureFramework.3.3.0.zip"),
+                MakeFixture(framework, "3.3.0").ToArray());
+            library.ImportZip(MakeFixture(owner, "1.0.0"));
+            library.SetEnabled(owner, false);
+            library.InstallBundledFrameworks(bundle);
+            check(library.GetStates().Count == 1, "No automatic installation for an unchecked pack");
+            library.SetEnabled(owner, true);
+            check(library.GetStates().Single(p => p.Package.UniqueID == framework).Package.Enabled,
+                "Enabling a pack restores its local framework without a network request");
+            library.SetEnabled(framework, false);
+            library.SetEnabled(owner, true);
+            library.InstallBundledFrameworks(bundle);
+            check(library.GetStates().Count == 2 && library.GetStates().All(p => p.Package.Enabled),
+                "Repeated enable is idempotent");
+            var other = new ModLibrary(Path.Combine(work, "prior"), Path.Combine(work, "prior-active"));
+            other.ImportZip(MakeFixture(framework, "4.0.0"));
+            other.InstallBundledFrameworks(bundle);
+            other.ImportZip(MakeFixture(owner, "1.0.0"));
+            check(other.GetStates().Single(p => p.Package.UniqueID == framework).Package.Version == "4.0.0",
+                "Existing optional framework wins");
+        }
         string root = Path.Combine(work, "repair");
         var lib = new ModLibrary(root, Path.Combine(work, "repair-active"));
         const string id = "Rafseazz.RSVCP";

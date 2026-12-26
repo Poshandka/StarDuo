@@ -74,7 +74,8 @@ def main():
             if not path.is_file():
                 continue
             relative = path.relative_to(app).as_posix()
-            if (player_generated(relative) or path.name.casefold() in USER_ASSEMBLIES or '/Content/' in '/' + relative
+            if ('optionalmodsupport' in {part.casefold() for part in path.relative_to(app).parts}
+                    or player_generated(relative) or path.name.casefold() in USER_ASSEMBLIES or '/Content/' in '/' + relative
                     or relative.startswith(('GameRuntime/SourceSymbols/', 'FrameworkMods/'))
                     or path.name in ('CompiledCore.json', 'GameRuntimeManifest.json', 'StarDuoFullPackage.json', 'StarDuoResourceEdition.json', 'ModSeed.zip', 'ModSeed-GMCM.zip')
                     or any(name in relative for name in FIXTURES)):

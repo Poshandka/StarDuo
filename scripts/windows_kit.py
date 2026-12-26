@@ -55,7 +55,7 @@ def verify_template(template, paths):
                 or catalog['assemblies']['Stardew Valley.dll'] not in meta['supportedOriginalSHA256']
                 or any(meta[k] for k in ('gameAotIncluded', 'originalGameAssembliesIncluded', 'gameContentIncluded'))):
             raise ValueError('The template must support the verified Windows Steam game.')
-        blocked = {'content', 'saves', 'mods', 'modlibrary', 'cosmeticmods', 'frameworkmods', 'xcuserdata', '_codesignature'}
+        blocked = {'content', 'saves', 'mods', 'modlibrary', 'cosmeticmods', 'frameworkmods', 'optionalmodsupport', 'xcuserdata', '_codesignature'}
         expected = {entry['path']: entry for entry in meta['files']}
         if any(prefix+'ThirdPartyNotices/'+name not in expected for name in FRAMEWORK_NOTICES):
             raise ValueError('The iOS template is missing framework notices.')

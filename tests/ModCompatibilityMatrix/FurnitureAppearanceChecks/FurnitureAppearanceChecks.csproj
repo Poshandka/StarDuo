@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <!-- Test the working copy even if the host assembly already includes a bridge. -->
+    <NoWarn>$(NoWarn);CS0436</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../packaging/smapi/HostedFurnitureAppearance.cs" Link="HostedFurnitureAppearance.cs" />
+    <Reference Include="Mono.Cecil" HintPath="$(Smapi)/Mono.Cecil.dll" />
+    <Reference Include="SMAPI.Toolkit.CoreInterfaces" HintPath="$(Smapi)/SMAPI.Toolkit.CoreInterfaces.dll" />
+    <Reference Include="StardewModdingAPI" HintPath="$(Smapi)/StardewModdingAPI.dll" />
+    <Reference Include="Stardew Valley" HintPath="$(Game)/Stardew Valley.dll" />
+    <Reference Include="StardewValley.GameData" HintPath="$(Game)/StardewValley.GameData.dll" />
+    <Reference Include="MonoGame.Framework" HintPath="$(Game)/MonoGame.Framework.dll" />
+    <Reference Include="xTile" HintPath="$(Game)/xTile.dll" />
+  </ItemGroup>
+</Project>

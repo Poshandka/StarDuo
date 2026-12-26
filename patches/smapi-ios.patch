@@ -263,7 +263,7 @@ diff --git a/src/SMAPI/Framework/SCore.cs b/src/SMAPI/Framework/SCore.cs
 index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9b580d4af 100644
 --- a/src/SMAPI/Framework/SCore.cs
 +++ b/src/SMAPI/Framework/SCore.cs
-@@ -62,6 +62,42 @@
+@@ -62,6 +62,88 @@
  /// <summary>The core class which initializes and manages SMAPI.</summary>
  internal class SCore : IDisposable
  {
@@ -280,6 +280,52 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
 +    public Action<string, string, string>? HostModLog { get; set; }
 +
 +    internal IContentPack? GetLoadedContentPack(string id) => this.ModRegistry.Get(id)?.ContentPack;
++
++    // An older vanilla save can place the player on a void tile when Cozy
++    // FarmHouse replaces the map. Only check at load and on a new morning.
++    private void CheckHostedFarmhouseEntry()
++    {
++        if (!this.HostOwnsLifetime || !OperatingSystem.IsIOS() || Context.IsMultiplayer || !Context.IsMainPlayer
++            || Game1.eventUp || Game1.currentMinigame != null || Game1.currentLocation is not StardewValley.Locations.FarmHouse home
++            || home.Name != "FarmHouse" || Game1.player.currentLocation != home
++            || this.GetLoadedContentPack("delloti.CozyFarmHouse")?.Manifest.Version.ToString() is not ("0.8" or "0.8.0"))
++            return;
++        try
++        {
++            var floor = home.Map.GetLayer("Back");
++            var start = Game1.player.TilePoint;
++            if (floor == null || start.X < 0 || start.Y < 0 || start.X >= floor.LayerWidth || start.Y >= floor.LayerHeight
++                || floor.Tiles[start.X, start.Y] != null)
++                return;
++            Point door = home.getEntryLocation();
++            if ((floor.LayerWidth, floor.LayerHeight, door.X, door.Y) is not ((41, 56, 16, 53) or (70, 70, 31, 63)))
++                return;
++
++            // Use a clear indoor tile, never the exit warp. Do not move items,
++            // edit the loaded map, overwrite saved positions or trigger a warp.
++            for (int row = 0; row <= 2; row++)
++            {
++                int y = door.Y - row;
++                Vector2 target = new Vector2(door.X, y);
++                if (floor.Tiles[door.X, y] == null || home.getTileIndexAt(door.X, y, "Buildings") >= 0
++                    || !home.isTilePassable(target) || home.isCharacterAtTile(target) != null
++                    || home.warps.Any(w => w.X == door.X && w.Y == y))
++                    continue;
++                Rectangle body = Game1.player.GetBoundingBox();
++                body.Offset(door.X * 64 + 32 - body.Center.X, y * 64 + 32 - body.Center.Y);
++                if (home.isCollidingPosition(body, Game1.viewport, true, 0, false, Game1.player, true, false, false, true))
++                    continue;
++                Game1.player.setTileLocation(target);
++                Game1.forceSnapOnNextViewportUpdate = true;
++                this.Monitor.Log("Cozy FarmHouse: recovered an empty starting tile at the indoor entry.", LogLevel.Info);
++                return;
++            }
++        }
++        catch (Exception ex)
++        {
++            this.Monitor.Log("Could not check Cozy FarmHouse entry: " + ex.Message, LogLevel.Warn);
++        }
++    }
 +
 +    /// <summary>Whether this checkpoint is loading behind the native startup page.</summary>
 +    public Func<bool>? HostCheckpointLoading { get; set; }
@@ -306,7 +352,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
      /*********
      ** Fields
      *********/
-@@ -202,6 +226,7 @@
+@@ -202,6 +272,7 @@
          // init basics
          this.LogManager = new LogManager(logPath: logPath, colorSchemeId: this.Settings.ConsoleColorScheme, colorConfig: this.Settings.ConsoleColorSchemes, writeToConsole: writeToConsole, verboseLogging: this.Settings.VerboseLogging, isDeveloperMode: this.Settings.DeveloperMode, getScreenIdForLog: this.GetScreenIdForLog);
          this.CommandManager = new CommandManager(this.Monitor);
@@ -314,7 +360,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
          this.EventManager = new EventManager(this.ModRegistry);
          SCore.DeprecationManager = new DeprecationManager(this.Monitor, this.ModRegistry);
          SDate.Translations = this.Translator;
-@@ -311,7 +336,10 @@
+@@ -311,7 +382,10 @@
              this.IsGameRunning = true;
              StardewValley.Program.releaseBuild = true; // game's debug logic interferes with SMAPI opening the game window
              this.Game.Run();
@@ -326,7 +372,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
          }
          catch (NoSuitableGraphicsDeviceException ex)
          {
-@@ -394,7 +422,11 @@
+@@ -394,7 +468,11 @@
  
          // end game with error code
          // This helps the OS decide whether to keep the window open (e.g. Windows may keep it open on error).
@@ -339,7 +385,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
      }
  
  
-@@ -483,6 +515,10 @@
+@@ -483,6 +561,10 @@
              foreach (IModMetadata mod in mods.Where(p => p.IsIgnored))
                  this.Monitor.Log($"  Skipped {mod.GetRelativePathWithRoot()} (folder name starts with a dot).");
              mods = mods.Where(p => !p.IsIgnored).ToArray();
@@ -350,7 +396,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
  
              // validate manifests
              resolver.ValidateManifests(mods, Constants.ApiVersion, Constants.GameVersion, toolkit.GetUpdateUrl, getFileLookup: this.GetFileLookup);
-@@ -715,11 +751,15 @@
+@@ -715,11 +797,15 @@
              *********/
              // Run async tasks synchronously to avoid issues due to mod events triggering
              // concurrently with game code.
@@ -371,7 +417,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
                  while (true)
                  {
                      Game1.game1.UpdateTitleScreenDuringLoadingMode();
-@@ -749,7 +789,24 @@
+@@ -749,7 +835,24 @@
                      }
  
                      if (step is null)
@@ -397,7 +443,22 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
                  }
  
                  this.Monitor.Log("Game loader done.", Monitor.ContextLogLevel);
-@@ -1769,7 +1825,10 @@
+@@ -850,5 +965,8 @@
+                     instance.IsBetweenSaveEvents = false;
+                     this.Monitor.Log($"Context: after save, starting {Game1.currentSeason} {Game1.dayOfMonth} Y{Game1.year}.", Monitor.ContextLogLevel);
+                     events.Saved.RaiseEmpty();
++                    // The overnight bed lookup can send the player back to the old layout.
++                    // Check after the save completes so the player's furniture stays untouched.
++                    this.CheckHostedFarmhouseEntry();
+                     events.DayStarted.RaiseEmpty();
+                 }
+@@ -884,4 +1002,5 @@
+                     // raise events
+                     this.OnLoadStageChanged(LoadStage.Ready);
++                    this.CheckHostedFarmhouseEntry();
+                     events.SaveLoaded.RaiseEmpty();
+                     events.DayStarted.RaiseEmpty();
+@@ -1769,7 +1888,10 @@
                              this.Monitor.Newline();
                              this.Monitor.Log($"You can update {updates.Count} mod{(updates.Count != 1 ? "s" : "")}:", LogLevel.Alert);
                              foreach ((IModMetadata mod, ISemanticVersion newVersion, string newUrl) in updates)
@@ -408,7 +469,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
                          }
                          else
                              this.Monitor.Log("   All mods up to date.");
-@@ -1967,7 +2026,11 @@
+@@ -1967,7 +2089,11 @@
                  {
                      mod.SetStatus(ModMetadataStatus.Failed, failReason.Value, errorPhrase, errorDetails);
                      skippedMods.Add(mod);
@@ -421,7 +482,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
              }
          }
  
-@@ -1998,10 +2061,13 @@
+@@ -1998,10 +2124,13 @@
                  // call entry method
                  try
                  {
@@ -435,7 +496,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
                      metadata.LogAsMod($"Mod crashed on entry and might not work correctly. Technical details:\n{ex.GetLogSummary()}", LogLevel.Error);
                  }
  
-@@ -2021,6 +2087,7 @@
+@@ -2021,6 +2150,7 @@
                  }
                  catch (Exception ex)
                  {
@@ -443,7 +504,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
                      this.Monitor.Log($"Failed loading mod-provided API for {metadata.DisplayName}. Integrations with other mods may not work. Error: {ex.GetLogSummary()}", LogLevel.Error);
                  }
  
-@@ -2033,6 +2100,7 @@
+@@ -2033,6 +2163,7 @@
  
          // unlock mod integrations
          this.ModRegistry.AreAllModsInitialized = true;
@@ -498,7 +559,7 @@ diff --git a/src/SMAPI/Framework/ModLoading/AssemblyLoader.cs b/src/SMAPI/Framew
 +            changed |= RadiancePerformanceCompatibility.Report(mod.Manifest.UniqueID, mod.Manifest.Version.ToString(),
 +                mod.Manifest.EntryDll, assembly.Definition.MainModule, dynamicApplied, usingWeatherOptimization);
 +            var paths = HostedModPaths.Create(assembly.Definition.MainModule, this.RewriteMods && OperatingSystem.IsIOS());
-+            int managedTargets = paths == null ? 0 : HostedHarmonyCompatibility.Prepare(assembly.Definition.MainModule);
++            int managedTargets = paths == null ? 0 : HostedHarmonyCompatibility.Prepare(assembly.Definition.MainModule, mod.Manifest.UniqueID, mod.Manifest.Version.ToString());
 +            if (managedTargets > 0)
 +            {
 +                changed = true;

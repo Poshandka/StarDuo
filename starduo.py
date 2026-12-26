@@ -94,6 +94,7 @@ def prepare_sources(downloads, deps, env):
     shutil.copyfile(ROOT/'packaging/smapi/PhoneBuildingProjection.cs', smapi/'src/SMAPI/Framework/ModLoading/PhoneBuildingProjection.cs')
     shutil.copyfile(ROOT/'packaging/smapi/SpaceCoreCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/SpaceCoreCompatibility.cs')
     shutil.copyfile(ROOT/'packaging/smapi/HostedPatchCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/HostedPatchCompatibility.cs')
+    shutil.copyfile(ROOT/'packaging/smapi/HostedFurnitureAppearance.cs', smapi/'src/SMAPI/Framework/ModLoading/HostedFurnitureAppearance.cs')
     shutil.copyfile(ROOT/'packaging/smapi/ExpansionCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/ExpansionCompatibility.cs')
     shutil.copyfile(ROOT/'packaging/smapi/ArtisanQualityCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/ArtisanQualityCompatibility.cs')
     shutil.copyfile(ROOT/'packaging/smapi/GrainsKegCompatibility.cs', smapi/'src/SMAPI/Framework/ContentManagers/GrainsKegCompatibility.cs')
@@ -292,6 +293,9 @@ def main():
             sources = prepare_sources(downloads,deps,env)
             stage_framework_mods(deps/'RuntimeBundle', cache/'downloads', include_archives=not args.windows_kit,
                                  frameworks=frameworks)
+            if not args.windows_kit and (support := os.environ.get('STARDUO_LOCAL_MOD_SUPPORT')):
+                from scripts.public_inputs import stage_mod_support
+                stage_mod_support(deps/'RuntimeBundle', Path(support))
             build_components(dotnet,node,game,content,artwork,run_dir,deps,sources,env)
             print('Compiling the iOS host and checking the Windows kit' if args.windows_kit
                   else 'Compiling for iPhone and iPad, then checking the IPA', flush=True)

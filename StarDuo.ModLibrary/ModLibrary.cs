@@ -142,9 +142,15 @@ public sealed partial class ModLibrary
     public void InstallBundledFrameworks(string bundle)
     {
         string folder = Path.Combine(bundle, "FrameworkMods");
-        if (!Directory.Exists(folder)) return;
         lock (transaction)
         {
+            // Register lazily. An optional framework never replaces an installed package
+            // and is materialized only when an enabled mod actually requires it.
+            supportRoot = Path.Combine(bundle, "OptionalModSupport");
+            string furniture = Path.Combine(supportRoot, "FurnitureFramework.3.3.0.zip");
+            if (File.Exists(furniture))
+                frameworkArchives["leroymilo.FurnitureFramework"] = furniture;
+            if (!Directory.Exists(folder)) { ReconcileEnabled(); return; }
             foreach (var archive in Directory.EnumerateFiles(folder, "*.zip"))
             {
                 string id = Path.GetFileNameWithoutExtension(archive);
@@ -278,6 +284,7 @@ public sealed partial class ModLibrary
                 string modRoot = Path.GetDirectoryName(manifest)!;
                 if (roots.Any(parent => IsWithin(modRoot, parent))) continue;
                 var entry = ParseManifest(manifest) with { Enabled=enabled };
+                NormalizePackPaths(modRoot, entry);
                 roots.Add(modRoot);
                 imported.Add(entry);
             }
@@ -371,6 +378,53 @@ public sealed partial class ModLibrary
         {
             if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
         }
+    }
+
+    // Only operate on a newly extracted staging directory. Never touch the
+    // user's archive, an existing installation, or a differently edited pack.
+    private static void NormalizePackPaths(string root, ModPackage entry)
+    {
+        if (entry.EntryDll != null) return;
+        if (entry.ContentPackFor == "Pathoschild.ContentPatcher" &&
+            (entry.UniqueID is "nuupon.sss" or "yri.ProjectYellogRidgesideVillage" or "leroymilo.USJB"))
+        {
+            GuardOptionalImages(root, entry);
+            return;
+        }
+        if (entry.Version != "1.0.0") return;
+        if (entry.UniqueID == "Jedone.halloweenhatpack" && entry.ContentPackFor == "PeacefulEnd.FashionSense")
+        {
+            string hats = Path.Combine(root, "Hats");
+            if (!Directory.Exists(hats)) return;
+            foreach (string folder in Directory.EnumerateDirectories(hats))
+            {
+                foreach (string name in new[] { "hat.json", "hat.png" })
+                {
+                    var matches = Directory.EnumerateFiles(folder)
+                        .Where(f => name.Equals(Path.GetFileName(f), StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+                    if (matches.Length != 1 || Path.GetFileName(matches[0]) == name) continue;
+                    // A case-only move may be a no-op on the importing Mac.
+                    var temp = Path.Combine(folder, ".rename-" + Guid.NewGuid().ToString("N"));
+                    File.Move(matches[0], temp);
+                    File.Move(temp, Path.Combine(folder, name));
+                }
+            }
+        }
+        if (entry.UniqueID != "yri.ProjectYellogSVE" || entry.ContentPackFor != "Pathoschild.ContentPatcher") return;
+        string content = Path.Combine(root, "content.json");
+        if (!File.Exists(content) || new FileInfo(content).Length > 262144) return;
+        var bytes = File.ReadAllBytes(content);
+        if (Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)) !=
+            "2404832A766CE530CBB547CD23F5CB9620F38D1D285024372A8CB382402898B6") return;
+        string text = Encoding.UTF8.GetString(bytes);
+        foreach (string season in new[] { "spring", "summer", "fall", "winter" })
+        {
+            string sprite = season + "_SVE_Tilesheet2";
+            if (!File.Exists(Path.Combine(root, "assets", "Tilesheets", sprite + ".png"))) return;
+            // Both the Target and FromFile refer to a non-existent plural.
+            text = text.Replace(season + "_SVE_Tilesheets2", sprite, StringComparison.Ordinal);
+        }
+        File.WriteAllBytes(content, Encoding.UTF8.GetBytes(text));
     }
 
     private void PreserveConfig(ModPackage installed, string incoming)
@@ -556,6 +610,9 @@ public sealed partial class ModLibrary
         {
             if (!Directory.Exists(Path.Combine(packages, entry.Key)))
                 throw new InvalidDataException("找不到已安装模组的文件夹：" + entry.Name);
+            if (entry.UniqueID == "leroymilo.USJB" && entry.Version == "2.5.1" &&
+                entry.ContentPackFor == "Pathoschild.ContentPatcher")
+                SupplyBuildingImages(Path.Combine(packages, entry.Key));
             // Dependency versions, optional dependencies and load failures are
             // resolved by SMAPI itself, which can skip one broken Mod safely.
         }
