@@ -15,7 +15,8 @@ internal static class ExpansionRepairChecks
             var skipped = new List<ModImportDuplicate>();
             var changed = new List<ModImportDuplicate>();
 
-            MemoryStream Pack(bool donor, string original = "base", string? locale = null)
+            MemoryStream Pack(bool donor, string original = "base", string? locale = null,
+                bool wrongComponent = false, string? donorVersion = null)
             {
                 var bytes = new MemoryStream();
                 using (var zip = new ZipArchive(bytes, ZipArchiveMode.Create, true))
@@ -25,9 +26,11 @@ internal static class ExpansionRepairChecks
                         using var file = zip.CreateEntry("Fixture/" + name).Open();
                         JsonSerializer.Serialize(file, value);
                     }
-                    Add("manifest.json", new { UniqueID = id, Name = id, Version = version,
-                        EntryDll = dll ? entry : null, ContentPackFor = dll ? null : new { UniqueID = "PeacefulEnd.CustomCompanions" } });
-                    Add(dll ? entry : "content.json", new { donor });
+                    string assembly = wrongComponent ? "Other.dll" : entry;
+                    string owner = wrongComponent ? "Example.Other" : "PeacefulEnd.CustomCompanions";
+                    Add("manifest.json", new { UniqueID = id, Name = id, Version = donorVersion ?? version,
+                        EntryDll = dll ? assembly : null, ContentPackFor = dll ? null : new { UniqueID = owner } });
+                    Add(dll ? assembly : "content.json", new { donor });
                     Add("config.json", new { donor });
                     Add("i18n/default.json", new { intro = original });
                     if (locale != null) Add("i18n/" + locale + ".json", new { intro = "你好" });
@@ -42,6 +45,12 @@ internal static class ExpansionRepairChecks
             check(lib.ImportMissingWithDetails(Pack(true, locale: "zh"), skipped).Count == 0
                 && lib.ImportOrUpdate(Pack(true, "changed", "zh"), skipped, changed).Count == 0
                 && changed.Count == 0, id + " ignores scans and incompatible source text");
+            check(lib.ImportOrUpdate(Pack(true, locale: "zh", donorVersion: "1.0.0"), skipped, changed).Count == 0
+                && changed.Count == 0, id + " rejects an older donor even with identical defaults");
+            var other = new ModLibrary(root + "-other", root + "-other-active");
+            other.ImportZip(Pack(false, wrongComponent: true));
+            check(other.ImportOrUpdate(Pack(true, locale: "zh", wrongComponent: true), skipped, changed).Count == 0
+                && changed.Count == 0, id + " requires the known entry or owner even if both manifests agree");
             var result = lib.ImportOrUpdate(Pack(true, locale: "zh"), skipped, changed);
             check(result.Count == 1 && changed.Single().UpdateLabel.Contains("补入简体中文"), id + " accepts manual matching translation");
             var current = result.Single();
