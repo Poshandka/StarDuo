@@ -1,6 +1,6 @@
 # StarDuo 2.3.4
 
-[Build 286](APP_BUILD) · [Release notes in Chinese](RELEASES/2.3.4.md) · [Download the builders](https://github.com/Poshandka/StarDuo/releases/tag/v2.3.4) · [简体中文](README.md)
+[Development build 287](APP_BUILD) · [Release notes in Chinese](RELEASES/2.3.4.md) · [Download the released builders (build 286)](https://github.com/Poshandka/StarDuo/releases/tag/v2.3.4) · [简体中文](README.md)
 
 Play Stardew Valley on an iPad or unfolded Duo in portrait with the farm on top, a touch screen below and controls on either side of it. A standard iPhone can play in landscape or serve as a second screen for an iPad, Mac or Windows PC on the same local network.
 
@@ -154,6 +154,8 @@ The manual startup diagnostics button has been removed from Mod Management. If s
 ### Importing and updating mods
 
 Use an IPA built with 2.3.4. Open **Mod管理** before starting the game.
+
+**Batch imports in development build 287.** After Files returns your selection, Stardew shows progress and the current file. A read that makes no progress for 30 seconds is skipped. Tap **取消导入** to stop and keep completed imports, then **重试** to choose failed or unfinished items. Find the latest report in **Files → Stardew → Mod导入诊断.txt**. If Files is still waiting for a cloud download, save the files locally first.
 
 1. Before starting the game, open **Mod管理 → 可更新**. An arrow points from the installed version to the newer numeric release SMAPI reported. Expand a mod with a Nexus ID to visit its Files page and download the desired version.
 2. Tap **导入/更新**. Select a ZIP or enter the extracted folder containing `manifest.json` and tap Open. To mix types, open the parent folder and select the items together.

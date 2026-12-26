@@ -195,18 +195,25 @@ public sealed partial class ModLibrary
         ImportZip(stream, true, alreadyInstalled);
 
     public IReadOnlyList<ModPackage> ImportMissingWithDetails(Stream stream, ICollection<ModImportDuplicate> duplicates) =>
-        ImportZip(stream, true, duplicates: duplicates);
+        ImportMissingWithDetails(stream, duplicates, CancellationToken.None);
+
+    public IReadOnlyList<ModPackage> ImportMissingWithDetails(Stream stream, ICollection<ModImportDuplicate> duplicates,
+        CancellationToken cancellation) =>
+        ImportZip(stream, true, duplicates: duplicates, cancellation: cancellation);
 
     /// <summary>Explicit picker only. Unattended scans keep their skip-only duplicate policy.</summary>
     public IReadOnlyList<ModPackage> ImportOrUpdate(Stream stream, ICollection<ModImportDuplicate> skipped,
-        ICollection<ModImportDuplicate> updated)
+        ICollection<ModImportDuplicate> updated) => ImportOrUpdate(stream, skipped, updated, CancellationToken.None);
+
+    public IReadOnlyList<ModPackage> ImportOrUpdate(Stream stream, ICollection<ModImportDuplicate> skipped,
+        ICollection<ModImportDuplicate> updated, CancellationToken cancellation)
     {
         ArgumentNullException.ThrowIfNull(skipped);
         ArgumentNullException.ThrowIfNull(updated);
         if (skipped.IsReadOnly || updated.IsReadOnly) throw new ArgumentException("导入结果列表不可写。");
         var ignored = new List<ModImportDuplicate>();
         var changes = new List<ModImportDuplicate>();
-        var result = ImportZip(stream, true, duplicates: ignored, updates: changes);
+        var result = ImportZip(stream, true, duplicates: ignored, updates: changes, cancellation: cancellation);
         // Don't announce updates that failed validation or catalog commit.
         foreach (var item in ignored) skipped.Add(item);
         foreach (var item in changes) updated.Add(item);
@@ -215,8 +222,9 @@ public sealed partial class ModLibrary
 
     private IReadOnlyList<ModPackage> ImportZip(Stream stream, bool enabled, ICollection<ModPackage>? alreadyInstalled = null,
         string? expectedFramework = null, ICollection<ModImportDuplicate>? duplicates = null,
-        List<ModImportDuplicate>? updates = null)
+        List<ModImportDuplicate>? updates = null, CancellationToken cancellation = default)
     {
+        cancellation.ThrowIfCancellationRequested();
         string staging = Path.Combine(root, ".import-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(staging);
         var moved = new List<string>();
@@ -233,9 +241,10 @@ public sealed partial class ModLibrary
             }
             using (archive)
             {
-                var paths = ValidateArchive(archive);
+                var paths = ValidateArchive(archive, cancellation);
                 foreach (var (entry, relative) in paths)
                 {
+                    cancellation.ThrowIfCancellationRequested();
                     var destination = Path.Combine(staging, relative);
                     if (entry.FullName.EndsWith('/') || entry.FullName.EndsWith('\\'))
                     {
@@ -252,6 +261,7 @@ public sealed partial class ModLibrary
                     int count;
                     while ((count = input.Read(buffer, 0, buffer.Length)) > 0)
                     {
+                        cancellation.ThrowIfCancellationRequested();
                         written += count;
                         if (written > entry.Length || written > limits.FileBytes)
                             throw new InvalidDataException("压缩包中的文件超过了声明的大小。");
@@ -264,6 +274,7 @@ public sealed partial class ModLibrary
             var imported = new List<ModPackage>();
             foreach (var manifest in manifests.OrderBy(path => path.Length))
             {
+                cancellation.ThrowIfCancellationRequested();
                 string modRoot = Path.GetDirectoryName(manifest)!;
                 if (roots.Any(parent => IsWithin(modRoot, parent))) continue;
                 var entry = ParseManifest(manifest) with { Enabled=enabled };
@@ -283,6 +294,7 @@ public sealed partial class ModLibrary
                 var existing = entries.ToDictionary(entry => entry.UniqueID, StringComparer.OrdinalIgnoreCase);
                 for (int index = imported.Count - 1; index >= 0; index--)
                 {
+                    cancellation.ThrowIfCancellationRequested();
                     if (!existing.TryGetValue(imported[index].UniqueID, out var installed)) continue;
                     if (alreadyInstalled is null && duplicates is null)
                         throw new InvalidDataException("这个模组已安装：" + new ModImportDuplicate(installed, imported[index].Version));
@@ -318,6 +330,9 @@ public sealed partial class ModLibrary
                     roots.RemoveAt(index);
                     imported.RemoveAt(index);
                 }
+                // From the first move through catalog publication, finish the whole archive
+                // even if the user stops the batch. Never publish a partial update.
+                cancellation.ThrowIfCancellationRequested();
                 if (imported.Count == 0) return imported;
                 if (OperatingSystem.IsIOS())
                 {
@@ -592,7 +607,7 @@ public sealed partial class ModLibrary
             .Select(entry => entry.ReplacedKeys is null ? entry : entry with { ReplacedKeys = null }).ToList());
     }
 
-    private List<(ZipArchiveEntry Entry, string Relative)> ValidateArchive(ZipArchive archive)
+    private List<(ZipArchiveEntry Entry, string Relative)> ValidateArchive(ZipArchive archive, CancellationToken cancellation)
     {
         if (archive.Entries.Count > limits.Entries) throw new InvalidDataException("压缩包中的文件和文件夹数量超过了导入上限。");
         long total = 0;
@@ -601,6 +616,7 @@ public sealed partial class ModLibrary
         var entries = new List<(ZipArchiveEntry Entry, string Relative)>();
         foreach (var entry in archive.Entries)
         {
+            cancellation.ThrowIfCancellationRequested();
             string normalized = entry.FullName.Replace('\\', '/').Normalize(NormalizationForm.FormC);
             bool directory = normalized.EndsWith('/');
             normalized = normalized.TrimEnd('/');

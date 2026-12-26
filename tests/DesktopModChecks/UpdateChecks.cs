@@ -98,6 +98,47 @@ internal static class UpdateChecks
         check(ModDiagnosticView.Describe(next.Package, record).Code == "update-pending", "an old launch is not evidence that a replacement loaded");
 
         string original = File.ReadAllText(catalog);
+        // Cancel only after extraction has opened a file, and include both a
+        // replacement and a new package in the same archive. Neither may leak.
+        using (var cancel = new CancellationTokenSource())
+        using (var zip = archive([
+            ("Existing/manifest.json", Manifest("Sample.Framework", "1.11.0", null)),
+            ("Existing/sample.dll", new string('x', 180000)),
+            ("Extra/manifest.json", Manifest("Sample.More", "1.0.0"))
+        ]))
+        using (var interrupted = new InterruptRead(zip.ToArray(), () =>
+        {
+            if (Directory.EnumerateDirectories(library, ".import-*")
+                .Any(folder => File.Exists(Path.Combine(folder, "Existing", "sample.dll")))) cancel.Cancel();
+        }))
+        {
+            int packageCount = Directory.GetDirectories(packages).Length;
+            var ignored = new List<ModImportDuplicate>();
+            var changes = new List<ModImportDuplicate>();
+            try
+            {
+                store.ImportOrUpdate(interrupted, ignored, changes, cancel.Token);
+                throw new Exception("Expected a cancellation during extraction");
+            }
+            catch (OperationCanceledException ex) when (ex.CancellationToken == cancel.Token)
+            {
+                check(cancel.IsCancellationRequested && ignored.Count == 0 && changes.Count == 0 &&
+                      original == File.ReadAllText(catalog) && packageCount == Directory.GetDirectories(packages).Length &&
+                      !Directory.EnumerateDirectories(library, ".import-*").Any() &&
+                      File.ReadAllText(Config(next.Package)) == """{"local":1}""", "cancel mid-extraction preserves catalog, packages and config");
+            }
+            using var untouched = new MemoryStream();
+            try
+            {
+                store.ImportMissingWithDetails(untouched, ignored, cancel.Token);
+                throw new Exception("Expected pre-cancelled import to stop");
+            }
+            catch (OperationCanceledException ex) when (ex.CancellationToken == cancel.Token)
+            {
+                check(untouched.Position == 0 && ignored.Count == 0, "cancel before opening the next archive");
+            }
+        }
+
         foreach (var candidate in new[] { "1.10.0", "1.10", "1.10.0.0", "1.9.9", "1.11-beta", "unofficial" })
         {
             check(Import(("manifest.json", Manifest("Sample.Framework", candidate, null)), ("sample.dll", "skip")).Count == 0
@@ -167,5 +208,19 @@ internal static class UpdateChecks
             && Open().GetStates().All(x => !x.RequiresRestart && x.Package.ReplacedKeys is null),
             "publish new files, archive superseded packages once and clear restart state");
         store.ApplyBeforeGameStart();
+    }
+
+    private sealed class InterruptRead(byte[] data, Action interrupt) : MemoryStream(data)
+    {
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            interrupt();
+            return base.Read(buffer, offset, count);
+        }
+        public override int Read(Span<byte> buffer)
+        {
+            interrupt();
+            return base.Read(buffer);
+        }
     }
 }

@@ -19,7 +19,7 @@ public sealed class CompanionModLibrary
     private readonly bool loadingEnabled;
 #if !MACOS_PC_CORE
     private readonly Func<UIViewController?> presenter;
-    private int latestPicker;
+    private readonly ModImportPicker importer = new();
 #endif
     private readonly ModDiagnostics diagnostics;
     private readonly object catalogGate = new();
@@ -323,19 +323,29 @@ public sealed class CompanionModLibrary
         _=Work(()=>{using var stream=File.OpenRead(path);return $"已导入 {library.ImportZip(stream).Count} 个模组，重启后生效";});
 #else
         if (presenter() is not { } owner || owner.PresentedViewController is not null) return;
-        busy = true; error = false; message = "正在等待「文件」返回所选模组…";
-        int attempt = ++latestPicker;
-        void Closed(string notice, bool failed)
+        if (importer.PendingCount == 0) { Import(false); return; }
+        var menu = UIAlertController.Create("导入 Mod", $"上次有 {importer.PendingCount} 项失败或未处理。", UIAlertControllerStyle.Alert);
+        menu.AddAction(UIAlertAction.Create("重试", UIAlertActionStyle.Default, _ => Import(true)));
+        menu.AddAction(UIAlertAction.Create("选择新文件", UIAlertActionStyle.Default, _ => Import(false)));
+        menu.AddAction(UIAlertAction.Create("取消", UIAlertActionStyle.Cancel, null));
+        owner.PresentViewController(menu, true, null);
+
+        async void Import(bool retry)
         {
-            if (attempt != latestPicker) return;
-            error = failed; message = notice; busy = false;
+            busy = true; error = false;
+            message = retry ? "正在准备重试…" : "正在等待「文件」返回所选模组…";
+            try
+            {
+                var result = await importer.Run(owner, false, retry, batch => Work(() =>
+                {
+                    batch.Import(library);
+                    return batch.Result!;
+                }, "正在导入模组…", selectedImport: true));
+                if (!error && result != null) message = result;
+            }
+            catch (Exception failure) { error = true; message = failure.Message; }
+            finally { busy = false; }
         }
-        ModImportPicker.Present(owner, urls =>
-        {
-            if (attempt != latestPicker) return Task.CompletedTask;
-            return Work(() => ModImportPicker.Import(library, urls), "正在读取和导入模组…", selectedImport: true);
-        }, Closed);
 #endif
     }
-
 }

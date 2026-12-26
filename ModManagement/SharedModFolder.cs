@@ -39,13 +39,16 @@ public sealed class SharedModFolder(string documents)
                             // Coordinate the claim, then read the same item from its private location.
                             using var url = NSUrl.FromFilename(current);
                             using var coordinator = new NSFileCoordinator();
+                            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(ModFileAccess.IdleSeconds));
+                            using var registration = deadline.Token.Register(coordinator.Cancel);
                             Exception? failure = null;
                             bool moved = false;
                             coordinator.CoordinateWrite(url, NSFileCoordinatorWritingOptions.ForMoving, out var error, actual =>
                             {
-                                try { Move(actual.Path!, next, folder); moved = true; }
+                                try { deadline.Token.ThrowIfCancellationRequested(); Move(actual.Path!, next, folder); moved = true; }
                                 catch (Exception ex) { failure = ex; }
                             });
+                            if (!moved && deadline.IsCancellationRequested) throw new TimeoutException("文件仍在复制或被占用，下次将重新扫描。");
                             if (!moved) throw new IOException(failure?.Message ?? error?.LocalizedDescription ?? "文件还在复制。");
                             current = next;
                         }

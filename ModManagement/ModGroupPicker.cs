@@ -11,14 +11,16 @@ internal sealed class ModGroupPicker : UITableViewController
     private readonly UIBarButtonItem confirm, selectAll;
     private int[]? result;
     private bool closing;
+    private readonly string action;
 
-    private ModGroupPicker(string? folder, (string Name, FileAttributes Attributes)[] items) : base(UITableViewStyle.InsetGrouped)
+    private ModGroupPicker(string? folder, (string Name, FileAttributes Attributes)[] items, bool retry) : base(UITableViewStyle.InsetGrouped)
     {
         this.items = items;
-        Title = "选择要导入的 Mod";
+        action = retry ? "重试" : "导入";
+        Title = retry ? "选择要重试的 Mod" : "选择要导入的 Mod";
         NavigationItem.Prompt = folder;
         NavigationItem.LeftBarButtonItem = new UIBarButtonItem("取消", UIBarButtonItemStyle.Plain, (_, _) => Close(null));
-        confirm = new UIBarButtonItem("导入", UIBarButtonItemStyle.Done, (_, _) => Close(checkedRows.Order().ToArray()))
+        confirm = new UIBarButtonItem(action, UIBarButtonItemStyle.Done, (_, _) => Close(checkedRows.Order().ToArray()))
             { Enabled = false, AccessibilityIdentifier = "StarDuoModGroupConfirm" };
         selectAll = new UIBarButtonItem("全选", UIBarButtonItemStyle.Plain, (_, _) =>
         {
@@ -30,8 +32,7 @@ internal sealed class ModGroupPicker : UITableViewController
         NavigationItem.RightBarButtonItems = [confirm, selectAll];
     }
 
-    internal static async Task<int[]?> Choose(UIViewController owner, UIDocumentPickerViewController files,
-        string? folder, (string Name, FileAttributes Attributes)[] items)
+    internal static async Task DismissFiles(UIDocumentPickerViewController files)
     {
         if (files.PresentingViewController is not null)
         {
@@ -42,8 +43,13 @@ internal sealed class ModGroupPicker : UITableViewController
             }
             if (files.PresentingViewController is not null) await files.DismissViewControllerAsync(false);
         }
+    }
+
+    internal static async Task<int[]?> Choose(UIViewController owner, string? folder, ModInput[] inputs, bool retry = false)
+    {
         if (owner.ViewIfLoaded?.Window is null) return null;
-        var list = new ModGroupPicker(folder, items);
+        var items = inputs.Select(item => (item.Name, item.Directory ? FileAttributes.Directory : FileAttributes.Normal)).ToArray();
+        var list = new ModGroupPicker(folder, items, retry);
         var navigation = new UINavigationController(list) { ModalPresentationStyle = UIModalPresentationStyle.FormSheet };
         owner.PresentViewController(navigation, true, null);
         return await list.completion.Task;
@@ -79,7 +85,7 @@ internal sealed class ModGroupPicker : UITableViewController
     private void UpdateButtons()
     {
         confirm.Enabled = checkedRows.Count > 0;
-        confirm.Title = checkedRows.Count == 0 ? "导入" : $"导入（{checkedRows.Count}）";
+        confirm.Title = checkedRows.Count == 0 ? action : $"{action}（{checkedRows.Count}）";
         selectAll.Title = checkedRows.Count == items.Length ? "取消全选" : "全选";
     }
 

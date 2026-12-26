@@ -33,9 +33,9 @@ public sealed class ModLibraryController : UITableViewController
     private bool busy;
     private readonly SemaphoreSlim catalogWork = new(1, 1);
     private bool choosingMods;
-    private int latestPicker;
+    private readonly ModImportPicker importer = new();
     private NSObject? activeObserver;
-    private bool CanEdit => !busy && readError is null;
+    private bool CanEdit => !busy && !choosingMods && readError is null;
     private int DetailIndex => expandedIndex < 0 ? -1 : expandedIndex + 1;
     private int ListIndex(int tableIndex) => DetailIndex >= 0 && tableIndex > DetailIndex ? tableIndex - 1 : tableIndex;
 
@@ -166,35 +166,37 @@ public sealed class ModLibraryController : UITableViewController
         TableView.TableHeaderView = header;
     }
 
-    private void PickMods(bool updateExisting)
+    private async void PickMods(bool updateExisting, bool retry = false)
     {
         if (busy || choosingMods || PresentedViewController is not null) return;
         choosingMods = true;
-        int attempt = ++latestPicker;
-        void Closed(string notice, bool failed)
+        startButton!.Enabled = false;
+        SetImportStatus(retry ? "正在准备重试…" : "正在等待「文件」返回所选模组…");
+        try
         {
-            if (attempt != latestPicker) return;
-            choosingMods = false;
-            SetImportStatus(notice, failed);
-        }
-        SetImportStatus("正在等待「文件」返回所选模组…");
-        ModImportPicker.Present(this, async urls =>
-        {
-            if (attempt != latestPicker) return;
-            choosingMods = true;
-            SetImportStatus("正在读取和导入模组…");
-            string? summary = null;
-            try
+            var notice = await importer.Run(this, updateExisting, retry, batch =>
             {
-                await Refresh(library => summary = ModImportPicker.Import(library, urls, updateExisting), "模组导入结果", isImport: true);
-                if (summary is not null && readError is null)
-                {
-                    int issues = rows.Count(entry => entry.NeedsAttention);
-                    SetImportStatus(issues == 0 ? summary : $"{summary} · 已选中有 {issues} 项需检查");
-                }
+                SetImportStatus("正在导入模组…");
+                return Refresh(batch.Import, "模组导入结果", isImport: true);
+            });
+            if (notice != null && readError == null)
+            {
+                int issues = rows.Count(entry => entry.NeedsAttention);
+                if (issues > 0 && notice.Contains('\n')) notice += $"\n已选中有 {issues} 项需检查。";
+                SetImportStatus(notice);
             }
-            finally { choosingMods = false; }
-        }, Closed);
+        }
+        catch (Exception error) { SetImportStatus("模组导入失败。" + error.Message, true); }
+        finally
+        {
+            choosingMods = false;
+            startButton.Enabled = gameRunning || readError is null;
+            NavigationItem.LeftBarButtonItems = importer.PendingCount == 0 ? [importButton!] :
+                [importButton!, new UIBarButtonItem($"重试({importer.PendingCount})", UIBarButtonItemStyle.Plain,
+                    (_, _) => PickMods(allowUpdates, retry: true)) { AccessibilityIdentifier = "StarDuoModImportRetry" }];
+            UpdateBatchMenu();
+            UpdateEditControls();
+        }
     }
 
     private void SetImportStatus(string notice, bool failed = false)
