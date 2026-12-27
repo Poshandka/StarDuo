@@ -19,6 +19,12 @@ public sealed record ModLaunchRecord(int Format, string RunID, DateTime StartedU
     public LaunchEnvironment? EnvironmentInfo { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public LaunchSample[]? Samples { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LaunchWork? ActiveWork { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LaunchWork? SlowestWork { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public long? MinimumHeadroomMiB { get; init; }
 }
 
 /// <summary>Records real loader notifications and an unfinished-start marker.</summary>

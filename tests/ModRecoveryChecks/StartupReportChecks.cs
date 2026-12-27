@@ -7,6 +7,26 @@ internal static class StartupReportChecks
     {
         const string secret = "/Users/secret/Farm_123/save.xml?token=private@mail.test";
         string Export(ModDiagnostics d) => d.ExportStartupReport("2.3.7", "294", "18.5", "iPhone");
+        var trace = new ModDiagnostics(Path.Combine(root, "Activity"));
+        trace.Begin(new[] { "Test.Callback" }, false);
+        var first = new LaunchWork("entry", "Test.Callback", 200);
+        trace.NoteStartupWork(first, null, 1100);
+        trace.NoteStartupWork(first, 330, 900);
+        trace.Notify("", "ready", "", "");
+        var second = new LaunchWork("launched", secret, 1010);
+        trace.NoteStartupWork(second, null, 800);
+        trace.NoteStartupWork(first, 999, 640);
+        trace.SetLaunchSuspended(true);
+        trace.SetLaunchSuspended(false);
+        var interrupted = Export(new ModDiagnostics(Path.Combine(root, "Activity")));
+        check(interrupted.Contains("首帧前回调") && interrupted.Contains("330 ms") &&
+            interrupted.Contains("800 MiB") && !interrupted.Contains("secret"), "bounded callback checkpoint and privacy");
+        trace.NoteStartupWork(second, 1230, 960);
+        trace.MarkHealthy();
+        trace.NoteStartupWork(first, null, 0);
+        check(trace.Current is { ActiveWork: null, SlowestWork.DurationMs: 1230, MinimumHeadroomMiB: 800 },
+            "freeze completed startup metrics after first healthy frame");
+
         var folder = Path.Combine(root, "Report");
         var pending = Path.Combine(folder, "pending.json");
         ModDiagnostics Read() => new(folder);

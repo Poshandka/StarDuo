@@ -14,8 +14,33 @@ public sealed record LaunchSample(string Step, long HostMilliseconds, long? Resi
     public string? AssemblyVersion { get; init; }
 }
 
+public sealed record LaunchWork(string Stage, string Id, long StartedMs, long DurationMs = 0);
+
 public sealed partial class ModDiagnostics
 {
+    // Only at SMAPI startup boundaries. Never retain a mod instance, its
+    // delegate, or an unbounded series of samples. Pending writes coalesce.
+    public void NoteStartupWork(LaunchWork work, long? elapsedMs, long? headroomMiB)
+    {
+        lock (gate)
+        {
+            if (current is not { Healthy: false, Phase: not "failed" } record) return;
+            if (elapsedMs.HasValue && !ReferenceEquals(record.ActiveWork, work)) return;
+            var slow = record.SlowestWork;
+            if (elapsedMs is long ms && ms > (slow?.DurationMs ?? 0))
+                slow = work with { DurationMs = ms };
+            long? low = record.MinimumHeadroomMiB;
+            if (headroomMiB is >= 0 && (low == null || headroomMiB < low)) low = headroomMiB;
+            Volatile.Write(ref current, record with {
+                ActiveWork = elapsedMs.HasValue ? null : work,
+                SlowestWork = slow, MinimumHeadroomMiB = low
+            });
+        }
+        // Assembly/Entry transitions already publish host notifications.
+        // GameLaunched callbacks can run for seconds before the first draw.
+        if (work.Stage == "launched") QueueWrite();
+    }
+
     // Checkpoints belong to the same launch as the Mod list, not to the next
     // process which happens to export it. Never sample on periodic draws.
     public void NoteLaunchSample(LaunchSample sample)
@@ -95,6 +120,16 @@ public sealed partial class ModDiagnostics
             if (record.CurrentMod.Length > 0)
                 Line("最后正在初始化  " + Id(record.CurrentMod) + "（不能据此判定原因）");
             Line(record.StartupMemoryWarning ? "收到系统内存警告，不能单独据此判定原因。" : "未记录系统内存警告。");
+            string Stage(string name) => name switch
+            {
+                "assembly" => "加载组件", "entry" => "初始化", "launched" => "首帧前回调", _ => "未知阶段"
+            };
+            if (record.ActiveWork is { } active)
+                Line($"最近记录的启动步骤  {Stage(active.Stage)} · {Id(active.Id)}（不能据此认定原因）");
+            if (record.SlowestWork is { } slow)
+                Line($"已完成步骤中耗时最长  {Stage(slow.Stage)} · {Id(slow.Id)} · {slow.DurationMs} ms");
+            if (record.MinimumHeadroomMiB is >= 0)
+                Line($"启动节点可用内存最低采样  {record.MinimumHeadroomMiB} MiB（不代表退出原因）");
             if (record.Samples is { Length: > 0 } samples)
             {
                 Line("启动节点 · 宿主启动后毫秒 / 驻留内存 MiB / 系统热状态");

@@ -702,6 +702,9 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
                 var core = smapi.GetType("StardewModdingAPI.Framework.SCore", throwOnError: true)!;
                 smapiCore = Activator.CreateInstance(core, [modsPath, false, (bool?)false])!;
                 core.GetProperty("HostOwnsLifetime")!.SetValue(smapiCore, true);
+                if (!safeMode && selected.Length > 0)
+                    core.GetProperty("HostStartupScope")?.SetValue(smapiCore,
+                        new Func<string, string, IDisposable?>(BeginStartupWork));
 #if PRECOMPILED_PC_CORE
                 var constants = smapi.GetType("StardewModdingAPI.Constants", throwOnError: true)!;
                 constants.GetProperty("HostSaveRoot")?.SetValue(null,
@@ -883,6 +886,51 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
                 UIDevice.CurrentDevice.SystemVersion, RuntimeProfile.Strategy, RuntimeProfile.Name, LoadMods) { Hardware = DeviceClass() };
         }
         catch { return null; } // Diagnostics must never prevent launch.
+    }
+
+    // SMAPI loads many assemblies in one UIKit callback and raises GameLaunched
+    // in a second one. Drain native temporaries between mods, on the same thread.
+    // Never pump a nested event loop or change the dispatch order.
+    private IDisposable? BeginStartupWork(string stage, string id)
+    {
+        if (!NSThread.IsMain || startupFailed) return null;
+        return new StartupWorkScope(Maintenance ? null : diagnostics,
+            new LaunchWork(stage, id, startupClock.ElapsedMilliseconds));
+    }
+
+    private sealed class StartupWorkScope : IDisposable
+    {
+        private readonly NSAutoreleasePool pool = new();
+        private readonly long start = Stopwatch.GetTimestamp();
+        private readonly ModDiagnostics? diagnostics;
+        private readonly LaunchWork work;
+
+        internal StartupWorkScope(ModDiagnostics? diagnostics, LaunchWork work)
+        {
+            this.diagnostics = diagnostics;
+            this.work = work;
+            Record(null);
+        }
+
+        [DllImport("__Internal", EntryPoint = "os_proc_available_memory")]
+        private static extern nuint AvailableBytes();
+
+        private void Record(long? ms)
+        {
+            if (diagnostics == null) return;
+            try
+            {
+                nuint bytes = AvailableBytes();
+                diagnostics.NoteStartupWork(work, ms, bytes == 0 ? null : (long)(bytes / 1048576));
+            }
+            catch { } // A missing sample must never cause a mod load failure.
+        }
+
+        public void Dispose()
+        {
+            pool.Dispose();
+            Record((long)Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+        }
     }
 
     private void SampleLaunch(string stage, Assembly? assembly = null)
