@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <DefineConstants>$(DefineConstants);IOS;OPENGL;GLES</DefineConstants>
+    <FrameworkSource>$(ReferenceRoot)/upstream/MonoGame.Framework</FrameworkSource>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../packaging/monogame/HostedSheetPixels.cs" Link="HostedSheetPixels.cs" />
+    <Compile Include="$(ReferenceRoot)/Baseline.cs" />
+    <Compile Include="$(FrameworkSource)/Content/LzxDecoder.cs;$(FrameworkSource)/Content/ContentReaders/Texture2DReader.cs" />
+    <Compile Include="$(FrameworkSource)/Utilities/LzxStream/LzxDecoderStream.cs;$(FrameworkSource)/Utilities/ByteBufferPool.cs" />
+    <Compile Include="$(FrameworkSource)/Graphics/DxtUtil.cs;$(FrameworkSource)/Graphics/SurfaceFormat.cs" />
+  </ItemGroup>
+</Project>

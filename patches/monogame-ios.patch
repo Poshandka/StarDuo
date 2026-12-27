@@ -1523,7 +1523,7 @@ index 10f9c91..2d11cd5 100644
          }
  
          // Decompress into MemoryStream
-@@ -91,6 +112,10 @@ namespace MonoGame.Framework.Utilities
+@@ -91,6 +112,27 @@ namespace MonoGame.Framework.Utilities
  
          #region Stream internals
  
@@ -1531,9 +1531,46 @@ index 10f9c91..2d11cd5 100644
 +
 +        public override int Read(Span<byte> buffer) => decompressedStream.Read(buffer);
 +
++#if IOS
++        // LZX already owns the complete payload. Borrow its final bytes only for
++        // the synchronous upload. A failed probe must leave the reader intact.
++        internal bool TryTakeTextureTail(int count, out ArraySegment<byte> pixels)
++        {
++            pixels = default;
++            long position = decompressedStream.Position;
++            if (count <= 0 || decompressedStream.Length - position != count ||
++                !decompressedStream.TryGetBuffer(out var data))
++                return false;
++
++            pixels = new ArraySegment<byte>(data.Array, data.Offset + (int)position, count);
++            decompressedStream.Position = decompressedStream.Length;
++            return true;
++        }
++#endif
++
          public override int Read(byte[] buffer, int offset, int count)
          {
              return decompressedStream.Read(buffer, offset, count);
+diff --git a/MonoGame.Framework/Content/ContentReaders/Texture2DReader.cs b/MonoGame.Framework/Content/ContentReaders/Texture2DReader.cs
+--- a/MonoGame.Framework/Content/ContentReaders/Texture2DReader.cs
++++ b/MonoGame.Framework/Content/ContentReaders/Texture2DReader.cs
+@@ -103,3 +103,16 @@
++#if IOS
++                    // Only plain, single-level RGBA needs no conversion before SetData.
++                    if (existingInstance == null && surfaceFormat == SurfaceFormat.Color &&
++                        levelCount == 1 && reader.sharedResourceCount == 0 &&
++                        width == contentWidth && height == contentHeight &&
++                        (long)width * height * 4 == levelDataSizeInBytes &&
++                        reader.BaseStream is MonoGame.Framework.Utilities.LzxDecoderStream lzx &&
++                        lzx.TryTakeTextureTail(levelDataSizeInBytes, out var pixels))
++                    {
++                        texture.SetData(level, null, pixels.Array, pixels.Offset, pixels.Count);
++                        continue;
++                    }
++#endif
+                     var levelData = ContentManager.ScratchBufferPool.Get(levelDataSizeInBytes);
+                     reader.Read(levelData, 0, levelDataSizeInBytes);
+                     int levelWidth = Math.Max(width >> level, 1);
 diff --git a/MonoGame.Framework/Content/ContentManager.cs b/MonoGame.Framework/Content/ContentManager.cs
 --- a/MonoGame.Framework/Content/ContentManager.cs
 +++ b/MonoGame.Framework/Content/ContentManager.cs
