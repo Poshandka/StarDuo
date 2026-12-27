@@ -202,7 +202,7 @@ public static class ManagedDetours
             OreTextPatched = true;
         if ((owner == "StardewValley.Debris" && method.Name == "updateChunks") ||
             (owner == "StardewValley.GameLocation" && method.Name == "playSound") ||
-            owner is "StardewValley.Audio.SoundsHelper" or "StardewValley.Network.NetAudio" or
+            owner is "SAAT.API.SAATSoundBankWrapper" or "StardewValley.Audio.SoundsHelper" or "StardewValley.Network.NetAudio" or
                 "StardewValley.SoundBankWrapper" or "StardewValley.CueWrapper" or
                 "Microsoft.Xna.Framework.Audio.Cue" or "Microsoft.Xna.Framework.Audio.SoundBank")
             BounceAudioPatched = true;

@@ -82,6 +82,25 @@ internal static class PathChecks
         {
             Game1.sounds = (StardewValley.Audio.SoundsHelper)RuntimeHelpers.GetUninitializedObject(typeof(StardewValley.Audio.SoundsHelper));
             Game1.soundBank = (SoundBankWrapper)RuntimeHelpers.GetUninitializedObject(typeof(SoundBankWrapper));
+            var unknown = (ISoundBank)RuntimeHelpers.GetUninitializedObject(typeof(DummySoundBank));
+            Expect(!gate.KnownBank(null) && !gate.KnownBank(unknown) && gate.KnownBank(Game1.soundBank)
+                && !gate.KnownBank(unknown), "unverified wrapper cannot inherit stock eligibility");
+            if (Environment.GetEnvironmentVariable("STARDUO_TEST_SAAT_DLL") is { Length: > 0 } path)
+            {
+                var type = Assembly.LoadFrom(Path.GetFullPath(path)).GetType("SAAT.API.SAATSoundBankWrapper", true)!;
+                var inner = type.GetField("sdvSoundBankWrapper", Any)!;
+                ISoundBank Wrap(ISoundBank child)
+                {
+                    var wrapper = (ISoundBank)RuntimeHelpers.GetUninitializedObject(type);
+                    inner.SetValue(wrapper, child);
+                    return wrapper;
+                }
+                var wrapper = Wrap(Game1.soundBank);
+                Expect(gate.KnownBank(wrapper) && gate.KnownBank(wrapper) && !gate.KnownBank(Wrap(wrapper))
+                    && !gate.KnownBank(Wrap(unknown)) && gate.KnownBank(wrapper), "audited and nested SAAT banks");
+                Game1.soundBank = wrapper;
+                Console.WriteLine("PASS local SAAT wrapper " + type.Module.ModuleVersionId);
+            }
             DebrisCapacity.BounceAllowed = new DebrisAudio().Allow;
             bool bypass = (Environment.GetEnvironmentVariable("STARDUO_DEBRIS_DISABLE") ?? "").Split(',').Contains("bounce");
             Expect(DebrisCapacity.PlayBounce(map) && DebrisCapacity.PlayBounce(map) == bypass, "host bounce bypass");

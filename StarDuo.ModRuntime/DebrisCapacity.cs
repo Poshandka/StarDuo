@@ -135,7 +135,7 @@ public static class DebrisCapacity
     public enum Skip { CapacityContext, CapacityRule, PartialOrCustomBag, CompatibleStack, SelectorMapOrDensity,
         SelectorDropOrOwner, SelectorPlayer, SelectorChunks, SelectorFarmers, BoundsMapOrDensity, BoundsChunkOrNetwork,
         RestingPatched, RestingDisabled, RestingUnavailable, RestingBounce, RestingMap, RestingNetwork,
-        RestingSpecial, RestingMotion, RestingCoordinates }
+        RestingSpecial, RestingMotion, RestingCoordinates, BounceContext, BounceBank }
     private static readonly int[] skipped = new int[Enum.GetValues<Skip>().Length];
     public static void SkipNative(Skip cause)
     {
