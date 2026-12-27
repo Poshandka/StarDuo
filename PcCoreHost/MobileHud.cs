@@ -613,7 +613,11 @@ internal static class MobileHud
         bool tuner=PcModSettings.IsTuner(menu);
         var chest=menu as ItemGrabMenu;
         if(chest is { essential:true } or { superEssential:true } || (chest!=null&&!chest.showReceivingMenu&&!chest.shippingBin))chest=null;
-        if(!tuner && chest==null && menu is not (GameMenu or QuestLog or ShopMenu or Billboard or LetterViewerMenu or MineElevatorMenu))menu=null;
+        // A mod can be a top-level menu, a child of GameMenu, or a tab.
+        // Keep inventory grids, mirror editing and the shader tuner on their own paths.
+        bool standalone = !tuner && menu is not (GameMenu or ItemGrabMenu or ShopMenu)
+            && ModScrollPage(menu);
+        if(!standalone && !tuner && chest==null && menu is not (GameMenu or QuestLog or ShopMenu or Billboard or LetterViewerMenu or MineElevatorMenu))menu=null;
         var target=menu;
         while(target?.GetChildMenu() is {} child)target=child;
         var viewport=new Rectangle(0,0,Game1.uiViewport.Width,Game1.uiViewport.Height);
@@ -626,7 +630,8 @@ internal static class MobileHud
             if(draggedRing!=null && ReferenceEquals(menu,backdrop) && ReferenceEquals(target,leaf))
                 FinishRingDrag(null);
             draggedRing=null;
-            if(tunerPressed){TunerPointer(finger,ButtonState.Released);tunerPressed=false;}
+            ReleaseModDrag();
+            if(tunerPressed){MenuPointer(finger,ButtonState.Released);tunerPressed=false;}
             backdrop=menu;leaf=target;backdropViewport=viewport;backdropScale=scale;
             generation=generation==int.MaxValue?1:generation+1;gestureMenu=null;
             if(TouchMenu!=menu)TouchMenu=null;}
@@ -661,7 +666,7 @@ internal static class MobileHud
             foreach(var row in shop.forSaleButtons)Include(row);
             foreach(var slot in shop.inventory.inventory)Include(slot);
         }
-        if(target!=menu || tuner)box=viewport;
+        if(target!=menu || tuner || standalone)box=viewport;
         if(viewport.Width<=0||viewport.Height<=0||(!changed&&box==backdropBounds))return;
         backdropBounds=box;
         NativeMenuBounds(Project(box.Left,viewport.Width,scale)/viewport.Width,Project(box.Top,viewport.Height,scale)/viewport.Height,
@@ -745,8 +750,79 @@ internal static class MobileHud
             (!source.Worn || held is Ring) && RingDragSlot(page,origin) is { Valid:true, Item:null })
             leaf.receiveLeftClick(origin.X,origin.Y,true);
     }
+    private static Type? lastPageType;
+    private static bool lastPageScrolls, modDragPressed;
+    private static ModMenuGesture modGesture;
+
+    private static bool ModScrollPage(IClickableMenu? page)
+    {
+        if (page == null || page is ItemGrabMenu or ShopMenu) return false;
+        var type = page.GetType();
+        if (type == lastPageType) return lastPageScrolls;
+        lastPageType = type;
+        lastPageScrolls = false;
+        if (type.Assembly == typeof(IClickableMenu).Assembly ||
+            type.FullName?.StartsWith("FashionSense.Framework.UI.", StringComparison.Ordinal) == true)
+            return false;
+        // Discover a real wheel override only once when the page type changes.
+        var method = type.GetMethod(nameof(IClickableMenu.receiveScrollWheelAction), [typeof(int)]);
+        return lastPageScrolls = method?.DeclaringType is { } owner &&
+            owner.Assembly != typeof(IClickableMenu).Assembly &&
+            method.GetBaseDefinition().DeclaringType == typeof(IClickableMenu);
+    }
+
+    private static bool OnModScrollbar(IClickableMenu page, Point p)
+    {
+        // GMCM 1.16 uses SpaceShared.Table. Only inspect its optional layout
+        // on touch-down. An unknown layout still has ordinary swipe scrolling.
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        var type = page.GetType();
+        if (type.FullName is "GenericModConfigMenu.Framework.ModConfigMenu"
+            or "GenericModConfigMenu.Framework.SpecificModConfigMenu")
+        {
+            try
+            {
+                object? table = type.GetField("Table", flags)?.GetValue(page);
+                object? bar = table?.GetType().GetProperty("Scrollbar", flags)?.GetValue(table);
+                return bar?.GetType().GetProperty("Bounds", flags)?.GetValue(bar) is Rectangle box &&
+                    box.Contains(p);
+            }
+            catch (TargetInvocationException) { return false; }
+        }
+        return type.GetField("scrollBar", flags)?.GetValue(page) is ClickableComponent c
+            && c.visible && c.bounds.Contains(p);
+    }
+
+    private static void ReleaseModDrag()
+    {
+        if (!modDragPressed) return;
+        MenuPointer(finger, ButtonState.Released);
+        modDragPressed = false;
+    }
+
+    private static void ModDrag(IClickableMenu page, Point point)
+    {
+        int steps = modGesture.Drag(point.X, point.Y);
+        if (modGesture.Kind == ModMenuGesture.Mode.Control)
+        {
+            // SpaceShared reads physical mouse state in Update. A direct
+            // leftClickHeld callback alone never engages the thumb.
+            if (!modDragPressed) MenuPointer(origin, ButtonState.Pressed);
+            modDragPressed = true;
+            MenuPointer(point, ButtonState.Pressed, true);
+            return;
+        }
+        for (int i = 0; i < Math.Abs(steps); i++)
+        {
+            if (Game1.activeClickableMenu != backdrop || Page(leaf) != page ||
+                leaf?.GetChildMenu() != null) break;
+            page.receiveScrollWheelAction(Math.Sign(steps) * 120);
+            DirectScrolls++;
+        }
+    }
+
     private static bool tunerPressed;
-    private static void TunerPointer(Point position,ButtonState button,bool movement=false)
+    private static void MenuPointer(Point position,ButtonState button,bool movement=false)
     {
         float scale=Game1.options.uiScale;
         Mouse.QueuePointerInput((int)(position.X*scale),(int)(position.Y*scale),button,movement);
@@ -761,14 +837,14 @@ internal static class MobileHud
         // The tuner polls the physical button between events. Feed one held stream
         // through Stardew's input loop so scrolling and sliders see the same press.
         if(phase=="menu.touch.drag"){
-            if(!tunerPressed){TunerPointer(origin,ButtonState.Pressed);tunerPressed=true;}
-            TunerPointer(point,ButtonState.Pressed,true);
+            if(!tunerPressed){MenuPointer(origin,ButtonState.Pressed);tunerPressed=true;}
+            MenuPointer(point,ButtonState.Pressed,true);
         }else if(phase=="menu.touch.end" || phase=="menu.touch.cancel"){
             if(phase=="menu.touch.end"){
-                TunerPointer(point,ButtonState.Pressed,tunerPressed);
+                MenuPointer(point,ButtonState.Pressed,tunerPressed);
                 if(!tunerPressed)DirectTaps++;
             }
-            if(tunerPressed || phase=="menu.touch.end")TunerPointer(point,ButtonState.Released);
+            if(tunerPressed || phase=="menu.touch.end")MenuPointer(point,ButtonState.Released);
             tunerPressed=false;gestureMenu=null;
         }
     }
@@ -807,13 +883,17 @@ internal static class MobileHud
         if(PcModSettings.IsTuner(leaf)){TouchTuner(phase,p);return;}
         if(phase=="menu.touch.begin"){
             deferredDismiss=0;
+            ReleaseModDrag();
             TouchMenu=backdrop;gestureMenu=leaf;gesturePage=Page(leaf);finger=origin=p;scrollY=p.Y;
+            if (gesturePage != null && ModScrollPage(gesturePage))
+                modGesture.Begin(p.X, p.Y, OnModScrollbar(gesturePage, p));
             draggedRing=null;
             Game1.setMousePosition(p.X,p.Y,true);
             dragging=scrolling=holdingControl=false;return;
         }
-        if(gestureMenu!=leaf||gesturePage!=Page(leaf)){gestureMenu=null;return;}
+        if(gestureMenu!=leaf||gesturePage!=Page(leaf)){ReleaseModDrag();gestureMenu=null;return;}
         if(phase=="menu.touch.cancel"){
+            ReleaseModDrag();
             FinishRingDrag(null);
             if(holdingControl)leaf.releaseLeftClick(finger.X,finger.Y);
             holdingControl=false;gestureMenu=null;return;
@@ -821,6 +901,19 @@ internal static class MobileHud
         finger=p;
         Game1.setMousePosition(p.X,p.Y,true);
         if(phase=="menu.touch.move")return;
+        if (gesturePage != null && ModScrollPage(gesturePage))
+        {
+            if (phase == "menu.touch.drag") { ModDrag(gesturePage, p); return; }
+            gestureMenu = null;
+            if (modGesture.Kind == ModMenuGesture.Mode.Tap)
+            {
+                DirectTaps++;
+                MenuPointer(p, ButtonState.Pressed);
+                MenuPointer(p, ButtonState.Released);
+            }
+            else ReleaseModDrag();
+            return;
+        }
         if(phase=="menu.touch.drag"){
             if(!dragging){
                 dragging=true;

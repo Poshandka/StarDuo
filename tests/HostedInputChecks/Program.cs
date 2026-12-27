@@ -874,6 +874,27 @@ internal static class Program
             Devices.UseTouchOrController(); Tick();
             Check(!Devices.PointerInteracting,"touch");
         });
+        Test("mod scroll consumes drag without tapping a checkbox or slider", () =>
+        {
+            var g = new ModMenuGesture();
+            g.Begin(100, 200, false);
+            Check(g.Kind == ModMenuGesture.Mode.Tap, "stationary");
+            Check(g.Drag(109, 192) == 0 && g.Kind == ModMenuGesture.Mode.Pending, "ignore jitter");
+            Check(g.Drag(102, 137) == 0 && g.Kind == ModMenuGesture.Mode.Scroll, "no short tap");
+            Check(g.Drag(199, 68) == -2 && g.Kind == ModMenuGesture.Mode.Scroll, "retain direction");
+            Check(g.Drag(186, 136) == 1, "reverse scroll");
+        });
+        Test("mod controls retain drag and reset for a new touch", () =>
+        {
+            var g = new ModMenuGesture();
+            g.Begin(20, 20, false);
+            Check(g.Drag(44, 22) == 0 && g.Kind == ModMenuGesture.Mode.Control, "horizontal");
+            Check(g.Drag(41, 133) == 0 && g.Kind == ModMenuGesture.Mode.Control, "stay horizontal");
+            g.Begin(20, 20, true);
+            Check(g.Drag(21, 121) == 0 && g.Kind == ModMenuGesture.Mode.Control, "thumb");
+            g.Begin(20, 20, false);
+            Check(g.Kind == ModMenuGesture.Mode.Tap && g.Drag(20, 148) == 2, "new stream");
+        });
         Test("recording counts contain only events", () =>
         {
             Tap(8); Tick(); Check(Devices.TakeCounts()==default,"off");
