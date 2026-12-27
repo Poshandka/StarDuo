@@ -72,6 +72,8 @@ public sealed class CoreAppDelegate : UIApplicationDelegate
         Microsoft.Xna.Framework.Graphics.HostedWorldBudget.MemoryWarning();
         // UIApplication delivers this on the same main thread as iOS draws.
         Microsoft.Xna.Framework.Graphics.HostedDynamicShader.ReleaseLightingSheets();
+        foreach (var scene in application.ConnectedScenes)
+            if (scene.Delegate is CoreSceneDelegate host) host.NoteStartupMemoryWarning();
     }
     public override void WillTerminate(UIApplication application)=>PcCompanion.Suspend();
 #endif
@@ -103,6 +105,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
     private SharedModFolder? sharedMods;
     private readonly object modLibraryGate = new();
     private ModDiagnostics? diagnostics;
+    internal void NoteStartupMemoryWarning() => diagnostics?.NoteStartupMemoryWarning();
     private StartupLoadingController? loading;
     private bool startupAttempted, startupFailed, recoveryVisible, preparing;
     private readonly Stopwatch startupClock = Stopwatch.StartNew();
@@ -514,6 +517,13 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
             return;
         }
         if (startupAttempted) { ShowRecovery(scene); return; }
+        if (recoveryVisible)
+        {
+            // ShowRecovery hid the launcher window. Reusing its detached controller
+            // leaves the list visible during synchronous SMAPI initialization.
+            loading = new StartupLoadingController();
+            Window!.RootViewController = loading;
+        }
         if (recoveryVisible || safeMode) launcherState = LauncherState.Other;
         startupAttempted = true; recoveryVisible = false;
 #if STARDUO_NATIVE_UI
@@ -677,10 +687,13 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
                 }
                 report["smapiAssembly"] = smapi.FullName;
                 Save("smapi-constructed");
-                loading?.Show("正在加载游戏画面和模组…");
+                loading?.Show(safeMode ? "正在恢复启动，本次不加载用户模组…" :
+                    selected.Length > 0 ? $"正在加载勾选的 {selected.Length} 个模组和内容包…\n请保持游戏在前台" : "正在启动游戏…");
                 loadClock.Restart();
                 core.GetMethod("RunInteractively")!.Invoke(smapiCore, null);
                 Step("smapiRunAndFirstAssets");
+                if (!startupFailed && diagnostics?.Current?.ModsReady == true)
+                    loading?.Show("正在准备游戏画面…");
                 game = core.GetField("Game", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance)?.GetValue(smapiCore) as Game
                     ?? throw new InvalidOperationException("SMAPI 未能启动游戏，具体原因请查看 SMAPI 日志。");
             }

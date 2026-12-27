@@ -10,12 +10,17 @@ public sealed record ModLoadResult(string UniqueID, string State, string Reason,
 }
 public sealed record ModLaunchRecord(int Format, string RunID, DateTime StartedUtc, bool SafeMode,
     bool Healthy, bool ModsReady, string Phase, string CurrentMod, string Error,
-    string[] SelectedIDs, ModLoadResult[] Mods);
+    string[] SelectedIDs, ModLoadResult[] Mods)
+{
+    // Optional so snapshots written before this field was added still work.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool StartupMemoryWarning { get; init; }
+}
 
 /// <summary>Records real loader notifications and an unfinished-start marker.</summary>
 public sealed class ModDiagnostics
 {
-    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
+    private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
     private readonly object gate = new(), ioGate = new();
     private readonly string root, lastFile, pendingFile, requestFile, failureFile;
     private ModLaunchRecord? current;
@@ -128,15 +133,61 @@ public sealed class ModDiagnostics
         Volatile.Write(ref lastFailure, record);
         lock (ioGate)
         {
-            try { AtomicWrite(failureFile, JsonSerializer.Serialize(record, Json)); }
+            try { AtomicWrite(failureFile, JsonSerializer.SerializeToUtf8Bytes(record, Json)); }
             catch (Exception failure) { PersistenceError = failure.Message; }
         }
+    }
+
+    public void NoteStartupMemoryWarning()
+    {
+        lock (gate)
+        {
+            if (current is not { Healthy: false, StartupMemoryWarning: false, Phase: not "failed" } record) return;
+            Volatile.Write(ref current, record with { StartupMemoryWarning = true });
+        }
+        // Never block the memory warning callback on file IO.
+        QueueWrite();
+    }
+
+    public static string InterruptedSummary(ModLaunchRecord? record)
+    {
+        const string unknown = "上次启动中断，原因未确认。";
+        if (record is null || record.Healthy) return unknown;
+        string stage = record.Phase switch
+        {
+            "preparing" => "正在准备游戏和模组",
+            "loading-mods" when record.CurrentMod.Length > 0 => "正在初始化模组",
+            "loading-mods" => "正在加载模组",
+            "waiting-for-title" when record.ModsReady => "正在等待游戏画面",
+            _ => ""
+        };
+        string text = stage.Length == 0 ? unknown : $"上次中断时{stage}，原因未确认。";
+        if (record.SafeMode)
+            text += "\n当时为恢复启动，未加载用户模组。";
+        else if (record.SelectedIDs.Length > 0)
+        {
+            int code = 0, packs = 0, errors = 0;
+            foreach (var mod in record.Mods)
+            {
+                switch (mod.State)
+                {
+                    case "loaded": code++; break;
+                    case "content-pack": packs++; break;
+                    case "failed": case "entry-failed": case "api-failed": errors++; break;
+                }
+            }
+            text += $"\n勾选 {record.SelectedIDs.Length} 项，已加载 {code} 个模组，已注册 {packs} 个内容包。";
+            if (errors > 0) text += $"\n{errors} 项加载或初始化报错，详情见下方。";
+        }
+        if (record.StartupMemoryWarning)
+            text += "\n启动时收到系统内存警告。";
+        return text;
     }
 
     public string FailureSummary()
     {
         if (LastFailure is not { } record) return "";
-        string result = record.Error.Length > 0 ? record.Error : "上次启动中断，具体原因未确认。";
+        string result = record.Error.Length > 0 ? record.Error : InterruptedSummary(record);
         if (record.CurrentMod.Length > 0)
         {
             result += "\n最后正在初始化：" + record.CurrentMod + "（不能单独认定是原因）";
@@ -189,7 +240,7 @@ public sealed class ModDiagnostics
 
     public void RequestRecovery()
     {
-        lock (ioGate) AtomicWrite(requestFile, "{\"withoutUserMods\":true}");
+        lock (ioGate) AtomicWrite(requestFile, System.Text.Encoding.UTF8.GetBytes("{\"withoutUserMods\":true}"));
         Volatile.Write(ref recoveryRequested, true);
     }
 
@@ -219,7 +270,9 @@ public sealed class ModDiagnostics
             if (Current is not { } record) return;
             try
             {
-                string json = JsonSerializer.Serialize(record, Json);
+                // The two atomic files carry the same checkpoint. Encode once, without
+                // building an indented UTF-16 copy on each Mod entry and completion.
+                byte[] json = JsonSerializer.SerializeToUtf8Bytes(record, Json);
                 AtomicWrite(lastFile, json);
                 if (!record.Healthy && !launchSuspended) AtomicWrite(pendingFile, json);
                 else if (File.Exists(pendingFile)) File.Delete(pendingFile);
@@ -229,10 +282,10 @@ public sealed class ModDiagnostics
         }
     }
 
-    private static void AtomicWrite(string path, string text)
+    private static void AtomicWrite(string path, byte[] data)
     {
         string temporary = path + ".writing";
-        File.WriteAllText(temporary, text);
+        File.WriteAllBytes(temporary, data);
         File.Move(temporary, path, overwrite: true);
     }
 

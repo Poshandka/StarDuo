@@ -55,7 +55,7 @@ public sealed class ModRecoveryController : UITableViewController
             : diagnostics.PreviousIncomplete ? "上次启动未完成" : "启动诊断";
         string detail = startupError ?? record?.Error ?? diagnostics.ReadError ?? "";
         if (detail.Length == 0 && diagnostics.PreviousIncomplete)
-            detail = "上次启动中断，未能确认具体原因。";
+            detail = ModDiagnostics.InterruptedSummary(record);
         if (detail.Length == 0 && !diagnostics.PreviousIncomplete) detail = diagnostics.FailureSummary();
         if (record?.CurrentMod is { Length: > 0 } id)
         {

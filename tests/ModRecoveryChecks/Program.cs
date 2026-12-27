@@ -18,6 +18,7 @@ static void Refuse(Action change, string message)
 var work = Directory.CreateTempSubdirectory("mod-recovery-");
 try
 {
+    LaunchInterruptionChecks.Run(work.FullName, Check);
     ExpansionPackages.CheckWarnings(work.FullName, Check);
     ExpansionRepairChecks.Run(work.FullName, Check);
     var library = Path.Combine(work.FullName, "Library");
