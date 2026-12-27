@@ -196,9 +196,22 @@ internal static class MobileHud
     }
 
 
+    private static IClickableMenu? MenuLeaf(IClickableMenu? menu)
+    {
+        while (menu?.GetChildMenu() is { } child) menu = child;
+        return menu;
+    }
+
+    private static bool IsGmcmMenu(Type type) =>
+        type.FullName is "GenericModConfigMenu.Framework.ModConfigMenu"
+            or "GenericModConfigMenu.Framework.SpecificModConfigMenu";
+
     internal static float MenuScale()
     {
         if(Tablet || Game1.activeClickableMenu is not GameMenu menu || IsLandscape()==0)return 1;
+        // GMCM sizes the table and its scissor rectangle against the UI viewport.
+        // Zooming the parent GameMenu would crop the rows and put buttons offscreen.
+        if (menu.GetChildMenu() is { } child && IsGmcmMenu(MenuLeaf(child)!.GetType())) return 1;
         return Math.Clamp(Math.Min(Game1.uiViewport.Width/(float)Math.Max(1,menu.width+48),
             Game1.uiViewport.Height/(float)Math.Max(1,menu.height+112)),1,1.6f);
     }
@@ -618,8 +631,7 @@ internal static class MobileHud
         bool standalone = !tuner && menu is not (GameMenu or ItemGrabMenu or ShopMenu)
             && ModScrollPage(menu);
         if(!standalone && !tuner && chest==null && menu is not (GameMenu or QuestLog or ShopMenu or Billboard or LetterViewerMenu or MineElevatorMenu))menu=null;
-        var target=menu;
-        while(target?.GetChildMenu() is {} child)target=child;
+        var target=MenuLeaf(menu);
         var viewport=new Rectangle(0,0,Game1.uiViewport.Width,Game1.uiViewport.Height);
         SyncChestRegions(chest,viewport,target!=menu);
         float scale=MenuScale();
@@ -777,8 +789,7 @@ internal static class MobileHud
         // on touch-down. An unknown layout still has ordinary swipe scrolling.
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
         var type = page.GetType();
-        if (type.FullName is "GenericModConfigMenu.Framework.ModConfigMenu"
-            or "GenericModConfigMenu.Framework.SpecificModConfigMenu")
+        if (IsGmcmMenu(type))
         {
             try
             {
