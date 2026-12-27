@@ -45,6 +45,14 @@ internal static class LaunchInterruptionChecks
         failed.Fail(new InvalidOperationException("explicit failure"));
         check(Open().FailureSummary().Contains("explicit failure"), "preserve specific errors");
 
+        failed.Notify(ids[0], "loaded", "", "");
+        failed.Notify("", "ready", "", "");
+        failed.MarkHealthy();
+        check(Open().PreviousIncomplete && Open().Previous is { Phase: "failed", Healthy: false },
+            "late SMAPI completion cannot clear a failed launch");
+        failed.Fail(new Exception("secondary exit"));
+        check(Open().Previous!.Error.Contains("explicit failure"), "keep the first fatal error across teardown");
+
         var legacy = Path.Combine(root, "Legacy");
         Directory.CreateDirectory(legacy);
         File.WriteAllText(Path.Combine(legacy, "pending.json"),

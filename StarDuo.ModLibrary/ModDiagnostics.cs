@@ -96,7 +96,9 @@ public sealed partial class ModDiagnostics
     {
         lock (gate)
         {
-            if (current is not { } record) return;
+            if (current is not { Phase: not "failed" } record) return;
+            // Exit can race pending loader callbacks. A fatal record is terminal
+            // until Begin starts another run. Keep its original phase and cause.
             if (state == "update-available")
             {
                 // SMAPI checks in the background. An update is metadata, never a
@@ -207,7 +209,7 @@ public sealed partial class ModDiagnostics
         bool healthy;
         lock (gate)
         {
-            if (current is not { } record) return;
+            if (current is not { Phase: not "failed" } record) return;
             var before = record.Mods.FirstOrDefault(mod => mod.UniqueID.Equals(id, StringComparison.OrdinalIgnoreCase))
                 ?? new ModLoadResult(id, "observed", "", "");
             if (before.LastError == message) return;
@@ -235,7 +237,7 @@ public sealed partial class ModDiagnostics
         while (failure is System.Reflection.TargetInvocationException { InnerException: { } inner }) failure = inner;
         lock (gate)
         {
-            if (current is not { } record) return;
+            if (current is not { Phase: not "failed" } record) return;
             Volatile.Write(ref current, record with { Healthy = false, Phase = "failed", Error = failure.ToString() });
         }
         Persist();

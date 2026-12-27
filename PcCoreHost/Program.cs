@@ -741,7 +741,15 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
                 loadClock.Restart();
                 core.GetMethod("RunInteractively")!.Invoke(smapiCore, null);
                 Step("smapiRunAndFirstAssets");
-                if (!startupFailed && diagnostics?.Current?.ModsReady == true)
+                // HostExitRequested can be raised before RunInteractively unwinds.
+                // Do not attach an incomplete game window or replace the original error.
+                if (startupFailed)
+                {
+                    Save("failed", diagnostics?.Current?.Error);
+                    ShowStartupRecovery(scene);
+                    return;
+                }
+                if (diagnostics?.Current?.ModsReady == true)
                 {
                     SampleLaunch("mods-ready");
                     loading?.Show("正在准备游戏画面…");
@@ -802,7 +810,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
 
     private void ShowStartupRecovery(UIWindowScene scene, string? error = null)
     {
-        if (launcherState is LauncherState.Returning or LauncherState.Settings) return;
+        if (recoveryVisible || launcherState is LauncherState.Returning or LauncherState.Settings) return;
         if (launcherState == LauncherState.Loading && scene.ActivationState == UISceneActivationState.Background)
         {
             InterruptLaunch();
@@ -918,7 +926,15 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
             return;
         }
         // Recovery and failure diagnostics must be on disk even if launch ends here.
-        var json = WriteStatus(snapshot);
+        // A failed optional status write must not escape the scene delegate or
+        // recursively break Save("failed") before recovery can be presented.
+        string json;
+        try { json = WriteStatus(snapshot); }
+        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or JsonException)
+        {
+            Console.Error.WriteLine($"[Stardew status] {failure.GetType().Name}");
+            return;
+        }
         Console.WriteLine(json);
         if (statusView is not null) statusView.Text = json;
     }
