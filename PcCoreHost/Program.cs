@@ -62,6 +62,7 @@ public sealed class CoreAppDelegate : UIApplicationDelegate
 #if STARDUO_NATIVE_UI
     [DllImport("__Internal", EntryPoint="starduo_orientation_mask")]
     private static extern nuint OrientationMask();
+    internal static bool LandscapeOnly => (UIInterfaceOrientationMask)(ulong)OrientationMask() == UIInterfaceOrientationMask.Landscape;
     public override UIInterfaceOrientationMask GetSupportedInterfaceOrientations(UIApplication application,UIWindow? window)
         =>(UIInterfaceOrientationMask)(ulong)OrientationMask();
 #endif
@@ -525,16 +526,58 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
             Window!.RootViewController = loading;
         }
         if (recoveryVisible || safeMode) launcherState = LauncherState.Other;
-        startupAttempted = true; recoveryVisible = false;
+        recoveryVisible = false;
+        bool rotating = false;
 #if STARDUO_NATIVE_UI
+        var before = Window?.Bounds ?? default;
         SetPlayingOrientation(1,Window?.Handle??IntPtr.Zero);
+        rotating = before.Height > before.Width && CoreAppDelegate.LandscapeOnly;
 #endif
         gameStarted = Stopwatch.GetTimestamp();
         if (launcherState == LauncherState.Loading) KeepLoadingVisible();
-        else loading?.Show("正在启动游戏…");
-        Save("game-starting");
+        else
+        {
+            // Recovery and direct launches bypass RequestGame. Keep their native
+            // progress window above the empty game window until its first draw.
+            // Do not opt them into the launcher's checkpoint/resume lifecycle.
+            if (launcherState == LauncherState.Other && Window?.RootViewController is StartupLoadingController)
+            {
+                launcherWindow = Window;
+                launcherWindow.WindowLevel = UIWindowLevel.Normal + 1;
+            }
+            loading?.Show("正在启动游戏…");
+        }
+        StartGameCore(scene, safeMode, resumeSelection, rotating);
+    }
+
+    private async void StartGameCore(UIWindowScene scene, bool safeMode, int? resumeSelection, bool rotating)
+    {
         try
         {
+            // Let UIKit submit the landscape loading page before synchronous SMAPI
+            // work. A denied or delayed rotation must never stall startup.
+            if (rotating && LoadMods && Window?.RootViewController is StartupLoadingController page)
+            {
+                int generation = launchGeneration;
+                var start = Stopwatch.GetTimestamp();
+                do
+                {
+                    await Task.Delay(16);
+                    if (generation != launchGeneration || Window?.RootViewController != page ||
+                        Window.WindowScene != scene || scene.ActivationState == UISceneActivationState.Unattached)
+                        return;
+                    if (scene.ActivationState == UISceneActivationState.Background)
+                    {
+                        InterruptLaunch();
+                        return;
+                    }
+                    if (Window.Bounds.Width > Window.Bounds.Height && page.GetTransitionCoordinator() is null)
+                        break;
+                } while (Stopwatch.GetElapsedTime(start).TotalMilliseconds < 750);
+                report["loadingRotationMs"] = Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds, 2);
+            }
+            startupAttempted = true;
+            Save("game-starting");
             var gameRoot = embeddedGame??Path.Combine(documentRoot, "Game");
             var loadSteps = new Dictionary<string, double>();
             var loadClock = Stopwatch.StartNew();
@@ -737,7 +780,6 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
             Step("hostPresentation");
             Save("game-constructed");
             if (!usesSmapi) game.Run();
-            if (launcherState != LauncherState.Loading) HideLoadingWindow();
             Save("async-game-started");
         }
         catch (Exception ex)
@@ -863,6 +905,8 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
         public override void Draw(GameTime gameTime)
         {
             draws++;
+            if (draws == 1 && owner.launcherState == LauncherState.Other)
+                owner.HideLoadingWindow();
             if (draws == 2 && HostedTimeline.Enabled) RuntimeProfile.StartProbe();
             if (RuntimeProfile.ProbeMilliseconds is double probe && owner.report["corlibProbeMs"] is null)
                 owner.report["corlibProbeMs"] = probe;
