@@ -26,7 +26,7 @@ unzip -o -j "$ipa" 'Payload/PcCoreHost.app/GameRuntime/Stardew Valley.dll' \
 check="$out/bin/DebrisEventChecks/Release/net10.0/DebrisEventChecks.dll"
 "$dotnet_x64" "$check" "$game" "$out/game" --baseline
 "$dotnet_x64" "$check" "$out/game" "$game"
-for path in capacity scan collector position bounds resting tile bag centre count overlay preview capacity,scan,collector,position,bounds,resting,tile,bag,centre,count,overlay,preview
+for path in capacity scan collector position bounds resting tile bag centre count overlay preview bounce capacity,scan,collector,position,bounds,resting,tile,bag,centre,count,overlay,preview,bounce
 do
   STARDUO_DEBRIS_DISABLE="$path" "$dotnet_x64" "$check" "$out/game" "$game" || exit 1
 done
@@ -49,3 +49,15 @@ STARDUO_BENCH_MONSTERS=1 "$dotnet_x64" "$check" "$out/game" "$game"
 ```
 
 这项可选测试预热后各运行 10 万次，输出当前线程每次完整检查的托管分配字节数。桌面 .NET 和设备的执行环境不同，结果只用于核对分配变化。
+
+## 294 的单槽和密集落地声差分
+
+用当前源码生成的游戏程序集跑完整检查。除索引有效和越界的情况，还要看同一物理槽替换内容、清空、多个碎片和中间空洞。`count` 同时关闭更新中的单槽索引优化和快速计数。对照时保留其他开关，比较每步更新和同一显示回调内第 2 步及以后合计用时。
+
+仅关闭重复落地声合并可用 `STARDUO_DEBRIS_DISABLE=bounce`。`debrisSites.bounce` 表示准备阶段插入的调用点数。性能窗口的 `bounceRequests`、`bounceMerged` 分别是落地分支的原始请求数和合并数。`bouncePatched` 表示相关补丁触发兼容回退。`nativeReasons` 里的 `BounceBank` 和 `BounceContext` 分别表示音效库和场景不匹配。用限定区间内的 CueStart 和 CueSubmit 核对请求和实际提交。
+
+可选设置 `STARDUO_TEST_SAAT_DLL` 指向本地已验证的 SAAT.API 1.1.3-unofficial.1-p1xel8ted 程序集，并在测试命令后追加本机游戏运行目录和 smapi-internal 目录。测试会检查原音效库、同对象复用、嵌套包装以及未识别实现的回退。该测试不播放音频。
+
+```sh
+STARDUO_TEST_SAAT_DLL="$saat" "$dotnet_x64" "$check" "$out/game" "$game" "$runtime" "$runtime/smapi-internal"
+```
