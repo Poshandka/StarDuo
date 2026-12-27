@@ -34,6 +34,9 @@ public sealed class ModRecoveryController : UITableViewController
         base.ViewDidLoad();
         TableView.AccessibilityIdentifier = "StarDuoRecovery";
         TableView.RowHeight = UITableView.AutomaticDimension; TableView.EstimatedRowHeight = 90;
+        NavigationItem.RightBarButtonItem = new UIBarButtonItem("导出报告", UIBarButtonItemStyle.Plain,
+            (_, _) => StartupReportController.Open(this, diagnostics, startupError))
+            { AccessibilityIdentifier = "StarDuoRecoveryExport" };
         TableView.Source = new Source(this); Reload();
     }
 

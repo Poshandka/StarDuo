@@ -30,6 +30,7 @@ public sealed class ModLibraryController : UITableViewController
     private UIBarButtonItem? importButton, startButton;
     private UILabel selectionCount = null!;
     private UIButton batchButton = null!;
+    private UIButton? exportButton;
     private bool busy;
     private readonly SemaphoreSlim catalogWork = new(1, 1);
     private bool choosingMods;
@@ -63,7 +64,7 @@ public sealed class ModLibraryController : UITableViewController
         TableView.RowHeight = UITableView.AutomaticDimension;
         TableView.EstimatedRowHeight = 76;
         TableView.KeyboardDismissMode = UIScrollViewKeyboardDismissMode.OnDrag;
-        var header = new UIView(new CGRect(0, 0, TableView.Bounds.Width, 130));
+        var header = new UIView(new CGRect(0, 0, TableView.Bounds.Width, diagnostics is null ? 130 : 174));
         var search = new UISearchBar
         {
             TranslatesAutoresizingMaskIntoConstraints = false,
@@ -126,6 +127,24 @@ public sealed class ModLibraryController : UITableViewController
             selectionCount.TrailingAnchor.ConstraintEqualTo(batchButton.LeadingAnchor, -8),
             selectionCount.CenterYAnchor.ConstraintEqualTo(batchButton.CenterYAnchor)
         ]);
+        if (diagnostics is { } history)
+        {
+            exportButton = UIButton.FromType(UIButtonType.System);
+            exportButton.TranslatesAutoresizingMaskIntoConstraints = false;
+            exportButton.SetTitle("导出启动报告", UIControlState.Normal);
+            exportButton.AccessibilityIdentifier = "StarDuoModExport";
+            exportButton.TouchUpInside += (_, _) =>
+            {
+                search.ResignFirstResponder();
+                StartupReportController.Open(this, history);
+            };
+            header.AddSubview(exportButton);
+            NSLayoutConstraint.ActivateConstraints([
+                exportButton.LeadingAnchor.ConstraintEqualTo(bounds.LeadingAnchor, 16),
+                exportButton.TopAnchor.ConstraintEqualTo(batchButton.BottomAnchor),
+                exportButton.HeightAnchor.ConstraintEqualTo(44)
+            ]);
+        }
         TableView.TableHeaderView = header;
         importButton = new UIBarButtonItem(ImportTitle, UIBarButtonItemStyle.Plain, (_, _) =>
         {
@@ -170,6 +189,7 @@ public sealed class ModLibraryController : UITableViewController
     {
         if (busy || choosingMods || PresentedViewController is not null) return;
         choosingMods = true;
+        if (exportButton is not null) exportButton.Enabled = false;
         startButton!.Enabled = false;
         SetImportStatus(retry ? "正在准备重试…" : "正在等待「文件」返回所选模组…");
         try
@@ -291,6 +311,8 @@ public sealed class ModLibraryController : UITableViewController
 
     private void UpdateEditControls()
     {
+        // A catalog read error must not lock the user out of diagnostics.
+        if (exportButton is not null) exportButton.Enabled = !busy && !choosingMods;
         batchButton.Enabled = CanEdit && rows.Any(entry => !entry.Package.PendingDelete);
         foreach (var cell in TableView.VisibleCells.OfType<ModCell>()) cell.UpdateEditability();
         foreach (var detail in TableView.VisibleCells.OfType<ModDetailsRow>()) detail.UpdateEditability(CanEdit);

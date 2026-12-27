@@ -15,10 +15,14 @@ public sealed record ModLaunchRecord(int Format, string RunID, DateTime StartedU
     // Optional so snapshots written before this field was added still work.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool StartupMemoryWarning { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LaunchEnvironment? EnvironmentInfo { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LaunchSample[]? Samples { get; init; }
 }
 
 /// <summary>Records real loader notifications and an unfinished-start marker.</summary>
-public sealed class ModDiagnostics
+public sealed partial class ModDiagnostics
 {
     private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
     private readonly object gate = new(), ioGate = new();
@@ -63,7 +67,7 @@ public sealed class ModDiagnostics
         catch (Exception failure) { ReadError ??= failure.Message; }
     }
 
-    public void Begin(IEnumerable<string> selectedIDs, bool safeMode)
+    public void Begin(IEnumerable<string> selectedIDs, bool safeMode, LaunchEnvironment? environment = null)
     {
         if (PreviousIncomplete && Previous is { } previous) ArchiveFailure(previous);
         lock (ioGate)
@@ -71,7 +75,7 @@ public sealed class ModDiagnostics
             launchSuspended = false;
             lock (gate)
                 Volatile.Write(ref current, new(1, Guid.NewGuid().ToString("N"), DateTime.UtcNow, safeMode,
-                    false, false, "preparing", "", "", selectedIDs.ToArray(), Array.Empty<ModLoadResult>()));
+                    false, false, "preparing", "", "", selectedIDs.ToArray(), Array.Empty<ModLoadResult>()) { EnvironmentInfo = environment });
             Persist();
         }
         CancelRecoveryRequest(); // Consume the user's one-launch request only after recording this attempt.

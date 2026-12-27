@@ -61,7 +61,7 @@ internal sealed class PerformanceRecorder
     private static extern void NativeSlotWork(int enabled, out int misses, out long microseconds);
 
     [DllImport("__Internal",EntryPoint="starduo_resident_bytes")]
-    private static extern long ResidentBytes();
+    internal static extern long ResidentBytes();
 
     private sealed class Window
     {

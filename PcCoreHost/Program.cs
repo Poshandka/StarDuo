@@ -441,7 +441,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
             if (generation != launchGeneration) return;
             if (!Maintenance)
             {
-                if (diagnostics!.Current is null) diagnostics.Begin([], false);
+                if (diagnostics!.Current is null) diagnostics.Begin([], false, LaunchInfo());
                 diagnostics.Fail(error);
             }
             Save("failed", error.ToString()); ShowStartupRecovery(scene, error: error.Message);
@@ -594,7 +594,11 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
             catch (Exception catalogError) when (safeMode) { report["modCatalogError"] = catalogError.Message; }
             var selected = usesSmapi ? modLibrary?.GetStates().Where(state => state.Package.Enabled && !state.Package.PendingDelete)
                 .Select(state => state.Package.UniqueID).ToArray() ?? [] : [];
-            if (!Maintenance) diagnostics!.Begin(selected, safeMode);
+            if (!Maintenance)
+            {
+                diagnostics!.Begin(selected, safeMode, LaunchInfo());
+                SampleLaunch("before-activation");
+            }
             LaunchSettings.SelectRecovery(safeMode);
             report["recoveryMode"] = safeMode;
             if (usesSmapi && !safeMode) modLibrary?.ApplyBeforeGameStart();
@@ -673,6 +677,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
 #endif
             report["gameAssembly"] = gameAssembly.FullName;
             report["frameworkAssembly"] = typeof(Game).Assembly.FullName;
+            SampleLaunch("game-assembly-loaded", gameAssembly);
             Save("game-assembly-loaded");
 
             var program = gameAssembly.GetType("StardewValley.Program", throwOnError: true)!;
@@ -729,6 +734,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
                     }));
                 }
                 report["smapiAssembly"] = smapi.FullName;
+                SampleLaunch("smapi-constructed", smapi);
                 Save("smapi-constructed");
                 loading?.Show(safeMode ? "正在恢复启动，本次不加载用户模组…" :
                     selected.Length > 0 ? $"正在加载勾选的 {selected.Length} 个模组和内容包…\n请保持游戏在前台" : "正在启动游戏…");
@@ -736,7 +742,10 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
                 core.GetMethod("RunInteractively")!.Invoke(smapiCore, null);
                 Step("smapiRunAndFirstAssets");
                 if (!startupFailed && diagnostics?.Current?.ModsReady == true)
+                {
+                    SampleLaunch("mods-ready");
                     loading?.Show("正在准备游戏画面…");
+                }
                 game = core.GetField("Game", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance)?.GetValue(smapiCore) as Game
                     ?? throw new InvalidOperationException("SMAPI 未能启动游戏，具体原因请查看 SMAPI 日志。");
             }
@@ -837,8 +846,57 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
     private static extern int NativeLz4Decompress(IntPtr environment, IntPtr type, IntPtr source, [Out] byte[] destination, int size, int capacity);
 #endif
 
+    // Only the shared product model (e.g. iPhone14,8), never the user-assigned
+    // name, serial number or vendor identifier.
+    [DllImport("/usr/lib/libSystem.dylib", EntryPoint = "sysctlbyname")]
+    private static extern unsafe int ReadModel(string name, byte* result, ref nuint length, IntPtr value, nuint size);
+
+    private static unsafe string DeviceClass()
+    {
+        if (Environment.GetEnvironmentVariable("SIMULATOR_MODEL_IDENTIFIER") is { Length: > 0 } simulated)
+            return "Simulator " + simulated;
+        try
+        {
+            byte* bytes = stackalloc byte[64];
+            nuint length = 64;
+            if (ReadModel("hw.machine", bytes, ref length, IntPtr.Zero, 0) == 0 && length > 1 && length <= 64)
+                return System.Text.Encoding.ASCII.GetString(bytes, (int)length - 1);
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { }
+        return "";
+    }
+
+    private static LaunchEnvironment? LaunchInfo()
+    {
+        try
+        {
+            string Value(string key) => NSBundle.MainBundle.ObjectForInfoDictionary(key)?.ToString() ?? "";
+            return new(Value("CFBundleShortVersionString"), Value("CFBundleVersion"),
+                UIDevice.CurrentDevice.SystemVersion, RuntimeProfile.Strategy, RuntimeProfile.Name, LoadMods) { Hardware = DeviceClass() };
+        }
+        catch { return null; } // Diagnostics must never prevent launch.
+    }
+
+    private void SampleLaunch(string stage, Assembly? assembly = null)
+    {
+        if (diagnostics?.Current is not { Healthy: false, Phase: not "failed" }) return;
+        try
+        {
+            long resident = -1;
+#if STARDUO_NATIVE_UI
+            resident = PerformanceRecorder.ResidentBytes();
+#endif
+            diagnostics.NoteLaunchSample(new(stage, startupClock.ElapsedMilliseconds,
+                resident > 0 ? resident / (1024 * 1024) : null, NSProcessInfo.ProcessInfo.ThermalState.ToString())
+                { AssemblyVersion = assembly?.GetName().Version?.ToString() });
+        }
+        catch { } // Optional metadata, including on older native hosts.
+    }
+
     private void Save(string stage, string? error = null, bool compact = false)
     {
+        if (stage is "game-constructed" or "async-game-started")
+            SampleLaunch(stage);
         if (stage != "drawing" && stage != (report.GetValueOrDefault("stage") as string))
             startupPhases.Add(new { stage, milliseconds = Math.Round(startupClock.Elapsed.TotalMilliseconds, 2) });
         report["startupPhases"] = startupPhases;
@@ -905,6 +963,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
         public override void Draw(GameTime gameTime)
         {
             draws++;
+            if (draws == 1) owner.SampleLaunch("first-draw");
             if (draws == 1 && owner.launcherState == LauncherState.Other)
                 owner.HideLoadingWindow();
             if (draws == 2 && HostedTimeline.Enabled) RuntimeProfile.StartProbe();
