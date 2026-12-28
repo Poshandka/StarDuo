@@ -606,16 +606,38 @@ diff --git a/src/SMAPI/Framework/ModLoading/AssemblyLoader.cs b/src/SMAPI/Framew
  
              // detect broken assembly reference
              foreach (AssemblyNameReference reference in assembly.Definition.MainModule.AssemblyReferences)
-@@ -170,6 +205,8 @@
+@@ -161,3 +196,4 @@
+             // load assembly
++            byte[] resolverImage = assembly.ResolverImage;
+             if (changed)
+             {
+@@ -170,6 +206,9 @@
                  assembly.Definition.Write(outAssemblyStream, new WriterParameters { WriteSymbols = true, SymbolStream = outSymbolStream, SymbolWriterProvider = this.SymbolWriterProvider });
                  byte[] bytes = outAssemblyStream.ToArray();
                  lastAssembly = Assembly.Load(bytes, outSymbolStream.ToArray());
++                resolverImage = bytes;
 +                if (paths != null)
 +                    HostedModPaths.Register(lastAssembly, assembly.File.FullName);
              }
              else
              {
-@@ -286,6 +323,9 @@
+@@ -181,3 +220,5 @@
+             // track loaded assembly for definition resolution
+-            this.AssemblyDefinitionResolver.Add(assembly.Definition);
++            this.AssemblyDefinitionResolver.Add(HostedAssemblyReference.Enabled
++                ? HostedAssemblyReference.ForResolver(assembly.Definition, resolverImage, this.AssemblyDefinitionResolver, this.Disposables)
++                : assembly.Definition);
+         }
+@@ -267,6 +308,7 @@
+         // read assembly
+         AssemblyDefinition assembly;
++        byte[] assemblyBytes;
+         try
+         {
+-            byte[] assemblyBytes = File.ReadAllBytes(file.FullName);
++            assemblyBytes = File.ReadAllBytes(file.FullName);
+             Stream readStream = this.TrackForDisposal(new MemoryStream(assemblyBytes));
+@@ -286,6 +328,9 @@
                  readStream.Position = 0;
                  assembly = this.TrackForDisposal(AssemblyDefinition.ReadAssembly(readStream, new ReaderParameters(ReadingMode.Immediate) { AssemblyResolver = assemblyResolver, InMemory = true }));
              }
@@ -625,7 +647,12 @@ diff --git a/src/SMAPI/Framework/ModLoading/AssemblyLoader.cs b/src/SMAPI/Framew
          }
          finally
          {
-@@ -320,10 +360,11 @@
+@@ -312,3 +357,3 @@
+         // yield assembly
+-        yield return new AssemblyParseResult(file, assembly, AssemblyLoadStatus.Okay);
++        yield return new AssemblyParseResult(file, assembly, AssemblyLoadStatus.Okay) { ResolverImage = assemblyBytes };
+     }
+@@ -320,10 +365,11 @@
      /// <param name="mod">The mod for which the assembly is being loaded.</param>
      /// <param name="assembly">The assembly to rewrite.</param>
      /// <param name="loggedMessages">The messages that have already been logged for this mod.</param>
@@ -638,7 +665,7 @@ diff --git a/src/SMAPI/Framework/ModLoading/AssemblyLoader.cs b/src/SMAPI/Framew
      {
          ModuleDefinition module = assembly.MainModule;
          string filename = $"{assembly.Name.Name}.dll";
-@@ -396,6 +437,7 @@
+@@ -396,6 +442,7 @@
 -                bool rewritten = false;
 +                bool rewritten = paths?.BeforeValidation(instruction) ?? false;
                  foreach (IInstructionHandler handler in handlers)
@@ -647,6 +674,16 @@ diff --git a/src/SMAPI/Framework/ModLoading/AssemblyLoader.cs b/src/SMAPI/Framew
                  return rewritten;
              }
          );
+diff --git a/src/SMAPI/Framework/ModLoading/AssemblyParseResult.cs b/src/SMAPI/Framework/ModLoading/AssemblyParseResult.cs
+--- a/src/SMAPI/Framework/ModLoading/AssemblyParseResult.cs
++++ b/src/SMAPI/Framework/ModLoading/AssemblyParseResult.cs
+@@ -14,3 +14,6 @@
+     /// <summary>The original assembly file.</summary>
+     public readonly FileInfo File;
++
++    /// <summary>Input bytes for iOS resolver lookups when the runtime used the unmodified DLL.</summary>
++    internal byte[] ResolverImage { get; init; } = Array.Empty<byte>();
+
 diff --git a/src/SMAPI/Framework/SModHooks.cs b/src/SMAPI/Framework/SModHooks.cs
 --- a/src/SMAPI/Framework/SModHooks.cs
 +++ b/src/SMAPI/Framework/SModHooks.cs
