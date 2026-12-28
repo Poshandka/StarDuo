@@ -77,25 +77,6 @@ struct PcLauncherLayout<Header: View, Rows: View>: View {
     }
 }
 
-struct PcPhonePerformancePreset: View {
-    @AppStorage("Stardew.Phone1080p") private var enabled = false
-
-    var body: some View {
-        Section {
-            Picker("游戏渲染", selection: $enabled) {
-                Text("原分辨率").tag(false).accessibilityIdentifier("performance.native")
-                Text("流畅").tag(true).accessibilityIdentifier("performance.smooth")
-            }
-            .pickerStyle(.segmented)
-            .accessibilityIdentifier("performance.phoneResolution")
-        } header: {
-            Text("游戏渲染")
-        } footer: {
-            Text("流畅档按屏幕比例渲染，最高 1920 × 1080。选择会保存在本机，下次进入游戏时生效。")
-        }
-    }
-}
-
 struct PcModStartupToggle: View {
     @AppStorage("StarDuo.LoadMods") private var enabled = false
     var body: some View {

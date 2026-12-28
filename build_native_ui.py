@@ -327,21 +327,16 @@ launcher = launcher[:begin] + launcher[end:]
 begin = launcher.index('        .sheet(isPresented: $showResidents) {')
 end = launcher.index('        .sheet(isPresented: $showControllerTest)', begin)
 launcher = launcher[:begin] + launcher[end:]
+# Keep the existing runtime preferences and diagnostics. Only remove the
+# standalone performance sheet from the StarDuo launcher.
+for line in (
+    '    @State private var showPerformance=false',
+    '                        Button{showPerformance=true}label:{Label(dm_save_sync_text("Performance settings"),systemImage:"waveform.path.ecg")}',
+    '        .sheet(isPresented:$showPerformance){PerformanceSettings()}',
+):
+    launcher = replace_once(launcher, line + "\n", "")
 launcher_copy = out/'Launcher.swift'
 launcher_copy.write_text(launcher.replace("dm_save_sync_text(", "saveSettingsText(").replace("companionText(", "settingsText("))
-performance = (SOURCE/'dm/ios/Sources/PerformanceSettings.swift').read_text()
-performance = replace_once(performance, 'import VideoToolbox\n', '')
-performance = replace_once(performance, '    @AppStorage("DmMotionSmoothing") private var smoothing=false\n', '')
-begin = performance.index('    private var smoothingSupported:')
-end = performance.index('    var body:', begin)
-performance = performance[:begin] + performance[end:]
-begin = performance.index('                Section {\n                    Toggle(dm_save_sync_text("Smooth 30 fps motion")')
-end = performance.index('                Section {\n                    Toggle(dm_save_sync_text("Record a 30-minute performance session")', begin)
-performance = performance[:begin] + performance[end:]
-performance = replace_once(performance, '            Form {', '''            Form {
-                if UIDevice.current.userInterfaceIdiom == .phone { PcPhonePerformancePreset() }''')
-performance_copy = out/'PerformanceSettings.swift'
-performance_copy.write_text(performance.replace("dm_save_sync_text(", "saveSettingsText("))
 save_center = SOURCE/'dm/ios/Sources/CloudSaves.swift'
 save_text = save_center.read_text()
 for before, after in {
@@ -365,7 +360,7 @@ for before, after in {
 save_center_copy = out/'CloudSaves.swift'
 save_center_copy.write_text(save_text)
 swift = [save_center_copy if source == save_center else source for source in swift]
-swift += [launcher_copy, performance_copy, ROOT/'NativeUI/LauncherSupport.swift', ROOT/'NativeUI/FarmImport.swift', ROOT/'NativeUI/RemoteDisplay.swift', ROOT/'NativeUI/ControllerMapping.swift', ROOT/'NativeUI/KeyboardMapping.swift']
+swift += [launcher_copy, ROOT/'NativeUI/LauncherSupport.swift', ROOT/'NativeUI/FarmImport.swift', ROOT/'NativeUI/RemoteDisplay.swift', ROOT/'NativeUI/ControllerMapping.swift', ROOT/'NativeUI/KeyboardMapping.swift']
 remote_source=SOURCE/'dm/ios/Sources/StardewRemoteScreen.swift'
 remote_text=adapt_remote_ui.remote_controller(remote_source.read_text())
 remote_text=replace_once(remote_text, 'if status.text("role") != "client" { status.remote.browse(); status.refresh() }',
