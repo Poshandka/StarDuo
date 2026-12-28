@@ -113,7 +113,7 @@ public sealed partial class ModDiagnostics
             {
                 "preparing" => "准备游戏与模组", "loading-mods" => "加载模组",
                 "waiting-for-title" => "等待游戏画面", "failed" => "启动失败",
-                "ready" when record.Healthy => "已进入游戏画面", _ => "未知"
+                "ready" when record.Healthy => "已进入游戏画面（只确认启动，创建角色另记）", _ => "未知"
             };
             Line($"最后阶段  {phase} · 加载器就绪信号{(record.ModsReady ? "已收到" : "未记录")}");
             if (record.Error.Length > 0) Line("启动异常  " + ErrorClue(record.Error));

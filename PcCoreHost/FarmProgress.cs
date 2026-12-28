@@ -6,7 +6,9 @@ public sealed partial class CoreSceneDelegate
 {
     private UIWindow? farmOverlay;
     private bool firstSave, loadingMap;
-    private int farmDraws;
+    private int farmDraws, visibleFarmDraws;
+    private long overlaySince;
+    private bool skipIntro;
 
     [DllImport("__Internal", EntryPoint = "os_proc_available_memory")]
     private static extern nuint FarmAvailableBytes();
@@ -32,7 +34,8 @@ public sealed partial class CoreSceneDelegate
             if (step is "confirm" or "intro")
             {
                 firstSave = loadingMap = false;
-                farmDraws = 0;
+                skipIntro = step == "confirm";
+                farmDraws = visibleFarmDraws = 0;
             }
             if (step == "maps") loadingMap = true;
             string? label = step switch
@@ -49,6 +52,7 @@ public sealed partial class CoreSceneDelegate
                 WindowLevel = UIWindowLevel.Alert - 1, UserInteractionEnabled = false,
                 RootViewController = new StartupLoadingController()
             };
+            overlaySince = Environment.TickCount64;
             farmOverlay.Hidden = false;
             ((StartupLoadingController)farmOverlay.RootViewController!).Show(label);
         }
@@ -65,21 +69,37 @@ public sealed partial class CoreSceneDelegate
 
     private void ObserveFarmDraw()
     {
-        HideFarmOverlay();
 #if PRECOMPILED_PC_CORE
-        if (diagnostics?.CreatingFarm != true) return;
-        if (loadingMap && ++farmDraws > 2 && StardewValley.Game1.activeClickableMenu is StardewValley.Menus.TitleMenu &&
-            StardewValley.Game1.currentMinigame == null && !StardewValley.Game1.fadeToBlack)
+        if (diagnostics?.CreatingFarm == true)
         {
-            ObserveFarm("title");
-            return;
+            var menu = StardewValley.Game1.activeClickableMenu;
+            bool playingIntro = StardewValley.Game1.currentMinigame != null;
+            bool saving = menu is StardewValley.Menus.SaveGameMenu;
+            bool saved = Volatile.Read(ref firstSave);
+            if (loadingMap && ++farmDraws > 2 && menu is StardewValley.Menus.TitleMenu &&
+                !playingIntro && !StardewValley.Game1.fadeToBlack)
+                ObserveFarm("title");
+            else
+            {
+                // First NewDay starts before the save, and the location exists
+                // while the game can still be drawing a solid black transition.
+                bool clear = MobileWorld.Ready && !playingIntro && !saving &&
+                    StardewValley.Game1.locationRequest == null &&
+                    !StardewValley.Game1.fadeToBlack && StardewValley.Game1.fadeToBlackAlpha <= .01f &&
+                    (saved || (!skipIntro && loadingMap && !StardewValley.Game1.saveOnNewDay));
+                visibleFarmDraws = clear ? visibleFarmDraws + 1 : 0;
+                if (visibleFarmDraws >= 3)
+                    ObserveFarm("world");
+                // Never cover an interactive Mod menu, cutscene, background
+                // transition or error. Keep the spinner through the black frame
+                // between map creation and the synchronous first-day tick.
+                else if (farmOverlay != null && skipIntro && !playingIntro && (menu == null || saving)
+                    && !clear && Environment.TickCount64 - overlaySince < 120_000
+                    && UIApplication.SharedApplication.ApplicationState == UIApplicationState.Active)
+                    return;
+            }
         }
-        if ((loadingMap || Volatile.Read(ref firstSave)) && MobileWorld.Ready &&
-            StardewValley.Game1.currentMinigame == null && !StardewValley.Game1.fadeToBlack &&
-            StardewValley.Game1.locationRequest == null &&
-            StardewValley.Game1.activeClickableMenu is not StardewValley.Menus.SaveGameMenu &&
-            (Volatile.Read(ref firstSave) || !StardewValley.Game1.saveOnNewDay))
-            ObserveFarm("world");
 #endif
+        HideFarmOverlay();
     }
 }
