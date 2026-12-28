@@ -30,6 +30,25 @@ internal static class MobileCamera
         return HostedWorldBudget.Fit(width, height, preferredTier == -1 ? HostedWorldBudget.Tier : preferredTier);
     }
 
+    // Keep the stock allocation/assignment lifecycle, but avoid a temporary
+    // full-size world (and a second set of shader targets) on same-size events.
+    public static RenderTarget2D CreateWorldTarget(GraphicsDevice device,int width,int height,bool mipMap,
+        SurfaceFormat format,DepthFormat depth,int samples,RenderTargetUsage usage)
+    {
+        if(installed && preferredTier!=-2 && !mipMap && format==SurfaceFormat.Color && depth==DepthFormat.None &&
+            samples==0 && usage==RenderTargetUsage.PreserveContents && MobileWorld.Ready &&
+            Game1.game1 is { takingMapScreenshot:false, screen:{IsDisposed:false,IsContentLost:false} old } &&
+            GameRunner.instance.gameInstances.Count==1 && device==old.GraphicsDevice &&
+            width==old.Width && height==old.Height &&
+            WorldTargetPlan.CanCarryTarget(width,height,old.ActualWidth,old.ActualHeight,TargetSize(width,height),HostedWorldBudget.Holding))
+        {
+            var next=new RenderTarget2D(device,old.ActualWidth,old.ActualHeight,mipMap,format,depth,samples,usage);
+            next.SetHostedWorldSize(width,height);
+            return next;
+        }
+        return new RenderTarget2D(device,width,height,mipMap,format,depth,samples,usage);
+    }
+
     private static void ApplyWorldBudget()
     {
         if(!installed || Game1.game1 is not { takingMapScreenshot:false } game || GameRunner.instance.gameInstances.Count!=1 ||

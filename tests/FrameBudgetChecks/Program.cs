@@ -942,10 +942,18 @@ internal static class Program
                 Check(HostedWorldBudget.Configure("original")==-3 && HostedWorldBudget.Fit(800,600,-3)==new Point(800,600),"native");
                 foreach (var name in new[] { "auto","unrecognized",null })
                     Check(HostedWorldBudget.Configure(name)==-1 && HostedWorldBudget.Automatic && !HostedWorldBudget.FullHdMinimum,"adaptive selection");
+                HostedWorldBudget.SetGeometry(3227,2224,1567,1080);
+                Point same=HostedWorldBudget.Fit(3227,2224,2);
+                Check(WorldTargetPlan.CanCarryTarget(3227,2224,1567,1080,same,false),"unchanged menu resize");
+                Check(!WorldTargetPlan.CanCarryTarget(2224,3227,1567,1080,same,false),"rotation");
+                Check(!WorldTargetPlan.CanCarryTarget(3227,2224,3227,2224,same,false),"unconfirmed buffer");
+                Check(!WorldTargetPlan.CanCarryTarget(3227,2224,1567,1080,HostedWorldBudget.Fit(3227,2224,1),false),"tier change");
                 PublishGeometry(2400,1800);
                 foreach (int tier in new[]{1,0})
                 {
                     Check(HostedWorldBudget.Request(false) && HostedWorldBudget.Tier==tier && HostedWorldBudget.Pending,"single step");
+                    Check(!WorldTargetPlan.CanCarryTarget(2400,1800,HostedWorldBudget.PixelWidth,HostedWorldBudget.PixelHeight,
+                        new Point(HostedWorldBudget.PixelWidth,HostedWorldBudget.PixelHeight),HostedWorldBudget.Holding),"pending tier retained");
                     PublishGeometry(2400,1800);
                     Check(!HostedWorldBudget.Pending && HostedWorldBudget.Holding && !HostedWorldBudget.Request(true),"confirmed hold");
                     HostedWorldBudget.Elapse(2); HostedWorldBudget.Elapse(2);

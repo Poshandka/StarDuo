@@ -10,6 +10,7 @@
     <Using Include="System" />
     <Compile Include="../../StarDuo.ModRuntime/MenuText.cs" />
     <Compile Include="../../PcCoreHost/TransferPreview.cs" />
+    <Compile Include="../../PcCoreHost/WorldTargetPlan.cs" />
     <Compile Include="../../PcCoreHost/ForegroundWindow.cs" />
     <Compile Include="../../PcCoreHost/ImageCompletion.cs" />
     <Compile Include="../../packaging/monogame/HostedTimeline.cs" />

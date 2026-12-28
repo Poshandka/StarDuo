@@ -219,7 +219,30 @@ internal static class MobileHud
         var operand=typeof(T).GetField("operand")!;
         var world=typeof(Game1).GetField(nameof(Game1.viewport))!;
         var ui=typeof(Game1).GetField(nameof(Game1.uiViewport))!;
-        foreach(var instruction in instructions){
+        var body=instructions.ToArray();
+        var opcode=typeof(T).GetField("opcode")!;
+        var factory=typeof(MobileCamera).GetMethod(nameof(MobileCamera.CreateWorldTarget))!;
+        var ctor=typeof(RenderTarget2D).GetConstructor(factory.GetParameters().Select(p=>p.ParameterType).ToArray());
+        // Match only the original @Game1.screen initializer. Keep HUD, other
+        // render targets and unknown/ambiguous IL untouched.
+        int match=-1;
+        for(int i=0;ctor!=null && i+4<body.Length;i++)
+        {
+            if(!Equals(opcode.GetValue(body[i]),OpCodes.Newobj) || !Equals(operand.GetValue(body[i]),ctor) ||
+                !Equals(opcode.GetValue(body[i+1]),OpCodes.Dup) ||
+                !Equals(operand.GetValue(body[i+2]),"@Game1.screen") ||
+                operand.GetValue(body[i+3]) is not MethodInfo {Name:"set_Name"} ||
+                operand.GetValue(body[i+4]) is not MethodInfo {Name:"set_screen"} setter ||
+                setter.DeclaringType!=typeof(Game1))continue;
+            if(match>=0){match=-1;break;}
+            match=i;
+        }
+        if(match>=0)
+        {
+            opcode.SetValue(body[match],OpCodes.Call);
+            operand.SetValue(body[match],factory);
+        }
+        foreach(var instruction in body){
             if(Equals(operand.GetValue(instruction),world))operand.SetValue(instruction,ui);
             yield return instruction;
         }
