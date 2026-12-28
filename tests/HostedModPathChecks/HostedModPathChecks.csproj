@@ -10,6 +10,7 @@
     <PackageReference Include="Mono.Cecil" Version="0.11.6" />
     <Compile Include="../../packaging/smapi/HostedModPaths.cs" Link="HostedModPaths.cs" />
     <Compile Include="../../packaging/smapi/HostedAssemblyReference.cs" Link="HostedAssemblyReference.cs" />
+    <Compile Include="../../packaging/smapi/HostedReferenceNames.cs" Link="HostedReferenceNames.cs" />
     <Compile Include="../../packaging/smapi/TitleSheetReuse.cs" Link="TitleSheetReuse.cs" />
     <Compile Include="../../packaging/smapi/HostedMovePreview.cs" Link="HostedMovePreview.cs" />
     <Compile Include="../../packaging/smapi/OasisGround.cs" Link="OasisGround.cs" />
