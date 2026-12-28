@@ -115,8 +115,10 @@ public sealed class StartupReportController : UIViewController
             if (sheet.PopoverPresentationController is { } popover) popover.SourceItem = share;
             sheet.CompletionWithItemsHandler = (_, _, _, error) => done.TrySetResult(error is null);
             PresentViewController(sheet, true, null);
-            // The destination can read the file until the system reports completion or cancellation.
-            if (sheet.PresentingViewController is null || !await done.Task) ShowShareError();
+            // UIKit may defer presentation. PresentingViewController can still
+            // be null here for a successful share, including after relaunch.
+            // Both completion and cancellation release the URL via the handler.
+            if (!await done.Task) ShowShareError();
         }
         catch { ShowShareError(); }
         finally
