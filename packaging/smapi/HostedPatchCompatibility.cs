@@ -471,9 +471,35 @@ public static class HostedPatchCompatibility
         return true;
     }
 
-    public static bool NeedsHostMarkers() => Context.IsMainPlayer &&
-        (Context.IsMultiplayer || Game1.activeClickableMenu is not null ||
-         AppContext.GetData("Stardew.CompanionMapVisible") is not Func<bool> visible || visible());
+    public static bool NeedsHostMarkers()
+    {
+        if (!Context.IsMainPlayer) return false;
+        if (Context.IsMultiplayer ||
+            AppContext.GetData("Stardew.CompanionMapVisible") is not Func<bool> visible || visible()) return true;
+
+        // The original UpdateMarkers also checks IsModMapOpen. This is only
+        // the extra host force-refresh, not the minimap or broadcast gate.
+        var menu = Game1.activeClickableMenu;
+        if (menu == null) return false;
+        if (menu.GetType() == typeof(StardewValley.Menus.GameMenu))
+        {
+            var game = (StardewValley.Menus.GameMenu)menu;
+            if (game.currentTab == StardewValley.Menus.GameMenu.mapTab ||
+                (uint)game.currentTab >= (uint)game.pages.Count) return true;
+            var child = game.GetChildMenu();
+            while (child != null)
+            {
+                if (child.GetType().FullName is not ("GenericModConfigMenu.Framework.ModConfigMenu"
+                    or "GenericModConfigMenu.Framework.SpecificModConfigMenu")) return true;
+                child = child.GetChildMenu();
+            }
+            var page = game.pages[game.currentTab];
+            // A custom tab may use the markers even if its index isn't mapTab.
+            return page == null || page.GetType().Assembly != typeof(Game1).Assembly ||
+                page is StardewValley.Menus.MapPage;
+        }
+        return menu.GetType() != typeof(StardewValley.Menus.DialogueBox) || menu.GetChildMenu() != null;
+    }
 
     private static void SizeUnboxedDialogue(ModuleDefinition module)
     {
