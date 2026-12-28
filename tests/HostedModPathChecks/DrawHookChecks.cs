@@ -3,6 +3,8 @@ using Microsoft.Xna.Framework.Graphics;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 using StarDuo.ModRuntime;
+using StardewModdingAPI.Framework.ModLoading;
+using Observer = ContentPatcherAnimations.Patches.SpriteBatchPatcher;
 using SDVRadiance;
 using System.Runtime.CompilerServices;
 using MethodInfo = System.Reflection.MethodInfo;
@@ -41,7 +43,7 @@ internal static class DrawHookChecks
         foreach (bool vector in tile ? new[] { false } : forward ? new[] { true, false } : new[] { false, true })
         {
             TypeReference[] args = tile ? [tileType!, offset!, value] :
-                [texture, vec, value, value, value, vec, vector ? vec : value, value, value];
+                [texture, vec, m.ImportReference(typeof(Rectangle?)), value, value, vec, vector ? vec : value, value, value];
             if (destination)
             {
                 args = [texture, m.ImportReference(typeof(Rectangle)), m.ImportReference(typeof(Rectangle?)),
@@ -94,10 +96,11 @@ internal static class DrawHookChecks
         return Assembly.Load(stream.ToArray()).GetType(owner.FullName)!;
     }
 
-    private static bool Patched(MethodInfo method, object? first, float? scale = null)
+    private static bool Patched(MethodInfo method, object? first, float? scale = null, Rectangle? area = null)
     {
         var args = new object?[method.GetParameters().Length];
         args[0] = first;
+        if (area.HasValue) args[2] = area;
         if (scale.HasValue) args[6] = scale.Value;
         try { method.Invoke(RuntimeHelpers.GetUninitializedObject(method.DeclaringType!), args); return false; }
         catch (System.Reflection.TargetInvocationException e) when (e.InnerException is ApplicationException { Message: "hook" })
@@ -108,6 +111,30 @@ internal static class DrawHookChecks
     {
         var owner = Build(false);
         var texture = new Texture2D();
+        var observer = Hook(typeof(Observer), "After_Draw");
+        if (Environment.GetEnvironmentVariable("STARDUO_TEST_ANIMATIONS_DLL") is { Length: > 0 } input)
+        {
+            const string id = "spacechase0.ContentPatcherAnimations";
+            var bytes = File.ReadAllBytes(input);
+            using var mod = ModuleDefinition.ReadModule(new MemoryStream(bytes));
+            SpriteDrawCompatibility.RecordInput(mod, bytes);
+            check(SpriteDrawCompatibility.TryApply(id, mod), "verified animation observer");
+            var original = mod.GetType(typeof(Observer).FullName).Methods.Single(m => m.Name == "After_Draw");
+            check(original.Body.Instructions.Count(i => i.Operand is MethodReference { Name: "Track" }) == 1 &&
+                original.Body.Instructions.Count(i => i.Operand is MethodReference { Name: "Read",
+                    DeclaringType.FullName: "StardewModdingAPI.Framework.ModLoading.AnimationDrawNames" }) == 1,
+                "live animation observer preserved");
+            using var changed = ModuleDefinition.ReadModule(new MemoryStream(bytes));
+            SpriteDrawCompatibility.RecordInput(changed, [.. bytes, 0]);
+            check(!SpriteDrawCompatibility.TryApply(id, changed), "repack with matching MVID stays on Harmony");
+        }
+        var rect = new Rectangle(2, 3, 5, 6);
+        var helper = new StardewModdingAPI.Framework.ModHelpers.GameContentHelper();
+        var asset = AnimationDrawNames.Read(helper, "Tiles/Farm");
+        check(ReferenceEquals(asset, AnimationDrawNames.Read(helper, "Tiles/Farm")), "adjacent unlocalized draws");
+        check(!ReferenceEquals(asset, AnimationDrawNames.Read(helper, "Tiles/farm")), "texture name changed");
+        check(!ReferenceEquals(AnimationDrawNames.Read(helper, "Farm.zh"), AnimationDrawNames.Read(helper, "Farm.zh")),
+            "locale-dependent names parsed live");
         var space = typeof(SpaceCore.Patches.SpriteBatchPatcher);
         var recorder = typeof(SpriteDrawRecorder);
         Info Chain(MethodInfo draw)
@@ -141,6 +168,19 @@ internal static class DrawHookChecks
             check(Patched(draw, texture), "live content override");
             SpaceCore.Patches.SpriteBatchPatcher.Overrides = false;
             check(!Patched(draw, texture), "idle again, no reinstallation");
+            info.postfixes = [observer];
+            Install();
+            Observer.Count = 0;
+            check(!Patched(draw, texture, area: rect) && Observer.Count == 1 &&
+                Observer.Area == rect && Observer.Texture == texture, "verified animation after draw");
+            check(!Patched(draw, texture) && Observer.Count == 2 && Observer.Area == null, "whole sheet animation");
+            LocationDrawHook.Recording = true;
+            check(Patched(draw, texture) && Observer.Count == 2, "animated recording dispatch");
+            LocationDrawHook.Recording = false;
+            check(Patched(draw, new CustomTexture()) && Observer.Count == 2, "animated proxy dispatch");
+            info.postfixes = [observer, observer];
+            Install();
+            check(Patched(draw, texture), "duplicate animation hook");
             info.postfixes = [first[0]];
             Install();
             check(Patched(draw, texture), "foreign postfix");
@@ -170,6 +210,18 @@ internal static class DrawHookChecks
         infoPair.prefixes = [.. infoPair.prefixes, infoPair.prefixes[0]];
         UpdateVector();
         check(Patched(uniform, texture), "new vector hook invalidates earlier pair");
+        var tracked = Chain(uniform);
+        tracked.postfixes = [observer];
+        infoPair = Chain(scaled);
+        infoPair.postfixes = [observer];
+        ManagedDetours.InstallPatched(uniform, pair.GetMethod("Scalar")!, tracked);
+        UpdateVector();
+        Observer.Count = 0;
+        check(!Patched(uniform, texture, 2.75f, rect) && Observer.Count == 2 && Observer.Area == rect,
+            "scalar and vector both retain their animation observers");
+        infoPair.transpilers = [observer];
+        UpdateVector();
+        check(Patched(uniform, texture) && Observer.Count == 2, "failed nested draw does not notify");
 
         owner = Build(false, destination: true);
         foreach (var draw in owner.GetMethods().Where(m => m.Name == "Draw"))
@@ -201,6 +253,11 @@ internal static class DrawHookChecks
             check(Patched(draw, texture), "destination tilesheet override");
             SpaceCore.Patches.SpriteBatchPatcher.Overrides = false;
             check(!Patched(draw, texture), "destination override cleared");
+            info.postfixes = [observer];
+            Install();
+            Observer.Count = 0;
+            check(!Patched(draw, texture, area: rect) && Observer.Count == 1 && Observer.Area == rect, "destination animation");
+            info.postfixes = [];
             info.finalizers = full ? [] : [Hook(recorder, "Draw_Finalizer")];
             Install();
             check(Patched(draw, texture), "wrong finalizer chain for destination");
@@ -301,5 +358,34 @@ namespace PyTKLite
         public static void Draw(int a, int b, Rectangle c, int d, int e, int f, int g, int h, int i) { }
         public static void Draw(int a, int b, int c, int d, int e, int f, int g, float h, int i, int j) { }
         public static void Draw(int a, int b, int c, int d, int e, int f, int g, Vector2 h, int i, int j) { }
+    }
+}
+namespace ContentPatcherAnimations.Patches
+{
+    public static class SpriteBatchPatcher
+    {
+        public const bool __StarDuo_TrackSource = true;
+        public static int Count;
+        public static Texture2D? Texture;
+        public static Rectangle? Area;
+        public static void After_Draw(ref Texture2D texture, ref Rectangle? area)
+        {
+            Count++;
+            Texture = texture;
+            Area = area;
+        }
+    }
+}
+namespace StardewModdingAPI
+{
+    public interface IAssetName { }
+    public interface IGameContentHelper { IAssetName ParseAssetName(string text); }
+}
+namespace StardewModdingAPI.Framework.ModHelpers
+{
+    internal sealed class GameContentHelper : IGameContentHelper
+    {
+        private sealed class Name : IAssetName { }
+        public IAssetName ParseAssetName(string text) => new Name();
     }
 }

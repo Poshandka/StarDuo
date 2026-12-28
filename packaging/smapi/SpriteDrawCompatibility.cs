@@ -14,6 +14,7 @@ internal static class SpriteDrawCompatibility
     private const string Space = "spacechase0.SpaceCore", Toolkit = "Platonymous.Toolkit", DoubleSize = "Kree.DSS";
     private const string Preview = "MindMeltMax.GeodePreview";
     private const string Spots = "Zamiel.VisibleArtifactSpots";
+    private const string Animations = "spacechase0.ContentPatcherAnimations";
     private static readonly ConditionalWeakTable<ModuleDefinition, string> Verified = new();
 
     internal static void RecordInput(ModuleDefinition module, byte[] original)
@@ -23,6 +24,11 @@ internal static class SpriteDrawCompatibility
         {
             id = Space;
             hash = "ECF3140F9C96B56A06C1A67D140D88153EBDD84C636F4F9C10904A8F9658B3A6";
+        }
+        else if (module.Name == "ContentPatcherAnimations.dll" && module.Mvid == new Guid("728f7fc6-231c-4711-82de-2f598746376a"))
+        {
+            id = Animations;
+            hash = "955E361E13B3E86E687C313B1420F11DE3B7883700174CE25107227DFFD39FE6";
         }
         else if (module.Name == "PyTKLite.dll" && module.Mvid == new Guid("ae1bf380-4d1b-4953-87ed-4d730ae84297"))
         {
@@ -52,6 +58,7 @@ internal static class SpriteDrawCompatibility
     internal static bool TryApply(string id, ModuleDefinition module)
     {
         if (!Verified.TryGetValue(module, out var expected) || id != expected) return false;
+        if (id == Animations) return BindAnimationObserver(module);
         if (id == Preview) return PreparePreview(module);
         if (id == Spots) return SkipUnusedDescription(module);
         if (id == DoubleSize) return AddDoubleSizePredicate(module);
@@ -85,6 +92,27 @@ internal static class SpriteDrawCompatibility
         il.Emit(OpCodes.Ldc_I4_0);
         il.Emit(OpCodes.Ceq);
         il.Emit(OpCodes.Ret);
+        return true;
+    }
+
+    private static bool BindAnimationObserver(ModuleDefinition module)
+    {
+        var type = module.GetType("ContentPatcherAnimations.Patches.SpriteBatchPatcher");
+        const string marker = "__StarDuo_TrackSource";
+        if (type == null || type.Fields.Any(f => f.Name == marker)) return false;
+        var after = type.Methods.SingleOrDefault(m => m.IsStatic && m.Name == "After_Draw" && m.HasBody &&
+            m.ReturnType.MetadataType == MetadataType.Void && m.Parameters.Count == 2 &&
+            m.Parameters[0].ParameterType.FullName == "Microsoft.Xna.Framework.Graphics.Texture2D&" &&
+            m.Parameters[1].ParameterType.FullName == "System.Nullable`1<Microsoft.Xna.Framework.Rectangle>&");
+        if (after == null || !after.Body.Instructions.Any(i => i.Operand is MethodReference
+            { Name: "Track", DeclaringType.FullName: "ContentPatcherAnimations.Framework.AssetDrawTracker" })) return false;
+        var parse = after.Body.Instructions.SingleOrDefault(i => i.OpCode == OpCodes.Callvirt &&
+            i.Operand is MethodReference { FullName: "StardewModdingAPI.IAssetName StardewModdingAPI.IGameContentHelper::ParseAssetName(System.String)" });
+        if (parse == null) return false;
+        parse.OpCode = OpCodes.Call;
+        parse.Operand = module.ImportReference(typeof(AnimationDrawNames).GetMethod(nameof(AnimationDrawNames.Read))!);
+        type.Fields.Add(new FieldDefinition(marker, FieldAttributes.Assembly | FieldAttributes.Literal |
+            FieldAttributes.Static | FieldAttributes.HasDefault, module.TypeSystem.Boolean) { Constant = true });
         return true;
     }
 
@@ -239,5 +267,26 @@ internal static class SpriteDrawCompatibility
             MethodAttributes.HideBySig, owner.Module.TypeSystem.Boolean);
         owner.Methods.Add(method);
         return method;
+    }
+}
+
+// Content Patcher Animations still observes every completed draw. Only reuse
+// the last immutable asset name, never a texture, helper, tracker, tick or area.
+public static class AnimationDrawNames
+{
+    [ThreadStatic] private static string? lastName;
+    [ThreadStatic] private static IAssetName? lastParsed;
+
+    public static IAssetName Read(IGameContentHelper helper, string raw)
+    {
+        // The pinned parser only consults the mutable locale table after '.'.
+        if (helper.GetType() != typeof(ModHelpers.GameContentHelper) ||
+            string.IsNullOrWhiteSpace(raw) || raw.Length > 256 || raw.Contains('.'))
+            return helper.ParseAssetName(raw);
+        if (raw == lastName && lastParsed != null) return lastParsed;
+        var parsed = helper.ParseAssetName(raw);
+        lastName = raw;
+        lastParsed = parsed;
+        return parsed;
     }
 }

@@ -43,7 +43,7 @@ public static class ManagedDetours
     internal static volatile bool DebrisPositionPatched;
     public static bool PositionReadUnmodified => !DebrisPositionPatched && DebrisCapacity.PositionEnabled;
     private sealed record DrawHooks(Delegate Chain, Func<bool>? Idle, Func<bool>? NoOverrides = null,
-        Type? PlainTexture = null, Func<object, bool>? DssIdle = null);
+        Type? PlainTexture = null, Func<object, bool>? DssIdle = null, Delegate? After = null);
     private sealed record ForwardedDraw(Delegate Scalar, DrawHooks Vector);
     private static volatile DrawHooks? scalarHooks, vectorHooks, tileHooks;
     private static volatile DrawHooks? destinationHooks, shortDestinationHooks;
@@ -59,8 +59,12 @@ public static class ManagedDetours
             (hooks.Idle == null || hooks.Idle());
     }
 
-    public static bool InactiveSpriteDrawHooks(Delegate chain, object? texture)
+    public static bool InactiveSpriteDrawHooks(Delegate chain, object? texture) =>
+        TryPlainSpriteDraw(chain, texture, out var after) && after == null;
+
+    public static bool TryPlainSpriteDraw(Delegate chain, object? texture, out Delegate? after)
     {
+        after = null;
         var hooks = scalarHooks;
         if (hooks == null || !ReferenceEquals(chain, hooks.Chain))
         {
@@ -75,7 +79,9 @@ public static class ManagedDetours
                 }
             }
         }
-        return Inactive(hooks, texture);
+        if (!Inactive(hooks, texture)) return false;
+        after = hooks.After;
+        return true;
     }
 
     // MonoGame's uniform scale overload immediately passes (scale,scale)
@@ -99,7 +105,8 @@ public static class ManagedDetours
 
     private static ForwardedDraw? MatchForwarder(DrawHooks? scalar, DrawHooks? vector)
     {
-        if (scalar == null || vector == null || scalar.PlainTexture != vector.PlainTexture ||
+        if (scalar == null || vector == null || scalar.After != null || vector.After != null ||
+            scalar.PlainTexture != vector.PlainTexture ||
             scalar.DssIdle?.Method != vector.DssIdle?.Method ||
             scalar.NoOverrides?.Method != vector.NoOverrides?.Method ||
             scalar.Idle?.Method.DeclaringType != vector.Idle?.Method.DeclaringType)
@@ -167,6 +174,7 @@ public static class ManagedDetours
             or "DynamicShader.Core.Rendering.Perspective.PerspectiveRenderer"
             or "DynamicShader.Core.Rendering.Water.Ocean.OceanShoreTileSuppression"
             or "SpaceCore.Patches.SpriteBatchPatcher" or "PyTKLite.OvSpritebatchNew"
+            or "ContentPatcherAnimations.Patches.SpriteBatchPatcher"
             or "DSS.HarmonyPatches" or "DSS.DoubleResRegistry")
             drawHooksModified = true;
         if (owner == "Microsoft.Xna.Framework.Graphics.SpriteBatch" && method.Name == "Draw"
@@ -391,13 +399,22 @@ public static class ManagedDetours
     // Resolve once at patch installation, never by reflection at draw time.
     // Repatching publishes a distinct delegate. A concurrent draw with the
     // old delegate cannot accidentally take the new chain's shortcut.
-    private static bool TryChain(object? info, out Array prefixes, out Array finals)
+    private static bool TryChain(object? info, out Array prefixes, out Array finals, out MethodInfo? after)
     {
         prefixes = finals = Array.Empty<object>();
+        after = null;
         if (info == null || drawHooksModified) return false;
         Array? Group(string key) => info.GetType().GetField(key, Members)?.GetValue(info) as Array;
-        foreach (var key in new[] { "postfixes", "transpilers", "innerprefixes", "innerpostfixes" })
+        foreach (var key in new[] { "transpilers", "innerprefixes", "innerpostfixes" })
             if (Group(key) is not { Length: 0 }) return false;
+        if (Group("postfixes") is not { Length: <= 1 } posts) return false;
+        if (posts.Length == 1)
+        {
+            after = PatchMethod(posts.GetValue(0));
+            if (after is not { IsStatic: true, Name: "After_Draw",
+                    DeclaringType.FullName: "ContentPatcherAnimations.Patches.SpriteBatchPatcher" }
+                || !Marked(after.DeclaringType, "__StarDuo_TrackSource")) return false;
+        }
         if (Group("prefixes") is not { Length: > 0 } p || Group("finalizers") is not { Length: <= 1 } f) return false;
         prefixes = p;
         finals = f;
@@ -420,7 +437,7 @@ public static class ManagedDetours
 
     private static DrawHooks? RecognizeTiles(Delegate chain, object? info)
     {
-        if (!TryChain(info, out var prefixes, out var finals)) return null;
+        if (!TryChain(info, out var prefixes, out var finals, out var after) || after != null) return null;
         bool marked = false;
         Func<bool>? idle = null;
         foreach (var patch in prefixes)
@@ -441,7 +458,7 @@ public static class ManagedDetours
 
     private static DrawHooks? RecognizeSprites(Delegate chain, object? info, ParameterInfo[] parameters, bool vector)
     {
-        if (!TryChain(info, out var prefixes, out var finals)) return null;
+        if (!TryChain(info, out var prefixes, out var finals, out var after)) return null;
         bool destination = parameters.Length is 4 or 8;
         if (destination && (vector || parameters[1].ParameterType.FullName != "Microsoft.Xna.Framework.Rectangle"))
             return null;
@@ -503,8 +520,23 @@ public static class ManagedDetours
                 dssIdle = check.CreateDelegate<Func<object, bool>>();
             else return null;
         }
+        if (expected.Count != 0) return null;
+        Delegate? tracker = null;
+        if (after != null)
+        {
+            // Require the verified Radiance chain and a matching prepared entry.
+            // Older frameworks and unrecognised overloads continue through Harmony.
+            if (idle == null || chain.GetType().DeclaringType?.GetNestedType("__StarDuo_TrackDraw",
+                    BindingFlags.NonPublic) is not { } type ||
+                after.ReturnType != typeof(void) || after.GetParameters() is not { Length: 2 } args ||
+                args[0].ParameterType != parameters[0].ParameterType.MakeByRefType() ||
+                args[1].ParameterType != parameters[2].ParameterType.MakeByRefType()) return null;
+            tracker = Delegate.CreateDelegate(type, after, throwOnBindFailure: false);
+            if (tracker == null) return null;
+            plainTexture = parameters[0].ParameterType;
+        }
         // ProxyTexture and custom subclasses must reach the actual DSS hooks.
         if (dssIdle != null) plainTexture = parameters[0].ParameterType;
-        return expected.Count == 0 ? new DrawHooks(chain, idle, noOverrides, plainTexture, dssIdle) : null;
+        return new DrawHooks(chain, idle, noOverrides, plainTexture, dssIdle, tracker);
     }
 }

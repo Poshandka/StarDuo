@@ -35,24 +35,14 @@ internal static class PreparedEntry
             clone.Body = method.Body;
         type.Methods.Add(clone);
 
-        var delegateType = new TypeDefinition("", delegateName,
-            Mono.Cecil.TypeAttributes.NestedPrivate | Mono.Cecil.TypeAttributes.Sealed | Mono.Cecil.TypeAttributes.Class,
-            module.ImportReference(typeof(MulticastDelegate)));
-        type.NestedTypes.Add(delegateType);
-        delegateType.CustomAttributes.Add(new CustomAttribute(compilerGeneratedConstructor));
-        var constructor = new MethodDefinition(".ctor", Attr.Public | Attr.HideBySig | Attr.SpecialName | Attr.RTSpecialName, module.TypeSystem.Void)
-        { ImplAttributes = MethodImplAttributes.Runtime | MethodImplAttributes.Managed };
-        constructor.Parameters.Add(new ParameterDefinition("target", ParameterAttributes.None, module.TypeSystem.Object));
-        constructor.Parameters.Add(new ParameterDefinition("method", ParameterAttributes.None, module.TypeSystem.IntPtr));
-        delegateType.Methods.Add(constructor);
-        var invoke = new MethodDefinition("Invoke", Attr.Public | Attr.HideBySig | Attr.NewSlot | Attr.Virtual, method.ReturnType)
-        { ImplAttributes = MethodImplAttributes.Runtime | MethodImplAttributes.Managed };
+        var invoke = NewDelegate(type, delegateName, compilerGeneratedConstructor);
+        invoke.ReturnType = method.ReturnType;
+        var delegateType = invoke.DeclaringType;
         if (method.HasThis)
             invoke.Parameters.Add(new ParameterDefinition("instance", ParameterAttributes.None,
                 type.IsValueType ? new ByReferenceType(type) : type));
         foreach (var parameter in method.Parameters)
             invoke.Parameters.Add(new ParameterDefinition(parameter.Name, parameter.Attributes & ~ParameterAttributes.HasDefault, parameter.ParameterType));
-        delegateType.Methods.Add(invoke);
         var slot = new FieldDefinition(slotName, FieldAttributes.Private | FieldAttributes.Static, delegateType);
         // A patch entry point is process-wide, not part of a split-screen
         // player's static state. Otherwise the game's static scanner forces
@@ -119,10 +109,39 @@ internal static class PreparedEntry
                 idle.Parameters.Add(new ParameterDefinition(module.TypeSystem.Object));
                 il.Emit(OpCodes.Ldarg_1);
             }
-            il.Emit(OpCodes.Call, idle);
-            il.Emit(OpCodes.Brfalse, dispatch);
-            il.Emit(OpCodes.Pop);
-            il.Emit(OpCodes.Br, unpatched);
+            bool trackable = spriteDraw && method.Parameters[2].ParameterType.FullName ==
+                "System.Nullable`1<Microsoft.Xna.Framework.Rectangle>" && method.ReturnType.MetadataType == MetadataType.Void;
+            if (trackable)
+            {
+                var track = SpriteTracker(type, method, compilerGeneratedConstructor);
+                var observer = new VariableDefinition(module.ImportReference(typeof(Delegate)));
+                method.Body.Variables.Add(observer);
+                idle.Name = "TryPlainSpriteDraw";
+                idle.Parameters.Add(new ParameterDefinition(new ByReferenceType(observer.VariableType)));
+                il.Emit(OpCodes.Ldloca, observer);
+                il.Emit(OpCodes.Call, idle);
+                il.Emit(OpCodes.Brfalse, dispatch);
+                il.Emit(OpCodes.Pop);
+                il.Emit(OpCodes.Ldloc, observer);
+                il.Emit(OpCodes.Brfalse, unpatched);
+                // Run only after a successful original draw. A scalar overload
+                // still enters its nested vector draw and observes both returns.
+                EmitArguments(il, method);
+                il.Emit(OpCodes.Call, clone);
+                il.Emit(OpCodes.Ldloc, observer);
+                il.Emit(OpCodes.Castclass, track.DeclaringType);
+                il.Emit(OpCodes.Ldarga, method.Parameters[0]);
+                il.Emit(OpCodes.Ldarga, method.Parameters[2]);
+                il.Emit(OpCodes.Callvirt, track);
+                il.Emit(OpCodes.Ret);
+            }
+            else
+            {
+                il.Emit(OpCodes.Call, idle);
+                il.Emit(OpCodes.Brfalse, dispatch);
+                il.Emit(OpCodes.Pop);
+                il.Emit(OpCodes.Br, unpatched);
+            }
             il.Append(dispatch);
         }
         EmitArguments(il, method);
@@ -132,6 +151,38 @@ internal static class PreparedEntry
         attribute.ConstructorArguments.Add(new CustomAttributeArgument(module.TypeSystem.String, bodyName));
         attribute.ConstructorArguments.Add(new CustomAttributeArgument(module.TypeSystem.String, slotName));
         method.CustomAttributes.Add(attribute);
+    }
+
+    private static MethodDefinition NewDelegate(TypeDefinition type, string delegateName, MethodReference compilerGeneratedConstructor)
+    {
+        var module = type.Module;
+        var delegateType = new TypeDefinition("", delegateName,
+            Mono.Cecil.TypeAttributes.NestedPrivate | Mono.Cecil.TypeAttributes.Sealed | Mono.Cecil.TypeAttributes.Class,
+            module.ImportReference(typeof(MulticastDelegate)));
+        type.NestedTypes.Add(delegateType);
+        delegateType.CustomAttributes.Add(new CustomAttribute(compilerGeneratedConstructor));
+        var constructor = new MethodDefinition(".ctor", Attr.Public | Attr.HideBySig | Attr.SpecialName | Attr.RTSpecialName, module.TypeSystem.Void)
+        { ImplAttributes = MethodImplAttributes.Runtime | MethodImplAttributes.Managed };
+        constructor.Parameters.Add(new ParameterDefinition("target", ParameterAttributes.None, module.TypeSystem.Object));
+        constructor.Parameters.Add(new ParameterDefinition("method", ParameterAttributes.None, module.TypeSystem.IntPtr));
+        delegateType.Methods.Add(constructor);
+        var invoke = new MethodDefinition("Invoke", Attr.Public | Attr.HideBySig | Attr.NewSlot | Attr.Virtual, module.TypeSystem.Void)
+        { ImplAttributes = MethodImplAttributes.Runtime | MethodImplAttributes.Managed };
+        delegateType.Methods.Add(invoke);
+        return invoke;
+    }
+
+    // Keep the exact Harmony argument types. A typed delegate avoids boxing the
+    // source rectangle or allocating an argument array for each map tile.
+    private static MethodDefinition SpriteTracker(TypeDefinition type, MethodDefinition draw, MethodReference generated)
+    {
+        const string name = "__StarDuo_TrackDraw";
+        var tracker = type.NestedTypes.SingleOrDefault(t => t.Name == name);
+        if (tracker != null) return tracker.Methods.Single(m => m.Name == "Invoke");
+        var call = NewDelegate(type, name, generated);
+        call.Parameters.Add(new ParameterDefinition(new ByReferenceType(draw.Parameters[0].ParameterType)));
+        call.Parameters.Add(new ParameterDefinition(new ByReferenceType(draw.Parameters[2].ParameterType)));
+        return call;
     }
 
     // Dense debris updates dispatch these tiny getters many times per chunk.
