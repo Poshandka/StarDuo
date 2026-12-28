@@ -667,6 +667,7 @@ internal static class MobileHud
         if(tuner && menu!=backdrop)
             menu!.GetType().GetProperty("FingerGestures",BindingFlags.Static|BindingFlags.NonPublic)?.SetValue(null,true);
         if(changed){
+            EndRail();
             if(draggedRing!=null && ReferenceEquals(menu,backdrop) && ReferenceEquals(target,leaf))
                 FinishRingDrag(null);
             draggedRing=null;
@@ -696,6 +697,15 @@ internal static class MobileHud
         }
         if(menu is GameMenu gm){
             foreach(var tab in gm.tabs)Include(tab);
+            if (target == menu && gm.GetCurrentPage() is OptionsPage settings && settings.GetType()==typeof(OptionsPage))
+            {
+                // The stock rail sits outside the page and isn't a tab-stop.
+                // Include its whole track, even where no focusable widget exists.
+                Include(LaunchSettings.Read<ClickableTextureComponent>(settings,"upArrow",false));
+                Include(LaunchSettings.Read<ClickableTextureComponent>(settings,"downArrow",false));
+                var track = OptionsRail(settings);
+                if (!track.IsEmpty) box = Rectangle.Union(box,track);
+            }
             if(gm.currentTab>=0&&gm.currentTab<gm.pages.Count && gm.pages[gm.currentTab].allClickableComponents is {} controls)
                 foreach(var component in controls)
                     if(component?.visible==true && component.bounds.Intersects(viewport) &&
@@ -840,6 +850,25 @@ internal static class MobileHud
             method.GetBaseDefinition().DeclaringType == typeof(IClickableMenu);
     }
 
+    private static Rectangle OptionsRail(OptionsPage page)
+    {
+        var track = LaunchSettings.Read<Rectangle>(page,"scrollBarRunner",false);
+        if (track.Width <= 0 || track.Height <= 0) return Rectangle.Empty;
+        track.Inflate(16,0);
+        return track;
+    }
+
+    // A stock track click jumps and releases immediately. Begin a real
+    // thumb drag instead, even if a finger starts a little beside it.
+    private static OptionsPage? railOwner;
+    private static int railX;
+    private static void EndRail()
+    {
+        var page = railOwner;
+        railOwner = null;
+        page?.releaseLeftClick(railX,finger.Y);
+    }
+
     private static bool OnModScrollbar(IClickableMenu page, Point p)
     {
         // GMCM 1.16 uses SpaceShared.Table. Only inspect its optional layout
@@ -950,6 +979,7 @@ internal static class MobileHud
             (int)MathF.Round(Project((data&65535)*backdropViewport.Height/65535f,backdropViewport.Height,1/backdropScale)));
         if(PcModSettings.IsTuner(leaf)){TouchTuner(phase,p);return;}
         if(phase=="menu.touch.begin"){
+            EndRail();
             deferredDismiss=0;
             ReleaseModDrag();
             TouchMenu=backdrop;gestureMenu=leaf;gesturePage=Page(leaf);finger=origin=p;scrollY=p.Y;
@@ -959,8 +989,9 @@ internal static class MobileHud
             Game1.setMousePosition(p.X,p.Y,true);
             dragging=scrolling=holdingControl=false;return;
         }
-        if(gestureMenu!=leaf||gesturePage!=Page(leaf)){ReleaseModDrag();gestureMenu=null;return;}
+        if(gestureMenu!=leaf||gesturePage!=Page(leaf)){EndRail();ReleaseModDrag();gestureMenu=null;return;}
         if(phase=="menu.touch.cancel"){
+            EndRail();
             ReleaseModDrag();
             FinishRingDrag(null);
             if(holdingControl)leaf.releaseLeftClick(finger.X,finger.Y);
@@ -969,6 +1000,23 @@ internal static class MobileHud
         finger=p;
         Game1.setMousePosition(p.X,p.Y,true);
         if(phase=="menu.touch.move")return;
+        if (railOwner == null && !dragging && gesturePage is OptionsPage page &&
+            page.GetType() == typeof(OptionsPage) && !GameMenu.forcePreventClose &&
+            OptionsRail(page).Contains(origin) &&
+            LaunchSettings.Read<ClickableTextureComponent>(page,"scrollBar",false) is { visible:true } thumb &&
+            (phase=="menu.touch.drag" || !thumb.bounds.Contains(origin)))
+        {
+            railX = thumb.bounds.Center.X;
+            page.receiveLeftClick(railX,thumb.bounds.Center.Y,true);
+            railOwner = page;
+        }
+        if (railOwner is { } activeRail)
+        {
+            activeRail.leftClickHeld(railX,p.Y);
+            dragging = true;
+            if (phase=="menu.touch.end") { EndRail(); gestureMenu=null; }
+            return;
+        }
         // UI Info Suite handles its tab in SMAPI before GameMenu.receiveLeftClick.
         // Consume this one stationary gesture before enqueuing a synthetic mouse edge.
         if (phase=="menu.touch.end" && !dragging && leaf is GameMenu gm &&
