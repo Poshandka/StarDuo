@@ -42,8 +42,86 @@ public static class HostedFurnitureAppearance
             Instruction.Create(OpCodes.Ldarg_3), Instruction.Create(OpCodes.Call, cancel), Instruction.Create(OpCodes.Ret));
         PrepareSingleSplit(image);
         PreparePackAliases(image);
+        PrepareTextureLookup(image);
         bucketReady = true;
         return true;
+    }
+
+    // 8.1.1. In this build GetId() reads the auto-property TextureId, and
+    // GetSpecificTextureModel checks the installed ID set before First(...).
+    // Replace only that scan, not the gate, patch order or any sprite updates.
+    private static void PrepareTextureLookup(ModuleDefinition image)
+    {
+        if (image.Mvid != new Guid("67fe10c8-89f0-4f1c-acd9-ad97a427f522")) return;
+        var model = image.GetType("AlternativeTextures.Framework.Models.AlternativeTextureModel");
+        var setter = model?.Properties.SingleOrDefault(p => p.Name == "TextureId")?.SetMethod;
+        var method = image.GetType("AlternativeTextures.Framework.Managers.TextureManager")?.Methods
+            .SingleOrDefault(m => m.Name == "GetSpecificTextureModel" && m.HasBody && !m.IsStatic &&
+                m.Parameters.Count == 1 && m.Parameters[0].ParameterType.MetadataType == MetadataType.String);
+        if (model == null || setter?.HasBody != true || method?.ReturnType != model ||
+            setter.Body.Instructions.Count != 4 || setter.Body.Instructions[2].OpCode != OpCodes.Stfld ||
+            setter.Body.Instructions[2].Operand is not FieldReference { Name: "<TextureId>k__BackingField" } ||
+            setter.Body.Instructions[3].OpCode != OpCodes.Ret) return;
+        var scan = method.Body.Instructions.SingleOrDefault(i => i.OpCode == OpCodes.Call &&
+            i.Operand is GenericInstanceMethod { Name: "First", DeclaringType.FullName: "System.Linq.Enumerable" } call &&
+            call.Parameters.Count == 2 && call.GenericArguments.SingleOrDefault() == model);
+        if (scan?.Previous?.OpCode != OpCodes.Newobj ||
+            scan.Previous.Previous?.Operand is not MethodDefinition predicate ||
+            predicate.Name != "<GetSpecificTextureModel>b__0" || !predicate.HasBody ||
+            !predicate.Body.Instructions.Any(i => i.OpCode == OpCodes.Ldc_I4_5) ||
+            !method.Body.Instructions.Any(i => i.Operand is MethodReference { Name: "DoesObjectHaveAlternativeTextureById" })) return;
+
+        var replacement = new GenericInstanceMethod(image.ImportReference(
+            typeof(HostedFurnitureAppearance).GetMethod(nameof(FirstTexture))!));
+        replacement.GenericArguments.Add(model);
+        method.Body.GetILProcessor().InsertBefore(scan, Instruction.Create(OpCodes.Ldarg_1));
+        scan.Operand = replacement;
+        setter.Body.GetILProcessor().InsertBefore(setter.Body.Instructions.Last(), Hook(image, nameof(TextureIdChanged)));
+    }
+
+    private static int textureEpoch;
+    public static void TextureIdChanged() => System.Threading.Interlocked.Increment(ref textureEpoch);
+
+    private sealed class TextureIndex
+    {
+        internal readonly Dictionary<string, object> ById = new(StringComparer.OrdinalIgnoreCase);
+        internal IEnumerator? Stamp;
+        internal int Count, Epoch;
+
+        internal bool Current(IList list, int epoch)
+        {
+            if (Stamp == null || Count != list.Count || Epoch != epoch) return false;
+            // List<T>.Enumerator.Reset checks the list's version, including
+            // same-count replacement, sorting and clear followed by refill.
+            try { Stamp.Reset(); return true; }
+            catch (InvalidOperationException) { return false; }
+        }
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IList, TextureIndex> TextureIndexes = new();
+
+    public static T FirstTexture<T>(IEnumerable<T> source, Func<T, bool> matches, string id) where T : class
+    {
+        if (id == null || source is not List<T> list || list.Count == 0 || list.GetType() != typeof(List<T>))
+            return source.First(matches);
+        var index = TextureIndexes.GetValue(list, static _ => new TextureIndex());
+        lock (index)
+        {
+            int epoch = System.Threading.Volatile.Read(ref textureEpoch);
+            if (!index.Current(list, epoch))
+            {
+                index.ById.Clear();
+                index.Stamp = list.GetEnumerator();
+                index.Count = list.Count;
+                index.Epoch = epoch;
+            }
+            // Revalidate the hit against AT's actual predicate. Never cache
+            // a miss, a variation, a texture or any decision to skip an update.
+            if (index.ById.TryGetValue(id, out object? value) && value is T hit && matches(hit)) return hit;
+            T first = list.First(matches);
+            if (first != null && index.ById.Count < list.Count) index.ById[id] = first;
+            return first!;
+        }
     }
 
     // The 8.1.1 split-file loader registers only Textures[0] when the pack shipped

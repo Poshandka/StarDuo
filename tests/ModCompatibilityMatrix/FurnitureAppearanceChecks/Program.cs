@@ -12,9 +12,58 @@ if (Bridge.SplitCount(armchair, 2, Array.Empty<int>()) != 1 ||
     Bridge.SplitCount("Other.Furniture_Blue Armchair", 2, Array.Empty<int>()) != 2)
     throw new InvalidDataException("Split texture count changed outside the single-image armchair fallback.");
 
-Check(args[0], Bridge.PrepareBucket,
-    "GetCharacterName->DuckName", "LoadContentPacks->RegisterVariant",
-    "StitchTexturesToModel->SplitCount", "UsePaintBucket->TryPaint");
+// Both 8.1.1 builds have the paint tool. Only the inspected build with
+// the auto-property ID and OrdinalIgnoreCase predicate uses the index.
+using (var at = ModuleDefinition.ReadModule(args[0]))
+{
+    if (at.Mvid == new Guid("67fe10c8-89f0-4f1c-acd9-ad97a427f522"))
+        Check(args[0], Bridge.PrepareBucket, "GetSpecificTextureModel->FirstTexture",
+            "set_TextureId->TextureIdChanged", "StitchTexturesToModel->SplitCount", "UsePaintBucket->TryPaint");
+    else
+        Check(args[0], Bridge.PrepareBucket,
+            "GetCharacterName->DuckName", "LoadContentPacks->RegisterVariant",
+            "StitchTexturesToModel->SplitCount", "UsePaintBucket->TryPaint");
+}
+CheckLookup();
+
+static void CheckLookup()
+{
+    string[] a = ["other"], b = ["SLIME"], c = ["slime"];
+    var list = new List<string[]> { a, b, c };
+    int tests = 0;
+    bool Matches(string[] v) { tests++; return StringComparer.OrdinalIgnoreCase.Equals(v[0], "slime"); }
+    void Expect(string[] first)
+    {
+        if (Bridge.FirstTexture(list, Matches, "slime") != first) throw new Exception("stale lookup");
+    }
+    Expect(b);
+    tests = 0;
+    if (Bridge.FirstTexture(list, Matches, "SLIME") != b || tests != 1) throw new Exception("missed reuse");
+    list[0] = c;
+    Expect(c);
+    list.Reverse();
+    list[0] = a;
+    Expect(b);
+    a[0] = "Slime";
+    Bridge.TextureIdChanged();
+    Expect(a);
+    list.Clear();
+    list.AddRange([b, c, a]);
+    Expect(b);
+    list.RemoveAt(0);
+    Expect(c);
+    list.Clear();
+    list.Add(["mummy"]);
+    bool threw = false;
+    try { Bridge.FirstTexture(list, Matches, "slime"); }
+    catch (InvalidOperationException) { threw = true; }
+    if (!threw) throw new Exception("missing ID no longer throws");
+    list.Add(c);
+    Expect(c);
+    if (Bridge.FirstTexture(new List<string[]> { b }, Matches, "slime") != b) throw new Exception("other manager");
+    Console.WriteLine("PASS texture lookup, first match, replacement, rename, reload and misses");
+}
+
 Check(args[1], Bridge.PrepareFramework,
     "Entry->Register", "GetOffset->Artwork", "GetSittingDepth->HasSeat",
     "GetSittingDirection->HasSeat", "GetSourceImage->Artwork", "OnButtonPressed->ReserveBucket");
