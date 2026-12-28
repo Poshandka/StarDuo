@@ -10,6 +10,13 @@ internal static class OperatingSystem { internal static bool IsIOS() => true; }
 internal static class VirtualKeyboardCompatibility { internal static bool Prepare(string id, ModuleDefinition module) => false; }
 internal static class HostedMovePreview { internal static bool Prepare(string id, ModuleDefinition module) => false; }
 internal static class SpriteDrawCompatibility { internal static bool TryApply(string id, ModuleDefinition module) => false; }
+// Furniture uses the real game content manager. Its own suite tests those
+// hooks. Fail loudly if the dinosaur rewrite unexpectedly reaches either.
+internal static class HostedFurnitureAppearance
+{
+    internal static bool PrepareBucket(ModuleDefinition module) => throw new NotSupportedException();
+    internal static bool PrepareFramework(ModuleDefinition module) => throw new NotSupportedException();
+}
 internal static class PreparedEntry
 {
     internal static void Add(MethodDefinition method, MethodReference attr, MethodReference generated) => throw new NotSupportedException();
@@ -20,7 +27,7 @@ internal static class Game1
     internal static readonly Assets content = new();
     internal static readonly Dictionary<string, ObjectData> objectData = new();
     internal static StardewValley.Options options => throw new NotSupportedException();
-    internal static object activeClickableMenu => throw new NotSupportedException();
+    internal static StardewValley.Menus.IClickableMenu activeClickableMenu => throw new NotSupportedException();
     internal static (int Width, int Height) uiViewport => throw new NotSupportedException();
 }
 
