@@ -5,7 +5,7 @@ using UIKit;
 public sealed partial class CoreSceneDelegate
 {
     private UIWindow? farmOverlay;
-    private bool firstSave, loadingMap;
+    private int farmPhase, shownPhase;
     private int farmDraws, visibleFarmDraws;
     private long overlaySince;
     private bool skipIntro;
@@ -29,34 +29,41 @@ public sealed partial class CoreSceneDelegate
             catch { /* A missing metric must not drop the checkpoint. */ }
 #endif
             if (!log.RecordCreation(step, resident, available)) return;
-            if (step == "save") Volatile.Write(ref firstSave, true);
-            if (!NSThread.IsMain) return;
             if (step is "confirm" or "intro")
             {
-                firstSave = loadingMap = false;
+                Volatile.Write(ref farmPhase, 0);
                 skipIntro = step == "confirm";
                 farmDraws = visibleFarmDraws = 0;
+                if (NSThread.IsMain) { HideFarmOverlay(); shownPhase = 0; }
+                return;
             }
-            if (step == "maps") loadingMap = true;
-            string? label = step switch
-            {
-                "maps" => "正在创建农场，首次加载大型 Mod 需要一些时间…",
-                "day" => "正在准备第一天…",
-                "save" => "正在保存新角色，请勿退出…",
-                _ => null
-            };
-            if (label == null || (gameWindow ?? Window)?.WindowScene is not { } scene) return;
-            // Core Animation continues without a nested message loop. Don't
-            // take key-window ownership or obscure a cutscene on the next draw.
-            farmOverlay ??= new UIWindow(scene) {
-                WindowLevel = UIWindowLevel.Alert - 1, UserInteractionEnabled = false,
-                RootViewController = new StartupLoadingController()
-            };
-            overlaySince = Environment.TickCount64;
-            farmOverlay.Hidden = false;
-            ((StartupLoadingController)farmOverlay.RootViewController!).Show(label);
+            int phase = step switch { "maps" => 1, "day" => 2, "save" => 3, _ => 0 };
+            if (phase == 0) return;
+            // NewDay can run on a worker. Preserve the newest checkpoint
+            // there, then reconcile on the next main-thread draw.
+            Volatile.Write(ref farmPhase, phase);
+            if (NSThread.IsMain && (skipIntro || phase > 1)) ShowFarmOverlay(phase);
         }
         catch { /* Diagnostics and presentation are best effort. */ }
+    }
+
+    private void ShowFarmOverlay(int phase)
+    {
+        try
+        {
+            if ((gameWindow ?? Window)?.WindowScene is not { } scene ||
+                UIApplication.SharedApplication.ApplicationState != UIApplicationState.Active) return;
+            // Never take keyboard focus or put a modal dialog over the game.
+            farmOverlay ??= new UIWindow(scene) {
+                WindowLevel = UIWindowLevel.Alert - 1, UserInteractionEnabled = false,
+                RootViewController = new FarmLoadingController()
+            };
+            if (shownPhase != phase) overlaySince = Environment.TickCount64;
+            shownPhase = phase;
+            farmOverlay.Hidden = false;
+            ((FarmLoadingController)farmOverlay.RootViewController!).ShowStage(phase);
+        }
+        catch { HideFarmOverlay(); }
     }
 
     private void HideFarmOverlay()
@@ -75,7 +82,8 @@ public sealed partial class CoreSceneDelegate
             var menu = StardewValley.Game1.activeClickableMenu;
             bool playingIntro = StardewValley.Game1.currentMinigame != null;
             bool saving = menu is StardewValley.Menus.SaveGameMenu;
-            bool saved = Volatile.Read(ref firstSave);
+            int phase = Volatile.Read(ref farmPhase);
+            bool loadingMap = phase >= 1, saved = phase >= 3;
             if (loadingMap && ++farmDraws > 2 && menu is StardewValley.Menus.TitleMenu &&
                 !playingIntro && !StardewValley.Game1.fadeToBlack)
                 ObserveFarm("title");
@@ -90,13 +98,17 @@ public sealed partial class CoreSceneDelegate
                 visibleFarmDraws = clear ? visibleFarmDraws + 1 : 0;
                 if (visibleFarmDraws >= 3)
                     ObserveFarm("world");
-                // Never cover an interactive Mod menu, cutscene, background
-                // transition or error. Keep the spinner through the black frame
-                // between map creation and the synchronous first-day tick.
-                else if (farmOverlay != null && skipIntro && !playingIntro && (menu == null || saving)
-                    && !clear && Environment.TickCount64 - overlaySince < 120_000
-                    && UIApplication.SharedApplication.ApplicationState == UIApplicationState.Active)
+                // Keep the intro and interactive Mod menus unobscured.
+                // After the intro the game may still draw black for an entire
+                // NewDay and SaveGame. Rejoin at the actual current phase.
+                else if (!clear && phase > 0 && (skipIntro || phase >= 2) && !playingIntro &&
+                    (menu == null || saving) &&
+                    (shownPhase != phase || Environment.TickCount64 - overlaySince < 120_000) &&
+                    UIApplication.SharedApplication.ApplicationState == UIApplicationState.Active)
+                {
+                    if (shownPhase != phase || farmOverlay == null) ShowFarmOverlay(phase);
                     return;
+                }
             }
         }
 #endif
