@@ -6,6 +6,10 @@ using Mono.Cecil.Rocks;
 using StarDuo.ModRuntime;
 using Attr = Mono.Cecil.MethodAttributes;
 
+string? pairedTile = args.Length == 4 && args[0] == "tmx-lookup" ? args[3] : null;
+if (pairedTile != null) args = args[..3];
+bool compactTile = args.Length == 3 && args[0] == "tmx-tile-hooks";
+if (compactTile) args[0] = "render-hooks";
 bool portableTiles = args.Length == 3 && args[0] == "portable-tile-hooks";
 if (portableTiles) args[0] = "render-hooks";
 if (args.Length != 3 || args[0] is not ("instrument" or "data-hooks" or "render-hooks" or "xml-hooks" or "smapi-hooks" or "tmx-lookup" or "harmony" or "audit" or "dump" or "public-key" or "prepared-xml" or "source-symbols"))
@@ -33,7 +37,7 @@ var module = assembly.MainModule;
 if (portableTiles && assembly.Name.Name != "xTile") throw new ArgumentException("Expected xTile input.");
 if (args[0] == "tmx-lookup")
 {
-    Console.WriteLine(JsonSerializer.Serialize(new { StaticTmxLookup = TmxLookup.Prepare(source, target, assembly) }));
+    Console.WriteLine(JsonSerializer.Serialize(new { StaticTmxLookup = TmxLookup.Prepare(source, target, assembly, pairedTile) }));
     return 0;
 }
 if(args[0]=="prepared-xml")
@@ -217,6 +221,7 @@ if (args[0] is "instrument" or "data-hooks" or "render-hooks" or "xml-hooks" or 
     if (assembly.Name.Name == "xTile" && module.GetType("xTile.Format.TbinFormat") is { } binaryMap)
     {
         if (args[0] == "render-hooks") MapTileDrawing.Prepare(module);
+        if (compactTile) TmxIdentity.Prepare(module, source);
         // These calls only use the encoder for one complete string at a time.
         var utf8 = module.ImportReference(typeof(Encoding).GetProperty(nameof(Encoding.UTF8))!.GetMethod!);
         foreach (var method in binaryMap.Methods.Where(method => method.Name is "LoadString" or "StoreString"))

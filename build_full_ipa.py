@@ -154,7 +154,12 @@ def main():
         # Both host references and the installed runtime use this private staging copy.
         run('prepare-garden-pot-rules', [dotnet, preparation, 'data-hooks', game / 'StardewValley.GameData.dll',
                                           inputs / 'StardewValley.GameData.dll'])
-        run('prepare-tile-rendering', [dotnet, preparation, 'render-hooks', game / 'xTile.dll', inputs / 'xTile.dll'])
+        # Portable kits can receive a different xTile from the user's PC.
+        # Never link their TMX loader against a source-only helper.
+        pair_tiles = (not args.windows_kit and os.environ.get('STARDUO_STOCK_TMX') != '1'
+                      and os.environ.get('STARDUO_EAGER_TMX') != '1')
+        tile_mode = 'tmx-tile-hooks' if pair_tiles else 'render-hooks'
+        run('prepare-tile-rendering', [dotnet, preparation, tile_mode, game / 'xTile.dll', inputs / 'xTile.dll'])
         run('extract-public-signing-identity', [dotnet, preparation, 'public-key', inputs / 'TextCopy.dll', inputs / 'TextCopy.publickey'])
         prepared_hash = digest(prepared / 'Stardew Valley.dll')
         (prepared / 'CompiledCore.json').write_text(json.dumps({'preparedSHA256': prepared_hash}, indent=2))
@@ -166,7 +171,7 @@ def main():
         tmx = runtime_source/'GameRuntime/smapi-internal/TMXTile.dll'
         if tmx.is_file() and os.environ.get('STARDUO_STOCK_TMX') != '1':
             run('prepare-tmx-static-lookup', [dotnet, preparation, 'tmx-lookup', tmx,
-                game_runtime/'smapi-internal/TMXTile.dll'])
+                game_runtime/'smapi-internal/TMXTile.dll', *([inputs / 'xTile.dll'] if pair_tiles else [])])
         smapi_input = inputs/'StardewModdingAPI.dll'
         shutil.copy2(runtime_source/'GameRuntime/StardewModdingAPI.dll', smapi_input)
         run('prepare-smapi-content-hooks', [dotnet, preparation, 'smapi-hooks', smapi_input,

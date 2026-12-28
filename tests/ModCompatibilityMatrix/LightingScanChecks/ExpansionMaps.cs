@@ -37,10 +37,16 @@ internal static class ExpansionMaps
                 for (int i=0; i<x.TileFrames.Length; i++) Equal(x.TileFrames[i], y.TileFrames[i]);
             }
         }
+        bool checkedIdentity = false;
+        var pending = typeof(xTile.ObjectModel.PropertyCollection).GetField(
+            "__StarDuo_ZeroTransforms", BindingFlags.Instance | BindingFlags.NonPublic);
+        var field = typeof(xTile.ObjectModel.Component).GetField(
+            "m_propertyCollection", BindingFlags.Instance | BindingFlags.NonPublic);
         foreach (string path in paths)
         {
             var a = stock(path);
             var b = candidate(path);
+            var probe = new List<Tile>(2);
             var seen = new HashSet<Tile>(ReferenceEqualityComparer.Instance);
             if (a.Layers.Count!=b.Layers.Count) throw new Exception("layer count");
             for (int n=0; n<a.Layers.Count; n++)
@@ -53,12 +59,37 @@ internal static class ExpansionMaps
                 {
                     ++cells;
                     var tile=r.Tiles[x,y];
+                    if (!checkedIdentity && tile != null && probe.Count < 2 &&
+                        pending?.GetValue(field!.GetValue(tile)) is true)
+                    {
+                        probe.Add(tile);
+                        if (probe.Count == 1)
+                        {
+                            var reads = new xTile.ObjectModel.IPropertyCollection[16];
+                            Parallel.For(0, reads.Length, i => reads[i] = tile.Properties);
+                            if (reads.Any(p => !ReferenceEquals(p, reads[0]) || p.Count != 2))
+                                throw new Exception("inconsistent first access");
+                        }
+                    }
                     Equal(l.Tiles[x,y], tile);
                     if (tile==null) continue;
                     ++tiles;
                     if (tile.Properties.Any(p=>p.Key is "@Flip" or "@Rotation" && p.Value.ToString()!="0")) ++flags;
                     if (!ReferenceEquals(tile.Layer, r) || !seen.Add(tile)) throw new Exception("shared tile");
                 }
+            }
+            if (probe.Count == 2)
+            {
+                var one = probe[0].Properties;
+                var two = probe[1].Properties;
+                one["@Flip"] = 1;
+                if (ReferenceEquals(one, two) || (int)two["@Flip"] != 0 || (int)probe[0].Properties["@Flip"] != 1)
+                    throw new Exception("shared TMX transform");
+                one.Remove("@Rotation");
+                if (probe[0].Properties.ContainsKey("@Rotation")) throw new Exception("rotation resurrected");
+                one.Clear();
+                if (probe[0].Properties.Count != 0 || two.Count != 2) throw new Exception("cleared bag changed");
+                checkedIdentity = true;
             }
             var times = new List<double>[] {new(),new()};
             var alloc = new List<long>[] {new(),new()};

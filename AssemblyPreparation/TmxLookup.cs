@@ -9,7 +9,7 @@ using Mono.Cecil.Rocks;
 // even when it has just resolved the same GID in the same layer.
 internal static class TmxLookup
 {
-    internal static bool Prepare(string source, string target, AssemblyDefinition assembly)
+    internal static bool Prepare(string source, string target, AssemblyDefinition assembly, string? pairedTile = null)
     {
         var module = assembly.MainModule;
         if (assembly.Name.Name != "TMXTile" || assembly.Name.HasPublicKey ||
@@ -94,19 +94,27 @@ internal static class TmxLookup
 
         // StaticTile.Clone creates a distinct tile bound to the current layer.
         // The pinned loader writes two Int32 zeros for an unflagged GID.
-        // Keep both writes on the fresh tile without reading the prototype.
+        // Only a verified, paired xTile can defer both writes on the fresh tile.
         var clone = new MethodReference("Clone", tile.ReturnType, sprite) { HasThis = true };
         clone.Parameters.Add(new ParameterDefinition(layer));
         il.Emit(OpCodes.Ldloc, proto);
         il.Emit(OpCodes.Ldarg_1);
         il.Emit(OpCodes.Callvirt, clone);
         il.Emit(OpCodes.Stloc, temp);
-        var extensions = module.GetType("TMXTile.TMXExtensions").Methods;
-        foreach (string name in new[] { "RotationValue", "Flip" })
+        if (TmxIdentity.PairedMethod(module, pairedTile) is { } mark)
         {
             il.Emit(OpCodes.Ldloc, temp);
-            il.Emit(OpCodes.Ldc_I4_0);
-            il.Emit(OpCodes.Call, extensions.Single(m => m.Name == "Set" + name));
+            il.Emit(OpCodes.Callvirt, mark);
+        }
+        else
+        {
+            var extensions = module.GetType("TMXTile.TMXExtensions").Methods;
+            foreach (string name in new[] { "RotationValue", "Flip" })
+            {
+                il.Emit(OpCodes.Ldloc, temp);
+                il.Emit(OpCodes.Ldc_I4_0);
+                il.Emit(OpCodes.Call, extensions.Single(m => m.Name == "Set" + name));
+            }
         }
         il.Emit(OpCodes.Br, done);
         il.Append(slow);
