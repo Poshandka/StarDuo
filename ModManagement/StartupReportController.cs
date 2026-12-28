@@ -5,7 +5,7 @@ using UIKit;
 namespace StarDuo.ModManagement;
 
 /// <summary>Preview one immutable report. Only a tap on Share creates a file.</summary>
-internal sealed class StartupReportController : UIViewController
+public sealed class StartupReportController : UIViewController
 {
     private readonly UITextView preview = new()
     {
@@ -27,9 +27,23 @@ internal sealed class StartupReportController : UIViewController
         _ = page.Generate(diagnostics, startupError);
     }
 
-    private StartupReportController()
+    public static UINavigationController Feedback(ModDiagnostics diagnostics, Action close)
     {
-        Title = "启动报告预览";
+        var page = new StartupReportController(close);
+        var navigation = new UINavigationController(page);
+        _ = page.Generate(diagnostics, null);
+        return navigation;
+    }
+
+    private readonly bool feedback;
+
+    private StartupReportController(Action? close = null)
+    {
+        feedback = close != null;
+        Title = feedback ? "日志与反馈" : "启动报告预览";
+        if (close != null)
+            NavigationItem.LeftBarButtonItem = new UIBarButtonItem("完成", UIBarButtonItemStyle.Plain,
+                (_, _) => close()) { AccessibilityIdentifier = "StarDuoFeedbackClose" };
         share = new UIBarButtonItem("分享", UIBarButtonItemStyle.Plain, (_, _) => Share())
         {
             AccessibilityIdentifier = "StarDuoStartupReportShare",
@@ -46,7 +60,9 @@ internal sealed class StartupReportController : UIViewController
         {
             TranslatesAutoresizingMaskIntoConstraints = false,
             Font = UIFont.PreferredFootnote ?? UIFont.SystemFontOfSize(13), TextColor = UIColor.SecondaryLabel, Lines = 0,
-            Text = "含设备型号、系统版本和 Mod 清单，请先核对。不会自动上传。点「分享」可发送或存储到文件。"
+            Text = feedback
+                ? "先核对设备、创建角色步骤和 Mod 清单。点「分享」保存或发给开发者，请附上出问题前的操作。不会自动上传。"
+                : "含设备型号、系统版本和 Mod 清单，请先核对。不会自动上传。点「分享」可发送或存储到文件。"
         };
         View.AddSubviews(notice, preview);
         var safe = View.SafeAreaLayoutGuide;
@@ -91,7 +107,7 @@ internal sealed class StartupReportController : UIViewController
         string? file = null;
         try
         {
-            file = await Task.Run(() => WriteReport(text));
+            file = await Task.Run(() => WriteReport(text, feedback));
             if (!CanPresent) return;
             using var url = NSUrl.FromFilename(file);
             var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -118,10 +134,10 @@ internal sealed class StartupReportController : UIViewController
         PresentViewController(alert, true, null);
     }
 
-    private static string WriteReport(string text)
+    private static string WriteReport(string text, bool feedback)
     {
         string folder = Directory.CreateTempSubdirectory("StarDuo-").FullName;
-        string file = Path.Combine(folder, "StarDuo-启动报告.txt");
+        string file = Path.Combine(folder, feedback ? "StarDuo-反馈报告.txt" : "StarDuo-启动报告.txt");
         try
         {
             File.WriteAllText(file, text, new System.Text.UTF8Encoding(false, true));

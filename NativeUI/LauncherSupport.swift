@@ -134,8 +134,9 @@ func settingsDate(_ date: Date) -> String {
 }
 
 struct PcLauncherMods: UIViewControllerRepresentable {
+    var feedback = false
     func makeUIViewController(context: Context) -> UIViewController {
-        guard let pointer = starduo_launcher_mods() else { return UIViewController() }
+        guard let pointer = starduo_launcher_mods(feedback ? 1 : 0) else { return UIViewController() }
         return Unmanaged<UIViewController>.fromOpaque(pointer).takeUnretainedValue()
     }
     func updateUIViewController(_ controller: UIViewController, context: Context) { }

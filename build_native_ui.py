@@ -265,7 +265,7 @@ changes = {
         '.font(.title.weight(.bold)).multilineTextAlignment(.center).lineLimit(1).minimumScaleFactor(0.6)',
     '.font(.callout).foregroundStyle(.secondary)\n                    playButton':
         '.font(.callout).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.6)\n                    playButton',
-    '@State private var showResidents = false': '@State private var showResidents = false\n    @State private var showModLibrary = false',
+    '@State private var showResidents = false': '@State private var showResidents = false\n    @State private var showModLibrary = false\n    @State private var showFeedback = false',
     '                        if isStardewCompanion() {': '''                        PcModStartupToggle()
                         Button { showModLibrary = true } label: {
                             Label("Mod管理", systemImage: "puzzlepiece.extension")
@@ -273,6 +273,12 @@ changes = {
                                 .contentShape(Rectangle())
                         }
                         .accessibilityIdentifier("launcher.mods")
+                        Button { showFeedback = true } label: {
+                            Label("日志与反馈", systemImage: "doc.text.magnifyingglass")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityIdentifier("launcher.feedback")
                         if isStardewCompanion() {''',
     '                    playButton\n                    startupStatus': '''                    playButton
                     if starduo_launcher_can_resume() {
@@ -310,7 +316,7 @@ changes = {
     '            done()\n        }':
         '            if launchWindow.rootViewController === parent { done() }\n        }',
     '.sheet(isPresented:$showSecondScreenHost){StardewRemoteHost()}':
-        '.sheet(isPresented:$showSecondScreenHost){StardewRemoteHost()}\n        .sheet(isPresented: $showModLibrary) { PcLauncherMods() }\n        .onReceive(NotificationCenter.default.publisher(for: .init("StarDuoLauncherCloseMods"))) { _ in showModLibrary = false }',
+        '.sheet(isPresented:$showSecondScreenHost){StardewRemoteHost()}\n        .sheet(isPresented: $showModLibrary) { PcLauncherMods() }\n        .sheet(isPresented: $showFeedback) { PcLauncherMods(feedback: true) }\n        .onReceive(NotificationCenter.default.publisher(for: .init("StarDuoLauncherCloseMods"))) { _ in showModLibrary = false; showFeedback = false }',
 }
 for before, after in changes.items():
     assert launcher.count(before) == 1, before

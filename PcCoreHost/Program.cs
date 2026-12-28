@@ -472,8 +472,10 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
         return (false,false);
 #endif
     }
-    private UIViewController LauncherModManager()
+    private UIViewController LauncherModManager(bool feedback)
     {
+        // Available even if the library has not been scanned or a Mod failed.
+        if (feedback) return StartupReportController.Feedback(diagnostics!, NativeLauncher.CloseMods);
         string bundleRoot = NSBundle.MainBundle.BundlePath;
         return new UINavigationController(new ModLibraryController(() => ReadSharedMods(bundleRoot),
             NativeLauncher.CloseMods, gameRunning: true, diagnostics: diagnostics,
