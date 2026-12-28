@@ -323,6 +323,9 @@ public static class HostedPatchCompatibility
         if (!OperatingSystem.IsIOS())
             return false;
 
+        if (modId == "Esca.TransparencySettings")
+            return HostedTreeTransparency.Prepare(modId, modVersion, module);
+
         if (modId == "leroymilo.FurnitureFramework" && modVersion == "3.3.0"
             && module.Mvid == new Guid("621ade53-2cf7-4038-af76-3151ec89ef0e"))
         {
