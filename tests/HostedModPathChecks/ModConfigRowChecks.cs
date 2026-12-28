@@ -2,6 +2,13 @@ using SpaceShared.UI;
 
 internal static class ModConfigRowChecks
 {
+    private sealed class Snapshot(object[] a,object[] b)
+    {
+        public readonly List<object> NativeModRowElements = new() {a,b};
+        public readonly List<object> NativeModLabels = new() {a[0],b[0]};
+        public HashSet<object>? MainMenuOnlyLabelSet;
+    }
+
     public static void Run(Action<bool,string> check)
     {
         int clicks = 0;
@@ -24,6 +31,12 @@ internal static class ModConfigRowChecks
         var a = Item("CJB Cheats");
         var b = Item("CJB Items");
         var c = Item("Cozy");
+        var snapshot = new Snapshot(a,b);
+        check(ModConfigRows.ReadSnapshot(snapshot)?.Count==2,"null title-only set means both are editable");
+        snapshot.MainMenuOnlyLabelSet = new() { b[0] };
+        check(ModConfigRows.ReadSnapshot(snapshot)?.Single().Item1 == a,"title-only rows are not searchable");
+        snapshot.NativeModLabels[0] = c[0];
+        check(ModConfigRows.ReadSnapshot(snapshot)==null,"reject mismatched row snapshots");
         var disabled = new object[] { new Label("CJB title",null) };
         var rows = new List<object[]> { a, disabled, b };
         ModConfigRows Read() => ModConfigRows.Read(menu,table,rows)!;

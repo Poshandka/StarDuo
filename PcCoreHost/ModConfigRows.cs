@@ -126,9 +126,17 @@ internal sealed class ModConfigRows
         var type = asm?.GetType("Meoom.GMCMLayeredGroups.GMCMPatches");
         if (type?.GetField("_rawSnapshotByMenu",Fields|BindingFlags.Static)?.GetValue(null) is not IDictionary map ||
             map[menu] is not { } snapshot) return null;
+        return ReadSnapshot(snapshot);
+    }
+
+    internal static List<(object,string)>? ReadSnapshot(object snapshot)
+    {
         object? Get(string name) => snapshot.GetType().GetField(name,Fields|BindingFlags.Instance)?.GetValue(snapshot);
-        if (Get("NativeModRowElements") is not IList items || Get("NativeModLabels") is not IList labels ||
-            Get("MainMenuOnlyLabelSet") is not HashSet<object> titleOnly || labels.Count != items.Count) return null;
+        // Layered Groups writes null when there are no title-only rows.
+        var titles = snapshot.GetType().GetField("MainMenuOnlyLabelSet",Fields|BindingFlags.Instance);
+        if (titles?.FieldType != typeof(HashSet<object>) || Get("NativeModRowElements") is not IList items ||
+            Get("NativeModLabels") is not IList labels || labels.Count != items.Count) return null;
+        var titleOnly = (HashSet<object>?)titles.GetValue(snapshot);
         for (int i=0; i<items.Count; i++)
             if (items[i] is not object[] {Length:1} row || !ReferenceEquals(row[0],labels[i])) return null;
         var all = new List<(object,string)>();
