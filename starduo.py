@@ -87,6 +87,7 @@ def prepare_sources(downloads, deps, env):
     unzip(downloads['smapi'],smapi)
     apply_patch(smapi, 'smapi-ios.patch', env)
     shutil.copyfile(ROOT/'packaging/smapi/HostedAssemblyReference.cs', smapi/'src/SMAPI/Framework/ModLoading/HostedAssemblyReference.cs')
+    shutil.copyfile(ROOT/'packaging/smapi/HostedReferenceNames.cs', smapi/'src/SMAPI/Framework/ModLoading/HostedReferenceNames.cs')
     shutil.copyfile(ROOT/'StarDuo.ModLibrary/LightingModules.cs', smapi/'src/SMAPI/Framework/ModLoading/LightingModules.cs')
     shutil.copyfile(ROOT/'packaging/smapi/PhoneDynamicShader.cs', smapi/'src/SMAPI/Framework/ModLoading/PhoneDynamicShader.cs')
     shutil.copyfile(ROOT/'packaging/smapi/LightingKernelCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/LightingKernelCompatibility.cs')

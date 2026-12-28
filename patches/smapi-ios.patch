@@ -1068,3 +1068,62 @@ diff --git a/src/SMAPI/Framework/Content/AssetDataForMap.cs b/src/SMAPI/Framewor
 
                      // copy layer properties
                      targetLayer.Properties.CopyFrom(sourceLayer.Properties);
+diff --git a/src/SMAPI/Framework/ModLoading/Rewriters/ReplaceReferencesRewriter.cs b/src/SMAPI/Framework/ModLoading/Rewriters/ReplaceReferencesRewriter.cs
+--- a/src/SMAPI/Framework/ModLoading/Rewriters/ReplaceReferencesRewriter.cs
++++ b/src/SMAPI/Framework/ModLoading/Rewriters/ReplaceReferencesRewriter.cs
+@@ -58,4 +58,5 @@
+     /// <summary>The new types to reference, indexed by the old type's full name.</summary>
+     private readonly Dictionary<string, Type> TypeMap = new();
++    private readonly HostedReferenceNames? Candidates = HostedReferenceNames.Enabled ? new() : null;
+
+     /// <summary>The new members to reference, indexed by the old member's full name.</summary>
+@@ -88,4 +89,5 @@
+             throw new InvalidOperationException($"The '{fromFullName}' type is already mapped.");
+
++        this.Candidates?.AddType(fromFullName);
+         return this;
+     }
+@@ -299,5 +301,5 @@
+     public override bool Handle(ModuleDefinition module, TypeReference type, Action<TypeReference> replaceWith)
+     {
+-        if (this.TypeMap.TryGetValue(type.FullName, out Type? newType))
++        if (this.Candidates?.PossibleType(type) != false && this.TypeMap.TryGetValue(type.FullName, out Type? newType))
+         {
+             replaceWith(module.ImportReference(newType));
+@@ -313,5 +315,5 @@
+     public override bool Handle(ModuleDefinition module, ILProcessor cil, Instruction instruction)
+     {
+-        if (instruction.Operand is not MemberReference fromMember)
++        if (instruction.Operand is not MemberReference fromMember || this.Candidates?.PossibleMember(fromMember) == false)
+             return false;
+
+@@ -420,4 +422,5 @@
+             throw new InvalidOperationException($"The '{fromFullName}' {typeLabel} is already mapped.");
+
++        this.Candidates?.AddMember(fromFullName);
+         return this;
+     }
+diff --git a/src/SMAPI/Framework/ModLoading/Finders/TypeFinder.cs b/src/SMAPI/Framework/ModLoading/Finders/TypeFinder.cs
+--- a/src/SMAPI/Framework/ModLoading/Finders/TypeFinder.cs
++++ b/src/SMAPI/Framework/ModLoading/Finders/TypeFinder.cs
+@@ -14,4 +14,5 @@
+     /// <summary>The full type names remaining to match.</summary>
+     private readonly ISet<string> FullTypeNames;
++    private readonly HostedReferenceNames? Candidates = HostedReferenceNames.Enabled ? new() : null;
+
+     /// <summary>The result to return for matching instructions.</summary>
+@@ -33,4 +34,7 @@
+     {
+         this.FullTypeNames = new HashSet<string>(fullTypeNames);
++        if (this.Candidates != null)
++            foreach (string name in fullTypeNames)
++                this.Candidates.AddType(name);
+         this.Result = result;
+         this.ShouldIgnore = shouldIgnore;
+@@ -47,5 +51,5 @@
+     public override bool Handle(ModuleDefinition module, TypeReference type, Action<TypeReference> replaceWith)
+     {
+-        if (this.FullTypeNames.Contains(type.FullName) && this.ShouldIgnore?.Invoke(type) != true)
++        if (this.Candidates?.PossibleType(type) != false && this.FullTypeNames.Contains(type.FullName) && this.ShouldIgnore?.Invoke(type) != true)
+         {
+             this.FullTypeNames.Remove(type.FullName);
