@@ -18,6 +18,7 @@ using (var at = ModuleDefinition.ReadModule(args[0]))
 {
     if (at.Mvid == new Guid("67fe10c8-89f0-4f1c-acd9-ad97a427f522"))
         Check(args[0], Bridge.PrepareBucket, "GetSpecificTextureModel->FirstTexture",
+            "GetSpecificTextureModel->IndexedTexture", "IsTextureVariationDisabled->EmptyVariations",
             "set_TextureId->TextureIdChanged", "StitchTexturesToModel->SplitCount", "UsePaintBucket->TryPaint");
     else
         Check(args[0], Bridge.PrepareBucket,
@@ -79,6 +80,9 @@ static void Check(string path, Func<ModuleDefinition, bool> prepare, params stri
     if (!prepare(module) || prepare(module))
         throw new InvalidDataException($"Expected one rewrite for {module.Name} ({mvid}).");
 
+    if (mvid == new Guid("67fe10c8-89f0-4f1c-acd9-ad97a427f522") &&
+        Environment.GetEnvironmentVariable("STARDUO_TEST_TRUSTED_AT") == "1")
+        CheckRuntime(module);
     var before = Sites(module).Order(StringComparer.Ordinal).ToArray();
     using var bytes = new MemoryStream();
     module.Write(bytes);
@@ -117,4 +121,64 @@ static IEnumerable<string> Sites(ModuleDefinition image)
                  destination - offsets[op] - op.GetSize() is < -128 or > 127))
                 throw new InvalidDataException($"Invalid branch in {method.FullName}");
     }
+}
+
+static void CheckRuntime(ModuleDefinition module)
+{
+    // Use isolated objects with the real rewritten lookup IL, without starting the game.
+    using var buffer = new MemoryStream();
+    module.Write(buffer);
+    var assembly = System.Reflection.Assembly.Load(buffer.ToArray());
+    Type TypeFor(string name) => assembly.GetType("AlternativeTextures.Framework." + name, true)!;
+    object New(Type t) => System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(t);
+    const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.NonPublic |
+        System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance;
+    var manager = New(TypeFor("Managers.TextureManager"));
+    var model = TypeFor("Models.AlternativeTextureModel");
+    var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "SLIME" };
+    var entries = (System.Collections.IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(model))!;
+    var id = model.GetProperty("TextureId", flags)!;
+    manager.GetType().GetField("_alternativeTextures", flags)!.SetValue(manager, entries);
+    manager.GetType().GetField("_textureIdsInsensitive", flags)!.SetValue(manager, ids);
+    var find = manager.GetType().GetMethod("GetSpecificTextureModel", flags)!.CreateDelegate<Func<string, object?>>(manager);
+    var first = New(model);
+    var second = New(model);
+    id.SetValue(first, "mummy");
+    id.SetValue(second, "slime");
+    entries.Add(first);
+    entries.Add(second);
+    if (find("slime") != second || find("SLIME") != second) throw new Exception("lookup");
+    ids.Clear();
+    if (find("slime") != null) throw new Exception("manager gate");
+    ids.Add("slime");
+    id.SetValue(first, "Slime");
+    if (find("slime") != first) throw new Exception("rename");
+    entries[0] = second;
+    if (find("slime") != second) throw new Exception("same-count replacement");
+    entries.Clear();
+    bool threw = false;
+    try { find("slime"); }
+    catch (InvalidOperationException) { threw = true; }
+    if (!threw) throw new Exception("missing model");
+    entries.Add(first);
+    if (find("slime") != first) throw new Exception("reload");
+
+    var config = New(TypeFor("External.GenericModConfigMenu.ModConfig"));
+    var disabled = config.GetType().GetProperty("DisabledTextures", flags)!;
+    var variations = (System.Collections.IList)Activator.CreateInstance(disabled.PropertyType)!;
+    disabled.SetValue(config, variations);
+    var blocked = config.GetType().GetMethod("IsTextureVariationDisabled", flags)!
+        .CreateDelegate<Func<string, int, bool>>(config);
+    if (blocked("slime", 3)) throw new Exception("empty list");
+    var entry = New(TypeFor("Models.DisabledTextureModel"));
+    entry.GetType().GetProperty("TextureId", flags)!.SetValue(entry, "SLIME");
+    var disabledIds = new List<int> { 3 };
+    entry.GetType().GetProperty("DisabledVariations", flags)!.SetValue(entry, disabledIds);
+    variations.Add(entry);
+    if (!blocked("slime", 3) || blocked("slime", 4)) throw new Exception("disabled variation");
+    disabledIds.Clear();
+    if (blocked("slime", 3)) throw new Exception("re-enabled variation");
+    variations.Clear();
+    if (blocked("slime", 3)) throw new Exception("clear");
+    Console.WriteLine("PASS live ID gate, rewritten texture lookup and immediate configuration changes");
 }

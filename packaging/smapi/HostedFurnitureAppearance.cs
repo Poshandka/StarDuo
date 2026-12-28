@@ -49,7 +49,7 @@ public static class HostedFurnitureAppearance
 
     // 8.1.1. In this build GetId() reads the auto-property TextureId, and
     // GetSpecificTextureModel checks the installed ID set before First(...).
-    // Replace only that scan, not the gate, patch order or any sprite updates.
+    // Keep the gate, patch order and all sprite updates.
     private static void PrepareTextureLookup(ModuleDefinition image)
     {
         if (image.Mvid != new Guid("67fe10c8-89f0-4f1c-acd9-ad97a427f522")) return;
@@ -71,6 +71,8 @@ public static class HostedFurnitureAppearance
             !predicate.Body.Instructions.Any(i => i.OpCode == OpCodes.Ldc_I4_5) ||
             !method.Body.Instructions.Any(i => i.Operand is MethodReference { Name: "DoesObjectHaveAlternativeTextureById" })) return;
 
+        DelayTexturePredicate(image, method, model, predicate);
+        PrepareEmptyVariations(image);
         var replacement = new GenericInstanceMethod(image.ImportReference(
             typeof(HostedFurnitureAppearance).GetMethod(nameof(FirstTexture))!));
         replacement.GenericArguments.Add(model);
@@ -78,6 +80,72 @@ public static class HostedFurnitureAppearance
         scan.Operand = replacement;
         setter.Body.GetILProcessor().InsertBefore(setter.Body.Instructions.Last(), Hook(image, nameof(TextureIdChanged)));
     }
+
+    // Even the 308 index hit constructed a display class and a delegate. On the
+    // inspected AT build the initial five instructions only capture textureId.
+    // Move them to the slow path, leaving the manager's live ID test in place.
+    private static void DelayTexturePredicate(ModuleDefinition image, MethodDefinition method,
+        TypeDefinition model, MethodDefinition predicate)
+    {
+        var body = method.Body;
+        var ops = body.Instructions.ToArray();
+        var match = predicate.Body.Instructions;
+        if (body.HasExceptionHandlers || ops.Length != 29 || body.Variables.Count != 3 ||
+            body.Variables[2].VariableType != model ||
+            ops[0].OpCode != OpCodes.Newobj || ops[1].OpCode != OpCodes.Stloc_0 ||
+            ops[2].OpCode != OpCodes.Ldloc_0 || ops[3].OpCode != OpCodes.Ldarg_1 ||
+            ops[4].OpCode != OpCodes.Stfld || ops[4].Operand is not FieldDefinition { Name: "textureId" } capture ||
+            ops[6].OpCode != OpCodes.Ldarg_0 || ops[7].OpCode != OpCodes.Ldloc_0 ||
+            ops[8].OpCode != OpCodes.Ldfld || ops[8].Operand != capture ||
+            ops[9].Operand is not MethodReference { Name: "DoesObjectHaveAlternativeTextureById" } ||
+            ops[14].OpCode != OpCodes.Brfalse_S || ops[14].Operand != ops[19] ||
+            ops[19].OpCode != OpCodes.Ldarg_0 || ops[20].OpCode != OpCodes.Ldfld ||
+            ops[20].Operand is not FieldDefinition { Name: "_alternativeTextures" } list ||
+            match.Count != 7 || match[1].Operand is not MethodReference { Name: "GetId" } getId ||
+            match[3].Operand != capture || match[4].OpCode != OpCodes.Ldc_I4_5 ||
+            match[5].Operand is not MethodReference { Name: "Equals", DeclaringType.FullName: "System.String" } equals)
+            return;
+
+        var il = body.GetILProcessor();
+        il.Replace(ops[7], il.Create(OpCodes.Ldarg_1));
+        il.Remove(ops[8]);
+        foreach (var op in ops.Take(5)) il.Remove(op);
+        var start = il.Create(OpCodes.Ldarg_0);
+        ops[14].Operand = start;
+        // Recheck the candidate with AT's GetId and OrdinalIgnoreCase. A miss
+        // or an invalidated list runs AT's original selection and exception path.
+        foreach (var op in new[] {
+            start, il.Create(OpCodes.Ldfld, list), il.Create(OpCodes.Ldarg_1), Hook(image, nameof(IndexedTexture)),
+            il.Create(OpCodes.Isinst, model), il.Create(OpCodes.Stloc_2), il.Create(OpCodes.Ldloc_2),
+            il.Create(OpCodes.Brfalse, ops[0]), il.Create(OpCodes.Ldloc_2), il.Create(OpCodes.Callvirt, getId),
+            il.Create(OpCodes.Ldarg_1), il.Create(OpCodes.Ldc_I4_5), il.Create(OpCodes.Call, equals),
+            il.Create(OpCodes.Brfalse, ops[0]), il.Create(OpCodes.Ldloc_2), il.Create(OpCodes.Ret)
+        }.Concat(ops.Take(5)))
+            il.InsertBefore(ops[19], op);
+    }
+
+    private static void PrepareEmptyVariations(ModuleDefinition image)
+    {
+        var type = image.GetType("AlternativeTextures.Framework.External.GenericModConfigMenu.ModConfig");
+        var test = type?.Methods.SingleOrDefault(m => m.Name == "IsTextureVariationDisabled" && m.HasBody &&
+            !m.IsStatic && m.Parameters.Count == 2 && m.ReturnType.MetadataType == MetadataType.Boolean);
+        var getter = type?.Properties.SingleOrDefault(p => p.Name == "DisabledTextures")?.GetMethod;
+        if (test == null || getter?.HasBody != true || getter.Body.Instructions.Count != 3 ||
+            getter.Body.Instructions[1].Operand is not FieldReference { Name: "<DisabledTextures>k__BackingField" } ||
+            getter.ReturnType is not GenericInstanceType list || list.ElementType.FullName != "System.Collections.Generic.List`1" ||
+            !test.Body.Instructions.Any(i => i.Operand == getter) ||
+            !test.Body.Instructions.Any(i => i.Operand is MethodReference { Name: "Any", DeclaringType.FullName: "System.Linq.Enumerable" }))
+            return;
+        // Read the live list every time. AT can add disabled variations mid-tick.
+        var empty = new GenericInstanceMethod(image.ImportReference(
+            typeof(HostedFurnitureAppearance).GetMethod(nameof(EmptyVariations))!));
+        empty.GenericArguments.Add(list.GenericArguments[0]);
+        Prefix(test, Instruction.Create(OpCodes.Ldarg_0), Instruction.Create(OpCodes.Call, getter),
+            Instruction.Create(OpCodes.Call, empty), Instruction.Create(OpCodes.Brfalse, test.Body.Instructions[0]),
+            Instruction.Create(OpCodes.Ldc_I4_0), Instruction.Create(OpCodes.Ret));
+    }
+
+    public static bool EmptyVariations<T>(List<T>? list) => list is { Count: 0 } && list.GetType() == typeof(List<T>);
 
     private static int textureEpoch;
     public static void TextureIdChanged() => System.Threading.Interlocked.Increment(ref textureEpoch);
@@ -99,6 +167,16 @@ public static class HostedFurnitureAppearance
     }
 
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IList, TextureIndex> TextureIndexes = new();
+
+    public static object? IndexedTexture(IList? list, string? id)
+    {
+        if (list == null || id == null || !TextureIndexes.TryGetValue(list, out var index)) return null;
+        lock (index)
+        {
+            if (!index.Current(list, System.Threading.Volatile.Read(ref textureEpoch))) return null;
+            return index.ById.TryGetValue(id, out var value) ? value : null;
+        }
+    }
 
     public static T FirstTexture<T>(IEnumerable<T> source, Func<T, bool> matches, string id) where T : class
     {
