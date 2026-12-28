@@ -171,7 +171,8 @@ internal sealed class ModImportBatch(ModInput[] selection, bool allowUpdates, Ca
 
     internal static bool SaveReport(string text)
     {
-        var root = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        var root = AppContext.GetData("StarDuo.IsolatedReports") as string
+            ?? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
         var temp = Path.Combine(root, ".mod-report-" + Guid.NewGuid().ToString("N"));
         try
         {

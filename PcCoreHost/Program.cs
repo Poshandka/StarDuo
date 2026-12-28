@@ -199,6 +199,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
                 NSSearchPathDomain.User).First().Path!, deviceProfile);
             var reports = Path.Combine(documentRoot, "TestResults");
             Directory.CreateDirectory(reports);
+            AppContext.SetData("StarDuo.IsolatedReports", reports);
             // On iOS SpecialFolder.ApplicationData may already be cached before
             // XDG_CONFIG_HOME is set. Keep the game and SMAPI on the same test root.
             string profileData = Path.Combine(documentRoot, "Data");

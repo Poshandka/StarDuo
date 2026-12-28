@@ -39,7 +39,10 @@ internal sealed class ModGroupPicker : UITableViewController
             if (files.IsBeingDismissed && files.GetTransitionCoordinator() is { } transition)
             {
                 var dismissed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                if (transition.AnimateAlongsideTransition(null, _ => dismissed.TrySetResult())) await dismissed.Task;
+                // UIKit accepts nil here, but the managed binding requires an animation.
+                // Wait for the picker's own transition before presenting the next step.
+                if (transition.AnimateAlongsideTransition(static _ => { }, _ => dismissed.TrySetResult()))
+                    await dismissed.Task;
             }
             if (files.PresentingViewController is not null) await files.DismissViewControllerAsync(false);
         }
