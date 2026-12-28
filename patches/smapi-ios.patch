@@ -756,6 +756,26 @@ diff --git a/src/SMAPI/Framework/SModHooks.cs b/src/SMAPI/Framework/SModHooks.cs
          return task;
      }
  
+@@ -106,12 +108,17 @@
+         this.OnRenderedStep(step, sb, target_screen);
+     }
+-
++
++    // Optional host content for the in-game Mod options tab. Keep drawing
++    // inside SMAPI's normal per-menu error boundary and render events.
++    public static Func<IClickableMenu, Action, bool>? HostMenuContent { get; set; }
++
+     /// <inheritdoc />
+     public override bool TryDrawMenu(IClickableMenu menu, Action draw_menu_action)
+     {
+         try
+         {
+-            draw_menu_action();
++            if (HostMenuContent?.Invoke(menu, draw_menu_action) != true)
++                draw_menu_action();
+             return true;
+         }
+         catch (Exception ex)
 diff --git a/src/SMAPI/Framework/Rendering/SDisplayDevice.cs b/src/SMAPI/Framework/Rendering/SDisplayDevice.cs
 --- a/src/SMAPI/Framework/Rendering/SDisplayDevice.cs
 +++ b/src/SMAPI/Framework/Rendering/SDisplayDevice.cs

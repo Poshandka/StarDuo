@@ -9,7 +9,7 @@ using StardewValley.Menus;
 
 // GMCM owns the rows, binding modal, editors, underlying config and save/discard
 // actions. Restrict this adapter to its known in-game SpaceShared layout.
-internal static class ModConfigNavigation
+internal static partial class ModConfigNavigation
 {
     private const string ListName = "GenericModConfigMenu.Framework.ModConfigMenu";
     private const string EditorName = "GenericModConfigMenu.Framework.SpecificModConfigMenu";
@@ -29,6 +29,7 @@ internal static class ModConfigNavigation
 
     internal static void Sync(IClickableMenu? root, IClickableMenu? leaf)
     {
+        FinishSwitch(root,leaf);
         if (leaf == null || !Recognizes(leaf.GetType()))
         {
             if (view != null) Reset(null);
@@ -61,7 +62,9 @@ internal static class ModConfigNavigation
             var type = table.GetType();
             dropdown = type.Assembly.GetType("SpaceShared.UI.Dropdown")?
                 .GetField("ActiveDropdown", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
-            if (list && w >= 896 && h >= 400 && type.GetProperty("Size",Flags)?.CanWrite == true &&
+            frame = null;
+            bool inline = CanEmbed && root is GameMenu && root!=leaf;
+            if (list && (inline || w >= 896 && h >= 400) && type.GetProperty("Size",Flags)?.CanWrite == true &&
                 type.GetProperty("LocalPosition",Flags)?.CanWrite == true)
             {
                 if (changed || rebuilt || options == null)
@@ -85,6 +88,7 @@ internal static class ModConfigNavigation
                     Filter(field.Text,resetScroll:rebuilt);
                 }
             }
+            if (inline && Embed((GameMenu)root!,leaf,table!)) return;
             if (type.GetProperty("Bounds",Flags)?.GetValue(table) is not Rectangle box || box.IsEmpty) return;
             box.Inflate(32,32);
             panel = box;
@@ -143,6 +147,8 @@ internal static class ModConfigNavigation
         // GMCM keeps the same list underneath an editor. Restore its entire
         // source before attaching to another view so Clear can find every row.
         options?.Restore();
+        frame = null;
+        infoButton=Rectangle.Empty;
         options = null;
         field = null;
         dropdown = null;
@@ -189,7 +195,7 @@ internal static class ModConfigNavigation
         {
             mouseStart = null;
             if (Math.Abs(p.X-start.X) < 12 && Math.Abs(p.Y-start.Y) < 12 &&
-                (back.Contains(start) || search.Contains(start) || clear.Contains(start)))
+                (back.Contains(start) || search.Contains(start) || clear.Contains(start) || frame!=null && (infoButton.Contains(start) || !panel.Contains(start))))
                 Tap(view,start,p);
         }
     }
@@ -200,6 +206,7 @@ internal static class ModConfigNavigation
             page.GetChildMenu() != null || Game1.player.CursorSlotItem != null) return false;
         if (LaunchSettings.Read<object>(page,"ActiveKeybindOverlay",false) != null ||
             dropdown?.GetValue(null) != null) return false;
+        if (frame!=null && owner is GameMenu game && TrySwitchTab(game,page,from,to)) return true;
         if (field != null && search.Contains(from) && search.Contains(to))
         {
             field.Selected = true;
@@ -243,7 +250,7 @@ internal static class ModConfigNavigation
 
     internal static void Draw(SpriteBatch batch)
     {
-        if (view == null || panel.IsEmpty || width <= 0 || height <= 0 ||
+        if (frame != null || view == null || panel.IsEmpty || width <= 0 || height <= 0 ||
             LaunchSettings.Read<object>(view,"ActiveKeybindOverlay",false) != null) return;
         float scale = batch.GraphicsDevice.Viewport.Width / (float)width;
         batch.Begin(samplerState:SamplerState.PointClamp,transformMatrix:Matrix.CreateScale(scale));

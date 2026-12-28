@@ -715,6 +715,14 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
                     core.GetProperty("HostStartupScope")?.SetValue(smapiCore,
                         new Func<string, string, IDisposable?>(BeginStartupWork));
 #if PRECOMPILED_PC_CORE
+#if !MACOS_PC_CORE
+                var renderMenu = smapi.GetType("StardewModdingAPI.Framework.SModHooks")?.GetProperty("HostMenuContent");
+                if (renderMenu != null)
+                {
+                    renderMenu.SetValue(null, new Func<StardewValley.Menus.IClickableMenu,Action,bool>(ModConfigNavigation.RenderMenu));
+                    ModConfigNavigation.CanEmbed = true;
+                }
+#endif
                 var constants = smapi.GetType("StardewModdingAPI.Constants", throwOnError: true)!;
                 constants.GetProperty("HostSaveRoot")?.SetValue(null,
                     (Func<string?>)(() => MobileCheckpoint.SaveRootOverride ?? MobileCheckpoint.TestSaveRoot));

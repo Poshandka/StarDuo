@@ -14,12 +14,12 @@ internal sealed class ModConfigRows
     private readonly (object Row,string Name)[] choices;
     private object[] displayed;
 
-    private ModConfigRows(object table,IList rows,object[] browsing,(object,string)[] choices)
+    private ModConfigRows(object table,IList rows,(object Row,string Name)[] choices)
     {
         this.table = table;
         this.rows = rows;
         original = displayed = rows.Cast<object>().ToArray();
-        this.browsing = browsing;
+        browsing = choices.Select(x => x.Row).ToArray();
         this.choices = choices;
     }
 
@@ -43,7 +43,7 @@ internal sealed class ModConfigRows
 
     // A collapsed group's rows no longer have a Table parent. Without
     // one, GMCM computes their bounds relative to the screen origin.
-    // Borrow only detached labels and return them on clear or close.
+    // Borrow only detached labels while their row is displayed.
     private void Attach(object row)
     {
         object label = ((object[])row)[0];
@@ -72,15 +72,17 @@ internal sealed class ModConfigRows
     {
         Detach(false);
         string key = text.Trim();
-        if (key.Length == 0)
-        {
-            Show(browsing);
-            return choices.Length;
-        }
-        Show(choices.Where(x => x.Name.Contains(key,StringComparison.OrdinalIgnoreCase))
+        Show(key.Length == 0 ? browsing : choices.Where(x => Matches(x.Name,key))
                     .Select(x => x.Row).ToArray());
         foreach (object row in displayed) Attach(row);
         return displayed.Length;
+    }
+
+    private static bool Matches(string name,string key)
+    {
+        if (name.Contains(key,StringComparison.OrdinalIgnoreCase)) return true;
+        // Accept compact spellings of localized names, e.g. UIInfoSuite.
+        return name.Replace(" ","").Contains(key.Replace(" ",""),StringComparison.OrdinalIgnoreCase);
     }
 
     // Do not undo a group toggle or another mod's rebuild during close.
@@ -96,11 +98,25 @@ internal sealed class ModConfigRows
         if (rows is not { IsReadOnly:false, IsFixedSize:false, Count:>0 }) return null;
         var visible = new List<(object Row,string Name)>();
         if (!Collect(rows,visible,null)) return null;
-        // Group headings are clickable too. Keep them for browsing, but
-        // search the original GMCM callbacks including collapsed children.
-        var all = ReadGroups(menu);
-        if (all == null && visible.Count == 0) return null;
-        return new ModConfigRows(table,rows,visible.Select(x=>x.Row).ToArray(),(all ?? visible).ToArray());
+        // A folder heading has a callback too. Prefer the pre-group snapshot
+        // for BOTH browsing and search, but restore the real table on exit.
+        return FromRows(table, rows, ReadGroups(menu) ?? visible);
+    }
+
+    internal static ModConfigRows? FromRows(object table,IList rows,List<(object Row,string Name)> choices)
+    {
+        if (choices.Count == 0) return null;
+        // The hammer occupies UI Info Suite's usual tab. Keep its one
+        // registered editor conspicuous, without duplicating any callbacks.
+        var ordered=choices.ToArray();
+        int info=Array.FindIndex(ordered,static item=> item.Name.Contains("UI Info Suite 2",StringComparison.OrdinalIgnoreCase));
+        if (info>0)
+        {
+            var entry=ordered[info];
+            Array.Copy(ordered,0,ordered,1,info);
+            ordered[0]=entry;
+        }
+        return new ModConfigRows(table,rows,ordered);
     }
 
     private static bool Collect(IList source,List<(object,string)> result,HashSet<object>? titleOnly)

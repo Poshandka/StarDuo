@@ -37,6 +37,19 @@ internal static class ModConfigRowChecks
         check(ModConfigRows.ReadSnapshot(snapshot)?.Single().Item1 == a,"title-only rows are not searchable");
         snapshot.NativeModLabels[0] = c[0];
         check(ModConfigRows.ReadSnapshot(snapshot)==null,"reject mismatched row snapshots");
+        var group = Item("StarDuo");
+        var info = Item("UI 信息套件 2 (UI2) | UI Info Suite 2");
+        var collapsed = new List<object[]> {group};
+        var flat = ModConfigRows.FromRows(table,collapsed,
+            ModConfigRows.ReadSnapshot(new Snapshot(c,info))!)!;
+        check(flat.Filter("") == 2 && collapsed.SequenceEqual(new[]{info,c}) && table.Count == 2,
+            "show collapsed children without a folder or title");
+        check(flat.Filter("uiinfosuite") == 1 && collapsed.Single()==info && table.Count==1,
+            "find localized UI Info Suite with compact spelling");
+        check(flat.Filter("StarDuo") == 0 && table.Count==0,"no folder search result");
+        check(flat.Filter(" ") == 2 && flat.Owns(collapsed) && table.Count == 2,"clear keeps flat list");
+        flat.Restore();
+        check(table.Count==0 && collapsed.Single()==group,"restore third-party table after closing");
         var disabled = new object[] { new Label("CJB title",null) };
         var rows = new List<object[]> { a, disabled, b };
         ModConfigRows Read() => ModConfigRows.Read(menu,table,rows)!;
@@ -49,7 +62,8 @@ internal static class ModConfigRowChecks
         rows[0] = c;
         check(!view.Owns(rows),"same-size external replacement");
         view.Restore();
-        check(ReferenceEquals(rows[0],c),"close cannot undo a group change");
+        check(ReferenceEquals(rows[0],c) && table.Count==1,"do not remove a label taken over by a new table");
+        table.RemoveChild((Label)b[0]);
         view = Read();
         check(view.Filter("cozy") == 1 && ReferenceEquals(rows[0],c),"reindex live rows");
         check(!view.Owns(rows.ToList()),"new rows container");
