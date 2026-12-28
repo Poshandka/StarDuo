@@ -81,7 +81,7 @@ public sealed class CoreAppDelegate : UIApplicationDelegate
 }
 
 [Register("StarDuoPcCoreSceneDelegate")]
-public sealed class CoreSceneDelegate : UIWindowSceneDelegate
+public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
 {
     private enum LauncherState { Other, Settings, Loading, Returning }
 
@@ -106,7 +106,11 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
     private SharedModFolder? sharedMods;
     private readonly object modLibraryGate = new();
     private ModDiagnostics? diagnostics;
-    internal void NoteStartupMemoryWarning() => diagnostics?.NoteStartupMemoryWarning();
+    internal void NoteStartupMemoryWarning()
+    {
+        diagnostics?.NoteStartupMemoryWarning();
+        if (diagnostics?.CreatingFarm == true) ObserveFarm("warning");
+    }
     private StartupLoadingController? loading;
     private bool startupAttempted, startupFailed, recoveryVisible, preparing;
     private readonly Stopwatch startupClock = Stopwatch.StartNew();
@@ -218,6 +222,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
                 Environment.SetEnvironmentVariable("STARDUO_REMOTE_TEST_REPORT", Path.Combine(reports, "remote-status.json"));
         }
         diagnostics = new ModDiagnostics(Path.Combine(documentRoot, "ModDiagnostics"));
+        StarDuo.ModRuntime.FarmCreation.Observe = ObserveFarm;
         report["mode"] = LoadMods ? "smapi-pc-core" : "vanilla-pc-core";
         report["gameplayVerified"] = false;
         report["smapiVerified"] = false;
@@ -255,6 +260,7 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
 #endif
         AppDomain.CurrentDomain.UnhandledException += (_, arguments) =>
         {
+            if (diagnostics.CreatingFarm) ObserveFarm(arguments.ExceptionObject is OutOfMemoryException ? "oom" : "failed");
             if (!Maintenance) diagnostics.Fail(arguments.ExceptionObject as Exception ?? new Exception(arguments.ExceptionObject.ToString()));
         };
         Save("starting");
@@ -825,6 +831,8 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
 
     private void ShowRecovery(UIWindowScene scene, string? error = null)
     {
+        if (diagnostics?.CreatingFarm == true) ObserveFarm("failed");
+        HideFarmOverlay();
         recoveryVisible = true;
         var oldWindow = Window;
         Action? earlier = null;
@@ -1028,6 +1036,8 @@ public sealed class CoreSceneDelegate : UIWindowSceneDelegate
         public override void Draw(GameTime gameTime)
         {
             draws++;
+            if (owner.diagnostics?.CreatingFarm == true || owner.farmOverlay != null)
+                owner.ObserveFarmDraw();
             if (draws == 1) owner.SampleLaunch("first-draw");
             if (draws == 1 && owner.launcherState == LauncherState.Other)
                 owner.HideLoadingWindow();

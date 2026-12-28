@@ -578,7 +578,7 @@ index e89eb3d7d57013e35117d617b10306021aa16524..eb084a8246449a6f825af1ddb6bafef7
 diff --git a/src/SMAPI/Framework/ModLoading/AssemblyLoader.cs b/src/SMAPI/Framework/ModLoading/AssemblyLoader.cs
 --- a/src/SMAPI/Framework/ModLoading/AssemblyLoader.cs
 +++ b/src/SMAPI/Framework/ModLoading/AssemblyLoader.cs
-@@ -143,7 +143,42 @@
+@@ -143,7 +143,48 @@
                  continue;
  
              // rewrite assembly
@@ -607,6 +607,12 @@ diff --git a/src/SMAPI/Framework/ModLoading/AssemblyLoader.cs b/src/SMAPI/Framew
 +            changed |= RadiancePerformanceCompatibility.Report(mod.Manifest.UniqueID, mod.Manifest.Version.ToString(),
 +                mod.Manifest.EntryDll, assembly.Definition.MainModule, dynamicApplied, usingWeatherOptimization);
 +            var paths = HostedModPaths.Create(assembly.Definition.MainModule, this.RewriteMods && OperatingSystem.IsIOS());
++            if (paths != null && HostedHarmonyCompatibility.UseOriginalTileLookup(assembly.Definition.MainModule,
++                mod.Manifest.UniqueID, mod.Manifest.Version.ToString()))
++            {
++                changed = true;
++                this.Monitor.Log("      Using the game tile lookup for MMAP 1.15.1 on iOS.", LogLevel.Trace);
++            }
 +            int managedTargets = paths == null ? 0 : HostedHarmonyCompatibility.Prepare(assembly.Definition.MainModule, mod.Manifest.UniqueID, mod.Manifest.Version.ToString());
 +            if (managedTargets > 0)
 +            {

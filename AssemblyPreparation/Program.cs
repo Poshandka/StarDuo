@@ -175,6 +175,7 @@ if (args[0] is "instrument" or "data-hooks" or "render-hooks" or "xml-hooks" or 
         PrepareTabletUiScale(module, options);
     if (selectedHooks is null && module.GetType("StardewValley.Game1") is { } game)
     {
+        PrepareFarmSignals(module, game);
         // Route the stock preferences through the same validation profile as
         // the saves. Keep the game's subdirectory and create-if-needed logic.
         var getData = module.GetType("StardewValley.Program").Methods
@@ -708,6 +709,34 @@ static void OptimizeEmptyLocationQueries(ModuleDefinition module, TypeDefinition
         il.InsertBefore(anchor, il.Create(OpCodes.Ldarg_0));
         il.InsertBefore(anchor, il.Create(OpCodes.Ldfld, field));
         il.InsertBefore(anchor, il.Create(OpCodes.Callvirt, count));
+    }
+}
+
+// Keep the original calls, branch targets, exception regions and thread.
+// Install the set together. A different game signature leaves it untouched.
+static void PrepareFarmSignals(ModuleDefinition module, TypeDefinition game)
+{
+    var title = module.GetType("StardewValley.Menus.TitleMenu");
+    var save = module.GetType("StardewValley.SaveGame");
+    var confirm = title?.Methods.FirstOrDefault(m => m.HasBody && !m.IsStatic &&
+        m.FullName == "System.Void StardewValley.Menus.TitleMenu::createdNewCharacter(System.Boolean)");
+    var maps = game.Methods.FirstOrDefault(m => m.HasBody &&
+        m.FullName == "System.Void StardewValley.Game1::loadForNewGame(System.Boolean)");
+    var day = game.Methods.FirstOrDefault(m => m.HasBody &&
+        m.FullName == "System.Void StardewValley.Game1::NewDay(System.Single)");
+    var firstSave = save?.Methods.FirstOrDefault(m => m.HasBody && m.IsStatic && m.Name == "Save" && !m.HasParameters);
+    if (confirm == null || maps == null || day == null || firstSave == null) return;
+    Mark(confirm, nameof(FarmCreation.Confirm), true);
+    Mark(maps, nameof(FarmCreation.Load));
+    Mark(day, nameof(FarmCreation.Day));
+    Mark(firstSave, nameof(FarmCreation.Save));
+
+    void Mark(MethodDefinition method, string name, bool flag = false)
+    {
+        var code = method.Body.GetILProcessor();
+        var first = method.Body.Instructions[0];
+        if (flag) code.InsertBefore(first, code.Create(OpCodes.Ldarg_1));
+        code.InsertBefore(first, code.Create(OpCodes.Call, module.ImportReference(typeof(FarmCreation).GetMethod(name)!)));
     }
 }
 

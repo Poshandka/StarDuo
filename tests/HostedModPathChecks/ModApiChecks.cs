@@ -62,6 +62,34 @@ internal static class ModApiChecks
         var optimizer = new TypeDefinition("MiscMapActionsProperties.Framework.Wheels", "Optimization",
             TypeAttributes.Public, map.TypeSystem.Object);
         map.Types.Add(optimizer);
+        var entryType = new TypeDefinition("MiscMapActionsProperties", "ModEntry", TypeAttributes.Public, map.TypeSystem.Object);
+        map.Types.Add(entryType);
+        var entry = new MethodDefinition("Entry", MethodAttributes.Public, map.TypeSystem.Void);
+        entry.Parameters.Add(new ParameterDefinition(map.TypeSystem.Object));
+        entryType.Methods.Add(entry);
+        var setup = new MethodDefinition("Setup", MethodAttributes.Static, map.TypeSystem.Void);
+        optimizer.Methods.Add(setup);
+        var il = entry.Body.GetILProcessor();
+        var end = il.Create(OpCodes.Ret);
+        var opt = new FieldReference("Enable_doesTileHaveProperty_Optimization", map.TypeSystem.Boolean,
+            new TypeReference("MiscMapActionsProperties", "ModConfig", map, map));
+        il.Emit(OpCodes.Ldarg_1);
+        il.Emit(OpCodes.Ldfld, opt);
+        il.Emit(OpCodes.Brfalse_S, end);
+        var site = il.Create(OpCodes.Call, setup);
+        il.Append(site);
+        il.Append(end);
+        bool Use(string id = "mushymato.MMAP", string version = "1.15.1")
+            => HostedHarmonyCompatibility.UseOriginalTileLookup(map, id, version);
+        check(!Use(), "different MMAP MVID untouched");
+        map.Mvid = new Guid("1234a739-296b-4b6e-a73f-7b86e97d1094");
+        check(!Use("other") && !Use(version: "1.15.2"), "owner and version must both match");
+        opt.Name += "_changed";
+        check(!Use() && site.OpCode == OpCodes.Call, "different switch untouched");
+        opt.Name = "Enable_doesTileHaveProperty_Optimization";
+        check(Use() && site.OpCode == OpCodes.Nop && site.Operand == null && site.Previous.Operand == end
+            && !Use(), "skip just optional tile lookup once, preserve other code");
+
         var lookup = new MethodDefinition("CheckFurnitureTileProperties", MethodAttributes.Static, map.TypeSystem.String);
         optimizer.Methods.Add(lookup);
         lookup.Parameters.Add(new ParameterDefinition(target.Parameters[0].ParameterType));

@@ -20,6 +20,7 @@ try
 {
     LaunchInterruptionChecks.Run(work.FullName, Check);
     StartupReportChecks.Run(work.FullName, Check);
+    FarmReportChecks.Run(work.FullName, Check);
     ExpansionPackages.CheckWarnings(work.FullName, Check);
     ExpansionRepairChecks.Run(work.FullName, Check);
     var library = Path.Combine(work.FullName, "Library");

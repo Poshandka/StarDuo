@@ -95,6 +95,32 @@ internal static class HostedHarmonyCompatibility
         return prepared;
     }
 
+    // On the verified iOS loadout the optional lookup creates a second
+    // interpreted detour in IsNoSpawnTile during the first NewDay. Omit just
+    // that registration in SMAPI's private copy, as with MMAP's own opt-out.
+    internal static bool UseOriginalTileLookup(ModuleDefinition module, string modId, string version)
+    {
+        if (modId != "mushymato.MMAP" || version != "1.15.1"
+            || module.Assembly.Name.Name != "MiscMapActionsProperties"
+            || module.Mvid != new Guid("1234a739-296b-4b6e-a73f-7b86e97d1094")
+            || module.Assembly.Name.HasPublicKey || (module.Attributes & ModuleAttributes.StrongNameSigned) != 0)
+            return false;
+        var entry = module.GetType("MiscMapActionsProperties.ModEntry")?.Methods
+            .FirstOrDefault(m => m.Name == "Entry" && m.HasBody && m.Parameters.Count == 1);
+        if (entry == null) return false;
+        var sites = entry.Body.Instructions.Where(i => i.OpCode == OpCodes.Call &&
+            i.Operand is MethodReference { HasThis: false,
+                FullName: "System.Void MiscMapActionsProperties.Framework.Wheels.Optimization::Setup()" } &&
+            i.Previous?.OpCode.FlowControl == FlowControl.Cond_Branch &&
+            i.Previous.Previous?.Operand is FieldReference {
+                FullName: "System.Boolean MiscMapActionsProperties.ModConfig::Enable_doesTileHaveProperty_Optimization" })
+            .ToArray();
+        if (sites.Length != 1) return false;
+        sites[0].OpCode = OpCodes.Nop;
+        sites[0].Operand = null;
+        return true;
+    }
+
     private static MethodDefinition? KnownTarget(ModuleDefinition module, string? modId, string? version)
     {
         // GMCM has no Harmony reference. GMCMModNameI18n resolves the getter
