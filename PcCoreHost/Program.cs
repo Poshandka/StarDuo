@@ -911,6 +911,12 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
             return diagnostics?.CreatingFarm == true && Volatile.Read(ref farmPhase) == 4
                 ? FarmRefresh.Open(diagnostics) : null;
         }
+        if (stage == "farm-ready")
+        {
+            // Ordinary loads, cancelled creation and completed first draws never opt in.
+            return diagnostics?.AwaitingFarmReady == true && Volatile.Read(ref farmPhase) == 4
+                ? FarmRefresh.Open(diagnostics) : null;
+        }
         if (stage == "farm-event") return FarmRefresh.Handler(id);
         return new StartupWorkScope(Maintenance ? null : diagnostics,
             new LaunchWork(stage, id, startupClock.ElapsedMilliseconds));

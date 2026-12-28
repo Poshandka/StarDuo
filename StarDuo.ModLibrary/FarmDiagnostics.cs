@@ -6,15 +6,24 @@ namespace StarDuo.ModLibrary;
 public sealed partial class ModDiagnostics
 {
     private sealed record FarmStep(string Name, long Elapsed, long? Resident, long? Available);
-    public sealed record RefreshStats(long DurationMs, long PatcherMs, long SeasonsMs, int Editors, int Uploads, int Waits);
+    public sealed record RefreshStats(long DurationMs, long PatcherMs, long SeasonsMs, int Editors, int Uploads, int Waits, int Windows = 1);
     private sealed record FarmRecord(int Format, DateTime Started, string Build, int Selected, FarmStep[] Steps, RefreshStats? Refresh = null);
+    // A second window is only meaningful between first save and first draw.
+    public bool AwaitingFarmReady => Volatile.Read(ref creating)?.Refresh is { Windows: 1 };
     public void FinishRefresh(RefreshStats stats)
     {
         lock (creationGate)
         {
             // The next terminal checkpoint writes the aggregate, never one file per editor.
-            if (creating is { Refresh: null } farm && farm.Steps.Any(s => s.Name == "refresh"))
-                creating = farm with { Refresh = stats };
+            if (creating is not { } farm || !farm.Steps.Any(s => s.Name == "refresh")) return;
+            if (farm.Refresh is { } first)
+            {
+                if (first.Windows != 1) return;
+                stats = new(first.DurationMs + stats.DurationMs, first.PatcherMs + stats.PatcherMs,
+                    first.SeasonsMs + stats.SeasonsMs, first.Editors + stats.Editors,
+                    first.Uploads + stats.Uploads, first.Waits + stats.Waits, 2);
+            }
+            Volatile.Write(ref creating, farm with { Refresh = stats });
         }
     }
     private readonly object creationGate = new();
@@ -78,7 +87,7 @@ public sealed partial class ModDiagnostics
             }
             if (farm.Refresh is { } stats)
             {
-                line($"  首日事件 {stats.DurationMs} ms · Content Patcher {stats.PatcherMs} ms · Gradual Seasons {stats.SeasonsMs} ms");
+                line($"  首日事件 {stats.DurationMs} ms（{stats.Windows} 段） · Content Patcher {stats.PatcherMs} ms · Gradual Seasons {stats.SeasonsMs} ms");
                 line($"  贴图编辑 {stats.Editors} 次 · 区域上传 {stats.Uploads} 次 · 显式同步 {stats.Waits} 次");
             }
             if (farm.Steps[^1].Name is not ("world" or "title" or "oom" or "failed"))

@@ -488,15 +488,20 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
                      events.DayStarted.RaiseEmpty();
                  }
 
-@@ -883,6 +1002,7 @@
+@@ -883,6 +1002,12 @@
 
                      // raise events
++                    // AfterLoadTimer may defer readiness beyond SaveCreated. A new
++                    // scope must close here, never across updates or threads.
++                    using var readyRefresh = refresh == null
++                        ? this.HostStartupScope?.Invoke("farm-ready", "") : null;
++                    var farmScope = refresh != null || readyRefresh != null ? this.HostStartupScope : null;
                      this.OnLoadStageChanged(LoadStage.Ready);
 +                    this.CheckHostedFarmhouseEntry();
 -                    events.SaveLoaded.RaiseEmpty();
 -                    events.DayStarted.RaiseEmpty();
-+                    events.SaveLoaded.RaiseForFarm(refresh == null ? null : this.HostStartupScope);
-+                    events.DayStarted.RaiseForFarm(refresh == null ? null : this.HostStartupScope);
++                    events.SaveLoaded.RaiseForFarm(farmScope);
++                    events.DayStarted.RaiseForFarm(farmScope);
                  }
 @@ -1117,7 +1237,20 @@
                      Context.IsGameLaunched = true;
