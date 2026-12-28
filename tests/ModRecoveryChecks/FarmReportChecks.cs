@@ -18,8 +18,14 @@ internal static class FarmReportChecks
         var report = Report();
         check(report.Contains("尚未记录进入农场") && report.Contains("第一天") && report.Contains("1832 MiB")
             && report.Contains("系统内存警告") && !Open().PreviousIncomplete, "survives process loss without startup recovery");
-        check(log.RecordCreation("save") && log.RecordCreation("world") && !log.CreatingFarm
+        check(!log.RecordCreation("refresh") && log.RecordCreation("save")
+            && log.RecordCreation("refresh") && !log.RecordCreation("refresh"), "refresh is after first save and recorded once");
+        log.FinishRefresh(new(10200, 3621, 1345, 100, 470, 112));
+        check(Report().Contains("首次保存后开始刷新"), "durable post-save checkpoint before any handler completes");
+        check(log.RecordCreation("world") && !log.CreatingFarm
             && !log.RecordCreation("save") && Report().Contains("已绘制农场画面"), "first farm and save close one record");
+        check(Report().Contains("Content Patcher 3621 ms") && Report().Contains("Gradual Seasons 1345 ms")
+            && Report().Contains("显式同步 112 次"), "aggregate only during first-day callbacks");
         check(log.RecordCreation("intro") && log.RecordCreation("title") && !Report().Contains("1832 MiB"), "next creation replaces prior attempt");
         string file = Path.Combine(dir,"farm-creation.json");
         File.WriteAllText(file, File.ReadAllText(file).Replace("intro", "/private/secret"));

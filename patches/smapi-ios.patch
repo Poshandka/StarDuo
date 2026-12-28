@@ -80,7 +80,7 @@ diff --git a/src/SMAPI/Framework/ContentManagers/GameContentManager.cs b/src/SMA
          foreach (AssetEditOperation editor in editors)
          {
              IModMetadata mod = editor.Mod;
-@@ -238,6 +240,25 @@ internal class GameContentManager : BaseContentManager
+@@ -238,6 +240,29 @@ internal class GameContentManager : BaseContentManager
              try
              {
 +                var rsvAudio = OperatingSystem.IsIOS() && mod.Manifest.UniqueID == "Pathoschild.ContentPatcher"
@@ -89,9 +89,13 @@ diff --git a/src/SMAPI/Framework/ContentManagers/GameContentManager.cs b/src/SMA
 +                    ? RidgesideAudioCompatibility.Capture(sourcePack.Manifest.UniqueID, sourcePack.Manifest.Version.ToString(), sourcePack.DirectoryPath, asset.Data)
 +                    : null;
 -                editor.ApplyEdit(asset);
-+                using (TitleSheetReuse.Enter(mobile && asset.Data is Texture2D && mod.Manifest.UniqueID == "Pathoschild.ContentPatcher"
-+                    && Game1.gameMode == 0 && !Context.IsWorldReady))
++                bool cpImage = mobile && asset.Data is Texture2D && mod.Manifest.UniqueID == "Pathoschild.ContentPatcher";
++                using (var edit = cpImage && AppContext.GetData("StarDuo.FarmTexture") is Func<Texture2D, IDisposable?> start
++                    ? start((Texture2D)asset.Data!) : null)
++                using (TitleSheetReuse.Enter(cpImage && (edit != null || (Game1.gameMode == 0 && !Context.IsWorldReady))))
++                {
 +                    editor.ApplyEdit(asset);
++                }
 +                if (mobile && editor.OnBehalfOf is { } packOwner && mod.Manifest.UniqueID == "Pathoschild.ContentPatcher")
 +                    pending.Edited(packOwner);
 +                if (rsvAudio?.RestoreMissing(asset.Data) is > 0 and var missing)
@@ -460,7 +464,21 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
                  }
  
                  this.Monitor.Log("Game loader done.", Monitor.ContextLogLevel);
-@@ -850,6 +966,9 @@
+@@ -836,10 +952,12 @@
+                 ** Save created/loaded events
+                 *********/
++                using var refresh = instance.IsBetweenCreateEvents
++                    ? this.HostStartupScope?.Invoke("farm-refresh", "") : null;
+                 if (instance.IsBetweenCreateEvents)
+                 {
+                     // raise after-create
+                     instance.IsBetweenCreateEvents = false;
+                     this.Monitor.Log($"Context: after save creation, starting {Game1.currentSeason} {Game1.dayOfMonth} Y{Game1.year}.", Monitor.ContextLogLevel);
+                     this.OnLoadStageChanged(LoadStage.CreatedSaveFile);
+-                    events.SaveCreated.RaiseEmpty();
++                    events.SaveCreated.RaiseForFarm(refresh == null ? null : this.HostStartupScope);
+                 }
+@@ -850,6 +968,9 @@
                      instance.IsBetweenSaveEvents = false;
                      this.Monitor.Log($"Context: after save, starting {Game1.currentSeason} {Game1.dayOfMonth} Y{Game1.year}.", Monitor.ContextLogLevel);
                      events.Saved.RaiseEmpty();
@@ -475,8 +493,10 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
                      // raise events
                      this.OnLoadStageChanged(LoadStage.Ready);
 +                    this.CheckHostedFarmhouseEntry();
-                     events.SaveLoaded.RaiseEmpty();
-                     events.DayStarted.RaiseEmpty();
+-                    events.SaveLoaded.RaiseEmpty();
+-                    events.DayStarted.RaiseEmpty();
++                    events.SaveLoaded.RaiseForFarm(refresh == null ? null : this.HostStartupScope);
++                    events.DayStarted.RaiseForFarm(refresh == null ? null : this.HostStartupScope);
                  }
 @@ -1117,7 +1237,20 @@
                      Context.IsGameLaunched = true;
@@ -1133,3 +1153,31 @@ diff --git a/src/SMAPI/Framework/ModLoading/Finders/TypeFinder.cs b/src/SMAPI/Fr
 +        if (this.Candidates?.PossibleType(type) != false && this.FullTypeNames.Contains(type.FullName) && this.ShouldIgnore?.Invoke(type) != true)
          {
              this.FullTypeNames.Remove(type.FullName);
+diff --git a/src/SMAPI/Framework/InternalExtensions.cs b/src/SMAPI/Framework/InternalExtensions.cs
+--- a/src/SMAPI/Framework/InternalExtensions.cs
++++ b/src/SMAPI/Framework/InternalExtensions.cs
+@@ -66,8 +66,24 @@
+     public static void RaiseEmpty<TEventArgs>(this ManagedEvent<TEventArgs> @event) where TEventArgs : new()
+     {
+         if (@event.HasListeners)
+             @event.Raise(Singleton<TEventArgs>.Instance);
+     }
++
++    public static void RaiseForFarm<T>(this ManagedEvent<T> handlers, Func<string, string, IDisposable?>? begin) where T : new()
++    {
++        if (begin == null)
++        {
++            handlers.RaiseEmpty();
++            return;
++        }
++        if (!handlers.HasListeners) return;
++        var args = Singleton<T>.Instance;
++        handlers.Raise((mod, invoke) =>
++        {
++            using var scope = begin("farm-event", mod.Manifest.UniqueID);
++            invoke(args);
++        });
++    }
+
+     /****
+     ** ReaderWriterLockSlim

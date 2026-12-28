@@ -905,6 +905,13 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
     private IDisposable? BeginStartupWork(string stage, string id)
     {
         if (!NSThread.IsMain || startupFailed) return null;
+        if (stage == "farm-refresh")
+        {
+            ObserveFarm("refresh");
+            return diagnostics?.CreatingFarm == true && Volatile.Read(ref farmPhase) == 4
+                ? FarmRefresh.Open(diagnostics) : null;
+        }
+        if (stage == "farm-event") return FarmRefresh.Handler(id);
         return new StartupWorkScope(Maintenance ? null : diagnostics,
             new LaunchWork(stage, id, startupClock.ElapsedMilliseconds));
     }

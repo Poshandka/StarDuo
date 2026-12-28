@@ -77,6 +77,7 @@ def prepare_sources(downloads, deps, env):
     shutil.copyfile(ROOT/'packaging/monogame/HostedWorldBudget.cs', framework/'MonoGame.Framework/Graphics/HostedWorldBudget.cs')
     shutil.copyfile(ROOT/'packaging/monogame/HostedDynamicShader.cs', framework/'MonoGame.Framework/Graphics/HostedDynamicShader.cs')
     shutil.copyfile(ROOT/'packaging/monogame/HostedSheetPixels.cs', framework/'MonoGame.Framework/Graphics/HostedSheetPixels.cs')
+    shutil.copyfile(ROOT/'packaging/monogame/HostedFarmUploads.cs', framework/'MonoGame.Framework/Graphics/HostedFarmUploads.cs')
     shutil.copyfile(ROOT/'packaging/monogame/HostedDepthCapture.cs', framework/'MonoGame.Framework/Graphics/HostedDepthCapture.cs')
     shutil.copyfile(ROOT/'packaging/monogame/HostedTileRows.cs', framework/'MonoGame.Framework/Graphics/HostedTileRows.cs')
     shutil.copyfile(ROOT/'packaging/monogame/HostedRoofMesh.cs', framework/'MonoGame.Framework/Graphics/HostedRoofMesh.cs')

@@ -28,3 +28,21 @@
  
          private static int GetElementCountArray(PrimitiveType primitiveType, int primitiveCount)
          {
+--- a/MonoGame.Framework/Platform/Graphics/Texture2D.OpenGL.cs
++++ b/MonoGame.Framework/Platform/Graphics/Texture2D.OpenGL.cs
+@@ -172,13 +172,14 @@
+                         TextureTarget.Texture2D, level, rect.X, rect.Y, rect.Width, rect.Height,
+                         glFormat, glType, dataPtr);
+                 }
+                 GraphicsExtensions.CheckGLError();
+
+ #if !ANDROID
+                 // Required to make sure that any texture uploads on a thread are completed
+                 // before the main thread tries to use the texture.
+-                GL.Finish();
++                if (!HostedFarmUploads.Defer(this, level, arraySlice, rect.Width, rect.Height))
++                    GL.Finish();
+                 GraphicsExtensions.CheckGLError();
+ #endif
+                 // Restore the bound texture.
+                 if (prevTexture != glTexture)

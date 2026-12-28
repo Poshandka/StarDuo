@@ -37,7 +37,7 @@ public sealed partial class CoreSceneDelegate
                 if (NSThread.IsMain) { HideFarmOverlay(); shownPhase = 0; }
                 return;
             }
-            int phase = step switch { "maps" => 1, "day" => 2, "save" => 3, _ => 0 };
+            int phase = step switch { "maps" => 1, "day" => 2, "save" => 3, "refresh" => 4, _ => 0 };
             if (phase == 0) return;
             // NewDay can run on a worker. Preserve the newest checkpoint
             // there, then reconcile on the next main-thread draw.

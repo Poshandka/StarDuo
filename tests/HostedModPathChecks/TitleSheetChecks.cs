@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework;
 using StardewModdingAPI.Framework.Content;
 
@@ -33,6 +34,33 @@ internal static class TitleSheetChecks
 
     internal static void Run(Action<bool, string> check)
     {
+        object target = new();
+        int finished = 0;
+        bool Upload(int size = 16) => HostedFarmUploads.Defer(target, 0, 0, size, size);
+        check(!Upload(), "ordinary uploads unchanged");
+        var batch = new HostedFarmUploads(target, () => finished++);
+        try
+        {
+            using (batch)
+            {
+                check(!HostedFarmUploads.Defer(new object(), 0, 0, 1, 1) &&
+                    !HostedFarmUploads.Defer(target, 1, 0, 1, 1) &&
+                    !HostedFarmUploads.Defer(target, 0, 1, 1, 1), "other texture, mip, slice wait normally");
+                bool other = true;
+                var thread = new Thread(() => other = Upload());
+                thread.Start(); thread.Join();
+                check(!other, "worker never inherits main upload scope");
+                for (int i = 1; i < 16; i++) check(Upload(), "defer only wait");
+                check(!Upload() && !Upload(1024) && Upload(), "count and byte bound");
+                throw new TestInterruption();
+            }
+        }
+        catch (TestInterruption) { }
+        batch.Dispose();
+        check(batch.Uploads == 18 && batch.Waits == 3 && finished == 1 && !Upload(), "flush once even on failure");
+        using (new HostedFarmUploads(target, () => finished++)) check(!Upload(1024), "one full batch");
+        check(finished == 1, "no duplicate boundary wait");
+
         const int w = 512, h = 256;
         byte[] bytes = Input(w, h);
         var colors = new Color[w * h];

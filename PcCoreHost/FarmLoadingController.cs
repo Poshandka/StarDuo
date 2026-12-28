@@ -10,8 +10,8 @@ internal sealed class FarmLoadingController : UIViewController
     private readonly UIActivityIndicatorView activity = new(UIActivityIndicatorViewStyle.Medium);
     private readonly UILabel title = Label(24, UIFontWeight.Bold);
     private readonly UILabel note = Label(15, UIFontWeight.Regular);
-    private readonly UILabel[] steps = [Label(15), Label(15), Label(15)];
-    private readonly UIView[] tracks = [new(), new(), new()];
+    private readonly UILabel[] steps = [Label(14), Label(14), Label(14), Label(14)];
+    private readonly UIView[] tracks = [new(), new(), new(), new()];
 
     private static UILabel Label(int size, UIFontWeight weight = UIFontWeight.Semibold) => new() {
         TextAlignment = UITextAlignment.Center, Font = UIFont.SystemFontOfSize(size, weight) ?? UIFont.PreferredBody,
@@ -31,6 +31,7 @@ internal sealed class FarmLoadingController : UIViewController
         steps[0].Text = "创建地图";
         steps[1].Text = "准备第一天";
         steps[2].Text = "首次保存";
+        steps[3].Text = "进入农舍";
         View.AddSubviews(activity, title, note);
         for (int i = 0; i < tracks.Length; i++)
         {
@@ -51,9 +52,9 @@ internal sealed class FarmLoadingController : UIViewController
         title.Frame = new CGRect(x, y - 88, width, 36);
         for (int i = 0; i < steps.Length; i++)
         {
-            var left = x + width * i / 3;
-            tracks[i].Frame = new CGRect(left + 4, y - 23, width / 3 - 8, 6);
-            steps[i].Frame = new CGRect(left, y - 8, width / 3, 25);
+            var left = x + width * i / steps.Length;
+            tracks[i].Frame = new CGRect(left + 4, y - 23, width / steps.Length - 8, 6);
+            steps[i].Frame = new CGRect(left, y - 8, width / steps.Length, 25);
         }
         activity.Center = new CGPoint(area.GetMidX(), y + 50);
         note.Frame = new CGRect(x, y + 64, width, 48);
@@ -62,10 +63,11 @@ internal sealed class FarmLoadingController : UIViewController
     internal void ShowStage(int phase)
     {
         _ = View;
-        title.Text = phase switch { 1 => "正在创建农场", 2 => "正在准备第一天", _ => "正在保存新角色" };
+        title.Text = phase switch { 1 => "正在创建农场", 2 => "正在准备第一天", 4 => "正在准备进入农舍", _ => "正在保存新角色" };
         note.Text = phase switch {
             1 => "正在载入地点和地图。大型地图首次加载需要一些时间。",
             2 => "正在初始化农场和村民，请稍候。",
+            4 => "已完成首次保存，正在更新地图和季节贴图。",
             _ => "首次保存需要一些时间，请保持游戏在前台。"
         };
         for (int i = 0; i < steps.Length; i++)
