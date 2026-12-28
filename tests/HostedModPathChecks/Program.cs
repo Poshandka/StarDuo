@@ -297,6 +297,7 @@ try
         }
         finally { System.Globalization.CultureInfo.CurrentCulture = previous; }
     }
+    AssemblyReferenceChecks.Run(Check);
     LightingKernelChecks.Run(Check);
     LightingMapChecks.Run(Check);
     LightingSheetChecks.Run(Check);
