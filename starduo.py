@@ -60,6 +60,8 @@ def prepare_sources(downloads, deps, env):
     apply_patch(framework, 'monogame-performance.patch', env)
     apply_patch(framework, 'monogame-audio-voices.patch', env)
     apply_patch(framework, 'monogame-audio-reuse.patch', env)
+    apply_patch(framework, 'monogame-wavebank.patch', env)
+    shutil.copyfile(ROOT/'packaging/monogame/HostedWaveBank.cs', framework/'MonoGame.Framework/Audio/HostedWaveBank.cs')
     shutil.copyfile(ROOT/'packaging/monogame/HostedVoicePool.cs', framework/'MonoGame.Framework/Audio/HostedVoicePool.cs')
     shutil.copyfile(ROOT/'packaging/monogame/HostedTimeline.cs', framework/'MonoGame.Framework/HostedTimeline.cs')
     shutil.copyfile(ROOT/'packaging/monogame/HostedVorbisEffect.cs', framework/'MonoGame.Framework/Audio/HostedVorbisEffect.cs')

@@ -1,0 +1,130 @@
+--- a/MonoGame.Framework/Audio/Xact/WaveBank.cs
++++ b/MonoGame.Framework/Audio/Xact/WaveBank.cs
+@@ -114,3 +114,4 @@
+
+-            BinaryReader reader = new BinaryReader(AudioEngine.OpenStream(waveBankFilename, false));
++            using (var reader = new BinaryReader(AudioEngine.OpenStream(waveBankFilename, false)))
++            {
+
+@@ -261,2 +262,3 @@
+             {
++                using (var bank = RTAudioProcessing.HostedWaveBank.TryOpen(reader.BaseStream, Foundation.NSBundle.MainBundle.BundlePath))
+                 for (var i = 0; i < _streams.Length; i++)
+@@ -266,5 +268 @@
+-                    // Read the data.
+-                    reader.BaseStream.Seek(info.FileOffset + _playRegionOffset, SeekOrigin.Begin);
+-                    var audiodata = reader.ReadBytes(info.FileLength);
+-
+                     // Decode the format information.
+@@ -274,2 +272,12 @@
+
++                    long position = (long)info.FileOffset + _playRegionOffset;
++                    if (codec == MiniFormatTag.Adpcm && info.FileOffset >= 0 &&
++                        RTAudioProcessing.HostedWaveBank.Eligible(bank, position, info.FileLength, channels, rate, alignment))
++                    {
++                        _sounds[i] = new SoundEffect(bank, position, info.FileLength, rate, (alignment + 22) * channels);
++                        continue;
++                    }
++
++                    reader.BaseStream.Seek(position, SeekOrigin.Begin);
++                    var audiodata = reader.ReadBytes(info.FileLength);
+                     // Call the special constuctor on SoundEffect to sort it out.
+@@ -282 +290,2 @@
++            }
+             audioEngine.Wavebanks[_bankName] = this;
+--- a/MonoGame.Framework/Platform/Audio/SoundEffect.OAL.cs
++++ b/MonoGame.Framework/Platform/Audio/SoundEffect.OAL.cs
+@@ -164,2 +164,17 @@
+             }
++        }
++
++        // Matches the stereo ADPCM path in PlatformInitializeXact. The XACT
++        // instance still owns pitch, volume, loops, decoding and refill.
++        internal SoundEffect(System.IO.MemoryMappedFiles.MemoryMappedViewAccessor bank,
++            long offset, int length, int sampleRate, int blockAlignment)
++        {
++            Initialize();
++            _waveBankSound = true;
++            if (_systemState != SoundSystemState.Initialized)
++                throw new NoAudioHardwareException("Audio has failed to initialize. Call SoundEffect.Initialize() before sound operation to get more specific errors.");
++
++            SpringFormat = RtapToAlFormat(RtapFormat.StereoMSAdpcm);
++            Spring = new RtapSpring(bank, offset, length, sampleRate, blockAlignment);
++            _duration = TimeSpan.FromSeconds(Spring.Duration);
+         }
+--- a/MonoGame.Framework/Platform/Audio/RTAP.cs
++++ b/MonoGame.Framework/Platform/Audio/RTAP.cs
+@@ -348,2 +348,3 @@
+         internal IntPtr DataPtr;
++        internal readonly HostedWaveSlice Mapped;
+
+@@ -375,2 +376,15 @@
+
++        internal RtapSpring(System.IO.MemoryMappedFiles.MemoryMappedViewAccessor bank,
++            long offset, int length, int sampleRate, int blockAlignment)
++        {
++            Format = RtapFormat.StereoMSAdpcm;
++            SampleRate = sampleRate;
++            Mapped = new HostedWaveSlice(bank, offset, length);
++            DataPtr = Mapped.Data;
++            SpringPtr = Mapped.DangerousGetHandle();
++            RTAP.rtap_spring_init(SpringPtr, DataPtr, length, (int)Format, sampleRate, blockAlignment);
++            Length = RTAP.rtap_spring_get_length(SpringPtr);
++            Duration = RTAP.rtap_spring_get_duration(SpringPtr);
++        }
++
+         ~RtapSpring()
+@@ -390,4 +404,9 @@
+             {
+-                Marshal.FreeHGlobal(SpringPtr);
+-                Marshal.FreeHGlobal(DataPtr);
++                if (Mapped != null)
++                    Mapped.Dispose();
++                else
++                {
++                    Marshal.FreeHGlobal(SpringPtr);
++                    Marshal.FreeHGlobal(DataPtr);
++                }
+
+@@ -410,2 +429,3 @@
+         internal IntPtr RiverPtr;
++        private HostedWaveSlice mapped;
+
+@@ -440,5 +460,18 @@
+
+-            RTAP.rtap_river_set_spring(RiverPtr, ((spring == null) ? IntPtr.Zero : spring.SpringPtr));
+-
+-            Spring = spring;
++            var next = spring?.Mapped;
++            bool retained = false;
++            try
++            {
++                next?.DangerousAddRef(ref retained);
++                RTAP.rtap_river_set_spring(RiverPtr, next?.DangerousGetHandle() ?? spring?.SpringPtr ?? IntPtr.Zero);
++                var previous = mapped;
++                mapped = next;
++                Spring = spring;
++                retained = false;
++                previous?.DangerousRelease();
++            }
++            finally
++            {
++                if (retained) next.DangerousRelease();
++            }
+         }
+@@ -451,2 +484,3 @@
+             RTAP.rtap_river_read_into(RiverPtr, destination, startIndex, length);
++            GC.KeepAlive(this);
+         }
+@@ -464,2 +498,4 @@
+                 Marshal.FreeHGlobal(RiverPtr);
++                mapped?.DangerousRelease();
++                mapped = null;
+
+--- a/MonoGame.Framework/Platform/Audio/SoundEffectInstance.OAL.cs
++++ b/MonoGame.Framework/Platform/Audio/SoundEffectInstance.OAL.cs
+@@ -317,2 +317,4 @@
+
++                    if (River.Spring?.Mapped != null)
++                        River.SetSpring(null);
+                     controller.FreeSource(this);
