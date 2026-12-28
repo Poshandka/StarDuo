@@ -35,6 +35,9 @@ Assembly Load(string path, bool patched = false)
     {
         mod.Assembly.Name.Name += "InMemoryTest";
         LightingKernelCompatibility.Apply(mod, typeof(Kernel));
+        if (!mod.GetType("DynamicShader.Core.Rendering.CharacterNormalBuilder").Methods.Single(m => m.Name == "Gaussian")
+            .Body.Instructions.Any(i => i.Operand is MethodReference { Name: nameof(Kernel.FilterCharacter) }))
+            throw new InvalidDataException("Character lighting hook did not bind");
         LightingMapReuse.BindScan(mod, mod.GetType("DynamicShader.Core.Rendering.Perspective.PerspectiveTileHeights"));
     }
     using var stream = new MemoryStream();
@@ -52,6 +55,7 @@ var pair = new[] { Load(args[1]), Load(args[1], true) };
 Console.WriteLine(pair[0].ManifestModule.ModuleVersionId);
 Run(pair, visits);
 CompareCorners(pair);
+CompareCharacters(pair);
 if (args.Length >= 5) ExpansionMaps.Compare(Load(args[2]), Load(args[3]), args[4..]);
 
 [MethodImpl(MethodImplOptions.NoInlining)]
@@ -102,6 +106,32 @@ static void Run(Assembly[] pair, int[] visits)
     }
     if (visits[0] != checks) throw new Exception("bridge did not execute");
     Console.WriteLine($"PASS {checks} layers, {slots} cell pairs, {count} animation aliases. Real xTile and both DynamicShader ILs.");
+}
+
+static void CompareCharacters(Assembly[] pair)
+{
+    var filters = pair.Select(a => a.GetType("DynamicShader.Core.Rendering.CharacterNormalBuilder", true)!
+        .GetMethod("Gaussian", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!
+        .CreateDelegate<Func<float[], int, int, float, float[]>>()).ToArray();
+    var rng = new Random(309);
+    int points = 0;
+    foreach (var (w, h) in new[] { (1, 1), (1, 9), (16, 32), (32, 48), (65, 17), (256, 256), (257, 256) })
+    foreach (float sigma in new[] { .25f, .75f, 1.25f, 2.8f, 8f })
+    {
+        var source = Enumerable.Range(0, w * h).Select(i => rng.NextSingle() * 2 - 1).ToArray();
+        var input = source.ToArray();
+        var reference = filters[0](source, w, h, sigma);
+        var actual = filters[1](input, w, h, sigma);
+        static Span<byte> Bytes(float[] values) => System.Runtime.InteropServices.MemoryMarshal.AsBytes(values.AsSpan());
+        if (!Bytes(reference).SequenceEqual(Bytes(actual)) || !Bytes(source).SequenceEqual(Bytes(input)) ||
+            ReferenceEquals(input, actual)) throw new Exception($"Lighting mismatch {w}x{h} sigma {sigma}");
+        points += actual.Length;
+    }
+    if (Kernel.FilterCharacter([1], 2, 1, 0, [1]) != null ||
+        Kernel.FilterCharacter([1], 1, 1, 2, [1]) != null ||
+        Kernel.FilterCharacter(new float[257 * 256], 257, 256, 0, [1]) != null)
+        throw new Exception("Expected original filter fallback");
+    Console.WriteLine($"PASS {points} character filter values including fallback, bit-identical.");
 }
 
 static void CompareCorners(Assembly[] pair)

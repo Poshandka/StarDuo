@@ -6,6 +6,45 @@ namespace Microsoft.Xna.Framework.Graphics
     // map classification and screen-space projection stay with the mod.
     public static class HostedLightingKernels
     {
+        // Keep the mod's exact normalized kernel and its accumulation order.
+        // Only the fully overwritten horizontal plane can be shared between calls.
+        public static float[] FilterCharacter(float[] input, int width, int height, int radius, float[] weights)
+        {
+            if (input == null || weights == null || width <= 0 || height <= 0 ||
+                (long)width * height != input.Length || input.Length > 65536 ||
+                radius < 0 || radius > 64 || weights.Length != 2 * radius + 1)
+                return null;
+            var result = new float[input.Length];
+            var pool = System.Buffers.ArrayPool<float>.Shared;
+            var temp = pool.Rent(input.Length);
+            try
+            {
+                for (int y = 0; y < height; y++)
+                for (int x = 0; x < width; x++)
+                {
+                    int p = y * width + x, last = Math.Min(radius, width - 1 - x);
+                    float sum = 0f;
+                    for (int i = Math.Max(-radius, -x); i <= last; i++)
+                        sum += input[p + i] * weights[i + radius];
+                    temp[p] = sum;
+                }
+                for (int y = 0; y < height; y++)
+                {
+                    int first = Math.Max(-radius, -y), last = Math.Min(radius, height - 1 - y);
+                    for (int x = 0; x < width; x++)
+                    {
+                        int p = y * width + x;
+                        float sum = 0f;
+                        for (int i = first; i <= last; i++)
+                            sum += temp[p + i * width] * weights[i + radius];
+                        result[p] = sum;
+                    }
+                }
+                return result;
+            }
+            finally { pool.Return(temp); }
+        }
+
         // The verified SolveCorners kernel depends only on these four inputs.
         // Store no location, mutable mod array or GPU object. A lookup returns
         // a private result: the subsequent gully pass may change the corners.

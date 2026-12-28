@@ -14,6 +14,7 @@ internal static class LightingKernelCompatibility
     internal static void Apply(ModuleDefinition module, Type? host)
     {
         if (host == null) return;
+        BindCharacterFilter(module, host);
         if (Environment.GetEnvironmentVariable("STARDUO_SYNC_WATER_MASK") != "1")
             BindColdWaterMask(module);
         var terrain = module.GetType(Rendering + "Perspective.TerrainElevation");
@@ -37,6 +38,41 @@ internal static class LightingKernelCompatibility
         }
         if (host.GetNestedType("WaveFront") is { } front)
             BindWaveFront(module, front);
+    }
+
+    private static void BindCharacterFilter(ModuleDefinition module, Type host)
+    {
+        if (module.Mvid != StarDuo.Compatibility.LightingModules.Dynamic ||
+            host.GetMethod("FilterCharacter", new[] { typeof(float[]), typeof(int), typeof(int),
+                typeof(int), typeof(float[]) }) is not { IsStatic: true } filter ||
+            filter.ReturnType != typeof(float[])) return;
+        var method = module.GetType(Rendering + "CharacterNormalBuilder")?.Methods.FirstOrDefault(m =>
+            m.Name == "Gaussian" && m.IsStatic && m.HasBody && m.ReturnType.FullName == "System.Single[]" &&
+            m.Parameters.Select(p => p.ParameterType.FullName).SequenceEqual(new[] {
+                "System.Single[]", "System.Int32", "System.Int32", "System.Single" }));
+        if (method == null || method.Body.HasExceptionHandlers) return;
+        var body = method.Body;
+        if (body.Variables.Count < 5 || body.Variables[0].VariableType.MetadataType != MetadataType.Int32 ||
+            body.Variables[1].VariableType.FullName != "System.Single[]") return;
+        // Enter after weight normalization, just before the two scratch allocations.
+        var resume = body.Instructions.FirstOrDefault(i => i.Offset == 0x73);
+        if (resume == null || resume.Previous?.OpCode.Code != Code.Blt_S ||
+            !body.Instructions.Skip(body.Instructions.IndexOf(resume)).Take(10).Select(i => i.OpCode.Code)
+                .SequenceEqual(new[] { Code.Ldarg_0, Code.Ldlen, Code.Conv_I4, Code.Newarr, Code.Stloc_3,
+                    Code.Ldarg_0, Code.Ldlen, Code.Conv_I4, Code.Newarr, Code.Stloc_S })) return;
+        var il = body.GetILProcessor();
+        void Add(Instruction op) => il.InsertBefore(resume, op);
+        var fallback = il.Create(OpCodes.Pop);
+        Add(il.Create(OpCodes.Ldarg_0));
+        Add(il.Create(OpCodes.Ldarg_1));
+        Add(il.Create(OpCodes.Ldarg_2));
+        Add(il.Create(OpCodes.Ldloc_0));
+        Add(il.Create(OpCodes.Ldloc_1));
+        Add(il.Create(OpCodes.Call, module.ImportReference(filter)));
+        Add(il.Create(OpCodes.Dup));
+        Add(il.Create(OpCodes.Brfalse_S, fallback));
+        Add(il.Create(OpCodes.Ret));
+        Add(fallback);
     }
 
     // The verified renderer freezes map and tile art inputs in CollectInputs,
