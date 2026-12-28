@@ -92,6 +92,22 @@ internal static class SpriteDrawCompatibility
         il.Emit(OpCodes.Ldc_I4_0);
         il.Emit(OpCodes.Ceq);
         il.Emit(OpCodes.Ret);
+        // SpaceCore 1.28.4 starts FixTilesheetReference with an outer
+        // lookup by texture.Name. An unrelated map entry cannot affect it.
+        if (packs.FieldType is GenericInstanceType dict &&
+            dict.ElementType.FullName == "System.Collections.Generic.Dictionary`2" &&
+            dict.GenericArguments[0].MetadataType == MetadataType.String &&
+            patcher.Methods.Any(m => m.Name == "FixTilesheetReference" && m.HasBody &&
+                m.Body.Instructions.Any(i => i.Operand == packs)))
+        {
+            var lookup = Predicate(patcher, "__StarDuo_UnmappedTexture");
+            lookup.Parameters.Add(new ParameterDefinition(module.TypeSystem.Object));
+            il = lookup.Body.GetILProcessor();
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Ldsfld, packs);
+            il.Emit(OpCodes.Call, module.ImportReference(typeof(SpriteOverrideLookup).GetMethod(nameof(SpriteOverrideLookup.Unmapped))!));
+            il.Emit(OpCodes.Ret);
+        }
         return true;
     }
 
@@ -267,6 +283,20 @@ internal static class SpriteDrawCompatibility
             MethodAttributes.HideBySig, owner.Module.TypeSystem.Boolean);
         owner.Methods.Add(method);
         return method;
+    }
+}
+
+public static class SpriteOverrideLookup
+{
+    public static bool Unmapped(object texture, System.Collections.IDictionary? overrides)
+    {
+        if (overrides == null || texture is not Microsoft.Xna.Framework.Graphics.Texture2D sheet ||
+            sheet.GetType() != typeof(Microsoft.Xna.Framework.Graphics.Texture2D)) return false;
+        if (overrides.Count == 0) return true;
+        var name = sheet.Name;
+        // Use the live dictionary's own comparer. Never cache a negative
+        // result, even within one tick or when the item count is unchanged.
+        return name == null || !overrides.Contains(name);
     }
 }
 

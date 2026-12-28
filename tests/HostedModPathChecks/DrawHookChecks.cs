@@ -112,6 +112,15 @@ internal static class DrawHookChecks
         var owner = Build(false);
         var texture = new Texture2D();
         var observer = Hook(typeof(Observer), "After_Draw");
+        if (Environment.GetEnvironmentVariable("STARDUO_TEST_SPACE_DLL") is { Length: > 0 } spaceFile)
+        {
+            var bytes = File.ReadAllBytes(spaceFile);
+            using var mod = ModuleDefinition.ReadModule(new MemoryStream(bytes));
+            SpriteDrawCompatibility.RecordInput(mod, bytes);
+            check(SpriteDrawCompatibility.TryApply("spacechase0.SpaceCore", mod) &&
+                mod.GetType("SpaceCore.Patches.SpriteBatchPatcher").Methods.Any(m => m.Name == "__StarDuo_UnmappedTexture"),
+                "verified SpaceCore outer lookup");
+        }
         if (Environment.GetEnvironmentVariable("STARDUO_TEST_ANIMATIONS_DLL") is { Length: > 0 } input)
         {
             const string id = "spacechase0.ContentPatcherAnimations";
@@ -174,6 +183,18 @@ internal static class DrawHookChecks
             check(!Patched(draw, texture, area: rect) && Observer.Count == 1 &&
                 Observer.Area == rect && Observer.Texture == texture, "verified animation after draw");
             check(!Patched(draw, texture) && Observer.Count == 2 && Observer.Area == null, "whole sheet animation");
+            var overrides = SpaceCore.Patches.SpriteBatchPatcher.Packs;
+            overrides.Add("Doors", 1);
+            texture.Name = "Town";
+            check(!Patched(draw, texture) && Observer.Count == 3, "unrelated override");
+            overrides.Remove("Doors");
+            overrides.Add("town", 1);
+            check(Patched(draw, texture) && Observer.Count == 3, "live replacement with custom comparer");
+            texture.Name = "Town2";
+            check(!Patched(draw, texture) && Observer.Count == 4, "renamed texture");
+            texture.Name = null;
+            overrides.Clear();
+            Observer.Count = 2;
             LocationDrawHook.Recording = true;
             check(Patched(draw, texture) && Observer.Count == 2, "animated recording dispatch");
             LocationDrawHook.Recording = false;
@@ -342,7 +363,9 @@ namespace SpaceCore.Patches
     public static class SpriteBatchPatcher
     {
         public static bool Overrides;
-        public static bool __StarDuo_NoOverrides() => !Overrides;
+        public static readonly Dictionary<string, int> Packs = new(StringComparer.OrdinalIgnoreCase);
+        public static bool __StarDuo_NoOverrides() => !Overrides && Packs.Count == 0;
+        public static bool __StarDuo_UnmappedTexture(object t) => !Overrides && SpriteOverrideLookup.Unmapped(t, Packs);
         public static void Before_Draw_1() { }
         public static void Before_Draw_2() { }
         public static void Before_Draw_3() { }
@@ -388,4 +411,8 @@ namespace StardewModdingAPI.Framework.ModHelpers
         private sealed class Name : IAssetName { }
         public IAssetName ParseAssetName(string text) => new Name();
     }
+}
+namespace Microsoft.Xna.Framework.Graphics
+{
+    public partial class Texture2D { public string? Name { get; set; } }
 }

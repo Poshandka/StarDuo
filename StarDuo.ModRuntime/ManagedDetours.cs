@@ -43,7 +43,8 @@ public static class ManagedDetours
     internal static volatile bool DebrisPositionPatched;
     public static bool PositionReadUnmodified => !DebrisPositionPatched && DebrisCapacity.PositionEnabled;
     private sealed record DrawHooks(Delegate Chain, Func<bool>? Idle, Func<bool>? NoOverrides = null,
-        Type? PlainTexture = null, Func<object, bool>? DssIdle = null, Delegate? After = null);
+        Type? PlainTexture = null, Func<object, bool>? DssIdle = null, Delegate? After = null,
+        Func<object, bool>? Unmapped = null);
     private sealed record ForwardedDraw(Delegate Scalar, DrawHooks Vector);
     private static volatile DrawHooks? scalarHooks, vectorHooks, tileHooks;
     private static volatile DrawHooks? destinationHooks, shortDestinationHooks;
@@ -99,7 +100,8 @@ public static class ManagedDetours
         // The admitted texture is a concrete runtime type. A proxy, a
         // derived texture or any ambiguous match keeps the full Mod chain.
         return !drawHooksModified && (hooks.PlainTexture is null || ReferenceEquals(texture?.GetType(), hooks.PlainTexture))
-            && (hooks.NoOverrides == null || hooks.NoOverrides()) && (hooks.Idle == null || hooks.Idle())
+            && (hooks.Unmapped != null ? hooks.Unmapped(texture!) : hooks.NoOverrides == null || hooks.NoOverrides())
+            && (hooks.Idle == null || hooks.Idle())
             && (hooks.DssIdle == null || hooks.DssIdle(texture!));
     }
 
@@ -522,6 +524,7 @@ public static class ManagedDetours
         }
         if (expected.Count != 0) return null;
         Delegate? tracker = null;
+        Func<object, bool>? unmapped = null;
         if (after != null)
         {
             // Require the verified Radiance chain and a matching prepared entry.
@@ -534,9 +537,12 @@ public static class ManagedDetours
             tracker = Delegate.CreateDelegate(type, after, throwOnBindFailure: false);
             if (tracker == null) return null;
             plainTexture = parameters[0].ParameterType;
+            if (noOverrides?.Method.DeclaringType?.GetMethod("__StarDuo_UnmappedTexture", Members, null,
+                    new[] { typeof(object) }, null) is { IsStatic: true } lookup && lookup.ReturnType == typeof(bool))
+                unmapped = lookup.CreateDelegate<Func<object, bool>>();
         }
         // ProxyTexture and custom subclasses must reach the actual DSS hooks.
         if (dssIdle != null) plainTexture = parameters[0].ParameterType;
-        return new DrawHooks(chain, idle, noOverrides, plainTexture, dssIdle, tracker);
+        return new DrawHooks(chain, idle, noOverrides, plainTexture, dssIdle, tracker, unmapped);
     }
 }
