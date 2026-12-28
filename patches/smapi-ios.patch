@@ -80,7 +80,7 @@ diff --git a/src/SMAPI/Framework/ContentManagers/GameContentManager.cs b/src/SMA
          foreach (AssetEditOperation editor in editors)
          {
              IModMetadata mod = editor.Mod;
-@@ -238,6 +240,23 @@ internal class GameContentManager : BaseContentManager
+@@ -238,6 +240,25 @@ internal class GameContentManager : BaseContentManager
              try
              {
 +                var rsvAudio = OperatingSystem.IsIOS() && mod.Manifest.UniqueID == "Pathoschild.ContentPatcher"
@@ -88,7 +88,10 @@ diff --git a/src/SMAPI/Framework/ContentManagers/GameContentManager.cs b/src/SMA
 +                    && info.NameWithoutLocale.IsEquivalentTo("Data/AudioChanges")
 +                    ? RidgesideAudioCompatibility.Capture(sourcePack.Manifest.UniqueID, sourcePack.Manifest.Version.ToString(), sourcePack.DirectoryPath, asset.Data)
 +                    : null;
-                 editor.ApplyEdit(asset);
+-                editor.ApplyEdit(asset);
++                using (TitleSheetReuse.Enter(mobile && asset.Data is Texture2D && mod.Manifest.UniqueID == "Pathoschild.ContentPatcher"
++                    && Game1.gameMode == 0 && !Context.IsWorldReady))
++                    editor.ApplyEdit(asset);
 +                if (mobile && editor.OnBehalfOf is { } packOwner && mod.Manifest.UniqueID == "Pathoschild.ContentPatcher")
 +                    pending.Edited(packOwner);
 +                if (rsvAudio?.RestoreMissing(asset.Data) is > 0 and var missing)
@@ -104,7 +107,7 @@ diff --git a/src/SMAPI/Framework/ContentManagers/GameContentManager.cs b/src/SMA
                  this.Monitor.Log($"{mod.DisplayName} edited {info.Name}{this.GetOnBehalfOfLabel(editor.OnBehalfOf)}.");
              }
              catch (Exception ex)
-@@ -268,3 +287,5 @@ internal class GameContentManager : BaseContentManager
+@@ -268,3 +289,5 @@ internal class GameContentManager : BaseContentManager
          // return result
 +        if (mobile)
 +            pending.Finish(info.NameWithoutLocale, asset.Data, this.Monitor);
@@ -114,7 +117,18 @@ diff --git a/src/SMAPI/Framework/ContentManagers/ModContentManager.cs b/src/SMAP
 index 503fd9845cfab89221eb5e629f07b4b9adb2c2b3..0313dcc15c574af126531bd55ff40d8ca4f03b22 100644
 --- a/src/SMAPI/Framework/ContentManagers/ModContentManager.cs
 +++ b/src/SMAPI/Framework/ContentManagers/ModContentManager.cs
-@@ -233,6 +233,28 @@ internal sealed class ModContentManager : BaseContentManager
+@@ -228,11 +228,40 @@
+         SKPMColor[] rawPixels;
+         {
+             using FileStream stream = File.OpenRead(file.FullName);
+-            using SKBitmap bitmap = SKBitmap.Decode(stream);
++            var reuse = forRawData ? TitleSheetReuse.Current : null;
++            byte[]? snapshot = null;
++            if (reuse?.Read(stream, out snapshot) is { } hit)
++                return hit;
++            using var input = snapshot == null ? null : new MemoryStream(snapshot, writable: false);
++            using SKBitmap bitmap = SKBitmap.Decode(input ?? (Stream)stream);
+
              if (bitmap is null)
                  throw new InvalidDataException($"Failed to load {file.FullName}. This doesn't seem to be a valid PNG image.");
  
@@ -134,7 +148,9 @@ index 503fd9845cfab89221eb5e629f07b4b9adb2c2b3..0313dcc15c574af126531bd55ff40d8c
 +                    try
 +                    {
 +                        if (source.ReadPixels(rgba, pin.AddrOfPinnedObject(), rgba.RowBytes))
-+                            return new RawTextureData(rgba.Width, rgba.Height, colors);
++                            return snapshot != null
++                                ? reuse!.Store(snapshot, rgba.Width, rgba.Height, colors)
++                                : new RawTextureData(rgba.Width, rgba.Height, colors);
 +                    }
 +                    finally { pin.Free(); }
 +                }
@@ -143,7 +159,7 @@ index 503fd9845cfab89221eb5e629f07b4b9adb2c2b3..0313dcc15c574af126531bd55ff40d8c
              rawPixels = SKPMColor.PreMultiply(bitmap.Pixels);
              width = bitmap.Width;
              height = bitmap.Height;
-@@ -343,6 +365,11 @@
+@@ -343,6 +372,11 @@
              foreach (string extension in ModContentManager.LocalTilesheetExtensions)
              {
                  FileInfo result = new(file.FullName + extension);
@@ -933,7 +949,32 @@ diff --git a/src/SMAPI/Framework/StateTracking/Snapshots/LocationSnapshot.cs b/s
 diff --git a/src/SMAPI/Framework/Content/AssetDataForImage.cs b/src/SMAPI/Framework/Content/AssetDataForImage.cs
 --- a/src/SMAPI/Framework/Content/AssetDataForImage.cs
 +++ b/src/SMAPI/Framework/Content/AssetDataForImage.cs
-@@ -160,6 +160,12 @@
+@@ -39,6 +39,7 @@
+         // get normalized bounds
+         this.GetPatchBounds(ref sourceArea, ref targetArea, source.Width, source.Height);
+-        if (source.Data.Length < (sourceArea.Value.Bottom - 1) * source.Width + sourceArea.Value.Right)
++        var sheet = source as TitleSheetReuse.Source;
++        if ((sheet == null ? source.Data.Length : sheet.Pixels.Length) < (sourceArea.Value.Bottom - 1) * source.Width + sourceArea.Value.Right)
+             throw new ArgumentException("Can't apply image patch because the source image is smaller than the source area.", nameof(source));
+         int areaX = sourceArea.Value.X;
+         int areaY = sourceArea.Value.Y;
+@@ -49,5 +50,5 @@
+         // to copy the pixels into a smaller subset. It's fine if the source is taller than the area, since we'll
+         // just ignore the extra data at the end of the pixel array.
+-        if (areaWidth == source.Width)
++        if (sheet == null && areaWidth == source.Width)
+         {
+             this.PatchImageImpl(source.Data, source.Width, source.Height, sourceArea.Value, targetArea.Value, patchMode, areaY);
+@@ -64,4 +65,7 @@
+                 int sourceIndex = (y * source.Width) + areaX;
+                 int targetIndex = (y - areaY) * areaWidth;
+-                Array.Copy(source.Data, sourceIndex, sourceData, targetIndex, areaWidth);
++                if (sheet != null)
++                    sheet.Pixels.Slice(sourceIndex, areaWidth).CopyTo(sourceData.AsSpan(targetIndex, areaWidth));
++                else
++                    Array.Copy(source.Data, sourceIndex, sourceData, targetIndex, areaWidth);
+             }
+@@ -160,6 +164,12 @@
              target.SetData(0, targetArea, sourceData, firstPixel, pixelCount);
              return;
          }
