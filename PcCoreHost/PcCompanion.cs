@@ -249,7 +249,10 @@ internal sealed partial class PcCompanion : DrawableGameComponent
             }
             Install(typeof(ShopMenu).GetMethod(nameof(ShopMenu.performHoverAction))!,prefix:HudPatch(nameof(MobileHud.ShopHover)));
             var resize=typeof(MobileHud).GetMethod(nameof(MobileHud.TabletMenuResize))!.MakeGenericMethod(instructionType);
-            Install(typeof(Game1).GetMethod(nameof(Game1.SetWindowSize))!,transpiler:Activator.CreateInstance(patchType,[resize]));
+            Install(typeof(Game1).GetMethod(nameof(Game1.SetWindowSize))!,
+                prefix:HudPatch(nameof(MobileHud.BeforeConfigResize)),
+                postfix:HudPatch(nameof(MobileHud.AfterConfigResize)),
+                transpiler:Activator.CreateInstance(patchType,[resize]));
             Install(typeof(ItemGrabMenu).GetMethod(nameof(ItemGrabMenu.gameWindowSizeChanged))!,
                 prefix:HudPatch(nameof(MobileHud.BeforeChestResize)),postfix:HudPatch(nameof(MobileHud.AfterChestResize)));
         }
@@ -267,6 +270,8 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         Install(typeof(BuffsDisplay).GetMethod("updatePosition",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)!,
             transpiler:Activator.CreateInstance(patchType,[anchors]));
         Install(typeof(SocialPage).GetMethod(nameof(SocialPage.draw),[typeof(SpriteBatch)])!,transpiler:Activator.CreateInstance(patchType,[socialClip]));
+        Install(typeof(GameMenu).GetMethod(nameof(GameMenu.draw),[typeof(SpriteBatch)])!,
+            postfix:Activator.CreateInstance(patchType,[typeof(ModMenuTab).GetMethod(nameof(ModMenuTab.Draw))!]));
         Install(typeof(GameMenu).GetMethod(nameof(GameMenu.performHoverAction))!,prefix:HudPatch(nameof(MobileHud.MenuHover)));
         Install(typeof(Game1).GetMethod("drawHUD",BindingFlags.Instance|BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic)!,
             prefix:HudPatch(nameof(MobileHud.CaptureHealthBar)),transpiler:Activator.CreateInstance(patchType,[anchors]));
@@ -998,6 +1003,7 @@ internal sealed partial class PcCompanion : DrawableGameComponent
 #if !MACOS_PC_CORE
         MobileHud.ClearIfInactive();
         MobileHud.SyncMenuBounds();
+        ModConfigNavigation.Draw(batch);
 #endif
         // Texture uploads and render-target readbacks only happen for changed
         // content; the companion never reads the main framebuffer every tick.

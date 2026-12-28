@@ -96,6 +96,7 @@ internal static partial class HardwareMenuInput
 
     public static bool BeforeMenuClick(GameMenu __instance, int x, int y)
     {
+        if (ModMenuTab.Click(__instance,new Point(x,y),new Point(x,y))) return false;
         if (interrupted==null || !ReferenceEquals(interrupted.Menu,__instance) ||
             __instance.upperRightCloseButton is not { visible:true } close || !close.bounds.Contains(x,y))
             return true;
@@ -145,6 +146,7 @@ internal static partial class HardwareMenuInput
         // SMAPI may deliver the hardware sample one tick after MonoGame.
         // Use the same input snapshot and edge as the menu itself.
         var mouse=Game1.input.GetMouseState();
+        ModConfigNavigation.Pointer(mouse.LeftButton==ButtonState.Pressed,Game1.oldMouseState.LeftButton==ButtonState.Pressed);
         bool pressed=mouse.LeftButton==ButtonState.Pressed && Game1.oldMouseState.LeftButton==ButtonState.Released;
         if (owner==null && !pressed) return;
         var menu=Game1.activeClickableMenu;

@@ -202,16 +202,12 @@ internal static class MobileHud
         return menu;
     }
 
-    private static bool IsGmcmMenu(Type type) =>
-        type.FullName is "GenericModConfigMenu.Framework.ModConfigMenu"
-            or "GenericModConfigMenu.Framework.SpecificModConfigMenu";
-
     internal static float MenuScale()
     {
         if(Tablet || Game1.activeClickableMenu is not GameMenu menu || IsLandscape()==0)return 1;
         // GMCM sizes the table and its scissor rectangle against the UI viewport.
         // Zooming the parent GameMenu would crop the rows and put buttons offscreen.
-        if (menu.GetChildMenu() is { } child && IsGmcmMenu(MenuLeaf(child)!.GetType())) return 1;
+        if (menu.GetChildMenu() is { } child && ModConfigNavigation.Recognizes(MenuLeaf(child)!.GetType())) return 1;
         return Math.Clamp(Math.Min(Game1.uiViewport.Width/(float)Math.Max(1,menu.width+48),
             Game1.uiViewport.Height/(float)Math.Max(1,menu.height+112)),1,1.6f);
     }
@@ -227,6 +223,35 @@ internal static class MobileHud
             if(Equals(operand.GetValue(instruction),world))operand.SetValue(instruction,ui);
             yield return instruction;
         }
+    }
+
+    // SetWindowSize constructs a new GameMenu for the current tab. Keep an
+    // existing GMCM editor alive instead of reopening it and losing pending edits.
+    public readonly record struct ConfigResize(GameMenu? Parent,IClickableMenu? Child,Rectangle Bounds);
+    public static void BeforeConfigResize(out ConfigResize __state)
+    {
+        __state = default;
+        if (Game1.activeClickableMenu is GameMenu menu && menu.GetType() == typeof(GameMenu) &&
+            menu.GetChildMenu() is { } child)
+        {
+            // GMCM nests single-mod editors and subpages under the list.
+            for (IClickableMenu? item = child; item != null; item = item.GetChildMenu())
+                if (!ModConfigNavigation.Recognizes(item.GetType())) return;
+            __state = new(menu,child,new Rectangle(0,0,Game1.uiViewport.Width,Game1.uiViewport.Height));
+        }
+    }
+
+    public static void AfterConfigResize(ConfigResize __state)
+    {
+        if (__state.Child is not { } child || __state.Parent?.GetChildMenu() != child ||
+            Game1.activeClickableMenu is not GameMenu next || next == __state.Parent ||
+            next.GetType() != typeof(GameMenu) || next.GetChildMenu() != null ||
+            next.currentTab != __state.Parent.currentTab) return;
+        __state.Parent.SetChildMenu(null);
+        next.SetChildMenu(child);
+        var bounds = new Rectangle(0,0,Game1.uiViewport.Width,Game1.uiViewport.Height);
+        for (IClickableMenu? item = child; item != null; item = item.GetChildMenu())
+            item.gameWindowSizeChanged(__state.Bounds,bounds);
     }
 
     public readonly record struct ChestLayout(InventoryMenu Grid,Point GridOrigin,Point MenuOrigin);
@@ -488,6 +513,7 @@ internal static class MobileHud
     {
         __state=false;
         if(!PcCompanion.DrawMenuLayer())return false;
+        ModMenuTab.Sync(Game1.activeClickableMenu as GameMenu);
         float s=MenuScale();
         if(s<=1)return true;
         oldMatrix=SpriteBatch.globalMatrix;
@@ -632,6 +658,8 @@ internal static class MobileHud
             && ModScrollPage(menu);
         if(!standalone && !tuner && chest==null && menu is not (GameMenu or QuestLog or ShopMenu or Billboard or LetterViewerMenu or MineElevatorMenu))menu=null;
         var target=MenuLeaf(menu);
+        if (menu is not GameMenu) ModMenuTab.Sync(null);
+        ModConfigNavigation.Sync(menu,target);
         var viewport=new Rectangle(0,0,Game1.uiViewport.Width,Game1.uiViewport.Height);
         SyncChestRegions(chest,viewport,target!=menu);
         float scale=MenuScale();
@@ -805,7 +833,7 @@ internal static class MobileHud
         // on touch-down. An unknown layout still has ordinary swipe scrolling.
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
         var type = page.GetType();
-        if (IsGmcmMenu(type))
+        if (ModConfigNavigation.Recognizes(type))
         {
             try
             {
@@ -928,13 +956,23 @@ internal static class MobileHud
         finger=p;
         Game1.setMousePosition(p.X,p.Y,true);
         if(phase=="menu.touch.move")return;
+        // UI Info Suite handles its tab in SMAPI before GameMenu.receiveLeftClick.
+        // Consume this one stationary gesture before enqueuing a synthetic mouse edge.
+        if (phase=="menu.touch.end" && !dragging && leaf is GameMenu gm &&
+            ModMenuTab.Click(gm,origin,p))
+        {
+            DirectTaps++;
+            gestureMenu=null;
+            return;
+        }
         if (gesturePage != null && ModScrollPage(gesturePage))
         {
-            if (phase == "menu.touch.drag") { ModDrag(gesturePage, p); return; }
+            if (phase == "menu.touch.drag") { dragging = true; ModDrag(gesturePage, p); return; }
             gestureMenu = null;
             if (modGesture.Kind == ModMenuGesture.Mode.Tap)
             {
                 DirectTaps++;
+                if (ModConfigNavigation.Tap(gesturePage,origin,p)) return;
                 MenuPointer(p, ButtonState.Pressed);
                 MenuPointer(p, ButtonState.Released);
             }
