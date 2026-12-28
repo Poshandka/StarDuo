@@ -19,9 +19,7 @@ internal static class ModConfigNavigation
     private static int width, height;
     private static TextBox? field;
     private static string query = "";
-    private static IList? rows;
-    private static object[]? originalRows;
-    private static (object Row,string Name)[]? editable;
+    private static ModConfigRows? options;
     private static int matches;
     private static FieldInfo? dropdown;
     private static bool list;
@@ -37,9 +35,15 @@ internal static class ModConfigNavigation
             return;
         }
         int w = Game1.uiViewport.Width, h = Game1.uiViewport.Height;
-        if (view == leaf && width == w && height == h && root == owner)
+        IList? current = leaf.GetType().FullName == ListName &&
+            LaunchSettings.Read<object>(leaf,"Table",false) is { } currentTable
+            ? LaunchSettings.Read<IList>(currentTable,"Rows",false) : null;
+        bool rebuilt = options != null && !options.Owns(current);
+        if (view == leaf && width == w && height == h && root == owner && !rebuilt)
         {
-            if (field != null && query != field.Text) Filter(field.Text, resetScroll: true);
+            if (field == null || query == field.Text) return;
+            if (TryFilter(field.Text)) return;
+            Reset(root);
             return;
         }
         bool changed = view != leaf;
@@ -60,8 +64,17 @@ internal static class ModConfigNavigation
             if (list && w >= 896 && h >= 400 && type.GetProperty("Size",Flags)?.CanWrite == true &&
                 type.GetProperty("LocalPosition",Flags)?.CanWrite == true)
             {
-                if (changed) ReadRows(table);
-                if (editable != null)
+                if (changed || rebuilt || options == null)
+                {
+                    options?.Detach(true);
+                    options = ModConfigRows.Read(leaf,table,current);
+                    if (options == null && field != null)
+                    {
+                        field.Selected = false;
+                        field = null;
+                    }
+                }
+                if (options != null)
                 {
                     // Reserve one fixed strip above the table. The original
                     // scissor, row heights, callbacks and scrollbar stay in GMCM.
@@ -69,7 +82,7 @@ internal static class ModConfigNavigation
                     type.GetProperty("LocalPosition",Flags)!.SetValue(table,new Vector2((w-800)/2,top+134));
                     field ??= new TextBox(null,null,Game1.smallFont,Game1.textColor)
                         { Width=470, Height=64, textLimit=48, Text=query };
-                    if (changed) Filter(query,resetScroll:false);
+                    Filter(field.Text,resetScroll:rebuilt);
                 }
             }
             if (type.GetProperty("Bounds",Flags)?.GetValue(table) is not Rectangle box || box.IsEmpty) return;
@@ -129,50 +142,25 @@ internal static class ModConfigNavigation
         mouseStart = null;
         // GMCM keeps the same list underneath an editor. Restore its entire
         // source before attaching to another view so Clear can find every row.
-        if (rows != null && originalRows != null)
-        {
-            rows.Clear();
-            foreach (object row in originalRows) rows.Add(row);
-        }
-        originalRows = null;
-        rows = null;
-        editable = null;
+        options?.Restore();
+        options = null;
         field = null;
         dropdown = null;
         panel = rail = back = search = clear = keybind = Rectangle.Empty;
     }
 
-    private static void ReadRows(object table)
+    private static bool TryFilter(string text)
     {
-        // In 1.16, only labels with callbacks are configurable in this session.
-        // Keep the same label objects and let GMCM handle their own clicks.
-        if (LaunchSettings.Read<IList>(table,"Rows",false) is not { IsReadOnly:false, IsFixedSize:false } items)
-            return;
-        var result = new List<(object,string)>();
-        foreach (object row in items)
-        {
-            if (row is not object[] { Length:1 } parts || parts[0]?.GetType().FullName != "SpaceShared.UI.Label")
-                return;
-            var label = parts[0];
-            if (label.GetType().GetProperty("Callback",Flags)?.GetValue(label) is not Delegate) continue;
-            if (label.GetType().GetProperty("String",Flags)?.GetValue(label) is not string text) return;
-            result.Add((row,text));
-        }
-        if (result.Count == 0) return;
-        originalRows = items.Cast<object>().ToArray();
-        rows = items;
-        editable = result.ToArray();
+        try { Filter(text,true); return true; }
+        catch (Exception e) when (e is MemberAccessException or TargetException or TargetInvocationException
+                                  or ArgumentException or NotSupportedException) { return false; }
     }
 
     private static void Filter(string text,bool resetScroll)
     {
-        if (editable == null || rows == null || view == null) return;
+        if (options == null || view == null) return;
         query = text;
-        string key = text.Trim();
-        rows.Clear();
-        foreach (var item in editable)
-            if (item.Name.Contains(key,StringComparison.OrdinalIgnoreCase)) rows.Add(item.Row);
-        matches = rows.Count;
+        matches = options.Filter(text);
         countText = matches + " 项";
         if (resetScroll) view.GetType().GetProperty("ScrollRow",Flags)?.SetValue(view,0);
     }
@@ -221,7 +209,7 @@ internal static class ModConfigNavigation
         {
             field.Selected = false;
             field.Text = "";
-            Filter("",resetScroll:true);
+            if (!TryFilter("")) Reset(owner);
             return true;
         }
         bool outside = !OnMenu(from) && !OnMenu(to);

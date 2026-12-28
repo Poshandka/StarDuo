@@ -4,6 +4,7 @@ using StardewModdingAPI.Framework.ModLoading;
 using Assembly = System.Reflection.Assembly;
 
 int checks = 0;
+ModConfigRowChecks.Run(Check);
 void Check(bool passed, string message)
 {
     if (!passed) throw new InvalidOperationException(message);

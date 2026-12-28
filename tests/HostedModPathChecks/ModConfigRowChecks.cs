@@ -1,0 +1,50 @@
+using SpaceShared.UI;
+
+internal static class ModConfigRowChecks
+{
+    public static void Run(Action<bool,string> check)
+    {
+        int clicks = 0;
+        object[] Item(string name) => new object[] { new Label(name, () => clicks++) };
+        var menu = new object();
+        var table = new Table();
+        var a = Item("CJB Cheats");
+        var b = Item("CJB Items");
+        var c = Item("Cozy");
+        var disabled = new object[] { new Label("CJB title",null) };
+        var rows = new List<object[]> { a, disabled, b };
+        ModConfigRows Read() => ModConfigRows.Read(menu,table,rows)!;
+        var view = Read();
+        check(view.Filter("") == 2 && rows.SequenceEqual(new[]{a,b}),"exclude title-only options");
+        check(view.Filter("  cJb ") == 2 && table.Count == 2,"detached labels get a parent");
+        ((Label)rows[1][0]).Callback!();
+        check(clicks == 1 && view.Filter("missing") == 0 && table.Count == 0,"callbacks and release on zero matches");
+        check(view.Filter("") == 2 && view.Owns(rows),"clear query");
+        rows[0] = c;
+        check(!view.Owns(rows),"same-size external replacement");
+        view.Restore();
+        check(ReferenceEquals(rows[0],c),"close cannot undo a group change");
+        view = Read();
+        check(view.Filter("cozy") == 1 && ReferenceEquals(rows[0],c),"reindex live rows");
+        check(!view.Owns(rows.ToList()),"new rows container");
+        view.Restore();
+        check(table.Count == 0 && rows.SequenceEqual(new[]{c,b}),"release borrowed rows on close");
+        check(ModConfigRows.Read(menu,table,new List<object[]> { new object[]{a,b} })==null,"unknown layout untouched");
+    }
+}
+
+namespace SpaceShared.UI
+{
+    internal sealed class Label(string name,Action? click)
+    {
+        public string String => name;
+        public Action? Callback => click;
+        public Table? Parent { get; set; }
+    }
+    internal sealed class Table
+    {
+        public int Count { get; private set; }
+        public void AddChild(Label label) { label.Parent=this; Count++; }
+        public void RemoveChild(Label label) { label.Parent=null; Count--; }
+    }
+}
