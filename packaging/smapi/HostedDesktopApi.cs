@@ -116,6 +116,15 @@ public static class HostedDesktopApi
     /// <summary>A path query that explicitly skips verification must not create a directory.</summary>
     public static string FolderWithOption(Environment.SpecialFolder folder, Environment.SpecialFolderOption option)
     {
+        // Use the same isolated AppData root as the game and SMAPI. In particular
+        // Custom Farm Loader reads the save file to draw each save-slot icon.
+        // Do not change normal iOS profiles or the process-wide folder provider.
+        if (folder == Environment.SpecialFolder.ApplicationData
+            && option is Environment.SpecialFolderOption.None or Environment.SpecialFolderOption.Create or Environment.SpecialFolderOption.DoNotVerify
+            && AppContext.GetData("StarDuo.IsolatedAppData") is string profile
+            && Path.IsPathFullyQualified(profile))
+            return option == Environment.SpecialFolderOption.Create ? Directory.CreateDirectory(profile).FullName : profile;
+
         if (option is Environment.SpecialFolderOption.None or Environment.SpecialFolderOption.Create or Environment.SpecialFolderOption.DoNotVerify
             && folder is Environment.SpecialFolder.MyDocuments or Environment.SpecialFolder.Desktop
                 or Environment.SpecialFolder.DesktopDirectory or Environment.SpecialFolder.MyPictures

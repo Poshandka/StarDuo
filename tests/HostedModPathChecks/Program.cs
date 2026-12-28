@@ -20,11 +20,28 @@ void Check(bool passed, string message)
     {
         AppContext.SetData(slot, null);
         Check(StarDuo.ModRuntime.ProfilePaths.GetFolderPath(appData) == standard, "normal profile");
+        Check(HostedDesktopApi.Folder(appData) == standard,"normal mod profile");
         AppContext.SetData(slot, "relative");
         Check(StarDuo.ModRuntime.ProfilePaths.GetFolderPath(appData) == standard, "relative profile ignored");
+        Check(HostedDesktopApi.Folder(appData) == standard,"relative mod profile ignored");
         var root = Path.Combine(Path.GetTempPath(), "test-profile", "Data");
         AppContext.SetData(slot, root);
         Check(StarDuo.ModRuntime.ProfilePaths.GetFolderPath(appData) == root, "isolated preferences");
+        Check(HostedDesktopApi.Folder(appData) == root, "Custom Farm Loader sees the same isolated profile");
+        string nested = Path.Combine(Path.GetTempPath(),"isolated-mod-test-"+Guid.NewGuid().ToString("N"));
+        AppContext.SetData(slot,nested);
+        try
+        {
+            Check(HostedDesktopApi.FolderWithOption(appData,Environment.SpecialFolderOption.DoNotVerify) == nested
+                && !Directory.Exists(nested), "mod profile lookup need not create a folder");
+            Check(HostedDesktopApi.FolderWithOption(appData,Environment.SpecialFolderOption.Create) == nested
+                && Directory.Exists(nested), "explicit creation stays under test profile");
+        }
+        finally
+        {
+            if (Directory.Exists(nested)) Directory.Delete(nested);
+            AppContext.SetData(slot,root);
+        }
         var other = Environment.SpecialFolder.MyDocuments;
         Check(StarDuo.ModRuntime.ProfilePaths.GetFolderPath(other) == Environment.GetFolderPath(other), "other paths unchanged");
     }
