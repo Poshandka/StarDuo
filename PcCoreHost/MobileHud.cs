@@ -712,6 +712,19 @@ internal static class MobileHud
         NativeMenuBounds(Project(box.Left,viewport.Width,scale)/viewport.Width,Project(box.Top,viewport.Height,scale)/viewport.Height,
             Project(box.Right,viewport.Width,scale)/viewport.Width,Project(box.Bottom,viewport.Height,scale)/viewport.Height,generation);
     }
+    private static readonly ModSearchFocus spawnerFocus = new();
+
+    internal static void FinishSearch(object field)
+    {
+        if (HostedInputDevices.Active || TouchMenu == null || TouchMenu != Game1.activeClickableMenu ||
+            !ItemSpawner(TouchMenu) || !ReferenceEquals(LaunchSettings.Read<TextBox>(TouchMenu,"SearchBox",false),field))
+            return;
+        spawnerFocus.Finish(TouchMenu,field);
+    }
+
+    internal static bool SuppressSearch(object? subscriber) =>
+        spawnerFocus.Suppress(Game1.activeClickableMenu,subscriber,HostedInputDevices.Active);
+
     private static bool ItemSpawner(IClickableMenu? page) => page is ItemGrabMenu &&
         page.GetType().FullName == "CJBItemSpawner.Framework.ItemMenu";
 
@@ -973,6 +986,9 @@ internal static class MobileHud
             {
                 DirectTaps++;
                 if (ModConfigNavigation.Tap(gesturePage,origin,p)) return;
+                if (ItemSpawner(gesturePage) &&
+                    LaunchSettings.Read<Rectangle>(gesturePage!,"SearchBoxBounds",false).Contains(p))
+                    spawnerFocus.Tap(gesturePage);
                 MenuPointer(p, ButtonState.Pressed);
                 MenuPointer(p, ButtonState.Released);
             }

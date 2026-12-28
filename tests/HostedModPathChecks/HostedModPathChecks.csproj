@@ -7,6 +7,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../PcCoreHost/ModSearchFocus.cs" Link="ModSearchFocus.cs" />
     <Compile Include="../../PcCoreHost/ModConfigRows.cs" Link="ModConfigRows.cs" />
     <PackageReference Include="Mono.Cecil" Version="0.11.6" />
     <Compile Include="../../packaging/smapi/HostedModPaths.cs" Link="HostedModPaths.cs" />

@@ -7,6 +7,19 @@ internal static class ModConfigRowChecks
         int clicks = 0;
         object[] Item(string name) => new object[] { new Label(name, () => clicks++) };
         var menu = new object();
+        var focus = new ModSearchFocus();
+        var search = new object();
+        focus.Finish(menu,search);
+        check(!focus.Suppress(menu,null,false) && focus.Suppress(menu,search,false)
+            && focus.Suppress(menu,search,false),"done survives unfocused tick and repeated synthetic hover");
+        focus.Tap(menu);
+        check(!focus.Suppress(menu,search,false),"tap can immediately edit again");
+        focus.Finish(menu,search);
+        check(!focus.Suppress(menu,search,true) && !focus.Suppress(menu,search,false),"hardware resumes hover");
+        focus.Finish(menu,search);
+        check(!focus.Suppress(menu,new object(),false) && !focus.Suppress(menu,search,false),"other inputs unaffected");
+        focus.Finish(menu,search);
+        check(!focus.Suppress(null,null,false) && !focus.Suppress(menu,search,false),"close clears suppression");
         var table = new Table();
         var a = Item("CJB Cheats");
         var b = Item("CJB Items");

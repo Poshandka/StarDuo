@@ -531,6 +531,13 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         if(subscriber is not TextBox && subscriber!=null &&
            !(AppContext.TryGetSwitch("StarDuo.NativeModInput",out bool enabled) && enabled)) subscriber=null;
         if(subscriber?.Selected!=true)subscriber=null;
+#if !MACOS_PC_CORE
+        if (MobileHud.SuppressSearch(subscriber) && subscriber != null)
+        {
+            subscriber.Selected = false;
+            subscriber = null;
+        }
+#endif
         if(subscriber!=focusedText)
         {
             focusedText=subscriber;textSession++;
@@ -597,7 +604,13 @@ internal sealed partial class PcCompanion : DrawableGameComponent
                     inputBuffer=next;
                 }
             }
-            else if(name=="native_text_done") focusedText.Selected=false;
+            else if(name=="native_text_done")
+            {
+#if !MACOS_PC_CORE
+                MobileHud.FinishSearch(focusedText);
+#endif
+                focusedText.Selected=false;
+            }
             else if(name=="native_text_return") focusedText.RecieveCommandInput('\r');
             else if(name=="native_text_tab") focusedText.RecieveCommandInput('\t');
             return;
