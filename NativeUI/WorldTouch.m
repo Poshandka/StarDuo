@@ -190,8 +190,12 @@ void starduo_toolbar_layout(float x,float y,float w,float h,float step,int count
     }
     if(started&&openMenuToken){
         _menuToken=openMenuToken;
-        // The chest and its mod overlays receive the original pointer stream inside their panels.
-        _mode=[self outsideMenu:_start]?4:(chestRegions.active?0:5);
+        // CJB's upper item list gets deferred taps and wheel gestures. Leave
+        // the player bag, trash, OK button and ordinary chests on raw input.
+        CGSize size=self.bounds.size;
+        BOOL upperList = chestRegions.active == 2 && size.width > 0 && size.height > 0 &&
+            chestRegionContains(chestRegions.top, CGPointMake(_start.x/size.width, _start.y/size.height));
+        _mode=[self outsideMenu:_start]?4:((!chestRegions.active || upperList)?5:0);
     }
     if(_mode==5){
         if(_active.count>1&&!_suppressRemaining){[self menuTouch:"menu.touch.cancel"];_suppressRemaining=YES;}

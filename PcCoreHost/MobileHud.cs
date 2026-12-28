@@ -684,6 +684,9 @@ internal static class MobileHud
         NativeMenuBounds(Project(box.Left,viewport.Width,scale)/viewport.Width,Project(box.Top,viewport.Height,scale)/viewport.Height,
             Project(box.Right,viewport.Width,scale)/viewport.Width,Project(box.Bottom,viewport.Height,scale)/viewport.Height,generation);
     }
+    private static bool ItemSpawner(IClickableMenu? page) => page is ItemGrabMenu &&
+        page.GetType().FullName == "CJBItemSpawner.Framework.ItemMenu";
+
     private static void SyncChestRegions(ItemGrabMenu? chest,Rectangle viewport,bool hasChild)
     {
         ChestRegions next=default;
@@ -710,7 +713,19 @@ internal static class MobileHud
             var top=Panel(chest.ItemsToGrabMenu);
             var bag=Panel(chest.inventory);
             var controls=Rectangle.Empty;
-            if(isChestOverlayActive?.Invoke()==true){top.Y-=64;top.Height+=64;}
+            // CJB subclasses ItemGrabMenu. Its header, filter and paging arrows
+            // sit outside both inventory grids. Only its upper pane owns swipes.
+            bool spawner = ItemSpawner(chest);
+            if (spawner)
+            {
+                Include(ref top, LaunchSettings.Read<Rectangle>(chest, "SearchBoxBounds", false));
+                Button(ref top, LaunchSettings.Read<ClickableComponent>(chest, "QualityButton", false));
+                Button(ref top, LaunchSettings.Read<ClickableComponent>(chest, "SortButton", false));
+                Button(ref top, LaunchSettings.Read<ClickableComponent>(chest, "UpArrow", false));
+                Button(ref top, LaunchSettings.Read<ClickableComponent>(chest, "DownArrow", false));
+                top.Inflate(12, 12);
+            }
+            else if(isChestOverlayActive?.Invoke()==true){top.Y-=64;top.Height+=64;}
             if(chest.chestColorPicker is {visible:true} picker)
                 Include(ref top,new Rectangle(picker.xPositionOnScreen,picker.yPositionOnScreen,picker.width,picker.height));
             Button(ref top,chest.lastShippedHolder);
@@ -720,7 +735,7 @@ internal static class MobileHud
             Button(ref controls,chest.junimoNoteIcon);Button(ref controls,chest.upperRightCloseButton);
             if(hasChild||isChestOverlayModal?.Invoke()==true)top=viewport;
             UnitRect Unit(Rectangle r)=>UnitRect.From(r,viewport.Width,viewport.Height);
-            next=new ChestRegions(Unit(top),Unit(bag),Unit(controls),1);
+            next=new ChestRegions(Unit(top),Unit(bag),Unit(controls),spawner && !hasChild ? 2 : 1);
         }
         if(next!=lastChestRegions){lastChestRegions=next;NativeChestRegions(in next);}
     }
@@ -768,7 +783,8 @@ internal static class MobileHud
 
     private static bool ModScrollPage(IClickableMenu? page)
     {
-        if (page == null || page is ItemGrabMenu or ShopMenu) return false;
+        if (page is ItemGrabMenu) return ItemSpawner(page);
+        if (page == null || page is ShopMenu) return false;
         var type = page.GetType();
         if (type == lastPageType) return lastPageScrolls;
         lastPageType = type;
@@ -897,7 +913,7 @@ internal static class MobileHud
             ReleaseModDrag();
             TouchMenu=backdrop;gestureMenu=leaf;gesturePage=Page(leaf);finger=origin=p;scrollY=p.Y;
             if (gesturePage != null && ModScrollPage(gesturePage))
-                modGesture.Begin(p.X, p.Y, OnModScrollbar(gesturePage, p));
+                modGesture.Begin(p.X, p.Y, OnModScrollbar(gesturePage, p), scrollOnly: ItemSpawner(gesturePage));
             draggedRing=null;
             Game1.setMousePosition(p.X,p.Y,true);
             dragging=scrolling=holdingControl=false;return;

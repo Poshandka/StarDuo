@@ -884,6 +884,17 @@ internal static class Program
             Check(g.Drag(199, 68) == -2 && g.Kind == ModMenuGesture.Mode.Scroll, "retain direction");
             Check(g.Drag(186, 136) == 1, "reverse scroll");
         });
+        Test("CJB item swipes never press the item, arrows still tap", () =>
+        {
+            var g = new ModMenuGesture();
+            g.Begin(100, 200, false, scrollOnly: true);
+            Check(g.Kind == ModMenuGesture.Mode.Tap, "arrow");
+            Check(g.Drag(131, 196) == 0 && g.Kind == ModMenuGesture.Mode.Pending, "no item");
+            Check(g.Drag(127, 70) == -2 && g.Kind == ModMenuGesture.Mode.Scroll, "page down");
+            Check(g.Drag(126, 140) == 1, "page up");
+            g.Begin(300, 12, false);
+            Check(g.Drag(333, 9) == 0 && g.Kind == ModMenuGesture.Mode.Control, "normal slider");
+        });
         Test("mod controls retain drag and reset for a new touch", () =>
         {
             var g = new ModMenuGesture();
