@@ -55,6 +55,13 @@ int starduo_readback_begin(void *raw,int x,int y,int width,int height,int64_t to
     size_t bytes=(size_t)width*height*4;
     if(reader->bytes!=bytes) {
         glBufferData(GL_PIXEL_PACK_BUFFER,bytes,NULL,GL_STREAM_READ);
+        GLint capacity=0;
+        glGetBufferParameteriv(GL_PIXEL_PACK_BUFFER,GL_BUFFER_SIZE,&capacity);
+        if(capacity<0 || (size_t)capacity!=bytes) {
+            glBindBuffer(GL_PIXEL_PACK_BUFFER,(GLuint)previous);
+            reader->bytes=0;
+            return -9;
+        }
         reader->bytes=bytes;
     }
     glPixelStorei(GL_PACK_ALIGNMENT,4);glPixelStorei(GL_PACK_ROW_LENGTH,0);
@@ -74,6 +81,26 @@ int starduo_readback_begin(void *raw,int x,int y,int width,int height,int64_t to
     glBindBuffer(GL_PIXEL_PACK_BUFFER,(GLuint)previous);
     reader->width=width;reader->height=height;reader->token=token;
     return reader->fence?1:-4;
+}
+// Read the same level and row order as MonoGame GLES GetData. Only change
+// the read binding. The normal PBO path restores all pixel-pack state.
+int starduo_readback_texture(void *raw, GLuint texture, int width, int height) {
+    StarDuoReadback *reader=raw;
+    if(!reader || reader->context!=eglGetCurrentContext())return -2;
+    if(!texture || !glIsTexture(texture))return -8;
+    GLint previous=0;
+    GLuint framebuffer=0;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&previous);
+    glGenFramebuffers(1,&framebuffer);
+    if(!framebuffer)return -8;
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,framebuffer);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,texture,0);
+    int result=-8;
+    if(glCheckFramebufferStatus(GL_READ_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE)
+        result=starduo_readback_begin(raw,0,0,width,height,0,0,0);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,(GLuint)previous);
+    glDeleteFramebuffers(1,&framebuffer);
+    return result;
 }
 int starduo_readback_poll(void *raw,void *output,int capacity,int64_t *token) {
     StarDuoReadback *reader=raw;

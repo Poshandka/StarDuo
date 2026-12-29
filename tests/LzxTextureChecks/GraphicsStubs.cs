@@ -69,6 +69,7 @@ namespace Microsoft.Xna.Framework.Graphics
     public partial class Texture2D(GraphicsDevice device, int width, int height, bool mips, SurfaceFormat format) : Texture
     {
         public GraphicsDevice GraphicsDevice => device;
+        internal int glTexture = 1;
         public int LevelCount => mips ? 2 : 1;
         public bool Mips => mips;
         public int Width { get; private set; } = width;

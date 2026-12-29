@@ -19,7 +19,18 @@ foreach (string path in new[] { "Characters/Abigail.xnb", "LooseSprites/Cursors.
     HostedDynamicShader.ReadLightingSheet(current, colors);
     if (current.Reads != 0 || !MemoryMarshal.AsBytes(colors.AsSpan()).SequenceEqual(original.Bytes))
         throw new Exception($"Cached colors differ from original in {path}");
-    Console.WriteLine($"PASS {path} offset={current.Offset} bytes={current.Bytes.Length} cache hit");
+    if (current.HostedReadTicket(out var stamp) != 1 || !current.HostedReadValid(stamp))
+        throw new Exception("Missing static texture ticket");
+    current.SetData(0, null, original.Bytes, 0, original.Bytes.Length);
+    if (current.HostedReadValid(stamp) || current.HostedReadTicket(out var afterWrite) <= 0)
+        throw new Exception("Ticket survived an upload or failed to renew");
+    current.GraphicsDeviceResetting();
+    if (current.HostedReadValid(afterWrite))
+        throw new Exception("Ticket survived device reset");
+    current.glTexture = -1;
+    if (current.HostedReadTicket(out _) != 0)
+        throw new Exception("Missing GL handle accepted");
+    Console.WriteLine($"PASS {path} bytes={current.Bytes.Length} cache hit and ticket invalidation");
 }
 
 // Build one uncompressed LZX block around small texture records for boundary cases.

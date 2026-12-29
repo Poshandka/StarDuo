@@ -1023,7 +1023,8 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         // One readback may already exceed the slice. Finish that image, then yield.
 #if !MACOS_PC_CORE
         BeginImageFrame();
-        if (AsyncImages)
+        if (pendingSheet != null) FinishSheet();
+        else if (AsyncImages)
         {
             if (ReadyToIssue && !imageRequests.IsEmpty) AsyncImageRequests();
         }
@@ -1042,6 +1043,9 @@ internal sealed partial class PcCompanion : DrawableGameComponent
                 if (!supplied) NativeImage(key,IntPtr.Zero,0,0,0);
 #endif
                 count++;
+#if !MACOS_PC_CORE
+                if (pendingSheet != null) break;
+#endif
             } while (count < 6 && Stopwatch.GetElapsedTime(began).TotalMilliseconds < 1.5 && imageRequests.TryDequeue(out key));
 #if !MACOS_PC_CORE
             if (HostedTimeline.Enabled) HostedTimeline.Finish(HostedTimeline.Kind.CompanionImages,began,count);
@@ -1654,7 +1658,13 @@ internal sealed partial class PcCompanion : DrawableGameComponent
             "furniture"=>Game1.content.Load<Texture2D>("TileSheets/furniture"),_=>null};
         if(key=="big-craftables")texture=Game1.bigCraftableSpriteSheet;
         if(key=="map-winter")texture=Game1.content.Load<Texture2D>("LooseSprites/map_winter");
-        if(texture!=null){Upload(raw,texture,0);return true;}
+        if(texture!=null)
+        {
+#if !MACOS_PC_CORE
+            if (QueueSheet(key,raw,texture)) return true;
+#endif
+            Upload(raw,texture,0);return true;
+        }
         if(key.StartsWith("villager/")&&Game1.getCharacterFromName(key[9..]) is NPC npc)
         {Upload(raw,npc.Sprite.Texture,0);return true;}
         if(key.StartsWith("text/")||key.StartsWith("block/"))

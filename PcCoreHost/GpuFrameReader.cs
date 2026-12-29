@@ -17,7 +17,7 @@ internal sealed class GpuFrameReader : IDisposable
     public object Diagnostic=>new {pending,queued,completed,contextChanges,errors,pixels=pixels.Length,
         issueMilliseconds=queued==0?0:issueMilliseconds/queued,copyMilliseconds=completed==0?0:copyMilliseconds/completed,
         maxIssueMilliseconds,maxCopyMilliseconds,polls};
-    public bool Begin(Rectangle crop,int surfaceHeight,long token, bool topOrigin = true, bool flipRows = true, bool boundTarget = false)
+    public bool Begin(Rectangle crop,int surfaceHeight,long token, bool topOrigin = true, bool flipRows = true, bool boundTarget = false, int texture = 0)
     {
         if(pending||disabled)return false;
         if(reader==IntPtr.Zero)reader=Create();
@@ -25,7 +25,8 @@ internal sealed class GpuFrameReader : IDisposable
         int length=checked(crop.Width*crop.Height);
         if(pixels.Length!=length)pixels=new Color[length];
         long start=Stopwatch.GetTimestamp();
-        int result=BeginNative(reader,crop.X,topOrigin ? surfaceHeight-crop.Bottom : crop.Y,crop.Width,crop.Height,token,flipRows ? 1 : 0,boundTarget ? 1 : 0);
+        int result=texture > 0 ? BeginTexture(reader,texture,crop.Width,crop.Height) :
+            BeginNative(reader,crop.X,topOrigin ? surfaceHeight-crop.Bottom : crop.Y,crop.Width,crop.Height,token,flipRows ? 1 : 0,boundTarget ? 1 : 0);
 #if !MACOS_PC_CORE
         if (HostedTimeline.Enabled) HostedTimeline.Finish(HostedTimeline.Kind.ReadbackIssue,start,crop.Width,crop.Height);
 #endif
@@ -60,6 +61,7 @@ internal sealed class GpuFrameReader : IDisposable
     }
     [DllImport("__Internal",EntryPoint="starduo_readback_create")] private static extern IntPtr Create();
     [DllImport("__Internal",EntryPoint="starduo_readback_begin")] private static extern int BeginNative(IntPtr reader,int x,int y,int width,int height,long token,int flipRows,int boundTarget);
+    [DllImport("__Internal",EntryPoint="starduo_readback_texture")] private static extern int BeginTexture(IntPtr reader,int texture,int width,int height);
     [DllImport("__Internal",EntryPoint="starduo_readback_poll")] private static extern int PollNative(IntPtr reader,IntPtr output,int bytes,out long token);
     [DllImport("__Internal",EntryPoint="starduo_readback_destroy")] private static extern void Destroy(IntPtr reader);
 }

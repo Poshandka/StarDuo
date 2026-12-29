@@ -96,6 +96,11 @@ internal sealed partial class PcCompanion
     private string? imageFailure;
     private sealed class CompletionStats
     {
+        public int SheetIssues { get; set; }
+        public int SheetDelivered { get; set; }
+        public int SheetMatches { get; set; }
+        public int SheetFallbacks { get; set; }
+        public double MaxSheetDeliveryMs { get; set; }
         public int Frames { get; set; }
         public int Issues { get; set; }
         public int Slices { get; set; }
@@ -286,6 +291,91 @@ internal sealed partial class PcCompanion
         while (n < value && n < limit) n *= 2;
         return Math.Min(limit, n);
     }
+    // One large, keyed sheet per flight. Service unrelated previews normally.
+    // No retained pixel cache or additional render target after delivery.
+    private static readonly bool originalSheets =
+        Environment.GetEnvironmentVariable("STARDUO_SYNC_SHEETS") == "1";
+    private sealed record SheetRequest(string Key, string Raw, Texture2D Source, object Generation, long Start);
+    private SheetRequest? pendingSheet;
+    private bool sheetFallback;
+    private readonly GpuFrameReader sheetReader = new();
+    private static Texture2D? CurrentSheet(string key) => key switch
+    {
+        "menu" => Game1.menuTexture, "cursors" => Game1.mouseCursors,
+        "objects" => Game1.objectSpriteSheet, "tools" => Game1.toolSpriteSheet,
+        "big-craftables" => Game1.bigCraftableSpriteSheet, _ => null
+    };
+
+    private bool QueueSheet(string key, string raw, Texture2D source)
+    {
+        if (originalSheets || sheetFallback || pendingSheet != null ||
+            !ReferenceEquals(CurrentSheet(key),source) || (long)source.Width*source.Height is < 262144 or > 2097152)
+            return false;
+        int texture = source.HostedReadTicket(out var generation);
+        if (texture <= 0) return false;
+        var request = new SheetRequest(key,raw,source,generation,Stopwatch.GetTimestamp());
+        if (!sheetReader.Begin(source.Bounds,source.Height,0,texture:texture))
+        {
+            sheetFallback = true;
+            sheetReader.Dispose();
+            if (HostedTimeline.Enabled) imageStats.SheetFallbacks++;
+            return false;
+        }
+        pendingSheet = request;
+        if (HostedTimeline.Enabled) imageStats.SheetIssues++;
+        return true;
+    }
+
+    private void FinishSheet()
+    {
+        var request = pendingSheet!;
+        long begin = Stopwatch.GetTimestamp();
+        try
+        {
+            bool ready = sheetReader.TryRead(out _);
+            if (!ready && sheetReader.Pending && Stopwatch.GetElapsedTime(request.Start,begin).TotalMilliseconds < 250)
+                return;
+            var source = request.Source;
+            if (ready && ReferenceEquals(source,CurrentSheet(request.Key)) && source.HostedReadValid(request.Generation))
+            {
+                if (verifyReadback)
+                {
+                    var reference = new Color[sheetReader.Pixels.Length];
+                    source.GetData(reference);
+                    if (!reference.AsSpan().SequenceEqual(sheetReader.Pixels))
+                        throw new InvalidOperationException("sheet pixel mismatch");
+                    if (HostedTimeline.Enabled) imageStats.SheetMatches++;
+                }
+                SendPixels(request.Raw,sheetReader.Pixels,source.Width,source.Height,0);
+                if (HostedTimeline.Enabled)
+                {
+                    imageStats.SheetDelivered++;
+                    imageStats.MaxSheetDeliveryMs = Math.Max(imageStats.MaxSheetDeliveryMs,
+                        Stopwatch.GetElapsedTime(begin).TotalMilliseconds);
+                }
+                pendingSheet = null;
+                return;
+            }
+            sheetFallback = true;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine("[StarDuo sheet] " + ex.GetType().Name);
+            sheetFallback = true;
+        }
+        finally
+        {
+            if (sheetFallback)
+            {
+                // Retry once through the stock resolver, even on a context switch.
+                if (HostedTimeline.Enabled) imageStats.SheetFallbacks++;
+                imageRequests.Enqueue(request.Raw);
+                pendingSheet = null;
+            }
+            if (pendingSheet == null) sheetReader.Dispose();
+        }
+    }
+
     private void AsyncImageRequests()
     {
         long start = Stopwatch.GetTimestamp();
@@ -341,6 +431,7 @@ internal sealed partial class PcCompanion
             }
             imageRequests.TryDequeue(out _);
             requests++;
+            if (pendingSheet != null) break;
         }
         if (labels is { Count: > 0 })
         {
@@ -381,6 +472,8 @@ internal sealed partial class PcCompanion
         if (disposing)
         {
             fishRead.Dispose(); calendarRead.Dispose(); mapRead.Dispose(); labelRead.Dispose(); headRead.Dispose(); orientationRead.Dispose();
+            sheetReader.Dispose();
+            pendingSheet = null;
             labelClip?.Dispose();
         }
         base.Dispose(disposing);

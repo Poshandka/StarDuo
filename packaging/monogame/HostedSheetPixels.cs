@@ -9,6 +9,21 @@ namespace Microsoft.Xna.Framework.Graphics
         // A slot retains a token, never the texture or device. Writes and
         // reloads retire the token even when dimensions stay the same.
         internal volatile object HostedSheetToken;
+#if IOS
+        // Read-only ticket for one GL level-zero read on the render thread.
+        // Writes, reloads and context resets invalidate the same generation
+        // used by the sheet cache. Never accept a render target or Mod subtype.
+        public int HostedReadTicket(out object generation)
+        {
+            generation = null;
+            if (GetType() != typeof(Texture2D) || IsDisposed || Format != SurfaceFormat.Color ||
+                LevelCount != 1 || glTexture <= 0) return 0;
+            generation = HostedSheetToken ??= new object();
+            return glTexture;
+        }
+        public bool HostedReadValid(object generation) =>
+            !IsDisposed && generation != null && ReferenceEquals(HostedSheetToken, generation);
+#endif
         protected internal override void GraphicsDeviceResetting()
         {
             HostedSheetToken = null;
