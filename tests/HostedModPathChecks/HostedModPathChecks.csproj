@@ -5,7 +5,12 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <DefineConstants>$(DefineConstants);PRECOMPILED_PC_CORE</DefineConstants>
   </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../PcCoreHost/WaterFishCandidates.cs" Link="WaterFishCandidates.cs" />
+    <Compile Include="../../packaging/smapi/WaterFishCompatibility.cs" Link="WaterFishCompatibility.cs" />
+  </ItemGroup>
   <ItemGroup>
     <Compile Include="../../PcCoreHost/ToolkitImageScan.cs" Link="ToolkitImageScan.cs" />
     <Compile Include="../../PcCoreHost/ModSearchFocus.cs" Link="ModSearchFocus.cs" />

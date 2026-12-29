@@ -607,7 +607,7 @@ index e89eb3d7d57013e35117d617b10306021aa16524..eb084a8246449a6f825af1ddb6bafef7
 diff --git a/src/SMAPI/Framework/ModLoading/AssemblyLoader.cs b/src/SMAPI/Framework/ModLoading/AssemblyLoader.cs
 --- a/src/SMAPI/Framework/ModLoading/AssemblyLoader.cs
 +++ b/src/SMAPI/Framework/ModLoading/AssemblyLoader.cs
-@@ -143,7 +143,48 @@
+@@ -143,7 +143,53 @@
                  continue;
  
              // rewrite assembly
@@ -624,6 +624,11 @@ diff --git a/src/SMAPI/Framework/ModLoading/AssemblyLoader.cs b/src/SMAPI/Framew
 +            if (usingHostedPatches)
 +                this.Monitor.Log("      Using iOS-compatible patch entry points.", LogLevel.Trace);
 +            changed |= usingHostedPatches;
++            if (OperatingSystem.IsIOS() && WaterFishCompatibility.TryApply(mod.Manifest.UniqueID, mod.Manifest.Version.ToString(), assembly.File, assembly.Definition.MainModule))
++            {
++                changed = true;
++                this.Monitor.Log("      Using the host candidate filter for WaterFish 0.4.2.", LogLevel.Trace);
++            }
 +            if (OperatingSystem.IsIOS() && ArtisanQualityCompatibility.TryApply(mod.Manifest.UniqueID, mod.Manifest.Version.ToString(), assembly.Definition.MainModule))
 +            {
 +                changed = true;

@@ -104,6 +104,7 @@ def prepare_sources(downloads, deps, env):
     shutil.copyfile(ROOT/'packaging/smapi/HostedFurnitureAppearance.cs', smapi/'src/SMAPI/Framework/ModLoading/HostedFurnitureAppearance.cs')
     shutil.copyfile(ROOT/'packaging/smapi/ExpansionCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/ExpansionCompatibility.cs')
     shutil.copyfile(ROOT/'packaging/smapi/ArtisanQualityCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/ArtisanQualityCompatibility.cs')
+    shutil.copyfile(ROOT/'packaging/smapi/WaterFishCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/WaterFishCompatibility.cs')
     shutil.copyfile(ROOT/'packaging/smapi/GrainsKegCompatibility.cs', smapi/'src/SMAPI/Framework/ContentManagers/GrainsKegCompatibility.cs')
     shutil.copyfile(ROOT/'packaging/smapi/RidgesideAudioCompatibility.cs', smapi/'src/SMAPI/Framework/ContentManagers/RidgesideAudioCompatibility.cs')
     shutil.copyfile(ROOT/'packaging/smapi/ExpansionAssets.cs', smapi/'src/SMAPI/Framework/ContentManagers/ExpansionAssets.cs')

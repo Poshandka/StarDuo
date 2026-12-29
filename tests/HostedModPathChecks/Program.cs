@@ -294,6 +294,7 @@ try
     ModApiChecks.Run(Check, home.FullName);
     MovePreviewChecks.Run(Check);
     ProjectedWaterChecks.Run(Check);
+    WaterFishChecks.Run(Check);
     DepthBatchChecks.Run(Check);
     DrawHookChecks.Run(Check);
     // The SpaceCore hooks still own both live virtual-currency dictionaries.

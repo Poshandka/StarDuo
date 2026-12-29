@@ -21,6 +21,10 @@ if (Environment.GetEnvironmentVariable("STARDUO_MAP_EDITS") != "313")
         (Func<Microsoft.Xna.Framework.Graphics.Texture2D, IDisposable?>)Microsoft.Xna.Framework.Graphics.HostedFarmUploads.Begin);
 AppContext.SetData("StarDuo.ToolkitSidecars", (Func<DirectoryInfo, bool>)ToolkitImageScan.HasSidecars);
 AppContext.SetData("StarDuo.ImageOverlay", (Func<Microsoft.Xna.Framework.Graphics.Texture2D, Color[], int, Rectangle, byte, bool>)HostedImageOverlay.Apply);
+#if PRECOMPILED_PC_CORE
+if (Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_WATERFISH") != "1")
+    AppContext.SetData("StarDuo.WaterFishCandidates", (Func<object, bool, string?, int, object>)WaterFishCandidates.Select);
+#endif
 AppContext.SetData("StarDuo.LightingMapScan", (Func<object, int, int, ulong, ulong>)LightingMapScan.MixRange);
 AppContext.SetData("StarDuo.FillLightingLayer", (Action<object, int, int, int, object, object, int[], int[]>)LightingMapScan.Populate);
 AppContext.SetData("StarDuo.LightingMemoryHold", (Func<bool>)(() => Microsoft.Xna.Framework.Graphics.HostedWorldBudget.MemoryHold));
