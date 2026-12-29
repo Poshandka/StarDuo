@@ -133,12 +133,36 @@ internal static class DrawHookChecks
                 original.Body.Instructions.Count(i => i.Operand is MethodReference { Name: "Read",
                     DeclaringType.FullName: "StardewModdingAPI.Framework.ModLoading.AnimationDrawNames" }) == 1,
                 "live animation observer preserved");
+            check(original.Body.Instructions.Count(i=>i.Operand is MethodReference {Name:"Seen"})==1 &&
+                original.Body.Instructions.Count(i=>i.Operand is MethodReference {Name:"Commit"})==1,
+                "only successful draws are reusable");
+            using var snapshot = new MemoryStream();
+            mod.Write(snapshot);
+            using var rewritten=ModuleDefinition.ReadModule(new MemoryStream(snapshot.ToArray()));
+            var tracker=rewritten.GetType("ContentPatcherAnimations.Framework.AssetDrawTracker");
+            check(tracker.Methods.Count(m=>m.HasBody && m.Body.Instructions.Any(i=>
+                i.OpCode==OpCodes.Stfld && i.Operand is FieldReference {Name:"__StarDuo_Draws"}))==2,
+                "language and expiry invalidate pending draws");
             using var changed = ModuleDefinition.ReadModule(new MemoryStream(bytes));
             SpriteDrawCompatibility.RecordInput(changed, [.. bytes, 0]);
             check(!SpriteDrawCompatibility.TryApply(id, changed), "repack with matching MVID stays on Harmony");
         }
         var rect = new Rectangle(2, 3, 5, 6);
         var helper = new StardewModdingAPI.Framework.ModHelpers.GameContentHelper();
+        HostedAnimationDraws cache=null!, other=null!;
+        bool Track(string name,Rectangle? area,int tick,bool ok=true)
+        {
+            bool seen=HostedAnimationDraws.Seen(ref cache,helper,name,area,tick,out var pending);
+            if(ok) pending.Commit();
+            return seen;
+        }
+        check(!Track("Sea",rect,1,false) && !Track("Sea",rect,1) && Track("Sea",rect,1),"commit only after success");
+        check(!Track("Sea",null,1) && !Track("Sea",rect,2) && !Track("Sea",new Rectangle(1,3,5,6),2),
+            "whole sprite, different tick and area never alias");
+        check(!Track("Sea.zh",rect,2) && !Track("Sea.zh",rect,2) && !Track("sea",rect,2),"live locale and exact name");
+        check(!HostedAnimationDraws.Seen(ref other,helper,"sea",rect,2,out _),"other screen");
+        cache=null!;
+        check(!Track("sea",rect,2),"expired state");
         var asset = AnimationDrawNames.Read(helper, "Tiles/Farm");
         check(ReferenceEquals(asset, AnimationDrawNames.Read(helper, "Tiles/Farm")), "adjacent unlocalized draws");
         check(!ReferenceEquals(asset, AnimationDrawNames.Read(helper, "Tiles/farm")), "texture name changed");

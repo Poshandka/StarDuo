@@ -82,6 +82,7 @@ def prepare_sources(downloads, deps, env):
     shutil.copyfile(ROOT/'packaging/monogame/HostedTileRows.cs', framework/'MonoGame.Framework/Graphics/HostedTileRows.cs')
     shutil.copyfile(ROOT/'packaging/monogame/HostedRoofMesh.cs', framework/'MonoGame.Framework/Graphics/HostedRoofMesh.cs')
     shutil.copyfile(ROOT/'packaging/monogame/HostedLightingKernels.cs', framework/'MonoGame.Framework/Graphics/HostedLightingKernels.cs')
+    shutil.copyfile(ROOT/'packaging/monogame/HostedAnimationDraws.cs', framework/'MonoGame.Framework/Graphics/HostedAnimationDraws.cs')
     shutil.copyfile(ROOT/'packaging/monogame/HostedFramePacing.cs', framework/'MonoGame.Framework/HostedFramePacing.cs')
     shutil.copyfile(ROOT/'packaging/monogame/HostedFrameMetrics.cs', framework/'MonoGame.Framework/HostedFrameMetrics.cs')
     smapi = deps/'SMAPI-source-4.5.2'

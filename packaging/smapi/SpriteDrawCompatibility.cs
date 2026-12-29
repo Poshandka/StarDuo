@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
+using Mono.Cecil.Rocks;
 
 namespace StardewModdingAPI.Framework.ModLoading;
 
@@ -125,11 +126,86 @@ internal static class SpriteDrawCompatibility
         var parse = after.Body.Instructions.SingleOrDefault(i => i.OpCode == OpCodes.Callvirt &&
             i.Operand is MethodReference { FullName: "StardewModdingAPI.IAssetName StardewModdingAPI.IGameContentHelper::ParseAssetName(System.String)" });
         if (parse == null) return false;
+        BindRepeatedDraws(module,after,parse);
         parse.OpCode = OpCodes.Call;
         parse.Operand = module.ImportReference(typeof(AnimationDrawNames).GetMethod(nameof(AnimationDrawNames.Read))!);
         type.Fields.Add(new FieldDefinition(marker, FieldAttributes.Assembly | FieldAttributes.Literal |
             FieldAttributes.Static | FieldAttributes.HasDefault, module.TypeSystem.Boolean) { Constant = true });
         return true;
+    }
+
+    // CPA 1.2.4 Track overwrites the tick for this exact asset/area pair.
+    // Leave per-screen tracker selection and all SpriteBatch calls intact.
+    // Hosts without this kernel retain the original, live observer.
+    private static void BindRepeatedDraws(ModuleDefinition module, MethodDefinition after, Instruction parse)
+    {
+        var kernel=typeof(Microsoft.Xna.Framework.Graphics.Texture2D).Assembly
+            .GetType("Microsoft.Xna.Framework.Graphics.HostedAnimationDraws");
+        var tracker=module.GetType("ContentPatcherAnimations.Framework.AssetDrawTracker");
+        var data=module.GetType("ContentPatcherAnimations.Framework.AssetDrawData");
+        var begin=kernel?.GetMethod("Seen");
+        var pending=kernel?.GetNestedType("Pending");
+        var commit=pending?.GetMethod("Commit");
+        if (tracker==null || data==null || begin==null || commit==null || pending==null ||
+            after.Body.HasExceptionHandlers || after.Body.Variables.Count!=2 ||
+            after.Body.Variables[1].VariableType!=tracker) return;
+        var tick=data.Methods.SingleOrDefault(m=>m.Name=="Track" && m.HasBody)?.Body.Instructions
+            .FirstOrDefault(i=>i.OpCode==OpCodes.Ldsfld && i.Operand is FieldReference {Name:"ticks"})?.Operand as FieldReference;
+        var invalidators=tracker.Methods.Where(m=>m.HasBody && m.Name is "ForgetExpired" or "OnLocaleChanged").ToArray();
+        var store=after.Body.Instructions.SingleOrDefault(i=>i.OpCode==OpCodes.Stloc_1);
+        var content=parse.Previous.Previous.Previous.Previous;
+        var track=parse.Next.Next.Next;
+        if (tick==null || invalidators.Length!=2 || store?.Next?.OpCode!=OpCodes.Ldloc_1 ||
+            content.Operand is not MethodReference {Name:"get_GameContent"} getter ||
+            parse.Previous.Operand is not MethodReference {Name:"get_Name"} ||
+            parse.Next.Next.Operand is not TypeReference area ||
+            track.Operand is not MethodReference {Name:"Track"} target || target.DeclaringType!=tracker) return;
+
+        var cache = new FieldDefinition("__StarDuo_Draws",FieldAttributes.Assembly,module.ImportReference(kernel!));
+        tracker.Fields.Add(cache);
+        foreach (var reset in invalidators)
+        {
+            var clear=reset.Body.GetILProcessor();
+            var first=reset.Body.Instructions.First();
+            clear.InsertBefore(first,Instruction.Create(OpCodes.Ldarg_0));
+            clear.InsertBefore(first,Instruction.Create(OpCodes.Ldnull));
+            clear.InsertBefore(first,Instruction.Create(OpCodes.Stfld,cache));
+        }
+
+        var body=after.Body;
+        var helper=new VariableDefinition(getter.ReturnType);
+        var name=new VariableDefinition(module.TypeSystem.String);
+        var ticket=new VariableDefinition(module.ImportReference(pending));
+        body.Variables.Add(helper);
+        body.Variables.Add(name);
+        body.Variables.Add(ticket);
+        body.SimplifyMacros();
+        var state=body.Variables[1];
+        var il=body.GetILProcessor();
+        // Save the exact inputs already evaluated by After_Draw. The stack
+        // is empty across the new branch, including in the interpreter.
+        store!.Next.OpCode=OpCodes.Nop;
+        store.Next.Operand=null;
+        void Add(Instruction op) => il.InsertBefore(parse,op);
+        Add(il.Create(OpCodes.Stloc,name));
+        Add(il.Create(OpCodes.Stloc,helper));
+        Add(il.Create(OpCodes.Ldloc,state));
+        Add(il.Create(OpCodes.Ldflda,cache));
+        Add(il.Create(OpCodes.Ldloc,helper));
+        Add(il.Create(OpCodes.Ldloc,name));
+        Add(il.Create(OpCodes.Ldarg,after.Parameters[1]));
+        Add(il.Create(OpCodes.Ldobj,area));
+        Add(il.Create(OpCodes.Ldsfld,tick));
+        Add(il.Create(OpCodes.Ldloca,ticket));
+        Add(il.Create(OpCodes.Call,module.ImportReference(begin)));
+        Add(il.Create(OpCodes.Brtrue,body.Instructions.Last()));
+        Add(il.Create(OpCodes.Ldloc,state));
+        Add(il.Create(OpCodes.Ldloc,helper));
+        Add(il.Create(OpCodes.Ldloc,name));
+        var tail=track.Next;
+        il.InsertBefore(tail,il.Create(OpCodes.Ldloca,ticket));
+        il.InsertBefore(tail,il.Create(OpCodes.Call,module.ImportReference(commit)));
+        body.OptimizeMacros();
     }
 
     // Geode Preview 1.0.3. Leave the first (mystery box) call, stats,
