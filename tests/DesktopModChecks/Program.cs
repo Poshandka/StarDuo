@@ -35,6 +35,7 @@ static string Mod(string id, string version = "1.0.0") => JsonSerializer.Seriali
 var work = Directory.CreateTempSubdirectory("mod-sources-");
 try
 {
+    BundledModChecks.Run(work.FullName, Check, Package);
     Compatibility.Run(work.FullName, Check);
     BabyPigChecks.Run(work.FullName, Check);
     UpdateChecks.Run(work.FullName, Check, Package);

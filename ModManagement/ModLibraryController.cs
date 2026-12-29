@@ -26,7 +26,7 @@ public sealed class ModLibraryController : UITableViewController
     private bool detailReadFailed;
     private string[] searchWords = [];
     private ModListFilter filter;
-    private string? readError, importStatus, importDetails;
+    private string? readError, importStatus, importDetails, bundleNotice;
     private UIBarButtonItem? importButton, startButton;
     private UILabel selectionCount = null!;
     private UIButton batchButton = null!;
@@ -258,14 +258,22 @@ public sealed class ModLibraryController : UITableViewController
         string? editError = null;
         try
         {
+            string? notice = null;
             rows = await Task.Run(() =>
             {
                 var library = openLibrary();
                 // Refresh the catalog even if only part of a batch was imported.
                 try { edit?.Invoke(library); }
                 catch (Exception error) { editError = error.Message; }
+                var invalid = library.InvalidBundleIds;
+                if (invalid.Length > 0)
+                    notice = $"随包导入失败 {invalid.Length} 项，其他项已继续处理。请检查 ZIP 和清单，修复后重新打包。\n" +
+                        string.Join("、", invalid.Take(6)) + (invalid.Length > 6 ? "…" : "");
+                else if (library.AddedFromBundle > 0)
+                    notice = $"本次从安装包新增 {library.AddedFromBundle} 项。新 Mod 请勾选启用，原有版本与配置保留。";
                 return ModCatalogEntry.Build(library.GetManagementStates(), diagnostics?.Current ?? diagnostics?.Previous);
             });
+            bundleNotice = notice;
         }
         catch (Exception error) { readError = error.Message; }
         finally
@@ -515,6 +523,8 @@ public sealed class ModLibraryController : UITableViewController
         {
             if (owner.readError is { } error) return "无法读取模组：" + error;
             if (owner.importDetails is { } detail) return detail;
+            if (owner.filter == ModListFilter.All && owner.searchWords.Length == 0 && owner.bundleNotice is { } notice)
+                return notice;
             if (owner.rows.Length == 0) return owner.busy ? "正在读取模组…" : "尚未导入模组";
             if (owner.filter == ModListFilter.Updates && owner.searchWords.Length == 0)
                 return owner.visibleRows.Length == 0

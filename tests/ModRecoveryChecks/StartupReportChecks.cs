@@ -33,7 +33,7 @@ internal static class StartupReportChecks
         var run = Read();
         check(Export(run).Contains("暂无可用") && !File.Exists(pending), "empty report makes no marker");
         run.Begin(new[] { "Test.Mod", "Demo.Pack", "Test.Last", secret, "Missing.Unseen" }, false,
-            new LaunchEnvironment("2.3.6", "292", "18.4", "portable-interpreter", "bcl", true) { Hardware = "iPhone14,8" });
+            new LaunchEnvironment("2.3.6", "292", "18.4", "portable-interpreter", "bcl", true) { Hardware = "iPhone14,8", InvalidBundles = ["Demo.Invalid", secret] });
         run.NoteLaunchSample(new("before-activation", 159, 152, "Fair"));
         run.NoteLaunchSample(new("before-activation", 200, 800, "Serious"));
         run.NoteLaunchSample(new("smapi-constructed", 205, 291, "Fair") { AssemblyVersion = "4.5.2.0" });
@@ -49,6 +49,8 @@ internal static class StartupReportChecks
         var retry = Read();
         var before = File.ReadAllBytes(pending);
         var report = Export(retry);
+        check(report.Contains("随包模组导入失败 2 项") && report.Contains("Demo.Invalid") &&
+            !report.Contains("token="), "diagnose individual bundled archives without exposing personal paths");
         check(report.Contains("上次启动未完成") && report.Contains("最后正在初始化  Test.Last") &&
             report.Contains("原因未确认") && report.Contains("收到系统内存警告") &&
             report.Contains("159 / 152 / Fair") && !report.Contains("Serious") &&

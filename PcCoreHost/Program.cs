@@ -923,13 +923,17 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
         return "";
     }
 
-    private static LaunchEnvironment? LaunchInfo()
+    private LaunchEnvironment? LaunchInfo()
     {
         try
         {
             string Value(string key) => NSBundle.MainBundle.ObjectForInfoDictionary(key)?.ToString() ?? "";
             return new(Value("CFBundleShortVersionString"), Value("CFBundleVersion"),
-                UIDevice.CurrentDevice.SystemVersion, RuntimeProfile.Strategy, RuntimeProfile.Name, LoadMods) { Hardware = DeviceClass() };
+                UIDevice.CurrentDevice.SystemVersion, RuntimeProfile.Strategy, RuntimeProfile.Name, LoadMods)
+            {
+                Hardware = DeviceClass(),
+                InvalidBundles = modLibrary?.InvalidBundleIds
+            };
         }
         catch { return null; } // Diagnostics must never prevent launch.
     }

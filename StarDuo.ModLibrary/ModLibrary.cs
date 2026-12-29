@@ -141,11 +141,23 @@ public sealed partial class ModLibrary
         return state with { Package = package with { NexusId = id } };
     }).ToArray();
 
+    // Store IDs only. No device paths or raw exception text in exported reports.
+    private readonly HashSet<string> invalidBundles = new(StringComparer.OrdinalIgnoreCase);
+    public string[] InvalidBundleIds
+    {
+        get { lock (transaction) return invalidBundles.OrderBy(id => id, StringComparer.OrdinalIgnoreCase).ToArray(); }
+    }
+    public int AddedFromBundle { get; private set; }
+
     public void InstallBundledFrameworks(string bundle)
     {
         string folder = Path.Combine(bundle, "FrameworkMods");
         lock (transaction)
         {
+            invalidBundles.Clear();
+            frameworkArchives.Clear();
+            AddedFromBundle = 0;
+            var installed = entries.Select(p => p.UniqueID).ToHashSet(StringComparer.OrdinalIgnoreCase);
             // Register lazily. An optional framework never replaces an installed package
             // and is materialized only when an enabled mod actually requires it.
             supportRoot = Path.Combine(bundle, "OptionalModSupport");
@@ -156,22 +168,40 @@ public sealed partial class ModLibrary
             foreach (var archive in Directory.EnumerateFiles(folder, "*.zip"))
             {
                 string id = Path.GetFileNameWithoutExtension(archive);
-                if (!IdPattern.IsMatch(id)) throw new InvalidDataException("无效的内置前置标识。");
+                if (!IdPattern.IsMatch(id))
+                {
+                    invalidBundles.Add("InvalidBundleId");
+                    continue;
+                }
                 frameworkArchives[id] = archive;
                 string marker = Path.Combine(root, ".framework-" + id);
                 if (File.Exists(marker)) continue;
-                if (!entries.Any(entry => entry.UniqueID.Equals(id, StringComparison.OrdinalIgnoreCase)))
-                    ImportFramework(id, archive);
+                if (!installed.Contains(id))
+                {
+                    if (TryImportFramework(id, archive) is null) continue;
+                    installed.Add(id);
+                    AddedFromBundle++;
+                }
+                // The catalog is durable before the receipt. A retry after an
+                // interrupted import must not replace the user's copy.
                 File.WriteAllText(marker, "1");
             }
             ReconcileEnabled();
         }
     }
 
-    private ModPackage ImportFramework(string id, string path)
+    private ModPackage? TryImportFramework(string id, string path)
     {
         using var archive = File.OpenRead(path);
-        return ImportZip(archive, false, expectedFramework: id).Single();
+        try { return ImportZip(archive, false, expectedFramework: id).Single(); }
+        catch (Exception error) when (error is InvalidDataException or JsonException)
+        {
+            // Bad input is local to this archive. Storage and catalog I/O errors
+            // must still stop the operation. Never write a receipt on failure.
+            frameworkArchives.Remove(id);
+            invalidBundles.Add(id);
+            return null;
+        }
     }
 
     private void ReconcileEnabled()
@@ -285,7 +315,12 @@ public sealed partial class ModLibrary
                 cancellation.ThrowIfCancellationRequested();
                 string modRoot = Path.GetDirectoryName(manifest)!;
                 if (roots.Any(parent => IsWithin(modRoot, parent))) continue;
-                var entry = ParseManifest(manifest) with { Enabled=enabled };
+                ModPackage entry;
+                try { entry = ParseManifest(manifest) with { Enabled=enabled }; }
+                catch (InvalidOperationException ex)
+                {
+                    throw new InvalidDataException("清单字段类型不正确，请检查名称、版本和依赖项。", ex);
+                }
                 NormalizePackPaths(modRoot, entry);
                 SupplyBabyPigTexture(modRoot, entry);
                 roots.Add(modRoot);
@@ -568,8 +603,9 @@ public sealed partial class ModLibrary
                 {
                     // A deleted built-in stays removed until a selected mod needs it again.
                     if (!frameworkArchives.TryGetValue(id, out string? archive)) continue;
+                    if (TryImportFramework(id, archive) is not { } installed) continue;
                     required = next.Count;
-                    next.Add(ImportFramework(id, archive));
+                    next.Add(installed);
                     byId.Add(id, required);
                 }
                 if (!next[required].PendingDelete || frameworkArchives.ContainsKey(id)) pending.Push(required);

@@ -8,6 +8,7 @@ public sealed record LaunchEnvironment(string Version, string Build, string Syst
     string Runtime, string Profile, bool LoadMods)
 {
     public string? Hardware { get; init; }
+    public string[]? InvalidBundles { get; init; }
 }
 public sealed record LaunchSample(string Step, long HostMilliseconds, long? ResidentMiB, string Thermal)
 {
@@ -104,6 +105,11 @@ public sealed partial class ModDiagnostics
                 var profile = info.Profile is "game" or "bcl" or "all" ? info.Profile : "?";
                 if (info.Hardware is { Length: <= 32 } product && Regex.IsMatch(product, @"\A(?:Simulator )?i(?:Phone|Pad)[0-9]{1,3},[0-9]{1,3}\z"))
                     Line("设备型号  " + product);
+                if (info.InvalidBundles is { Length: > 0 } invalid)
+                {
+                    Line($"随包模组导入失败 {invalid.Length} 项。其他模组继续准备，请检查原始 ZIP 和清单。");
+                    foreach (var id in invalid.Take(20)) Line("  " + Id(id ?? ""));
+                }
                 Line($"当时版本  {Number(info.Version)} ({Number(info.Build)}) · 系统 {Number(info.SystemVersion)}");
                 Line($"{runtime} / {profile} · {(info.LoadMods ? "SMAPI" : "原版")}");
             }
