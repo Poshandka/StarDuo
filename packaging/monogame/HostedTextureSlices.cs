@@ -40,7 +40,9 @@ namespace Microsoft.Xna.Framework.Graphics
             scope.width = texture.Width;
             scope.height = texture.Height;
             // All SetData, Reload and device-reset paths retire this generation.
-            scope.token = texture.HostedSheetToken ??= new object();
+            var generation = texture.HostedSheetToken;
+            if (generation == null) texture.HostedSheetToken = generation = new object();
+            scope.token = generation;
         }
 
         public static bool TryCopy(Texture2D texture, Rectangle area, Color[] target)
