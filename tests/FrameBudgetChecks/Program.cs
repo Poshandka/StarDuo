@@ -547,6 +547,92 @@ internal static class Program
                 Check(rate == 60, "did not re-evaluate a new scene");
                 break;
             }
+            case "exit-forty":
+            case "exit-declined":
+            case "exit-heavy":
+            case "exit-skips":
+            case "exit-auto":
+            case "exit-memory":
+            case "exit-warm":
+            case "exit-user":
+            case "exit-sixty":
+            case "exit-no-menu":
+            case "exit-transition":
+            case "exit-interrupted":
+            case "exit-expired":
+            case "exit-thermal":
+            {
+                string mode = args[0];
+                HostedWorldBudget.Automatic = false;
+                HostedFrameMetrics.Thermal = 0;
+                object location = new object();
+                HostedFrameMetrics.SetScene(location, "menu");
+                var link = new HostedFramePacing { SupportsForty = mode != "exit-sixty" };
+                int rate = 60;
+                double now = 0;
+                void Draw(double gap, double cost, double extra, bool drew = true, int thermal = 0)
+                {
+                    int requested = rate;
+                    now += gap;
+                    HostedFrameMetrics.SetEffectTarget(3, 734, 506);
+                    HostedFrameMetrics.SetRadianceQuality(1, .8f, 1174, 809, false, "test");
+                    rate = link.Observe(60, true, thermal, gap, cost + extra, extra, drew);
+                    HostedFrameMetrics.End(requested, rate, link.Reason, drew, gap, extra > 0 ? 2 : 1,
+                        .005 + extra, cost - .005, 0, 0, extra, now);
+                }
+                if (mode != "exit-no-menu")
+                {
+                    HostedFramePacing.GameplayActive = false;
+                    HostedFramePacing.ObserveMenu(true, 0);
+                    HostedFramePacing.ObserveMenu(true, 300);
+                    Draw(.033, .015, .004);
+                    Check(rate == 30 && link.Reason == "menu-cap", "missing menu cap");
+                }
+                HostedFramePacing.ObserveMenu(false, 301);
+                HostedFramePacing.GameplayActive = true;
+                HostedFrameMetrics.SetScene(location, "outdoor-world");
+                Draw(.033, .020, .008);
+                Check(rate == 60, "menu cap survived exit");
+                for (int i = 0; i < 90 && rate == 60; ++i) Draw(.033, .023, .008);
+                Check(rate == 30, "missing sustained overload");
+                if (mode == "exit-auto") HostedWorldBudget.Automatic = true;
+                if (mode == "exit-memory") HostedWorldBudget.MemoryWarning();
+                if (mode == "exit-warm") HostedFrameMetrics.Thermal = 1;
+                if (mode == "exit-user") HostedFramePacing.UserFrameCap = 30;
+                if (mode == "exit-transition") HostedFrameMetrics.SetScene(new object(), "outdoor-world");
+                if (mode == "exit-expired")
+                    for (int i=0; i<400; i++) Draw(1d/30, .0228, .009);
+                for (int i = 0; i < 220 && rate == 30; ++i)
+                {
+                    Draw(1d/30, mode == "exit-heavy" ? .023 : .0209, .0082, mode != "exit-skips" || i%12 != 0);
+                    if (i < 50) Check(rate == 30, "probe started before three complete windows");
+                }
+                if (mode != "exit-forty" && mode != "exit-declined" && mode != "exit-interrupted" && mode != "exit-thermal")
+                {
+                    Check(rate == 30, "unqualified trial " + mode);
+                    break;
+                }
+                Check(rate == 40 && link.Reason == "menu-exit-forty", "missing menu recovery trial");
+                if (mode == "exit-interrupted" || mode == "exit-thermal")
+                {
+                    if (mode == "exit-interrupted") HostedWorldBudget.MemoryWarning();
+                    Draw(.025, .0209, 0, true, mode == "exit-thermal" ? 45 : 0);
+                    Check(rate == (mode == "exit-thermal" ? 20 : 30), "protection failed during trial");
+                    break;
+                }
+                if (mode == "exit-declined")
+                {
+                    for (int i = 0; i < 650; ++i)
+                    {
+                        Draw(1d/30, .0209, .0082);
+                        if (i >= 19) Check(rate == 30, "declined request retried");
+                    }
+                    break;
+                }
+                for (int i=0; i<140; ++i) Draw(.026, .0209, i%2 == 0 ? 0 : .0082);
+                Check(rate == 40 && link.Reason == "menu-exit-confirmed", "failed to verify actual delivery");
+                break;
+            }
             case "paired-lighting":
             case "paired-hot":
             case "paired-memory":

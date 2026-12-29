@@ -60,6 +60,9 @@ namespace Microsoft.Xna.Framework
         private double candidateSeconds, retryCredit = -1, peakTestCost;
         private int testWindows, testedScene = -1, singleMissScene = -1;
         private bool temperatureLimited;
+        private bool leavingMenu;
+        private double menuRecoverySeconds;
+        private int exitPairs, checkExitForty;
         private double qualityWindow, worldRaiseHeadroom;
         private bool worldWindowSpike;
         internal string Reason { get; private set; } = "full-rate";
@@ -67,6 +70,8 @@ namespace Microsoft.Xna.Framework
         internal void Reset()
         {
             rate = 60;
+            leavingMenu = false;
+            menuRecoverySeconds = exitPairs = checkExitForty = 0;
             candidateSeconds = testWindows = 0;
             retryCredit = -1;
             qualityWindow = worldRaiseHeadroom = 0;
@@ -102,6 +107,8 @@ namespace Microsoft.Xna.Framework
             if (cap < fullRate || menuPointerActive)
             {
                 Reset();
+                leavingMenu = !GameplayActive && (MenuCapActive || menuPointerActive) &&
+                    fullRate == 60 && userCap == 60 && fixedStep && SupportsForty && !warm && thermalInterval == 0;
                 if (thermalInterval > 0) HostedFrameMetrics.SevereHeat(thermalInterval >= 45);
                 else HostedFrameMetrics.HoldHeatAtCap(warm);
                 int thermalCap = thermalInterval >= 45 ? 20 : thermalInterval > 0 || warm ? 30 : fullRate;
@@ -132,6 +139,31 @@ namespace Microsoft.Xna.Framework
             // If the scene or a safety condition changes, end the test immediately.
             bool safe = !warm && HostedFrameMetrics.Thermal == 0 && !Graphics.HostedWorldBudget.MemoryHold &&
                 !Graphics.HostedWorldBudget.Holding;
+            // A real menu -> world transition changes SceneEpoch itself. Allow one
+            // short recovery interval, never carry it across another scene or pause.
+            bool exitSafe = safe && SupportsForty && !Graphics.HostedWorldBudget.Automatic &&
+                elapsed > 0 && elapsed <= .12;
+            if (leavingMenu)
+            {
+                leavingMenu = false;
+                if (HostedFrameMetrics.ScenePhase == "outdoor-world" || HostedFrameMetrics.ScenePhase == "indoor-world")
+                    menuRecoverySeconds = 12;
+            }
+            else if (scene != HostedFrameMetrics.SceneEpoch || elapsed <= 0 || elapsed > .12)
+                menuRecoverySeconds = 0;
+            else if (menuRecoverySeconds > 0)
+                menuRecoverySeconds -= elapsed;
+            if (!exitSafe || menuRecoverySeconds <= 0) exitPairs = 0;
+            if (checkExitForty > 0 && (!exitSafe || scene != HostedFrameMetrics.SceneEpoch ||
+                !HostedFrameMetrics.DualLightingVisible))
+            {
+                checkExitForty = 0;
+                rate = 30;
+                Reason = "menu-exit-interrupted";
+                retryFortyAfter = 12;
+                pressure = headroom = fullHeadroom = steadyHeadroom = nearForty = 0;
+                ClearWindow();
+            }
             if (!safe || !SupportsForty || scene != HostedFrameMetrics.SceneEpoch || elapsed <= 0 || elapsed > .12)
             {
                 candidateSeconds = 0;
@@ -207,6 +239,22 @@ namespace Microsoft.Xna.Framework
                     pressure = overloaded ? pressure + 1 : 0;
                     bool regular = delivered <= 1.08 / rate && late * 10 <= frames;
                     bool complete = regular && draws == frames;
+                    // At 40 measure actual delivery, not predicted single-step CPU
+                    // time. A panel declining 40 can still deliver a very even 30.
+                    if (checkExitForty > 0)
+                    {
+                        if (draws != frames || delivered > .028 || longGaps > 1)
+                        {
+                            rate = 30;
+                            Reason = "menu-exit-load";
+                            retryFortyBudget = Math.Min(FortyRecoveryBudget, fortyCost * .90);
+                            retryFortyAfter = 12;
+                            pressure = headroom = fullHeadroom = steadyHeadroom = nearForty = checkExitForty = 0;
+                            ClearWindow();
+                            return rate;
+                        }
+                        if (--checkExitForty == 0) Reason = "menu-exit-confirmed";
+                    }
                     bool canDrawSixty = complete && sixtyCost < step * .84 && overSixtyBudget * 10 <= frames;
                     // After sustained clean 40 Hz delivery, test borderline
                     // dual-lighting scenes with both budgets fixed. Judge
@@ -360,15 +408,30 @@ namespace Microsoft.Xna.Framework
                             retryFortyAfter <= 0 && retryFortyBudget == FortyRecoveryBudget &&
                             extraFrames > 0 && (paired || fortyCost < .0245 && overFortyBudget * 4 <= frames)
                             ? nearForty + 1 : 0;
+                        // On leaving a menu, a borderline alternating pair may
+                        // repeatedly miss the 24.8 ms estimate by a fraction.
+                        // Spend one measured trial only after three complete
+                        // windows. Keep the ordinary recovery and cooldown intact.
+                        exitPairs = menuRecoverySeconds > 0 && exitSafe && complete && late == 0 &&
+                            retryFortyAfter <= 0 && retryFortyBudget == FortyRecoveryBudget &&
+                            HostedFrameMetrics.DualLightingVisible && extraFrames * 4 >= frames * 3 &&
+                            sixtyCost <= .022 && fortyCost <= .0265 ? exitPairs + 1 : 0;
                         if (headroom >= 4 || nearForty >= (paired ? 6 : 10)) next = 40;
+                        else if (exitPairs >= 3)
+                        {
+                            next = 40;
+                            checkExitForty = 2;
+                        }
                     }
                     next = Math.Min(next, ceiling);
                     if (next != rate)
                     {
                         if (next < rate) retrySixtyAfter = 12;
+                        if (next != 30 || rate != 60) menuRecoverySeconds = exitPairs = 0;
                         candidateSeconds = 0;
                         retryCredit = -1;
-                        Reason = protectMiddle ? "protect-middle-at-forty" :
+                        Reason = checkExitForty > 0 ? "menu-exit-forty" :
+                            protectMiddle ? "protect-middle-at-forty" :
                             testWindows > 0 ? CheckingSixty : next > rate ? "headroom-recovery" :
                             qualityAvailable && rate == 60 ? "load-after-quality-trial" : "sustained-load";
                         qualityWindow = worldRaiseHeadroom = 0;
