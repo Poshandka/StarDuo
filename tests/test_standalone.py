@@ -1,0 +1,88 @@
+"""Check the on-device packaging boundary without Apple tools or private game files."""
+import hashlib
+import json
+from pathlib import Path
+import plistlib
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from Mobile import build
+from scripts.build_identity import source_id
+
+
+class StandaloneTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.app = Path(temporary.name) / 'Test.app'
+        self.app.mkdir()
+        self.info = dict(CFBundleIdentifier=build.BUNDLE, UIDeviceFamily=[1, 2],
+                         DTPlatformName='iphoneos', UIFileSharingEnabled=True,
+                         BGTaskSchedulerPermittedIdentifiers=[build.BUNDLE + '.transfer.game'],
+                         UIBackgroundModes=['processing'])
+        (self.app/'Info.plist').write_bytes(plistlib.dumps(self.info))
+        for name in ('Local.dll', 'PcCoreHost.dll', 'ios-framework.bin', 'StarDuo.png', 'github.png',
+                     'redbook.png', 'StarDuo.ModRuntime.dll', 'MonoGame.Framework.dll', 'dm/launcher.json'):
+            target = self.app/name
+            target.parent.mkdir(exist_ok=True)
+            target.touch()
+        for name in ('StarDuo.ModLibrary', 'ModManagement', 'Local', 'StarDuo.ModRuntime',
+                     'MonoGame.Framework', 'System.Collections', 'System.Linq'):
+            (self.app/(name + '.aotdata.arm64')).touch()
+        self.loader = self.app/'GameRuntime/StardewModdingAPI.dll'
+        self.loader.parent.mkdir()
+        data = b'ReadSlice PlainOperand'
+        self.loader.write_bytes(data)
+        entry = dict(path=self.loader.name, bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+        (self.app/'GameRuntimeManifest.json').write_text(json.dumps(dict(files=[entry])))
+        build.validate(self.app)
+
+    def test_preserve_321_container_and_background_identifier(self):
+        self.assertEqual(build.BUNDLE, 'org.nxnative.labs.steam413150')
+        for key, value in [('CFBundleIdentifier', 'test.other'), ('UIDeviceFamily', [2]),
+                           ('BGTaskSchedulerPermittedIdentifiers', []), ('UIFileSharingEnabled', False)]:
+            with self.subTest(key=key):
+                (self.app/'Info.plist').write_bytes(plistlib.dumps({**self.info, key: value}))
+                with self.assertRaisesRegex(ValueError, 'identity'):
+                    build.validate(self.app)
+
+    def test_reject_private_inputs_and_foreign_files(self):
+        for name in ('Stardew Valley.dll', 'game.xnb', 'music.xwb', 'SaveGameInfo', 'CompiledCore.json',
+                     'StarDuoFullPackage.json', 'GameRuntime/unknown.dll'):
+            with self.subTest(file=name):
+                path = self.app/name
+                path.touch()
+                with self.assertRaises(ValueError):
+                    build.validate(self.app)
+                path.unlink()
+
+    def test_detect_modified_runtime_even_with_matching_length(self):
+        self.loader.write_bytes(b'ReadSlice:PlainOperand')
+        with self.assertRaisesRegex(ValueError, 'Unexpected SMAPI file'):
+            build.validate(self.app)
+
+    def test_reject_missing_aot_or_static_game_dependency(self):
+        module = self.app/'Local.aotdata.arm64'
+        module.unlink()
+        with self.assertRaisesRegex(ValueError, 'Incomplete BCL'):
+            build.validate(self.app)
+        module.write_bytes(b'Stardew Valley\0' + b'A'*36 + b'\0')
+        with self.assertRaisesRegex(ValueError, 'private game assemblies'):
+            build.validate(self.app)
+
+    def test_unified_fingerprint_includes_mobile_and_core(self):
+        root = self.app.parent
+        for name in ('VERSION', 'APP_BUILD', 'Directory.Build.props', 'starduo.cmd'):
+            (root/name).touch()
+        for name in ('Mobile/Home/Home.cs', 'Mobile/native.sh', 'Mobile/Font.ttf',
+                     'Mobile/Steam/Network.swift', 'PcCoreHost/Program.cs'):
+            with self.subTest(file=name):
+                path = root/name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b'original')
+                before = source_id(root)
+                path.write_bytes(b'changed')
+                self.assertNotEqual(before, source_id(root))
