@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <DefineConstants>PRECOMPILED_PC_CORE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../StarDuo.ModRuntime/StarDuo.ModRuntime.csproj" />
+    <Compile Include="../../PcCoreHost/CollectionPageImages.cs" Link="CollectionPageImages.cs" />
+    <Reference Include="Stardew Valley" HintPath="$(Game)/Stardew Valley.dll" />
+    <Reference Include="StardewValley.GameData" HintPath="$(Game)/StardewValley.GameData.dll" />
+    <Reference Include="MonoGame.Framework" HintPath="$(Game)/MonoGame.Framework.dll" />
+    <Reference Include="xTile" HintPath="$(Game)/xTile.dll" />
+  </ItemGroup>
+</Project>

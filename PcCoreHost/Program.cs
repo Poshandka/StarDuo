@@ -795,6 +795,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
             game.Components.Add(new FrameMonitor(game, this));
 #if PRECOMPILED_PC_CORE
             GeodePreviewDraw.Install();
+            CollectionPageImages.Install();
             StarDuo.ModRuntime.DebrisCapacity.IsPlainMineStone = DebrisInventory.IsPlainMineStone;
             StarDuo.ModRuntime.DebrisCapacity.BindInventory(DebrisInventory.Reject, DebrisInventory.RejectFrom);
             StarDuo.ModRuntime.DebrisCapacity.SingleFarmer = DebrisInventory.SingleFarmer;

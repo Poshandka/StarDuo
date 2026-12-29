@@ -166,6 +166,13 @@ public static class ManagedDetours
         // observes or changes any part of its behavior.
         if (owner == "StardewValley.Pathfinding.PriorityQueue")
             ScheduleQueueMetrics.Patched = true;
+        if ((owner == "StardewValley.Menus.CollectionsPage" && (method.IsConstructor || method.Name == "draw")) ||
+            (owner is "StardewValley.Menus.GameMenu" or "StardewValley.Menus.ClickableTextureComponent" && method.IsConstructor) ||
+            (owner == "StardewValley.ItemTypeDefinitions.ObjectDataDefinition" && method.Name == "GetSourceRect") ||
+            (owner == "StardewValley.ItemTypeDefinitions.ParsedItemData" &&
+                (method.Name is "GetSourceRect" or "LoadTextureIfNeeded" or "TryLoadTexture" ||
+                 method.Name == "GetTexture" && !FurnitureOnly(patchInfo))))
+            CollectionIcons.Modified = true;
         if (!GeodePreviewBridge.Modified && TouchesPreview(owner, method, patchInfo))
             GeodePreviewBridge.Modified = true;
         if (owner is "DynamicShader.Core.Rendering.DepthOfFieldRenderer" or
@@ -308,6 +315,25 @@ public static class ManagedDetours
     // An unknown item/factory hook might retain or mutate a display-only
     // object. Stop sharing even after unpatching. Only the exact icon chain
     // and the two read-only SpaceCore spawn tests have been audited.
+    // The audited prefix only supplies a stand-in for furniture in the
+    // decorator. Other texture patches may depend on construction-time calls.
+    private static bool FurnitureOnly(object? info)
+    {
+        try
+        {
+            if (info?.GetType().FullName != "HarmonyLib.PatchInfo" ||
+                info.GetType().Assembly.GetName().Name != "0Harmony") return false;
+            Array? Group(string name) => info.GetType().GetField(name, Members)?.GetValue(info) as Array;
+            foreach (string name in new[] { "transpilers", "postfixes", "finalizers", "innerprefixes", "innerpostfixes" })
+                if (Group(name) is not { Length: 0 }) return false;
+            return Group("prefixes") is { Length: 1 } prefixes &&
+                PatchMethod(prefixes.GetValue(0)) is { IsStatic: true, Name: "SpoofTextureIfLazy" } prefix &&
+                prefix.DeclaringType?.FullName == "HappyHomeDesigner.Patches.Misc" &&
+                prefix.Module.ModuleVersionId == new Guid("9708b56a-29d0-4229-a38a-dee5fd2d66fc");
+        }
+        catch { return false; }
+    }
+
     private static bool TouchesPreview(string? owner, MethodBase method, object? info)
     {
         string name = method.Name;

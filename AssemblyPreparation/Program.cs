@@ -204,6 +204,7 @@ if (args[0] is "instrument" or "data-hooks" or "render-hooks" or "xml-hooks" or 
         ToolbarHoverPreparation.Prepare(game);
         ConstructorSites.Prepare(module);
         MenuTextPreparation.Prepare(game);
+        CollectionIconPreparation.Prepare(module);
     }
     if (selectedHooks is null && module.GetType("StardewValley.SaveGame") is { } saveGame)
         PrepareCheckpointSpawn(module, saveGame);
