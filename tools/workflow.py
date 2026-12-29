@@ -101,13 +101,41 @@ def check_report(path, stamp, commit, *, strict=False):
     return data
 
 
-def check_assets(pins, directory):
+def standalone_record(stamp, directory):
+    # Supplemental assets do not change the original release tag or builder pins.
+    version = stamp['version']
+    path = directory/'standalone'/f'{version}.json'
+    if not path.exists():
+        return None
+    data = json.loads(path.read_bytes())
+    asset = data['asset']
+    require(data['tag_name'] == 'v'+version and data['buildIdentity'] == stamp
+            and data['resources'] == 'on-device'
+            and asset['name'] == f'StarDuo-{version}-Standalone.ipa'
+            and type(asset['size']) is int and asset['size'] > 0
+            and re.fullmatch('sha256:[0-9a-f]{64}', asset['digest']), 'Invalid standalone release pins')
+    return asset
+
+
+def check_standalone(path, stamp, asset):
+    require(asset and 'sha256:'+digest(path) == asset['digest'] and path.stat().st_size == asset['size'],
+            'Expected the original unsigned standalone IPA matching the published digest')
+    require(validate_ipa(path, stamp, 'mac-source').get('resources') == 'on-device',
+            'Only the on-device client can be published')
+
+
+def check_assets(pins, directory, standalone=None):
     require(pins and directory.is_dir() and not directory.is_symlink(), 'Missing release pins or assets')
-    names = release_names(pins['buildIdentity']['version'])
-    require({p.name for p in directory.iterdir()} == names, 'Expected exactly the two official builders')
+    stamp = pins['buildIdentity']
+    names = release_names(stamp['version'])
+    expected = names | ({standalone['name']} if standalone else set())
+    require({p.name for p in directory.iterdir()} == expected, 'Expected only the pinned release assets')
     actual = {name: 'sha256:'+digest(directory / name) for name in names}
     require(len(pins['assets']) == 2 and actual == {p['name']: p['digest'] for p in pins['assets']},
             'Builder digest mismatch')
+    if standalone:
+        check_standalone(directory / standalone['name'], stamp, standalone)
+        actual[standalone['name']] = standalone['digest']
     return actual
 
 
@@ -138,10 +166,11 @@ def main():
     cmd = parser.add_subparsers(dest='command', required=True)
     cmd.add_parser('status')
     cmd.add_parser('check')
+    cmd.add_parser('standalone').add_argument('client', type=Path, help='Unsigned public IPA')
     save = cmd.add_parser('archive')
     save.add_argument('--report', type=Path, required=True, help='core summary.json with original logs')
     save.add_argument('--out', type=Path, required=True, help='New private directory outside Git')
-    save.add_argument('--assets', type=Path, help='Verify both staged release installers against tracked pins')
+    save.add_argument('--assets', type=Path, help='Verify the exact set of published downloads against tracked pins')
     save.add_argument('--ipa', type=Path, help='Private IPA to verify, never archived')
     save.add_argument('--method', choices=('mac-source', 'mac-offline', 'windows-offline'))
     args = parser.parse_args()
@@ -156,9 +185,12 @@ def main():
         pins = check_versions(stamp, ROOT/'RELEASES')
         prior = git('describe', '--tags', '--match', 'v[0-9]*', '--always', '--abbrev=0', 'HEAD')
         git('diff', '--check', prior, 'HEAD')
+        client = standalone_record(stamp, ROOT/'RELEASES')
+        if args.command == 'standalone':
+            check_standalone(args.client, stamp, client)
         if args.command == 'archive':
             report = check_report(args.report, stamp, commit, strict=bool(args.assets))
-            assets = check_assets(pins, args.assets) if args.assets else None
+            assets = check_assets(pins, args.assets, client) if args.assets else None
             require(bool(args.ipa) == bool(args.method), 'Use --ipa and --method together')
             if args.ipa:
                 validate_ipa(args.ipa, stamp, args.method)

@@ -1,6 +1,6 @@
 # StarDuo 2.4.0
 
-[Build 322](APP_BUILD) · [Release notes in Chinese](RELEASES/2.4.0.md) · [Download the released builders (build 322)](https://github.com/Poshandka/StarDuo/releases/tag/v2.4.0) · [简体中文](README.md)
+[Build 322](APP_BUILD) · [Release notes in Chinese](RELEASES/2.4.0.md) · [Download the standalone app and builders](https://github.com/Poshandka/StarDuo/releases/tag/v2.4.0) · [简体中文](README.md)
 
 [Development workflow (Chinese)](CONTRIBUTING.md) · [Known issues](KNOWN_ISSUES.md) · [Change log](CHANGELOG.md)
 
@@ -10,7 +10,7 @@ Play Stardew Valley on an iPad or unfolded Duo in portrait with the farm on top,
 
 ## On-device setup
 
-After installing the standalone app, download your purchased game through Steam or import your complete Windows Steam folder in Files. Verified files can be reused offline. The release includes source and two desktop builders. To build the standalone IPA from source on a Mac, use the Mac command below with `--standalone`, then sign the app. The graphical builders package your local Steam files.
+After installing the standalone app, download your purchased game through Steam or import your complete Windows Steam folder in Files. Verified files can be reused offline. [Download the unsigned standalone IPA](https://github.com/Poshandka/StarDuo/releases/download/v2.4.0/StarDuo-2.4.0-Standalone.ipa) and [check its SHA-256](RELEASES/standalone/2.4.0.json) before signing it for iOS or iPadOS 18 or later. It includes SMAPI and the project icon. Game files, the game-derived wiki and optional mods are excluded. Import any required frameworks separately. To build the standalone IPA from source on a Mac, use the Mac command below with `--standalone`, then sign the app. The graphical builders package your local Steam files.
 
 ## Graphical builder
 

@@ -66,6 +66,38 @@ class WorkflowTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             flow.check_assets(self.pins, assets)
 
+    def test_standalone_supplement_keeps_both_builders_and_rejects_private_ipas(self):
+        self.assertIsNone(flow.standalone_record(self.identity, self.base))
+        assets = self.base/'files'
+        assets.mkdir()
+        for name in flow.release_names(self.identity['version']):
+            (assets/name).write_bytes(name.encode())
+            self.pins['assets'].append(dict(name=name, digest='sha256:'+flow.digest(assets/name)))
+        ipa = assets/'StarDuo-2.3.6-Standalone.ipa'
+        ipa.write_bytes(b'test')
+        entry = dict(name=ipa.name, digest='sha256:'+flow.digest(ipa), size=4)
+        folder = self.base/'standalone'
+        folder.mkdir()
+        pin = folder/self.pin.name
+        data = dict(tag_name='v2.3.6', buildIdentity=self.identity, resources='on-device', asset=entry)
+        pin.write_text(json.dumps(data))
+        record = flow.standalone_record(self.identity, self.base)
+        with patch.object(flow, 'validate_ipa', return_value=dict(resources='on-device')) as check:
+            self.assertEqual(len(flow.check_assets(self.pins, assets, record)), 3)
+            check.assert_called_once_with(ipa, self.identity, 'mac-source')
+            check.return_value = dict(resources='full')
+            with self.assertRaises(ValueError):
+                flow.check_assets(self.pins, assets, record)
+        ipa.write_bytes(b'edit')
+        with self.assertRaises(ValueError):
+            flow.check_assets(self.pins, assets, record)
+        ipa.unlink()
+        with self.assertRaises(ValueError):
+            flow.check_assets(self.pins, assets, record)
+        pin.write_text(json.dumps(dict(data, tag_name='v2.3.5')))
+        with self.assertRaises(ValueError):
+            flow.standalone_record(self.identity, self.base)
+
     def test_report_has_to_match_the_run_and_logs(self):
         path = self.base/'summary.json'
         checks = []

@@ -2,6 +2,12 @@
 
 2.4.0 的两种安装方式共用游戏核心。319 的打包核心与 321 的独立入口在同一份源码内维护。
 
+## 独立版下载
+
+[独立版 IPA（未签名）](https://github.com/Poshandka/StarDuo/releases/download/v2.4.0/StarDuo-2.4.0-Standalone.ipa) · [校验记录](../RELEASES/standalone/2.4.0.json)
+
+在本版最新源码目录中用 `python3 tools/workflow.py standalone "<下载的独立版 IPA>"` 核对原件，随后自行签名安装。公开客户端含 SMAPI 和项目图标，排除了本地百科、游戏素材和前置 Mod 压缩包。需要前置时请单独导入。以下构建说明适用于希望在本机制作个人版本的用户。
+
 ## 如何选入口
 
 | 使用场景 | 操作 | 更新时要保留的内容 |

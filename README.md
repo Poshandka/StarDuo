@@ -1,6 +1,6 @@
 # StarDuo 2.4.0
 
-[构建 322](APP_BUILD) · [更新说明](RELEASES/2.4.0.md) · [下载正式版打包助手（构建 322）](https://github.com/Poshandka/StarDuo/releases/tag/v2.4.0) · [English](README.en.md)
+[构建 322](APP_BUILD) · [更新说明](RELEASES/2.4.0.md) · [下载独立版与打包助手](https://github.com/Poshandka/StarDuo/releases/tag/v2.4.0) · [English](README.en.md)
 
 [开发手册](CONTRIBUTING.md) · [任务表](BACKLOG.md) · [已知问题](KNOWN_ISSUES.md) · [版本记录](CHANGELOG.md)
 
@@ -12,7 +12,9 @@
 
 已安装独立版的用户可从 StarDuo 首页登录自己的 Steam 账号，下载已购买的游戏，也可在「文件」中导入完整的 Windows Steam 游戏目录。校验完成后可离线启动。「游戏文件」里的校验与修复会优先复用本机文件。
 
-GitHub 提供源码及两个电脑打包助手。要制作不含游戏资源的独立版 IPA，请在 Mac 上按[独立版源码构建说明](docs/UNIFIED-322.md)使用 `--standalone` 并自行签名。电脑助手的「完整 IPA」采用电脑上的游戏文件。
+**[下载独立版 IPA（未签名）](https://github.com/Poshandka/StarDuo/releases/download/v2.4.0/StarDuo-2.4.0-Standalone.ipa)** · [SHA-256](RELEASES/standalone/2.4.0.json) · [Mac 源码构建](docs/UNIFIED-322.md)
+
+支持 iOS 和 iPadOS 18 及以上。请自行签名安装，桌面显示为 Stardew。独立下载包使用项目图标，包含 SMAPI，不含游戏本体、由游戏文件生成的离线百科或预装 Mod。需要 Content Patcher、GMCM 或 SpaceCore 时请单独导入。首次使用请准备已购买 Steam PC 版游戏的账号，或自己的 Windows Steam 游戏目录。
 
 ## 图形打包助手
 
