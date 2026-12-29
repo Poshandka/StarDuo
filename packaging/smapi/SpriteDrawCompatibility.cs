@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
@@ -70,6 +71,8 @@ internal static class SpriteDrawCompatibility
             var type = module.GetType("PyTKLite.OvSpritebatchNew");
             const string marker = "__StarDuo_PlainSprite";
             if (type == null || type.Fields.Any(f => f.Name == marker)) return false;
+            if (Environment.GetEnvironmentVariable("STARDUO_TEXTURE_SCAN") != "313")
+                NarrowToolkitScan(module);
             type.Fields.Add(new FieldDefinition(marker, FieldAttributes.Assembly | FieldAttributes.Literal |
                 FieldAttributes.Static | FieldAttributes.HasDefault, module.TypeSystem.Boolean) { Constant = true });
             return true;
@@ -112,6 +115,21 @@ internal static class SpriteDrawCompatibility
             il.Emit(OpCodes.Ret);
         }
         return true;
+    }
+
+    // This exact Toolkit postfix ignores every file except two suffixes. Keep
+    // its full loop (including ordering and exception handling) on a hit.
+    private static void NarrowToolkitScan(ModuleDefinition module)
+    {
+        var hook = module.GetType("PyTKLite.PyTKLiteMod")?.Methods.SingleOrDefault(m =>
+            m.Name == "LoadRawImageData" && m.IsStatic && m.HasBody && m.Parameters.Count == 2);
+        if (hook == null) return;
+        var calls = hook.Body.Instructions.Where(i => i.OpCode == OpCodes.Callvirt &&
+            i.Operand is MethodReference { FullName: "System.IO.FileInfo[] System.IO.DirectoryInfo::GetFiles()" }).ToArray();
+        if (calls.Length != 1) return;
+        var scan = typeof(ToolkitTextureFiles).GetMethod(nameof(ToolkitTextureFiles.ForImage))!;
+        calls[0].OpCode = OpCodes.Call;
+        calls[0].Operand = module.ImportReference(scan);
     }
 
     private static bool BindAnimationObserver(ModuleDefinition module)
@@ -393,6 +411,16 @@ internal static class SpriteDrawCompatibility
         owner.Methods.Add(method);
         return method;
     }
+}
+
+public static class ToolkitTextureFiles
+{
+    // Keep the per-name predicate in the compiled host. Other hosts use
+    // the original API, as does a directory with any possible sidecar.
+    public static FileInfo[] ForImage(DirectoryInfo directory) =>
+        AppContext.GetData("StarDuo.ToolkitSidecars") is Func<DirectoryInfo, bool> scan && !scan(directory)
+            ? Array.Empty<FileInfo>()
+            : directory.GetFiles();
 }
 
 public static class SpriteOverrideLookup

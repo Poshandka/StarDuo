@@ -109,6 +109,7 @@ internal static class DrawHookChecks
 
     internal static void Run(Action<bool, string> check)
     {
+        ToolkitFileChecks.Run(check);
         var owner = Build(false);
         var texture = new Texture2D();
         var observer = Hook(typeof(Observer), "After_Draw");
