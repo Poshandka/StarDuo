@@ -19,11 +19,13 @@ internal static class CollectionPageImages
 
     private static readonly ConditionalWeakTable<CollectionsPage, Pending> Pages = new();
     private static Func<long>? spareFrame;
+    private static Func<IDisposable?>? beginUploads;
 
-    internal static void Install(Func<long>? availableFrame = null)
+    internal static void Install(Func<long>? availableFrame = null, Func<IDisposable?>? uploads = null)
     {
         var mode = Environment.GetEnvironmentVariable("STARDUO_COLLECTIONS");
         if (mode == "legacy") return;
+        beginUploads = Environment.GetEnvironmentVariable("STARDUO_ICON_WAITS") == "313" ? null : uploads;
         spareFrame = mode == "visible" ? null : availableFrame;
         CollectionIcons.Bind(Eligible, Remember, BeforeDraw);
     }
@@ -69,8 +71,17 @@ internal static class CollectionPageImages
         // A visible page must be complete, even after a jump or an in-place reorder.
         bool busy = !pending.Started;
         pending.Started = true;
-        foreach (var icon in pages[page.currentPage])
-            if (icon.texture == null) busy |= Resolve(pending, icon);
+        IDisposable? batch = null;
+        try
+        {
+            foreach (var icon in pages[page.currentPage])
+            {
+                if (icon.texture != null || !pending.Items.ContainsKey(icon)) continue;
+                batch ??= beginUploads?.Invoke();
+                busy |= Resolve(pending, icon);
+            }
+        }
+        finally { batch?.Dispose(); }
 
         // Only while browsing Collections. A texture decode can't be interrupted
         // mid-call. Check the budget before attempting the next entry.

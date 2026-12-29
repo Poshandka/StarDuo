@@ -17,7 +17,7 @@ namespace Microsoft.Xna.Framework.Graphics
 
     public partial class Texture2D : Texture
     {
-        internal int Width = 2, Height = 1, Reads;
+        internal int Width = 2, Height = 1, LevelCount = 1, Reads;
         internal bool IsDisposed { get; set; }
         internal SurfaceFormat Format { get; set; }
         internal Action? DuringRead;

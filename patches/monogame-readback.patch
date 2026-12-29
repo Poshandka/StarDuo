@@ -30,7 +30,17 @@
          {
 --- a/MonoGame.Framework/Platform/Graphics/Texture2D.OpenGL.cs
 +++ b/MonoGame.Framework/Platform/Graphics/Texture2D.OpenGL.cs
-@@ -172,13 +172,14 @@
+@@ -123,7 +123,8 @@
+ #if !ANDROID
+                 // Required to make sure that any texture uploads on a thread are completed
+                 // before the main thread tries to use the texture.
+-                GL.Finish();
++                if (typeof(T) != typeof(Color) || !HostedFarmUploads.DeferIcon(this, level, w, h))
++                    GL.Finish();
+                 GraphicsExtensions.CheckGLError();
+ #endif
+                 // Restore the bound texture.
+@@ -172,13 +173,14 @@
                          TextureTarget.Texture2D, level, rect.X, rect.Y, rect.Width, rect.Height,
                          glFormat, glType, dataPtr);
                  }

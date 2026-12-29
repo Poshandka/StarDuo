@@ -77,3 +77,22 @@ available = -1;
 CollectionIcons.BeforeDraw(page);
 Check(others.All(c => c.texture == texture), "jump completes before draw");
 Console.WriteLine("PASS collection fallback, visibility, paging, replacements, headroom and per-frame bounds");
+
+int batches = 0, drains = 0;
+CollectionPageImages.Install(null, () => { batches++; return new FinishGroup(() => drains++); });
+var icons = Enumerable.Range(0, 66).Select(_ => Empty<ClickableTextureComponent>()).ToList();
+page.collections[0].Add(icons);
+foreach (var icon in icons) CollectionIcons.Remember(icon, page, item);
+CollectionIcons.BeforeDraw(page);
+Check(batches == 0 && drains == 0, "no group while visiting an already loaded page");
+page.currentPage = 3;
+CollectionIcons.BeforeDraw(page);
+Check(icons.All(c => c.texture == texture) && batches == 1 && drains == 1, "one group completes before draw");
+CollectionIcons.BeforeDraw(page);
+Check(batches == 1 && drains == 1, "no group on repeat draw");
+Console.WriteLine("PASS collection upload scope");
+
+sealed class FinishGroup(Action finish) : IDisposable
+{
+    public void Dispose() => finish();
+}

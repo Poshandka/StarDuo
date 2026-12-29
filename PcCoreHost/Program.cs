@@ -804,7 +804,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
                     Microsoft.Xna.Framework.Graphics.HostedWorldBudget.MemoryHold) return -1;
                 double work = HostedFrameMetrics.UpdateMs + HostedFrameMetrics.DrawMs + HostedFrameMetrics.DispatchMs;
                 return work < 1000d / hz - 10 ? HostedFrameMetrics.Sequence : -1;
-            });
+            }, Microsoft.Xna.Framework.Graphics.HostedFarmUploads.BeginIcons);
             StarDuo.ModRuntime.DebrisCapacity.IsPlainMineStone = DebrisInventory.IsPlainMineStone;
             StarDuo.ModRuntime.DebrisCapacity.BindInventory(DebrisInventory.Reject, DebrisInventory.RejectFrom);
             StarDuo.ModRuntime.DebrisCapacity.SingleFarmer = DebrisInventory.SingleFarmer;

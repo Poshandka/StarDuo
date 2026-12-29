@@ -61,6 +61,22 @@ internal static class TitleSheetChecks
         using (new HostedFarmUploads(target, () => finished++)) check(!Upload(1024), "one full batch");
         check(finished == 1, "no duplicate boundary wait");
 
+        var sprite = new Texture2D { Name = "sprite", Width = 16, Height = 16 };
+        bool Icon() => HostedFarmUploads.DeferIcon(sprite, 0, 16, 16);
+        using (new HostedFarmUploads(target, () => finished++)) check(!Icon(), "no icons in editor scope");
+        var icons = new HostedFarmUploads(null!, () => finished++);
+        using (icons)
+        {
+            check(!Upload() && !HostedFarmUploads.DeferIcon(sprite, 1, 16, 16) &&
+                !HostedFarmUploads.DeferIcon(sprite, 0, 384, 96), "exclude partial, mip and large uploads");
+            sprite.LevelCount = 2;
+            check(!Icon(), "exclude mipmapped icons");
+            sprite.LevelCount = 1;
+            for (int i = 1; i <= 66; i++)
+                check(Icon() == (i % 16 != 0), "bounded visible icon group");
+        }
+        check(icons.Waits == 5 && finished == 2 && !Icon(), "last icon wait before draw");
+
         const int w = 512, h = 256;
         byte[] bytes = Input(w, h);
         var colors = new Color[w * h];
