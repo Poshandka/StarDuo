@@ -24,10 +24,13 @@ public sealed partial class CoreSceneDelegate
         page.StageHost = async (source,token) =>
         {
             var graphics = Path.Combine(NSBundle.MainBundle.BundlePath,"ios-framework.bin");
+            long prepareStarted = Stopwatch.GetTimestamp();
             var installed = await Task.Run(()=>source.Prepare(documentRoot,graphics,token),token);
             token.ThrowIfCancellationRequested();
             if (!page.CanEnterLocal()) throw new OperationCanceledException();
             report["localInstallation"]=installed;
+            report["localPreparationMs"]=Stopwatch.GetElapsedTime(prepareStarted).TotalMilliseconds;
+            long loadStarted = Stopwatch.GetTimestamp();
             var gameRoot = Path.Combine(documentRoot,"Game");
             source.ResolveFrom(gameRoot);
             foreach (var entry in Directory.EnumerateFiles(gameRoot,"*.dll",SearchOption.TopDirectoryOnly))
@@ -37,6 +40,7 @@ public sealed partial class CoreSceneDelegate
             }
             var original = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(gameRoot,SteamLab.Verifier.Main));
             _ = original.GetType("StardewValley.Game1",true);
+            report["localAssemblyLoadMs"]=Stopwatch.GetElapsedTime(loadStarted).TotalMilliseconds;
             verifiedGame=original;
             ActivateRuntime();
             report["localVersion"]=original.GetName().Version?.ToString();
