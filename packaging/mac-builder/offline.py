@@ -122,8 +122,9 @@ def worker(args, work):
         sys.path.insert(0, str(HERE))
         import pc_mods
         print('正在检查电脑上的 Mod 和前置…', flush=True)
+        selected = json.loads(local.read_bytes())
         pc_mods.stage(pc_root(game.parent), args.target, args.frameworks,
-                      json.loads(local.read_bytes()), work/'pc-selected' if args.target == 'ipa' else work/'frameworks')
+                      selected, work/'pc-selected' if args.target == 'ipa' else work/'frameworks')
     if args.target == 'ipa':
         print('正在准备完整 IPA…', flush=True)
         # All helpers operate inside this run, including the serializer compiler.
@@ -132,7 +133,7 @@ def worker(args, work):
         subprocess.run([kit/'tools/StarDuo.Builder', game.parent, '--output', work/'ready.ipa',
                         '--frameworks', args.frameworks], check=True)
         if local:
-            pc_mods.attach(work/'ready.ipa', 'ipa', work/'pc-selected')
+            pc_mods.attach(work/'ready.ipa', 'ipa', work/'pc-selected', selected)
     else:
         print('正在准备 Mac 桌面版…', flush=True)
         desktop = kit/'desktop'

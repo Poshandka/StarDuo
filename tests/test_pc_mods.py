@@ -179,3 +179,80 @@ class PcMods(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, '重复'):
                 pc.attach(out,mode,self.stage)
             self.assertEqual(original,hashlib.sha256(out.read_bytes()).hexdigest())
+
+    def archive(self, name, packs, extra=()):
+        path = self.root/name
+        with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as z:
+            for prefix, uid in packs:
+                manifest = dict(Name='测试 '+uid, Version='1.0', UniqueID=uid,
+                                ContentPackFor={'UniqueID':'Pathoschild.ContentPatcher'})
+                z.writestr(prefix+'manifest.json', json.dumps(manifest).encode('utf-8-sig'))
+                z.writestr(prefix+'content.json', b'{}')
+                z.writestr(prefix+'config.json', b'{"ZIP":true}')
+            for n, data in extra:
+                z.writestr(n, data)
+        return path
+
+    def test_direct_zip_multiple_manifests_windows_slashes_and_protected_files(self):
+        self.archive('中文 打包.ZIP', [('分组\\春季\\', 'Test.A'),('分组/秋季/', 'Test.B')],
+                     [('分组/春季/子目录/图.png', b'pixels'), ('分组/春季/Saves/slot', b'private'),
+                      ('分组/春季/test.log', b'private'), ('__MACOSX/manifest.json', b'private')])
+        rows = self.rows(frameworks='cp')
+        self.assertEqual(set(rows), {'Test.A','Test.B'})
+        self.assertTrue(all(r['config'] and not r['blocked'] for r in rows.values()))
+        selection = [rows['Test.A']['key']]
+        pc.stage(self.root, 'ipa', 'cp', selection, self.stage)
+        self.assertEqual([f.name for f in self.stage.iterdir()], ['Test.A.zip'])
+        with zipfile.ZipFile(self.stage/'Test.A.zip') as z:
+            self.assertEqual(set(z.namelist()), {'Test.A/'+p for p in
+                ['manifest.json','config.json','content.json','子目录/图.png']})
+            self.assertEqual(z.read('Test.A/子目录/图.png'), b'pixels')
+
+    def test_zip_and_folder_prefer_installed_config_and_check_dependencies(self):
+        self.archive('one.zip', [('', 'Test.Pack')])
+        self.assertIn('缺少', self.rows()['Test.Pack']['note'])
+        base = self.add('Pathoschild.ContentPatcher')
+        (base/'plugin.dll').rename(base/'PLUGin.DLL')
+        pack = self.add('Test.Pack', provider='Pathoschild.ContentPatcher')
+        (pack/'config.json').write_bytes(b'local')
+        rows = pc.scan(self.root, 'ipa', 'none')
+        self.assertEqual(sum(r['blocked'] for r in rows), 1)
+        self.assertTrue(next(r for r in rows if 'archive' in r)['blocked'])
+        chosen = next(r for r in rows if r['id']=='Test.Pack' and not r['blocked'])
+        self.assertEqual(len(chosen['needs']), 1)
+        pc.stage(self.root, 'ipa', 'none', [chosen['key'], *chosen['needs']], self.stage)
+        with zipfile.ZipFile(self.stage/'Test.Pack.zip') as z:
+            self.assertEqual(z.read('Test.Pack/config.json'), b'local')
+        with zipfile.ZipFile(self.stage/'Pathoschild.ContentPatcher.zip') as z:
+            self.assertIn('Pathoschild.ContentPatcher/plugin.dll', z.namelist())
+
+    def test_corrupt_zip_link_duplicate_and_invalid_path_are_isolated(self):
+        link = zipfile.ZipInfo('Pack/link')
+        link.external_attr = 0o120777 << 16
+        for n, bad in enumerate(['../outside', 'Pack/x/../secret', 'D:/other', link,
+                                'Pack/CONTENT.json','Pack/content.json/x']):
+            self.archive(f'{n}.zip',[('Pack/', 'Bad'+str(n))], [(bad,b'wrong')])
+        (self.root/'truncated.zip').write_bytes(b'PK')
+        self.archive('valid.zip', [('', 'Good.Pack')])
+        rows = pc.scan(self.root, 'windows', 'cp')
+        self.assertEqual(len(rows), 8)
+        self.assertEqual([r['id'] for r in rows if not r['blocked']], ['Good.Pack'])
+        self.assertFalse((self.home/'outside').exists())
+
+    def test_stale_zip_and_missing_staged_mod_stop_before_append(self):
+        self.archive('mix.zip', [('A/', 'A'),('B/', 'B')])
+        selection = [r['key'] for r in self.rows(frameworks='cp').values()]
+        with patch.object(pc, 'zip_packages', wraps=pc.zip_packages) as indexed:
+            pc.stage(self.root,'ipa','cp',selection,self.stage)
+            self.assertEqual(indexed.call_count, 2)  # rescan + one streaming pass for both packs
+        (self.stage/'A.zip').unlink()
+        product = self.home/'test.ipa'
+        with zipfile.ZipFile(product,'w') as z:
+            z.writestr('Payload/Game.app/Info.plist', b'base')
+        old = product.read_bytes()
+        with self.assertRaisesRegex(ValueError,'勾选项'):
+            pc.attach(product,'ipa',self.stage,selection)
+        self.assertEqual(product.read_bytes(), old)
+        self.archive('mix.zip', [('A/', 'A')])
+        with self.assertRaisesRegex(ValueError, '已变化'):
+            pc.stage(self.root, 'ipa','cp',selection,self.home/'retry')

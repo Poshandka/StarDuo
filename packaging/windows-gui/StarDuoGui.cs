@@ -740,6 +740,7 @@ internal sealed partial class Packager : Form
         }
         ++modGeneration;
         modScanning = false;
+        tips.SetToolTip(status, "");
         current = action;
         checkError = null;
         product = null;
@@ -822,7 +823,9 @@ internal sealed partial class Packager : Form
             product = job.Product;
             for (int i = 0; i < mods.Length; ++i)
                 if (mods[i].Checked) frameworkState[i] = "ready";
-            status.Text = "已生成  " + Path.GetFileName(product);
+            status.Text = "已生成 · PC Mod " + job.LocalMods.Length + " 个 · " + Path.GetFileName(product);
+            tips.SetToolTip(status, job.LocalMods.Length == 0 ? "本次未选电脑上的 Mod。点「PC Mod」选择后重新生成。"
+                : "已核对勾选的 Mod。安装后请在 Mod 管理中启用，已有同 ID 的版本及配置保留。");
         }
         else
         {

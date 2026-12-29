@@ -35,6 +35,7 @@ internal static class PcMods
         var args = "-I -B -X utf8 " + PackageJob.Quote(script) + " " + action + " " +
             PackageJob.Quote(input) + (desktop ? " windows " : " ipa ") + keys;
         if (work != null) args += " " + PackageJob.Quote(work);
+        if (action == "attach" && choices != null) args += " --verify-selected";
         var start = new ProcessStartInfo(tool, args) {
             WorkingDirectory = kit, UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
@@ -81,7 +82,7 @@ internal static class PcMods
             Call(kit, "stage", Path.Combine(root, "Mods"), desktop, keys, mods, choices);
             var temp = PackageJob.Build(kit, game, stage, status, desktop, keys);
             status("正在写入并核对 " + choices.Length + " 个 Mod…");
-            Call(kit, "attach", temp, desktop, keys, mods);
+            Call(kit, "attach", temp, desktop, keys, mods, choices);
             var dest = PackageJob.NextOutput(target, File.ReadAllText(Path.Combine(kit, "VERSION")).Trim(), desktop);
             File.Move(temp, dest); // Same-volume, no overwrite. Never edit an existing product.
             return dest;
@@ -109,7 +110,7 @@ internal sealed partial class Packager
         pcButton.Text = modScanning ? "正在扫描…" : scanFailure.Length > 0 ? "PC Mod · 检查" :
             "PC Mod  " + picked.Count + "/" + localRows.Length;
         pcButton.Enabled = !worker.IsBusy && !modScanning && frameworkState != null && damaged.Length == 0;
-        tips.SetToolTip(pcButton, "选择 Steam 游戏目录 Mods 中的模组，查看兼容性与配置");
+        tips.SetToolTip(pcButton, "选择游戏目录 Mods 中的 ZIP 或文件夹，查看兼容性与配置");
     }
 
     private async void ScanMods(bool changedFolder)
@@ -195,7 +196,7 @@ internal sealed partial class Packager
                     list.Items.Add(item);
                 }
                 detail.Text = scanFailure.Length > 0 ? scanFailure : localRows.Length == 0 ?
-                    "未发现已安装的 Mod。请把解压后的 Mod 放到游戏目录的 Mods 文件夹，再点重新扫描。" :
+                    "请将 Mod 的 ZIP 或解压文件夹放进游戏目录的 Mods 文件夹，再点重新扫描。" :
                     "点选一行可查看路径和检查原因。";
                 list.EndUpdate();
                 rendering = false;
@@ -226,7 +227,12 @@ internal sealed partial class Packager
             search.TextChanged += (s, e) => render();
             render();
             var result = dialog.ShowDialog(this);
-            if (result == DialogResult.Retry) ScanMods(false);
+            if (result == DialogResult.Retry)
+            {
+                picked = chosen;
+                ResetResult();
+                ScanMods(false);
+            }
             if (result == DialogResult.OK) { picked = chosen; ResetResult(); }
         }
     }

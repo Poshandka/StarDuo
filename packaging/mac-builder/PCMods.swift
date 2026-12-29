@@ -67,7 +67,7 @@ struct PCModPicker: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if visible.isEmpty {
                         Text(!problem.isEmpty ? problem : rows.isEmpty ?
-                             "未找到已安装的 Mod。把解压的 Mod 放进游戏的 Mods 文件夹，再点重新扫描。" : "没有匹配项。")
+                             "未找到已安装的 Mod。把 ZIP 或解压的 Mod 文件夹放进游戏的 Mods 目录，再点重新扫描。" : "没有匹配项。")
                             .padding().fixedSize(horizontal: false, vertical: true)
                     }
                     ForEach(visible, id: \.key) { row in

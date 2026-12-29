@@ -4,8 +4,10 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
+import shutil
+import zlib
 import stat
 import struct
 import sys
@@ -29,6 +31,19 @@ TOKENS = re.compile(r'"(?:[^"\\]|\\.)*"|//[^\r\n]*|/\*.*?\*/', re.S)
 COMMAS = re.compile(r'"(?:[^"\\]|\\.)*"|,(?=\s*[}\]])')
 
 
+def local_path(path):
+    """Windows embedded Python may lack a longPathAware manifest."""
+    path = Path(path)
+    if os.name != 'nt':
+        return path
+    name = os.path.abspath(path)
+    if name.startswith(('\\\\?\\', '\\\\.\\')):
+        return Path(name)
+    if name.startswith('\\\\'):
+        return Path('\\\\?\\UNC\\' + name[2:])
+    return Path('\\\\?\\' + name)
+
+
 def check_path(path, folder=False):
     info = path.lstat()
     if getattr(info, 'st_file_attributes', 0) & 0x400 or not (
@@ -38,7 +53,7 @@ def check_path(path, folder=False):
 
 
 def read_manifest(path):
-    if check_path(path).st_size > 1048576:
+    if file_size(path) > 1048576:
         raise ValueError('manifest.json 超过 1 MiB')
     raw = path.read_bytes()
     text = TOKENS.sub(lambda m: m[0] if m[0][0] == '"' else ' ', raw.decode('utf-8-sig'))
@@ -98,7 +113,7 @@ def children(folder):
                    p.name.lower() not in IGNORE), key=lambda p: p.name.casefold())
 
 
-def discover(folder, depth=0):
+def discover(folder, depth=0, archives=None):
     try:
         if depth > 40:
             raise ValueError('目录嵌套过深')
@@ -111,9 +126,79 @@ def discover(folder, depth=0):
             return
         for path in paths:
             if path.is_symlink() or path.is_dir() or getattr(path.lstat(), 'st_file_attributes', 0) & 0x400:
-                yield from discover(path, depth + 1)
+                yield from discover(path, depth + 1, archives)
+            elif archives is not None and path.suffix.lower() == '.zip':
+                archives.append(path)
     except (OSError, ValueError) as exc:
         yield folder, None, str(exc)
+
+
+def omitted(name, ftm):
+    # FTM stores per-save JSON and content-pack save blobs under data/.
+    return (name.lower().endswith(('_savedata.save', '.log', '.dmp')) or
+            ftm and re.fullmatch(r'data/[^/]+_[0-9]+\.json', name, re.I))
+
+
+class ZipMember:
+    """A view valid only inside the open source zip. Never extract or execute PC files."""
+    def __init__(self, archive, info):
+        self.archive, self.info = archive, info
+
+    def open(self, mode):
+        return self.archive.open(self.info)
+
+    def read_bytes(self):
+        return self.archive.read(self.info)
+
+
+def file_size(path):
+    return path.info.file_size if isinstance(path, ZipMember) else check_path(path).st_size
+
+
+def zip_packages(archive):
+    # Work in the archive namespace, even on Windows. Split packs at manifest roots.
+    members, roots, seen, directories = [], {}, {}, set()
+    size = 0
+    if len(archive.filelist) > 60000:
+        raise ValueError('ZIP 条目过多，请拆分后重试')
+    for info in archive.filelist:
+        name = unicodedata.normalize('NFC', info.orig_filename.replace('\\', '/'))
+        parts = name.removesuffix('/').split('/')
+        kind = stat.S_IFMT(info.external_attr >> 16)
+        if (len(parts) > 65 or any(not t or t.endswith(('.', ' ')) for t in parts)
+                or ':' in name or any(ord(c) < 32 for c in name)
+                or kind not in (0, stat.S_IFDIR, stat.S_IFREG) or info.external_attr & 0x400):
+            raise ValueError('ZIP 含不安全路径、链接或特殊文件')
+        if info.flag_bits & 1:
+            raise ValueError('请先解密 ZIP')
+        if any(t.startswith('.') or t.casefold() in IGNORE for t in parts):
+            continue
+        key = name.casefold().rstrip('/')
+        if key in seen or key in directories and not name.endswith('/'):
+            raise ValueError('ZIP 内有重名文件或大小写冲突')
+        seen[key] = name.endswith('/')
+        for parent in PurePosixPath(key).parents:
+            if seen.get(str(parent)) is False:
+                raise ValueError('ZIP 内的文件和目录冲突')
+            directories.add(str(parent))
+        if name.endswith('/'):
+            continue
+        size += info.file_size
+        if info.file_size > 128 * 1024**2 or size > 2 * 1024**3:
+            raise ValueError('超过单文件 128 MiB 或单包 2 GiB 限制')
+        if parts[-1].casefold() == 'manifest.json':
+            roots[tuple(parts[:-1])] = {}
+        members.append((parts, ZipMember(archive, info)))
+    if not roots:
+        raise ValueError('ZIP 内没有 manifest.json，请使用原始 SMAPI Mod 包')
+    for parts, member in members:
+        parents = [i for i in range(len(parts)) if tuple(parts[:i]) in roots]
+        if len(parents) > 1:
+            raise ValueError('嵌套了另一份清单，请拆分 Mod 目录')
+        if parents:
+            i = parents[0]
+            roots[tuple(parts[:i])]['/'.join(parts[i:])] = member
+    return {'/'.join(prefix): files for prefix, files in roots.items()}
 
 
 def payload(folder, *, ftm=False):
@@ -135,12 +220,7 @@ def payload(folder, *, ftm=False):
                 todo.append(file)
                 continue
             info = check_path(file)
-            # FTM writes save-specific JSON next to data/default.json, and
-            # also writes save blobs in *content packs* under their data/.
-            if name.lower().endswith('_savedata.save') or (
-                    ftm and re.fullmatch(r'data/[^/]+_[0-9]+\.json', name, re.I)):
-                continue
-            if file.suffix.lower() in {'.log', '.dmp'}:
+            if omitted(name, ftm):
                 continue
             if file.name.lower() == 'manifest.json' and parent != folder:
                 raise ValueError('嵌套了另一份清单，请拆分 Mod 目录')
@@ -164,7 +244,7 @@ def legacy_kit():
 def missing_rsv_audio(files):
     paths = {k.casefold(): v for k, v in files.items()}
     table = paths.get('data/music.json')
-    if not table or table.stat().st_size > 256 * 1024:
+    if not table or file_size(table) > 256 * 1024:
         return 0
     data, _ = read_manifest(table)
     missing = set()
@@ -183,7 +263,7 @@ def missing_rsv_audio(files):
     return len(missing)
 
 
-def inspect_mod(row, path, mobile):
+def inspect_mod(row, path, mobile, members=None):
     m, digest = read_manifest(path)
     for field in ('name', 'version', 'uniqueid'):
         if not isinstance(m.get(field), str) or not m[field].strip():
@@ -211,12 +291,22 @@ def inspect_mod(row, path, mobile):
         raise ValueError('EntryDll 应为文件名')
     entry = dll.replace('\\', '/') if dll else None
     files = {}
-    for file, name in payload(path.parent, ftm=uid.lower() == 'esca.farmtypemanager'):
+    ftm = uid.lower() == 'esca.farmtypemanager'
+    source = payload(path.parent, ftm=ftm) if members is None else (
+        (file, name) for name, file in members.items() if not omitted(name, ftm))
+    for file, name in source:
         if len(files) >= 30000:
             raise ValueError('单个 Mod 超过 30,000 个文件')
         files[name] = file
     row['config'] = any(n.lower() == 'config.json' for n in files)
     if entry:
+        # A Windows install can have EntryDll and the actual filename in different
+        # cases. Only rename a unique match in the private copy sent to the device.
+        if entry not in files and all(ID.fullmatch(part) for part in entry.split('/')):
+            found = [n for n in files if n.casefold() == entry.casefold()]
+            if len(found) == 1:
+                row['entryCase'] = [found[0], entry]
+                files[entry] = files.pop(found[0])
         if entry not in files or not entry.lower().endswith('.dll'):
             raise ValueError('入口丢失或大小写不符：' + entry)
         if not managed_dll(files[entry]):
@@ -243,33 +333,56 @@ def inspect_mod(row, path, mobile):
 
 
 def scan(root, target, frameworks):
-    root = Path(root)
+    root = local_path(root)
     try:
         root.lstat()
     except FileNotFoundError:
         return []
     pins = {FRAMEWORKS[k][0].lower(): FRAMEWORKS[k] for k in frameworks.split(',') if k and k != 'none'}
     by_id, rows = {}, []
-    for folder, manifest, error in discover(root):
-        row = dict(name=folder.name, path=folder.relative_to(root).as_posix(), version='', id='',
+    archives = []
+
+    def inspect(folder, manifest, error, prefix='', members=None):
+        relative = folder.relative_to(root).as_posix()
+        row = dict(name=folder.name, path=relative, version='', id='',
                    note='', config=False, key='', blocked=True, needs=[], _deps=[])
+        if members is not None:
+            row.update(archive=relative, prefix=prefix, path=relative + '/' + prefix)
         rows.append(row)
         try:
             if error or folder == root:
                 raise ValueError(error or '不要将清单直接放在 Mods 根目录')
-            inspect_mod(row, manifest, target == 'ipa')
+            inspect_mod(row, manifest, target == 'ipa', members)
+            if members is not None:
+                row['note'] = 'ZIP · ' + row['note']
             row['blocked'] = False
-        except (OSError, ValueError, RecursionError, OverflowError, TypeError) as exc:
+        except (OSError, ValueError, RecursionError, OverflowError, TypeError, RuntimeError,
+                zipfile.BadZipFile, EOFError, zlib.error) as exc:
             row['note'] = str(exc)
         if row['id']:
             key = row['id'].lower()
-            if key in by_id:
+            if key in by_id and members is not None and 'archive' not in by_id[key]:
+                row.update(blocked=True, note='已安装同 ID 文件夹，优先使用解压版及其配置')
+            elif key in by_id:
                 for item in (by_id[key], row):
                     item.update(blocked=True, note='UniqueID 重复，请仅保留一个版本')
             else:
                 by_id[key] = row
             if key in pins:
                 row.update(blocked=True, note='已选内置前置。要保留电脑配置，请先取消对应的内置勾选')
+
+    for folder, manifest, error in discover(root, archives=archives):
+        inspect(folder, manifest, error)
+    for file in archives:
+        try:
+            check_path(file)
+            with zipfile.ZipFile(file) as archive:
+                for prefix, members in zip_packages(archive).items():
+                    manifest = next(v for k, v in members.items() if k.lower() == 'manifest.json')
+                    inspect(file, manifest, '', prefix, members)
+        except (OSError, ValueError, RuntimeError, zipfile.BadZipFile, EOFError, zlib.error) as exc:
+            inspect(file, None, '无法读取 ZIP，请检查或重新下载 · ' + str(exc))
+    for row in rows:
         if not row['key'] or row['blocked']:
             row['key'] = '!' + row['path']
 
@@ -360,6 +473,7 @@ def stage(root, target, frameworks, selection, out):
         raise ValueError('无效的 Mod 选择')
     if not selection:
         return
+    root, out = local_path(root), local_path(out)
     rows = {r['key']: r for r in scan(root, target, frameworks)}
     chosen = set(selection)
     if any(k not in rows or rows[k]['blocked'] for k in chosen):
@@ -369,30 +483,70 @@ def stage(root, target, frameworks, selection, out):
         if not chosen.issuperset(r['needs']):
             raise ValueError(r['name'] + ' 缺少选中的前置，请重新勾选')
     out.mkdir(exist_ok=True)
-    for key in sorted(chosen):
-        r = rows[key]
-        folder = root / r['path']
+
+    def selected_files():
+        # Many packs share one download. Open that file only once during staging.
+        grouped = {}
+        for key in sorted(chosen):
+            row = rows[key]
+            ftm = row['id'].lower() == 'esca.farmtypemanager'
+            if 'archive' not in row:
+                yield row, payload(root / row['path'], ftm=ftm)
+            else:
+                grouped.setdefault(row['archive'], []).append((row, ftm))
+        for relative, packages in grouped.items():
+            path = root / relative
+            check_path(path)
+            with zipfile.ZipFile(path) as archive:
+                contents = zip_packages(archive)
+                for row, ftm in packages:
+                    files = contents.get(row['prefix'])
+                    if not files:
+                        raise ValueError('ZIP 已变化，请重新扫描')
+                    yield row, ((file, name) for name, file in files.items() if not omitted(name, ftm))
+
+    for r, members in selected_files():
         # Keep each mod in its own archive. Existing 2.3.3+ installers import
         # only absent IDs, preserving the phone's catalog, configs and saves.
         archive = out / (r['id'] + '.zip')
         with zipfile.ZipFile(archive, 'x', zipfile.ZIP_DEFLATED, compresslevel=3, strict_timestamps=False) as z:
-            for path, rel in payload(folder, ftm=r['id'].lower() == 'esca.farmtypemanager'):
-                z.write(path, r['id'] + '/' + rel)
+            for path, rel in members:
+                if 'entryCase' in r and rel == r['entryCase'][0]:
+                    rel = r['entryCase'][1]
+                name = r['id'] + '/' + rel
+                if isinstance(path, ZipMember):
+                    with path.open('rb') as src, z.open(name, 'w') as dest:
+                        shutil.copyfileobj(src, dest, 256 * 1024)
+                else:
+                    z.write(path, name)
             if len(z.filelist) > 30000 or sum(i.file_size for i in z.filelist) > 2 * 1024**3:
                 raise ValueError('Mod 太大，请重新扫描')
         # On Windows the writer retains native separators in ZipInfo.orig_filename.
         # Reopen the finished directory to verify the same paths the phone sees.
         with zipfile.ZipFile(archive) as z:
             manifests = [i for i in z.filelist if i.filename.rsplit('/', 1)[-1].lower() == 'manifest.json']
-            if len(manifests) != 1 or hashlib.sha256(z.read(manifests[0])).hexdigest() != key:
+            if len(manifests) != 1 or hashlib.sha256(z.read(manifests[0])).hexdigest() != r['key']:
                 raise ValueError('清单已变化，请重新扫描')
 
 
-def attach(archive, target, staged):
+def attach(archive, target, staged, selection=None):
     """Append to a new *private* product before exclusive publication."""
+    archive, staged = local_path(archive), local_path(staged)
     files = sorted(staged.glob('*.zip'))
     if not files:
         raise ValueError('没有可写入的 Mod')
+    if selection is not None:
+        actual = []
+        for file in files:
+            check_path(file)
+            with zipfile.ZipFile(file) as mod:
+                manifests = [n for n in mod.namelist() if n.casefold() == (file.stem + '/manifest.json').casefold()]
+                if len(manifests) != 1:
+                    raise ValueError('随包 Mod 清单不完整，已停止生成')
+                raw = mod.read(manifests[0])
+                actual.append(hashlib.sha256(raw).hexdigest())
+        if not isinstance(selection, list) or sorted(actual) != sorted(selection):
+            raise ValueError('待写入的 Mod 与勾选项不符，请重新扫描')
     with zipfile.ZipFile(archive, 'a') as z:
         names = {n.casefold() for n in z.namelist()}
         bases = [n[:-len('Info.plist')] for n in z.namelist() if re.fullmatch(r'Payload/[^/]+\.app/Info\.plist', n)]
@@ -419,8 +573,9 @@ if __name__ == '__main__':
         elif action == 'stage':
             stage(Path(path), platform, keys, json.load(sys.stdin), Path(extra[0]))
         elif action == 'attach':
-            attach(Path(path), platform, Path(extra[0]))
+            selection = json.load(sys.stdin) if extra[1:] == ['--verify-selected'] else None
+            attach(Path(path), platform, Path(extra[0]), selection)
         else:
             raise ValueError('无法识别的任务')
-    except (ValueError, OSError, KeyError, RuntimeError, zipfile.BadZipFile) as error:
+    except (ValueError, OSError, KeyError, RuntimeError, zipfile.BadZipFile, EOFError, zlib.error) as error:
         sys.exit('Mod 检查未通过：' + str(error))
