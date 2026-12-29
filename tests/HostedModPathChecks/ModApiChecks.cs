@@ -38,6 +38,10 @@ internal static class ModApiChecks
                 check(Hooks()==0,"suite version guard");
                 HostedHarmonyCompatibility.Prepare(suite,"Annosz.UiInfoSuite2","2.3.7");
                 check(Hooks()==1,"one shared label hook");
+                var guard=body.Last(i=>i.Offset<body.Single(c=>c.Operand is MethodReference
+                    { Name:"OptionsTabTooltip" }).Offset && i.OpCode.FlowControl==FlowControl.Cond_Branch);
+                check(guard.OpCode==OpCodes.Brfalse && guard.Operand is Instruction destination && destination.Offset>guard.Offset+127,
+                    "hover skip still branches forward past the tooltip");
             }
         }
         finally { AppContext.SetData("StarDuo.ModTabLabel",null); }

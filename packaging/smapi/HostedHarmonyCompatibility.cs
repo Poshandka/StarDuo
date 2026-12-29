@@ -4,6 +4,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
+using Mono.Cecil.Rocks;
 
 namespace StardewModdingAPI.Framework.ModLoading;
 
@@ -73,8 +74,13 @@ internal static class HostedHarmonyCompatibility
                 var call = rendered.Body.Instructions.FirstOrDefault(i => i.OpCode == OpCodes.Call &&
                     i.Operand is MethodReference { FullName: "System.String UIInfoSuite2.I18n::OptionsTabTooltip()" });
                 if (call != null && call.Next?.Operand is FieldReference { Name: "smallFont" })
+                {
+                    // The short hover branch in 2.3.7 spans 124 bytes before the five-byte call.
+                    rendered.Body.SimplifyMacros();
                     rendered.Body.GetILProcessor().InsertAfter(call, Instruction.Create(OpCodes.Call,
                         module.ImportReference(typeof(HostedModTab).GetMethod(nameof(HostedModTab.Label))!)));
+                    rendered.Body.OptimizeMacros();
+                }
             }
         }
         if (modId == "PeacefulEnd.AlternativeTextures" && version == "8.1.1"
