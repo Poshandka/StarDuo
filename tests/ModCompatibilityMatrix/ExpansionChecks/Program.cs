@@ -35,6 +35,16 @@ ModuleDefinition RoundTrip(string file, string id, string version, Func<string, 
 void CheckTexturePatch(string file, string release)
 {
     using var textures = RoundTrip(file, "PeacefulEnd.AlternativeTextures", release, ExpansionCompatibility.PrepareTextures);
+    if (textures.Mvid == new Guid("67fe10c8-89f0-4f1c-acd9-ad97a427f522"))
+    {
+        var split = textures.GetType("AlternativeTextures.AlternativeTextures").Methods
+            .Single(m => m.Name == "SplitVerticalTexturesToModel");
+        var calls = split.Body.Instructions.Select(i => i.Operand).OfType<MethodReference>().ToArray();
+        int redirected = AppContext.GetData("StarDuo.AtSlice") == null ? 0 : 1;
+        Check(calls.Count(m => m.Name == "ReadSlice" && m.DeclaringType.Name == "HostedTextureText") == redirected &&
+              calls.Count(m => m.Name == "GetData" && m.DeclaringType.Name == "Texture2D") == 1 - redirected,
+              "Only redirect the verified Color[] split when both host callbacks are present");
+    }
     var apply = textures.GetType("AlternativeTextures.Framework.Patches.StandardObjects.ResourceClumpPatch")
         .Methods.Single(m => m.Name == "Apply");
     Check(apply.Body.Instructions.Count(i => i.OpCode == OpCodes.Ldtoken &&
@@ -90,9 +100,6 @@ void CheckTexturePatch(string file, string release)
     Console.WriteLine("PASS Alternative Textures " + release + " reverse patch slots and mobile bindings");
 }
 
-CheckTexturePatch(args[2], "8.1.1");
-if (args.Length == 5) CheckTexturePatch(args[4], "8.0.0");
-
 // The macOS Steam distribution marks these managed libraries as x64. On
 // Apple silicon CoreCLR rejects the PE before the model checks can run.
 // Use an in-memory copy, keep the same assembly identity and MVID,
@@ -118,6 +125,10 @@ if (OperatingSystem.IsMacOS() && System.Runtime.InteropServices.RuntimeInformati
             System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath(Path.Combine(args[0], name)));
     }
 }
+CheckTexturePatch(args[2], "8.1.1");
+if (args.Length == 5) CheckTexturePatch(args[4], "8.0.0");
+
+SliceChecks.Run(args[2], CheckTexturePatch, Check);
 AudioChecks.Run(Check);
 ExpansionTextChecks.Run(Check);
 RidgePanoramaChecks.Run(Check);

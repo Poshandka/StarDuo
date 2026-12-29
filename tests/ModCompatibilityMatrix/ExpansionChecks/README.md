@@ -12,7 +12,9 @@ dotnet build tests/ModCompatibilityMatrix/ExpansionChecks -c Release --artifacts
 dotnet "$WORK/bin/ExpansionChecks/release/ExpansionChecks.dll" "$GAME" "$SMAPI" "$AT_DLL" "$RSV_DLL" ${AT800_DLL:+"$AT800_DLL"}
 ```
 
-检查错误 ID、版本、MVID、重复改写、ResourceClump 的参数类型、任务资源路径和头像配置读取。游戏内回归另用独立存档执行以下步骤。
+检查错误 ID、版本、MVID、重复改写、ResourceClump 的参数类型、任务资源路径和头像配置读取。319 起还检查 8.1.1 竖向切片的读图调用。宿主同时提供上传和复制接口时只改写目标调用一次，缺少接口时保留原读图。像素内容与回退另用 HostedModPathChecks 覆盖。
+
+游戏内回归另用独立存档执行以下步骤。
 
 1. 启用换肤框架和含熔炉的贴图包。用油漆桶点熔炉，检查初始键盘隐藏、点击搜索可输入，换肤后检查实际贴图。用画笔长按复制再点按应用，验证喷漆罐长按和目录点按能打开选择界面。
 2. 保留换肤包，同开 SVE 与 RSV 及其前置。在独立农场满足 Sophia 初遇条件，进蓝月葡萄园并看完对话。进里奇赛德村看完 Lenny 欢迎剧情，检查角色、地图与任务板。有任务时通过接受按钮接单。
