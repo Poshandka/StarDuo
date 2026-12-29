@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../PcCoreHost/SharedSaveFolder.cs" Link="SharedSaveFolder.cs" />
     <ProjectReference Include="../../StarDuo.ModLibrary/StarDuo.ModLibrary.csproj" />
   </ItemGroup>
 </Project>

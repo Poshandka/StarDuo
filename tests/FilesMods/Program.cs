@@ -82,5 +82,6 @@ try
     Directory.Move(symlink,Path.Combine(path,"outside"));
     Directory.CreateSymbolicLink(symlink,linkDir);
     Check(Open().ApplyBeforeGameStart(null).Count(x=>x.Reason=="Files")==3 && !Directory.EnumerateFiles(linkDir).Any(),"no symlink adoption");
+    SaveUpgrade.Check(path, Check);
 }
 finally { dir.Delete(true); }
