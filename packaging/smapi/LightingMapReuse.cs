@@ -344,9 +344,41 @@ public static class LightingMapReuse
         finally { body.OptimizeMacros(); }
     }
 
+    // Only accelerate the pure comparison. Preserve the original call site,
+    // alternate-language lookup, and the mod's own glow/slot construction.
+    private static void BindArtMatch(ModuleDefinition module, Type native)
+    {
+        if (module.Mvid != StarDuo.Compatibility.LightingModules.Dynamic ||
+            Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_ART_MATCH") == "1" ||
+            native.GetMethod("MatchCatalogArt") is not { IsStatic: true } helper ||
+            helper.ReturnType != typeof(int)) return;
+        var method = module.GetType(Ns + "NightEmission")?.Methods.FirstOrDefault(m =>
+            m.Name == "MatchesArt" && m.HasBody && m.IsStatic && !m.HasGenericParameters &&
+            m.ReturnType.MetadataType == MetadataType.Boolean && !m.Body.HasExceptionHandlers &&
+            m.Parameters.Count == 4 && m.Parameters.Select(p => p.ParameterType.FullName)
+                .SequenceEqual(helper.GetParameters().Select(p => p.ParameterType.FullName)));
+        if (method == null) return;
+        var body = method.Body;
+        var code = body.Instructions;
+        if (code.Count == 0 || code.Any(i => i.Operand is MethodReference { Name: "MatchCatalogArt" }) ||
+            code.Count(i => i.Operand is MethodReference { Name: "Luma255" }) != 2 ||
+            !code.Any(i => i.Operand is MethodReference { Name: "PopCount" })) return;
+        var il = body.GetILProcessor();
+        var original = code[0];
+        var fallback = il.Create(OpCodes.Pop);
+        foreach (var p in method.Parameters) il.InsertBefore(original, il.Create(OpCodes.Ldarg, p));
+        il.InsertBefore(original, il.Create(OpCodes.Call, module.ImportReference(helper)));
+        il.InsertBefore(original, il.Create(OpCodes.Dup));
+        il.InsertBefore(original, il.Create(OpCodes.Ldc_I4_0));
+        il.InsertBefore(original, il.Create(OpCodes.Blt_S, fallback));
+        il.InsertBefore(original, il.Create(OpCodes.Ret));
+        il.InsertBefore(original, fallback);
+    }
+
     internal static void BindSheetReads(ModuleDefinition module, Type native, bool radiance = false)
     {
         if (native.GetMethod("ReadLightingSheet") is not { IsStatic: true } read) return;
+        if (!radiance) BindArtMatch(module, native);
         if (!radiance && native.GetMethod("ReadCatalogTile") is { IsStatic: true } tile)
             BindCatalog(module, module.ImportReference(tile));
         var target = module.ImportReference(read);

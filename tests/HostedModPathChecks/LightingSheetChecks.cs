@@ -4,7 +4,13 @@ using Microsoft.Xna.Framework.Graphics;
 
 namespace Microsoft.Xna.Framework
 {
-    public record struct Color(int Value);
+    public record struct Color(int Value)
+    {
+        public byte R => (byte)Value;
+        public byte G => (byte)(Value >> 8);
+        public byte B => (byte)(Value >> 16);
+        public byte A => (byte)(Value >> 24);
+    }
 }
 
 namespace Microsoft.Xna.Framework.Graphics
@@ -39,6 +45,41 @@ namespace Microsoft.Xna.Framework.Graphics
 internal static class LightingSheetChecks
 {
     private sealed class RenderTarget : Texture2D { }
+
+    private static void ArtMatch(Action<bool, string> check)
+    {
+        int w = 39;
+        var area = new Rectangle(4, 3, 16, 16);
+        var data = new Color[w * 26];
+        int Match(params ushort[][] patterns) => HostedDynamicShader.MatchCatalogArt(data, w, area, patterns);
+        check(Match(new ushort[16]) == 1 && Match() == 0, "transparent art and no masks");
+        check(Match(new ushort[15]) < 0 && HostedDynamicShader.MatchCatalogArt(data, w,
+            new Rectangle(24, 0, 16, 16), []) < 0, "unsupported match inputs fall back");
+
+        var random = new Random(132);
+        for (int trial = 0; trial < 96; trial++)
+        {
+            var values = new List<(float luma, int x, int y)>();
+            for (int y = 0; y < 16; y++)
+                for (int x = 0; x < 16; x++)
+                {
+                    int alpha = trial % 3 == 0 ? 128 : random.Next(127, 130);
+                    var color = new Color((alpha << 24) | random.Next(trial % 2 == 0 ? 3 : 1 << 24));
+                    data[(y + area.Y) * w + x + area.X] = color;
+                    if (alpha >= 128)
+                        values.Add((.2126f * color.R + .7152f * color.G + .0722f * color.B, x, y));
+                }
+            var median = values.OrderBy(p => p.luma).ElementAt((values.Count - 1) / 2).luma;
+            var mask = new ushort[16];
+            foreach (var pixel in values.Where(p => p.luma > median))
+                mask[pixel.y] |= (ushort)(1 << pixel.x);
+            var changed = mask.ToArray();
+            for (int n = 0; n < 24; n++) changed[n % 16] ^= (ushort)(1 << (n / 16));
+            check(Match(changed) == 1, "art accepts exactly 24 differing bits");
+            changed[13] ^= 0x4000;
+            check(Match(changed) == 0 && Match(changed, mask) == 1, "25 bits rejected, later pattern accepted");
+        }
+    }
 
     private static void Catalog(Action<bool, string> check)
     {
@@ -106,6 +147,7 @@ internal static class LightingSheetChecks
         }
         var output = new Color[2];
         void Read(Texture2D texture) => HostedDynamicShader.ReadLightingSheet(texture, output);
+        ArtMatch(check);
         Catalog(check);
         var sheet = new Texture2D();
         Read(sheet);

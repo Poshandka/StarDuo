@@ -62,6 +62,61 @@ namespace Microsoft.Xna.Framework.Graphics
         private static readonly bool LegacyArt =
             Environment.GetEnvironmentVariable("STARDUO_FULL_LIGHTING_CATALOG") == "1";
 
+        // This runs once per catalogue comparison, including the English-art
+        // fallback. Keep both temporary arrays on the stack. Never cache a
+        // decision across a sheet edit. -1 dispatches to the original method.
+        public static int MatchCatalogArt(Color[] pixels, int stride, Rectangle tile, ushort[][] patterns)
+        {
+            if (pixels == null || patterns == null || tile.Width != 16 || tile.Height != 16 ||
+                stride < 16 || tile.X < 0 || tile.X > stride - 16 ||
+                tile.Y < 0 || tile.Y > pixels.Length / stride - 16)
+                return -1;
+
+            Span<float> light = stackalloc float[256];
+            Span<float> sorted = stackalloc float[256];
+            int count = 0;
+            for (int y = 0; y < 16; y++)
+            {
+                int row = (tile.Y + y) * stride + tile.X;
+                for (int x = 0; x < 16; x++)
+                {
+                    Color c = pixels[row + x];
+                    float value = -1f;
+                    if (c.A >= 128)
+                    {
+                        value = .2126f * c.R + .7152f * c.G + .0722f * c.B;
+                        sorted[count++] = value;
+                    }
+                    light[y * 16 + x] = value;
+                }
+            }
+
+            // Lower median, strict greater-than, and bit zero on the left.
+            // A fully transparent tile still takes part with an all-zero mask.
+            sorted.Slice(0, count).Sort();
+            float median = count == 0 ? 0f : sorted[(count - 1) / 2];
+            Span<ushort> rows = stackalloc ushort[16];
+            for (int y = 0; y < 16; y++)
+            {
+                int bits = 0;
+                for (int x = 0; x < 16; x++)
+                    if (light[y * 16 + x] > median) bits |= 1 << x;
+                rows[y] = (ushort)bits;
+            }
+            foreach (var pattern in patterns)
+            {
+                if (pattern == null || pattern.Length < 16) return -1;
+                int distance = 0;
+                for (int y = 0; y < 16; y++)
+                {
+                    distance += System.Numerics.BitOperations.PopCount((uint)(rows[y] ^ pattern[y]));
+                    if (distance > 24) break;
+                }
+                if (distance <= 24) return 1;
+            }
+            return 0;
+        }
+
         // 'visit' is the original per-build dictionary shared with PairGlow.
         // The original match, English fallback and glow calculations are
         // untouched. English artwork keeps its original coordinates.

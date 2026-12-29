@@ -161,6 +161,7 @@ internal static class LightingMapChecks
             calls.Count(m => m.Name == "stardewRefreshAssets") == 1 &&
             Invokes("ClearSessionState", "Invalidate") && Invokes("SetRoofsEnabled", "Invalidate"),
             "only soft asset invalidation may recheck expansion plans");
+        check(calls.Count(m => m.Name == "MatchCatalogArt") == 1, "one guarded comparator in verified binary");
         check(calls.Count(m => m.Name == "ReadLightingSheet") == 5, "only full atlas reads");
         check(calls.Count(m => m.Name == "ReadCatalogTile") == 1 &&
             calls.Count(m => m.Name.StartsWith("<Build>g__PixelsOf|", StringComparison.Ordinal)) == 1,
