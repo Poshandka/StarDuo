@@ -32,6 +32,7 @@
     <Compile Include="../../packaging/monogame/HostedDepthCapture.cs" Link="HostedDepthCapture.cs" />
     <Compile Include="../../packaging/monogame/HostedTileRows.cs" Link="HostedTileRows.cs" />
     <Compile Include="../../packaging/monogame/HostedSheetPixels.cs" Link="HostedSheetPixels.cs" />
+    <Compile Include="../../packaging/monogame/HostedTextureSlices.cs" Link="HostedTextureSlices.cs" />
     <Compile Include="../../packaging/monogame/HostedFarmUploads.cs" Link="HostedFarmUploads.cs" />
     <Compile Include="../../StarDuo.ModLibrary/LightingModules.cs" Link="LightingModules.cs" />
     <Compile Include="../../packaging/smapi/HostedDesktopApi.cs" Link="HostedDesktopApi.cs" />

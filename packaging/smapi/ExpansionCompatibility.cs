@@ -1,5 +1,7 @@
 using System;
 using System.Linq;
+using Microsoft.Xna.Framework;
+using Microsoft.Xna.Framework.Graphics;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 
@@ -75,7 +77,31 @@ internal static class ExpansionCompatibility
                          i.Operand is string value && HostedTextureText.ChineseSprayLabel(value) != value).ToArray())
                 il.InsertAfter(text, il.Create(OpCodes.Call, label));
         }
+        if (module.Mvid == new Guid("67fe10c8-89f0-4f1c-acd9-ad97a427f522"))
+            PrepareSlices(module);
         return true;
+    }
+
+    private static void PrepareSlices(ModuleDefinition module)
+    {
+        if (AppContext.GetData("StarDuo.AtUpload") is not Action<Texture2D, Color[]> uploaded
+            || AppContext.GetData("StarDuo.AtSlice") is not Func<Texture2D, Rectangle, Color[], bool> copy) return;
+        var split = module.GetType("AlternativeTextures.AlternativeTextures")?.Methods
+            .SingleOrDefault(m => m.Name == "SplitVerticalTexturesToModel" && m.HasBody);
+        if (split == null) return;
+        var reads = split.Body.Instructions.Where(i => i.OpCode == OpCodes.Callvirt &&
+            i.Operand is GenericInstanceMethod { Name: "GetData", DeclaringType.FullName: "Microsoft.Xna.Framework.Graphics.Texture2D",
+                HasThis: true, ReturnType.FullName: "System.Void" } read &&
+            read.GenericArguments.Count == 1 && read.GenericArguments[0].FullName == "Microsoft.Xna.Framework.Color" &&
+            read.Parameters.Select(p => p.ParameterType.FullName).SequenceEqual(new[] {
+                "System.Int32", "System.Nullable`1<Microsoft.Xna.Framework.Rectangle>", "!!0[]", "System.Int32", "System.Int32"
+            })).ToArray();
+        if (reads.Length != 1) return;
+        var bridge = module.ImportReference(typeof(HostedTextureText).GetMethod(nameof(HostedTextureText.ReadSlice))!);
+        reads[0].OpCode = OpCodes.Call;
+        reads[0].Operand = bridge;
+        HostedTextureText.Copy = copy;
+        HostedTextureText.Uploaded = uploaded;
     }
 
     internal static bool PrepareRidgeside(string id, string? version, ModuleDefinition module)
@@ -160,6 +186,17 @@ internal static class ExpansionCompatibility
 /// <summary>Called from the verified texture picker without caching the user's language.</summary>
 public static class HostedTextureText
 {
+    internal static Action<Texture2D, Color[]>? Uploaded;
+    internal static Func<Texture2D, Rectangle, Color[], bool>? Copy;
+
+    /// <summary>Keep the exact original call for cache misses, reloads and non-startup work.</summary>
+    public static void ReadSlice(Texture2D source, int level, Rectangle? rect, Color[] destination, int start, int count)
+    {
+        if (level == 0 && start == 0 && rect is { } area && destination != null && count == destination.Length
+            && Copy?.Invoke(source, area, destination) == true) return;
+        source.GetData(level, rect, destination!, start, count);
+    }
+
     /// <summary>Keep the original hover prompt outside the Chinese locale.</summary>
     public static string Hint(string original) =>
         StardewValley.LocalizedContentManager.CurrentLanguageCode == StardewValley.LocalizedContentManager.LanguageCode.zh

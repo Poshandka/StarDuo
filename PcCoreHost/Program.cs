@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Foundation;
+using StartSlices = Microsoft.Xna.Framework.Graphics.HostedTextureSlices;
 using Microsoft.Xna.Framework;
 using UIKit;
 using StarDuo.ModManagement;
@@ -16,6 +17,11 @@ using ModLibrary = StarDuo.ModLibrary.ModLibrary;
 // assemblies cannot access private game fields on Mono, even with access-check
 // attributes, so use the managed DynamicMethod generator for real Harmony IL.
 AppContext.SetData("MonoMod.DMDType","dynamicmethod");
+if (Environment.GetEnvironmentVariable("STARDUO_AT_GPU_READS") != "1")
+{
+    AppContext.SetData("StarDuo.AtUpload", (Action<Microsoft.Xna.Framework.Graphics.Texture2D, Color[]>)StartSlices.Uploaded);
+    AppContext.SetData("StarDuo.AtSlice", (Func<Microsoft.Xna.Framework.Graphics.Texture2D, Rectangle, Color[], bool>)StartSlices.TryCopy);
+}
 if (Environment.GetEnvironmentVariable("STARDUO_MAP_EDITS") != "313")
     AppContext.SetData("StarDuo.MapTexture",
         (Func<Microsoft.Xna.Framework.Graphics.Texture2D, IDisposable?>)Microsoft.Xna.Framework.Graphics.HostedFarmUploads.Begin);
@@ -958,7 +964,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
         }
         if (stage == "farm-event") return FarmRefresh.Handler(id);
         return new StartupWorkScope(Maintenance ? null : diagnostics,
-            new LaunchWork(stage, id, startupClock.ElapsedMilliseconds));
+            new LaunchWork(stage, id, startupClock.ElapsedMilliseconds), report);
     }
 
     private sealed class StartupWorkScope : IDisposable
@@ -968,8 +974,14 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
         private readonly ModDiagnostics? diagnostics;
         private readonly LaunchWork work;
 
-        internal StartupWorkScope(ModDiagnostics? diagnostics, LaunchWork work)
+        private readonly StartSlices? slices;
+        private readonly Dictionary<string, object?> report;
+
+        internal StartupWorkScope(ModDiagnostics? diagnostics, LaunchWork work, Dictionary<string, object?> report)
         {
+            this.report = report;
+            if (work is { Stage: "launched", Id: "PeacefulEnd.AlternativeTextures" })
+                slices = StartSlices.Begin();
             this.diagnostics = diagnostics;
             this.work = work;
             Record(null);
@@ -991,8 +1003,17 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
 
         public void Dispose()
         {
+            slices?.Dispose();
             pool.Dispose();
-            Record((long)Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+            long ms = (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            if (slices != null)
+            {
+                report["atSliceCopies"] = slices.Copies;
+                report["atSliceMisses"] = slices.Misses;
+                report["atSlicePixels"] = slices.CopiedPixels;
+                report["atLaunchMs"] = ms;
+            }
+            Record(ms);
         }
     }
 

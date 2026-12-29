@@ -125,7 +125,14 @@ diff --git a/src/SMAPI/Framework/ContentManagers/ModContentManager.cs b/src/SMAP
 index 503fd9845cfab89221eb5e629f07b4b9adb2c2b3..0313dcc15c574af126531bd55ff40d8ca4f03b22 100644
 --- a/src/SMAPI/Framework/ContentManagers/ModContentManager.cs
 +++ b/src/SMAPI/Framework/ContentManagers/ModContentManager.cs
-@@ -228,11 +228,40 @@
+@@ -211,3 +211,5 @@
+             Texture2D texture = new Texture2D(Game1.graphics.GraphicsDevice, raw.Width, raw.Height).SetName(assetName);
+-            texture.SetData(raw.Data);
++            var pixels = raw.Data;
++            texture.SetData(pixels);
++            StardewModdingAPI.Framework.ModLoading.HostedTextureText.Uploaded?.Invoke(texture, pixels);
+             return (T)(object)texture;
+@@ -228,11 +230,40 @@
          SKPMColor[] rawPixels;
          {
              using FileStream stream = File.OpenRead(file.FullName);

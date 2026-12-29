@@ -322,6 +322,7 @@ try
     LightingKernelChecks.Run(Check);
     LightingMapChecks.Run(Check);
     LightingSheetChecks.Run(Check);
+    TextureSliceChecks.Run(Check);
     TileRowChecks.Run(Check);
 }
 finally { home.Delete(recursive: true); }
