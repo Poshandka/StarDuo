@@ -2,6 +2,56 @@ using System;
 
 namespace Microsoft.Xna.Framework
 {
+    // Fixed-step debt after the first expensive draw of a new location.
+    // Preserve every step accepted by Game.Tick. Keep only whole deferred
+    // steps here, so the ordinary per-callback elapsed clamp and fractional
+    // remainder are unchanged. No timer reads on the normal frame path.
+    internal struct HostedWarpCatchUp
+    {
+        private static readonly bool Disabled =
+            Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_WARP_UPDATES") == "1";
+        private static readonly long Budget = System.Diagnostics.Stopwatch.Frequency * 24 / 1000;
+        private int location, slices;
+        private long deferred;
+
+        internal void Reset()
+        {
+            location = HostedFrameMetrics.LocationEpoch;
+            deferred = slices = 0;
+        }
+
+        internal bool Begin(ref TimeSpan accumulated, bool fixedStep, TimeSpan target)
+        {
+            int next = HostedFrameMetrics.LocationEpoch;
+            bool changed = location != next;
+            location = next;
+            if (!changed && deferred == 0) return false;
+            long prior = deferred;
+            deferred = 0;
+            accumulated += TimeSpan.FromTicks(prior);
+            // A new warp or an overloaded device must not keep adding work
+            // to an unbounded queue. Drain in order using the stock loop.
+            if (Disabled || !fixedStep || Math.Abs(target.Ticks - TimeSpan.TicksPerSecond / 60) > 1 ||
+                accumulated.TotalSeconds > 1.25 || (prior != 0 && (changed || slices >= 72)))
+                return false;
+            if (prior == 0)
+            {
+                slices = 0;
+                if (accumulated.Ticks < target.Ticks * 8) return false;
+            }
+            slices++;
+            return true;
+        }
+
+        internal bool Yield(ref TimeSpan remaining, TimeSpan target, int completed, long busyTicks)
+        {
+            if (remaining < target || (completed < 5 && busyTicks < Budget)) return false;
+            deferred = remaining.Ticks / target.Ticks * target.Ticks;
+            remaining -= TimeSpan.FromTicks(deferred);
+            return true;
+        }
+    }
+
     /// <summary>Matches the display cadence to the fixed-step game clock during sustained load.</summary>
     public sealed class HostedFramePacing
     {

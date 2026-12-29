@@ -78,6 +78,7 @@ namespace Microsoft.Xna.Framework
         private static bool scaleSteers, softSteers, warmHold;
         private static int sceneEpoch, probeScene, probeHeat;
         internal static int SceneEpoch => sceneEpoch;
+        internal static int LocationEpoch { get; private set; }
         private static object scene;
         private static double deliveryMs, missedFraction, stableFullSeconds, comparedSeconds, missedPeriods;
         private static double probeSeconds, priorDelivery, priorMissed;
@@ -150,6 +151,8 @@ namespace Microsoft.Xna.Framework
         {
             if (!ReferenceEquals(scene, location) || ScenePhase != phase)
             {
+                if (scene != null && location != null && !ReferenceEquals(scene, location))
+                    LocationEpoch++;
                 scene = location;
                 ScenePhase = phase;
                 sceneEpoch++;

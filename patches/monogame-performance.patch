@@ -95,17 +95,26 @@ diff --git a/MonoGame.Framework/Game.cs b/MonoGame.Framework/Game.cs
 index 442159c..2004d89 100644
 --- a/MonoGame.Framework/Game.cs
 +++ b/MonoGame.Framework/Game.cs
-@@ -656,7 +656,9 @@ namespace Microsoft.Xna.Framework
+@@ -636,3 +636,5 @@ namespace Microsoft.Xna.Framework
+                 _accumulatedElapsedTime = _maxElapsedTime;
++            bool splitWarp = displayElapsed.HasValue &&
++                _warpCatchUp.Begin(ref _accumulatedElapsedTime, IsFixedTimeStep, TargetElapsedTime);
+
+             if (IsFixedTimeStep)
+@@ -658,7 +660,12 @@ namespace Microsoft.Xna.Framework
                      if (stepCount == 2 && displayElapsed.HasValue)
                          additionalUpdateStart = Stopwatch.GetTimestamp();
  
 +                    long stepStarted = HostedTimeline.Start();
                      DoUpdate(_gameTime);
 +                    HostedTimeline.Finish(HostedTimeline.Kind.Update, stepStarted, stepCount, HostedFrameMetrics.Sequence + 1);
++                    if (splitWarp && _warpCatchUp.Yield(ref _accumulatedElapsedTime, TargetElapsedTime,
++                        stepCount, Stopwatch.GetTimestamp() - updateStart))
++                        break;
                  }
  
                  if (displayElapsed.HasValue && stepCount > 0)
-@@ -703,6 +705,7 @@ namespace Microsoft.Xna.Framework
+@@ -705,6 +712,7 @@ namespace Microsoft.Xna.Framework
  
                  long start = displayElapsed.HasValue ? Stopwatch.GetTimestamp() : 0;
                  DoUpdate(_gameTime);

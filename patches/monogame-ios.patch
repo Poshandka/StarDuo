@@ -12,16 +12,18 @@ diff --git a/MonoGame.Framework/Game.cs b/MonoGame.Framework/Game.cs
 index e3fea529fc3c874308493f2d6bdfe6c1b40dc027..a6f96b65dc956963cd7e246c0eb78154469db96b 100644
 --- a/MonoGame.Framework/Game.cs
 +++ b/MonoGame.Framework/Game.cs
-@@ -403,4 +403,5 @@ namespace Microsoft.Xna.Framework
+@@ -403,4 +403,6 @@ namespace Microsoft.Xna.Framework
              _gameTime.ElapsedGameTime = TimeSpan.Zero;
              _previousTicks = 0L;
 +            _usingDisplayClock = false;
++            _warpCatchUp.Reset();
          }
 
-@@ -493,4 +494,11 @@ namespace Microsoft.Xna.Framework
+@@ -493,4 +495,12 @@ namespace Microsoft.Xna.Framework
          private Stopwatch _gameTimer;
          private long _previousTicks = 0;
 +        private bool _usingDisplayClock;
++        private HostedWarpCatchUp _warpCatchUp;
 +        private TimeSpan? _pendingDisplayElapsed;
 +        private int _expectedDisplaySteps;
 +        private long _additionalDisplayUpdateTicks;
@@ -30,7 +32,7 @@ index e3fea529fc3c874308493f2d6bdfe6c1b40dc027..a6f96b65dc956963cd7e246c0eb78154
 +        internal bool DisplayDrew;
          private int _updateFrameLag;
 
-@@ -516,5 +524,21 @@ namespace Microsoft.Xna.Framework
+@@ -516,5 +526,21 @@ namespace Microsoft.Xna.Framework
          /// make exactly one call to <see cref="Update"/>.
          /// </summary>
 +        internal long TickFromDisplay(TimeSpan elapsed, int expectedSteps)
@@ -52,7 +54,7 @@ index e3fea529fc3c874308493f2d6bdfe6c1b40dc027..a6f96b65dc956963cd7e246c0eb78154
 +            _pendingDisplayElapsed = null;
 +            int expectedSteps = displayElapsed.HasValue ? _expectedDisplaySteps : 1;
              // NOTE: This code is very sensitive and can break very badly
-@@ -537,5 +561,15 @@ namespace Microsoft.Xna.Framework
+@@ -537,5 +563,15 @@ namespace Microsoft.Xna.Framework
              // Advance the accumulated elapsed time.
              var currentTicks = _gameTimer.Elapsed.Ticks;
 -            _accumulatedElapsedTime += TimeSpan.FromTicks(currentTicks - _previousTicks);
@@ -69,7 +71,7 @@ index e3fea529fc3c874308493f2d6bdfe6c1b40dc027..a6f96b65dc956963cd7e246c0eb78154
 +            _usingDisplayClock = displayElapsed.HasValue;
              _previousTicks = currentTicks;
 
-@@ -567,7 +601,8 @@ namespace Microsoft.Xna.Framework
+@@ -567,7 +603,8 @@ namespace Microsoft.Xna.Framework
              // This code is from FNA.
 
 -            AdvanceElapsedTime();
@@ -80,21 +82,21 @@ index e3fea529fc3c874308493f2d6bdfe6c1b40dc027..a6f96b65dc956963cd7e246c0eb78154
 +            if (!displayElapsed.HasValue && IsFixedTimeStep)
              {
                  /* If we are in fixed timestep, we want to wait until the next frame,
-@@ -601,5 +636,5 @@ namespace Microsoft.Xna.Framework
+@@ -601,5 +638,5 @@ namespace Microsoft.Xna.Framework
              if (IsFixedTimeStep)
              {
 -                while (_accumulatedElapsedTime + _worstCaseSleepPrecision < TargetElapsedTime)
 +                while (!displayElapsed.HasValue && _accumulatedElapsedTime + _worstCaseSleepPrecision < TargetElapsedTime)
                  {
                      System.Threading.Thread.Sleep(1);
-@@ -610,4 +645,6 @@ namespace Microsoft.Xna.Framework
+@@ -610,4 +647,6 @@ namespace Microsoft.Xna.Framework
                  _gameTime.ElapsedGameTime = TargetElapsedTime;
                  var stepCount = 0;
 +                long updateStart = displayElapsed.HasValue ? Stopwatch.GetTimestamp() : 0;
 +                long additionalUpdateStart = 0;
 
                  // Perform as many full fixed length time steps as we can.
-@@ -617,10 +654,24 @@ namespace Microsoft.Xna.Framework
+@@ -617,10 +656,24 @@ namespace Microsoft.Xna.Framework
                      _accumulatedElapsedTime -= TargetElapsedTime;
                      ++stepCount;
 +                    if (stepCount == 2 && displayElapsed.HasValue)
@@ -120,14 +122,14 @@ index e3fea529fc3c874308493f2d6bdfe6c1b40dc027..a6f96b65dc956963cd7e246c0eb78154
 +                _updateFrameLag += Math.Max(0, stepCount - expectedSteps);
 
                  //If we think we are running slowly, wait until the lag clears before resetting it
-@@ -637,5 +688,5 @@ namespace Microsoft.Xna.Framework
+@@ -637,5 +690,5 @@ namespace Microsoft.Xna.Framework
 
                  //Every time we just do one update and one draw, then we are not running slowly, so decrease the lag
 -                if (stepCount == 1 && _updateFrameLag > 0)
 +                if (stepCount > 0 && stepCount <= expectedSteps && _updateFrameLag > 0)
                      _updateFrameLag--;
 
-@@ -651,5 +702,7 @@ namespace Microsoft.Xna.Framework
+@@ -651,5 +704,7 @@ namespace Microsoft.Xna.Framework
                  _accumulatedElapsedTime = TimeSpan.Zero;
 
 +                long start = displayElapsed.HasValue ? Stopwatch.GetTimestamp() : 0;
@@ -135,7 +137,7 @@ index e3fea529fc3c874308493f2d6bdfe6c1b40dc027..a6f96b65dc956963cd7e246c0eb78154
 +                if (displayElapsed.HasValue) { DisplayUpdates = 1; DisplayUpdateTicks = Stopwatch.GetTimestamp() - start; }
              }
 
-@@ -659,5 +712,7 @@ namespace Microsoft.Xna.Framework
+@@ -659,5 +714,7 @@ namespace Microsoft.Xna.Framework
              else
              {
 +                long start = displayElapsed.HasValue ? Stopwatch.GetTimestamp() : 0;
@@ -143,7 +145,7 @@ index e3fea529fc3c874308493f2d6bdfe6c1b40dc027..a6f96b65dc956963cd7e246c0eb78154
 +                if (displayElapsed.HasValue) DisplayDrawTicks = Stopwatch.GetTimestamp() - start;
              }
 
-@@ -910,4 +965,9 @@ namespace Microsoft.Xna.Framework
+@@ -910,4 +967,9 @@ namespace Microsoft.Xna.Framework
          internal void DoUpdate(GameTime gameTime)
          {
 +#if IOS
@@ -153,7 +155,7 @@ index e3fea529fc3c874308493f2d6bdfe6c1b40dc027..a6f96b65dc956963cd7e246c0eb78154
 +#endif
              AssertNotDisposed();
              if (Platform.BeforeUpdate(gameTime))
-@@ -932,4 +992,5 @@ namespace Microsoft.Xna.Framework
+@@ -932,4 +994,5 @@ namespace Microsoft.Xna.Framework
                  Draw(gameTime);
                  EndDraw();
 +                DisplayDrew = true;

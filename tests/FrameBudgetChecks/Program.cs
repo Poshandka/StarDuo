@@ -547,6 +547,86 @@ internal static class Program
                 Check(rate == 60, "did not re-evaluate a new scene");
                 break;
             }
+            case "warp-slices":
+            case "warp-light":
+            case "warp-reset":
+            case "warp-replace":
+            case "warp-pressure":
+            case "warp-nonfixed":
+            case "warp-renew":
+            {
+                string route = args[0];
+                var drain = new HostedWarpCatchUp();
+                var step = TimeSpan.FromTicks(166667);
+                long one = step.Ticks;
+                object farm = new object(), forest = new object();
+                HostedFrameMetrics.SetScene(farm, "outdoor-world");
+                drain.Reset();
+                HostedFrameMetrics.SetScene(farm, "menu");
+                TimeSpan duration = TimeSpan.FromMilliseconds(500);
+                Check(!drain.Begin(ref duration, true, step), "menu is not a location change");
+                HostedFrameMetrics.SetScene(forest, "transition");
+                if (route == "warp-light")
+                {
+                    duration = step * 7;
+                    Check(!drain.Begin(ref duration, true, step) && duration == step * 7, "ordinary catch-up changed");
+                    duration = step * 12;
+                    HostedFrameMetrics.SetScene(forest, "outdoor-world");
+                    Check(!drain.Begin(ref duration, true, step), "armed on fade or later spike");
+                    break;
+                }
+                if (route == "warp-nonfixed")
+                {
+                    Check(!drain.Begin(ref duration, false, step), "variable clock changed");
+                    HostedFrameMetrics.SetScene(farm, "outdoor-world");
+                    Check(!drain.Begin(ref duration, true, step * 2), "other step changed");
+                    break;
+                }
+                Check(drain.Begin(ref duration, true, step), "new location not recognized");
+                long total = duration.Ticks;
+                duration -= step;
+                long frequency = System.Diagnostics.Stopwatch.Frequency;
+                Check(drain.Yield(ref duration, step, 1, frequency / 4) && duration.Ticks == total % one,
+                    "expensive first update should yield without losing fraction");
+                if (route == "warp-reset")
+                {
+                    drain.Reset();
+                    duration = step;
+                    Check(!drain.Begin(ref duration, true, step) && duration == step, "clock reset left stale debt");
+                    break;
+                }
+                if (route == "warp-replace")
+                {
+                    HostedFrameMetrics.SetScene(farm, "transition");
+                    duration += step;
+                    Check(!drain.Begin(ref duration, true, step) && duration.Ticks == total,
+                        "second warp lost debt or extended the first");
+                    break;
+                }
+                HostedFrameMetrics.SetScene(forest, "outdoor-world");
+                int done = 1, frames = 0;
+                while (++frames < 100)
+                {
+                    int incoming = route == "warp-pressure" ? 4 : route == "warp-renew" && frames == 1 ? 28 : 2;
+                    long elapsed = one * incoming;
+                    total += elapsed;
+                    duration += TimeSpan.FromTicks(elapsed);
+                    bool split = drain.Begin(ref duration, true, step);
+                    if (!split) break;
+                    int count = 0;
+                    while (duration >= step)
+                    {
+                        done++; count++;
+                        duration -= step;
+                        long busy = frequency * (route == "warp-pressure" ? 30 : 7) * count / 1000;
+                        if (drain.Yield(ref duration, step, count, busy)) break;
+                    }
+                    Check(count <= 5 && duration < step, "slice exceeded its step bound");
+                }
+                Check(frames < 80 && done * one + duration.Ticks == total, "debt leaked or became unbounded");
+                if (route != "warp-pressure") Check(duration < 3 * step, "normal route did not settle");
+                break;
+            }
             case "exit-forty":
             case "exit-declined":
             case "exit-heavy":
