@@ -379,6 +379,29 @@ public static class LightingMapReuse
     {
         if (native.GetMethod("ReadLightingSheet") is not { IsStatic: true } read) return;
         if (!radiance) BindArtMatch(module, native);
+        // Already restricted to the inspected DynamicShader assembly. Both
+        // writes create output layers. Neither is the source of the split.
+        if (!radiance && Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_SHEET_UPLOADS") != "1"
+            && native.GetMethod("UploadUpright") is { IsStatic: true } upload
+            && module.GetType("DynamicShader.Core.Rendering.Perspective.UprightSheetCache")?
+                .Methods.FirstOrDefault(m => m.Name == "TryGet" && m.HasBody) is { } split)
+        {
+            var writes = split.Body.Instructions.Where(i => i.OpCode == OpCodes.Callvirt
+                && i.Operand is GenericInstanceMethod
+                { Name: "SetData", DeclaringType.FullName: "Microsoft.Xna.Framework.Graphics.Texture2D",
+                  Parameters.Count: 1, GenericArguments.Count: 1 } call
+                && call.GenericArguments[0].FullName == "Microsoft.Xna.Framework.Color").ToArray();
+            if (writes.Length == 2 && writes[0].Previous?.Operand is VariableDefinition { Index: 5 }
+                && writes[1].Previous?.Operand is VariableDefinition { Index: 6 })
+            {
+                var destination = module.ImportReference(upload);
+                foreach (var write in writes)
+                {
+                    write.OpCode = OpCodes.Call;
+                    write.Operand = destination;
+                }
+            }
+        }
         if (!radiance && native.GetMethod("ReadCatalogTile") is { IsStatic: true } tile)
             BindCatalog(module, module.ImportReference(tile));
         var target = module.ImportReference(read);

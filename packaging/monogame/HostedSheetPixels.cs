@@ -284,13 +284,26 @@ namespace Microsoft.Xna.Framework.Graphics
             return token;
         }
 
+        [ThreadStatic] private static Texture2D uprightOutput;
+
+        // Keep normal uploads and token invalidation. Derived layers of the
+        // exact same dimensions must not displace their source before night
+        // emission and Radiance consume it.
+        public static void UploadUpright(Texture2D texture, Color[] pixels)
+        {
+            var outer = uprightOutput;
+            uprightOutput = texture;
+            try { texture.SetData(pixels); }
+            finally { uprightOutput = outer; }
+        }
+
         // A warp may upload a fresh Texture2D for the same atlas. Only keep
         // complete, unscaled RGBA uploads of recently requested dimensions on
         // the same thread. Dimensions are an admission filter, never a hit key.
         internal static void ObserveSheetUpload<T>(Texture2D source, int level, int slice,
             int width, int height, T[] data, int first, int count) where T : struct
         {
-            if (sizes == null || level != 0 || slice != 0 || width != source.Width || height != source.Height
+            if (sizes == null || ReferenceEquals(source, uprightOutput) || level != 0 || slice != 0 || width != source.Width || height != source.Height
                 || source.GetType() != typeof(Texture2D) || source.Format != SurfaceFormat.Color
                 || source.IsDisposed || (typeof(T) != typeof(Color) && typeof(T) != typeof(byte))
                 || Array.IndexOf(sizes, ((long)width << 32) | (uint)height) < 0)

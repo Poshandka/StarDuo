@@ -34,6 +34,12 @@ namespace Microsoft.Xna.Framework.Graphics
             DuringRead?.Invoke();
             Pixels.AsSpan(0, data.Length).CopyTo(data);
         }
+        internal void SetData(Color[] data)
+        {
+            HostedSheetToken = null!;
+            Pixels = data.ToArray();
+            HostedDynamicShader.ObserveSheetUpload(this, 0, 0, Width, Height, data, 0, data.Length);
+        }
         internal void Upload(int value)
         {
             HostedSheetToken = null!;
@@ -148,6 +154,24 @@ internal static class LightingSheetChecks
         var output = new Color[2];
         void Read(Texture2D texture) => HostedDynamicShader.ReadLightingSheet(texture, output);
         ArtMatch(check);
+        {
+            HostedDynamicShader.ReleaseLightingSheets();
+            var original = new Texture2D();
+            var layer = new Texture2D();
+            var result = new Color[2];
+            HostedDynamicShader.ReadLightingSheet(original, result);
+            layer.SetData(result);
+            check(layer.HostedSheetToken != null, "matching original upload observed");
+            HostedDynamicShader.UploadUpright(layer, [new(3), new(4)]);
+            check(layer.HostedSheetToken == null && layer.Pixels[1].Value == 4, "output uploaded and old generation invalidated");
+            for (int i = 0; i < 30; ++i)
+                HostedDynamicShader.UploadUpright(new Texture2D(), result);
+            HostedDynamicShader.ReadLightingSheet(original, result);
+            check(original.Reads == 1, "upright siblings never displace the light source");
+            layer.SetData(result);
+            check(layer.HostedSheetToken != null, "scope restores ordinary uploads");
+            HostedDynamicShader.ReleaseLightingSheets();
+        }
         Catalog(check);
         var sheet = new Texture2D();
         Read(sheet);

@@ -71,6 +71,7 @@ namespace Microsoft.Xna.Framework.Graphics
         public bool IsDisposed => false;
         public int Offset, Reads, Uploads;
         public byte[] Bytes;
+        public void SetData(Color[] data) => throw new NotSupportedException();
         public void SetData(int level, Rectangle? rect, byte[] data, int first, int count)
         {
             Offset = first;

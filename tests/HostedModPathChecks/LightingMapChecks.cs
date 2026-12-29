@@ -162,6 +162,7 @@ internal static class LightingMapChecks
             Invokes("ClearSessionState", "Invalidate") && Invokes("SetRoofsEnabled", "Invalidate"),
             "only soft asset invalidation may recheck expansion plans");
         check(calls.Count(m => m.Name == "MatchCatalogArt") == 1, "one guarded comparator in verified binary");
+        check(calls.Count(m => m.Name == "UploadUpright") == 2, "only the two derived layer uploads");
         check(calls.Count(m => m.Name == "ReadLightingSheet") == 5, "only full atlas reads");
         check(calls.Count(m => m.Name == "ReadCatalogTile") == 1 &&
             calls.Count(m => m.Name.StartsWith("<Build>g__PixelsOf|", StringComparison.Ordinal)) == 1,
