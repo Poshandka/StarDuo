@@ -795,7 +795,15 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
             game.Components.Add(new FrameMonitor(game, this));
 #if PRECOMPILED_PC_CORE
             GeodePreviewDraw.Install();
-            CollectionPageImages.Install();
+            CollectionPageImages.Install(static () =>
+            {
+                // Leave margin for input, presentation and the current draw.
+                int hz = HostedFrameMetrics.RequestedHz;
+                if (hz is not (30 or 40 or 60) || HostedFrameMetrics.Thermal != 0 ||
+                    Microsoft.Xna.Framework.Graphics.HostedWorldBudget.MemoryHold) return -1;
+                double work = HostedFrameMetrics.UpdateMs + HostedFrameMetrics.DrawMs + HostedFrameMetrics.DispatchMs;
+                return work < 1000d / hz - 10 ? HostedFrameMetrics.Sequence : -1;
+            });
             StarDuo.ModRuntime.DebrisCapacity.IsPlainMineStone = DebrisInventory.IsPlainMineStone;
             StarDuo.ModRuntime.DebrisCapacity.BindInventory(DebrisInventory.Reject, DebrisInventory.RejectFrom);
             StarDuo.ModRuntime.DebrisCapacity.SingleFarmer = DebrisInventory.SingleFarmer;

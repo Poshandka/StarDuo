@@ -1,20 +1,31 @@
 #if PRECOMPILED_PC_CORE
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using StardewValley.ItemTypeDefinitions;
 using StardewValley.Menus;
 using StarDuo.ModRuntime;
-using Items = System.Collections.Generic.Dictionary<StardewValley.Menus.ClickableTextureComponent, StardewValley.ItemTypeDefinitions.ParsedItemData>;
 
 internal static class CollectionPageImages
 {
     // Neither the player nor the content manager owns this queue. Closing a
     // menu releases the unvisited items, including when a Mod replaces a tab.
-    private static readonly ConditionalWeakTable<CollectionsPage, Items> Pages = new();
-
-    internal static void Install()
+    private sealed class Pending
     {
-        if (Environment.GetEnvironmentVariable("STARDUO_COLLECTIONS") != "legacy")
-            CollectionIcons.Bind(Eligible, Remember, BeforeDraw);
+        internal readonly Dictionary<ClickableTextureComponent, ParsedItemData> Items = new(ReferenceEqualityComparer.Instance);
+        internal readonly Queue<ClickableTextureComponent> Order = new();
+        internal long LastFrame = -1;
+        internal bool Started;
+    }
+
+    private static readonly ConditionalWeakTable<CollectionsPage, Pending> Pages = new();
+    private static Func<long>? spareFrame;
+
+    internal static void Install(Func<long>? availableFrame = null)
+    {
+        var mode = Environment.GetEnvironmentVariable("STARDUO_COLLECTIONS");
+        if (mode == "legacy") return;
+        spareFrame = mode == "visible" ? null : availableFrame;
+        CollectionIcons.Bind(Eligible, Remember, BeforeDraw);
     }
 
     private static bool Eligible(object page, object item) =>
@@ -26,8 +37,26 @@ internal static class CollectionPageImages
 
     private static void Remember(object component, object page, object item)
     {
-        Pages.GetValue((CollectionsPage)page, static _ => new Items(ReferenceEqualityComparer.Instance))
-            .Add((ClickableTextureComponent)component, (ParsedItemData)item);
+        var pending = Pages.GetValue((CollectionsPage)page, static _ => new Pending());
+        var icon = (ClickableTextureComponent)component;
+        pending.Items.Add(icon, (ParsedItemData)item);
+        pending.Order.Enqueue(icon);
+    }
+
+    private static bool Resolve(Pending pending, ClickableTextureComponent icon)
+    {
+        if (!pending.Items.TryGetValue(icon, out var data)) return false;
+        // Never overwrite a replacement supplied by a Mod.
+        if (icon.texture == null)
+        {
+            var texture = data.GetTexture();
+            var source = data.GetSourceRect(0, null);
+            icon.texture = texture;
+            icon.sourceRect = source == default && texture != null ? texture.Bounds : source;
+            icon.startingSourceRect = source;
+        }
+        pending.Items.Remove(icon);
+        return true;
     }
 
     private static void BeforeDraw(object owner)
@@ -36,19 +65,27 @@ internal static class CollectionPageImages
         if (!Pages.TryGetValue(page, out var pending) ||
             !page.collections.TryGetValue(page.currentTab, out var pages) ||
             (uint)page.currentPage >= (uint)pages.Count) return;
-        var visible = pages[page.currentPage];
-        // Recheck the actual list. Mods can reorder icons in place or provide their own texture.
-        foreach (var icon in visible)
+
+        // A visible page must be complete, even after a jump or an in-place reorder.
+        bool busy = !pending.Started;
+        pending.Started = true;
+        foreach (var icon in pages[page.currentPage])
+            if (icon.texture == null) busy |= Resolve(pending, icon);
+
+        // Only while browsing Collections. A texture decode can't be interrupted
+        // mid-call. Check the budget before attempting the next entry.
+        if (!busy && pending.Items.Count > 0 && pending.Order.Count > 0 &&
+            spareFrame?.Invoke() is long frame && frame >= 0 && pending.LastFrame != frame)
         {
-            if (icon.texture != null || !pending.TryGetValue(icon, out var data)) continue;
-            var texture = data.GetTexture();
-            var source = data.GetSourceRect(0, null);
-            icon.texture = texture;
-            icon.sourceRect = source == default && texture != null ? texture.Bounds : source;
-            icon.startingSourceRect = source;
-            pending.Remove(icon);
+            pending.LastFrame = frame;
+            long start = Stopwatch.GetTimestamp();
+            for (int i = 0; i < 8 && pending.Order.TryDequeue(out var icon); i++)
+            {
+                Resolve(pending, icon);
+                if (Stopwatch.GetTimestamp() - start >= Stopwatch.Frequency / 1000) break;
+            }
         }
-        if (pending.Count == 0) Pages.Remove(page);
+        if (pending.Items.Count == 0) Pages.Remove(page);
     }
 }
 #endif
