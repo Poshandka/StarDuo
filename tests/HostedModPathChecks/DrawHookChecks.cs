@@ -117,9 +117,30 @@ internal static class DrawHookChecks
             var bytes = File.ReadAllBytes(spaceFile);
             using var mod = ModuleDefinition.ReadModule(new MemoryStream(bytes));
             SpriteDrawCompatibility.RecordInput(mod, bytes);
-            check(SpriteDrawCompatibility.TryApply("spacechase0.SpaceCore", mod) &&
+            check(SpriteDrawCompatibility.TryApply("spacechase0.SpaceCore", mod, "1.28.4") &&
                 mod.GetType("SpaceCore.Patches.SpriteBatchPatcher").Methods.Any(m => m.Name == "__StarDuo_UnmappedTexture"),
                 "verified SpaceCore outer lookup");
+            const string id = "spacechase0.SpaceCore";
+            static MethodDefinition Marriage(ModuleDefinition m) => m
+                .GetType("SpaceCore.Patches.NpcIsMarriedNotReallyInSomeCasesPatch")
+                .Methods.Single(x => x.Name == "Postfix");
+            bool enabled = Environment.GetEnvironmentVariable("STARDUO_NPC_MARKERS") != "legacy";
+            var body = Marriage(mod).Body.Instructions;
+            check(enabled
+                ? body[0].OpCode == OpCodes.Ldarg_1 && body[1].OpCode == OpCodes.Ldind_U1 &&
+                  body[2].OpCode == OpCodes.Brtrue_S && body[2].Operand == body[4] &&
+                  body[3].OpCode == OpCodes.Ret && body[4].OpCode == OpCodes.Ldsfld
+                : body[0].OpCode == OpCodes.Ldsfld, "live SpaceCore marriage result guard");
+            using var old = ModuleDefinition.ReadModule(new MemoryStream(bytes));
+            SpriteDrawCompatibility.RecordInput(old, bytes);
+            check(SpriteDrawCompatibility.TryApply(id, old, "1.28.5") &&
+                Marriage(old).Body.Instructions[0].OpCode == OpCodes.Ldsfld,
+                "version mismatch preserves original marriage postfix");
+            using var repack = ModuleDefinition.ReadModule(new MemoryStream(bytes));
+            SpriteDrawCompatibility.RecordInput(repack, [.. bytes, 0]);
+            check(!SpriteDrawCompatibility.TryApply(id, repack, "1.28.4") &&
+                Marriage(repack).Body.Instructions[0].OpCode == OpCodes.Ldsfld,
+                "repacked SpaceCore keeps the original even with the same MVID");
         }
         if (Environment.GetEnvironmentVariable("STARDUO_TEST_ANIMATIONS_DLL") is { Length: > 0 } input)
         {

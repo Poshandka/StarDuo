@@ -56,7 +56,7 @@ internal static class SpriteDrawCompatibility
             Verified.GetValue(module, _ => id);
     }
 
-    internal static bool TryApply(string id, ModuleDefinition module)
+    internal static bool TryApply(string id, ModuleDefinition module, string? version = null)
     {
         if (!Verified.TryGetValue(module, out var expected) || id != expected) return false;
         if (id == Animations) return BindAnimationObserver(module);
@@ -79,6 +79,8 @@ internal static class SpriteDrawCompatibility
         var packs = patcher?.Fields.SingleOrDefault(f => f.Name == "packOverrides" && f.IsStatic);
         if (packs == null || patcher!.Methods.Any(m => m.Name == "__StarDuo_NoOverrides")) return false;
         OptimizeSpaceCoreCurrencyChecks(module);
+        if (version == "1.28.4" && Environment.GetEnvironmentVariable("STARDUO_NPC_MARKERS") != "legacy")
+            GuardMarriagePostfix(module);
         // Re-read the live map for each draw. A content pack can add or
         // replace an override at any time, including between two sprites.
         var idle = Predicate(patcher, "__StarDuo_NoOverrides");
@@ -292,6 +294,34 @@ internal static class SpriteDrawCompatibility
         Add(il.Create(OpCodes.Ldstr, ""));
         Add(il.Create(OpCodes.Br, first.Next.Next));
         return true;
+    }
+
+    // NPC Map Locations walks all characters, including monsters. This exact
+    // SpaceCore postfix can only clear the live Harmony result. Keep the
+    // original NPC call, all other patches, and the asset lookup/stack check
+    // whenever the result reaching SpaceCore is true.
+    private static void GuardMarriagePostfix(ModuleDefinition module)
+    {
+        var patch = module.GetType("SpaceCore.Patches.NpcIsMarriedNotReallyInSomeCasesPatch")
+            ?.Methods.FirstOrDefault(m => m.Name == "Postfix" && m.IsStatic && m.HasBody);
+        if (patch == null || patch.ReturnType.MetadataType != MetadataType.Void ||
+            patch.Parameters.Count != 2 || patch.Parameters[0].ParameterType.FullName != "StardewValley.NPC" ||
+            patch.Parameters[1].Name != "__result" || patch.Parameters[1].ParameterType.FullName != "System.Boolean&" ||
+            patch.Body.HasExceptionHandlers) return;
+
+        var body = patch.Body.Instructions;
+        if (body.Count < 4 || body[0].OpCode != OpCodes.Ldsfld ||
+            body[1].Operand is not "spacechase0.SpaceCore/NpcExtensionData" ||
+            body.Count(i => i.OpCode == OpCodes.Ldarg_1) != 1 ||
+            !body.Any(i => i.OpCode == OpCodes.Ldarg_1 && i.Next?.OpCode == OpCodes.Ldc_I4_0 &&
+                i.Next.Next?.OpCode == OpCodes.Stind_I1)) return;
+
+        var il = patch.Body.GetILProcessor();
+        var start = body[0];
+        il.InsertBefore(start, il.Create(OpCodes.Ldarg_1));
+        il.InsertBefore(start, il.Create(OpCodes.Ldind_U1));
+        il.InsertBefore(start, il.Create(OpCodes.Brtrue_S, start));
+        il.InsertBefore(start, il.Create(OpCodes.Ret));
     }
 
     // Reuse the verified SpaceCore image gate above. Keep the original

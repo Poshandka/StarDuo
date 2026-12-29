@@ -344,7 +344,7 @@ public static class HostedPatchCompatibility
             return true;
 
         if (PrepareLocalizedMods(modId, module) || VirtualKeyboardCompatibility.Prepare(modId, module) || HostedMovePreview.Prepare(modId, module) ||
-            SpriteDrawCompatibility.TryApply(modId, module))
+            SpriteDrawCompatibility.TryApply(modId, module, modVersion))
             return true;
 
         if (modId == "RafiaBee.BiggerAutoGrabber" && module.Mvid == new Guid("573c3fe7-4ef9-4554-a68e-1f01986d8005"))
