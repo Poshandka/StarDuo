@@ -52,6 +52,50 @@ internal static class LightingSheetChecks
 {
     private sealed class RenderTarget : Texture2D { }
 
+    private static void PatchReads(Action<bool, string> check)
+    {
+        HostedDynamicShader.ReleaseLightingSheets();
+        var target = new Texture2D { Width = 37, Height = 29, Pixels = new Color[37 * 29] };
+        var expected = new Color[target.Pixels.Length];
+        var output = new Color[expected.Length];
+        HostedDynamicShader.ReadLightingSheet(target, output);
+        var random = new Random(317);
+        random.NextBytes(MemoryMarshal.AsBytes(expected.AsSpan()));
+        target.HostedSheetToken = null!;
+        var bytes = MemoryMarshal.AsBytes(expected.AsSpan()).ToArray();
+        HostedDynamicShader.ObserveSheetUpload(target, 0, 0, 37, 29, bytes, 0, bytes.Length);
+        Array.Clear(bytes);
+        for (int pass = 0; pass < 80; pass++)
+        {
+            int w = random.Next(1, 37), h = random.Next(1, 29);
+            var rect = new Rectangle(random.Next(38 - w), random.Next(30 - h), w, h);
+            var patch = new Color[w * h + 7];
+            check(HostedDynamicShader.TryReadMapPatch(target, rect, patch) && patch[w * h].Value == 0,
+                "bounded patch read");
+            for (int y = 0; y < h; ++y)
+                if (!patch.AsSpan(y * w, w).SequenceEqual(expected.AsSpan((y + rect.Y) * 37 + rect.X, w)))
+                    throw new Exception("overlay pixels changed");
+            var token = target.HostedSheetToken;
+            target.HostedSheetToken = null!;
+            random.NextBytes(MemoryMarshal.AsBytes(patch.AsSpan()));
+            HostedDynamicShader.ObserveSheetUpload(target, 0, 0, w, h, patch, 3, w * h, token, rect.X, rect.Y);
+            for (int y = 0; y < h; ++y)
+                Array.Copy(patch, 3 + y * w, expected, (y + rect.Y) * 37 + rect.X, w);
+            Array.Clear(patch);
+            HostedDynamicShader.ReadLightingSheet(target, output);
+            check(output.SequenceEqual(expected) && target.Reads == 1 && target.HostedSheetToken != token,
+                "overlapping patch remains private and rotates the generation");
+        }
+        check(!HostedDynamicShader.TryReadMapPatch(target, new(36, 28, 2, 1), output), "bounds guard");
+        var prior = target.HostedSheetToken;
+        target.HostedSheetToken = null!;
+        HostedDynamicShader.ObserveSheetUpload(target, 0, 0, 1, 1, new byte[4], 0, 4, prior);
+        check(!HostedDynamicShader.TryReadMapPatch(target, new(0, 0, 1, 1), output), "unknown partial write invalidates");
+        target.SetData(expected);
+        HostedDynamicShader.ReleaseLightingSheets();
+        check(!HostedDynamicShader.TryReadMapPatch(target, new(0, 0, 1, 1), output), "memory warning forgets patches");
+    }
+
     private static void ArtMatch(Action<bool, string> check)
     {
         int w = 39;
@@ -154,6 +198,7 @@ internal static class LightingSheetChecks
         var output = new Color[2];
         void Read(Texture2D texture) => HostedDynamicShader.ReadLightingSheet(texture, output);
         ArtMatch(check);
+        PatchReads(check);
         {
             HostedDynamicShader.ReleaseLightingSheets();
             var original = new Texture2D();

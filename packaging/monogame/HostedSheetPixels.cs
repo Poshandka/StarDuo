@@ -297,14 +297,90 @@ namespace Microsoft.Xna.Framework.Graphics
             finally { uprightOutput = outer; }
         }
 
+        private static readonly bool OriginalPatchReads =
+            Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_MAP_READS") == "1";
+
+        // A validated SMAPI overlay can reuse the exact bytes previously sent
+        // to GL. Expand at most one small source per lookup, never a render
+        // target. The expanded snapshot replaces its packed slot in the LRU.
+        private static Color[] EditableSheet(Texture2D source, object token, Rectangle rect)
+        {
+            var slots = sheets;
+            if (OriginalPatchReads || token == null || slots == null || source.GetType() != typeof(Texture2D)
+                || source.IsDisposed || source.LevelCount != 1 || source.Format != SurfaceFormat.Color
+                || rect.X < 0 || rect.Y < 0 || rect.Width <= 0 || rect.Height <= 0
+                || rect.X > source.Width - rect.Width || rect.Y > source.Height - rect.Height
+                || (long)source.Width * source.Height > 640 * 1024)
+                return null;
+
+            for (int i = 0; i < slots.Length && slots[i] != null; ++i)
+            {
+                var hit = slots[i];
+                if (hit.Token != token || hit.Pixels != source.Width * source.Height) continue;
+                if (hit.Packed != null)
+                {
+                    var pixels = new Color[hit.Pixels];
+                    if (!Restore(hit, pixels)) return null;
+                    hit.Data = pixels;
+                    hit.Packed = null;
+                }
+                if (i > 0)
+                {
+                    Array.Copy(slots, 0, slots, 1, i);
+                    slots[0] = hit;
+                }
+                int remaining = SheetBudget - (catalog == null ? 0 : ArtBytes) - (workspace?.Length ?? 0);
+                int plain = 0;
+                for (int j = 0; j < slots.Length && slots[j] != null; ++j)
+                {
+                    var item = slots[j];
+                    remaining -= item.Bytes;
+                    if (remaining < 0 || (item.Packed == null && ++plain > 8))
+                    {
+                        Array.Clear(slots, j, slots.Length - j);
+                        break;
+                    }
+                }
+                return hit.Data;
+            }
+            return null;
+        }
+
+        public static bool TryReadMapPatch(Texture2D source, Rectangle rect, Color[] buffer)
+        {
+            var token = source.HostedSheetToken;
+            if (buffer == null || buffer.Length < (long)rect.Width * rect.Height) return false;
+            var pixels = EditableSheet(source, token, rect);
+            if (pixels == null) return false;
+            for (int y = 0; y < rect.Height; ++y)
+                Array.Copy(pixels, (rect.Y + y) * source.Width + rect.X, buffer, y * rect.Width, rect.Width);
+            return source.HostedSheetToken == token;
+        }
+
         // A warp may upload a fresh Texture2D for the same atlas. Only keep
         // complete, unscaled RGBA uploads of recently requested dimensions on
         // the same thread. Dimensions are an admission filter, never a hit key.
         internal static void ObserveSheetUpload<T>(Texture2D source, int level, int slice,
-            int width, int height, T[] data, int first, int count) where T : struct
+            int width, int height, T[] data, int first, int count, object previous = null, int x = 0, int y = 0) where T : struct
         {
-            if (sizes == null || ReferenceEquals(source, uprightOutput) || level != 0 || slice != 0 || width != source.Width || height != source.Height
-                || source.GetType() != typeof(Texture2D) || source.Format != SurfaceFormat.Color
+            if (sizes == null || ReferenceEquals(source, uprightOutput) || level != 0 || slice != 0)
+                return;
+            if (width != source.Width || height != source.Height)
+            {
+                // SetData retired the old identity before the GL call. Carry
+                // rows forward only after success and issue a new generation
+                // for all other consumers, including cached 16px light tiles.
+                if (previous == null || source.HostedSheetToken != null || typeof(T) != typeof(Color)
+                    || (long)width * height != count || first < 0 || count > data.Length - first) return;
+                var pixels = EditableSheet(source, previous, new Rectangle(x, y, width, height));
+                if (pixels == null) return;
+                var rows = MemoryMarshal.Cast<T, Color>(data.AsSpan(first, count));
+                for (int row = 0; row < height; ++row)
+                    rows.Slice(row * width, width).CopyTo(pixels.AsSpan((row + y) * source.Width + x, width));
+                source.HostedSheetToken = sheets[0].Token = new object();
+                return;
+            }
+            if (source.GetType() != typeof(Texture2D) || source.Format != SurfaceFormat.Color
                 || source.IsDisposed || (typeof(T) != typeof(Color) && typeof(T) != typeof(byte))
                 || Array.IndexOf(sizes, ((long)width << 32) | (uint)height) < 0)
                 return;

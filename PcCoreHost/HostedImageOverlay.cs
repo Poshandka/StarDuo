@@ -48,6 +48,7 @@ internal static class HostedImageOverlay
             var rect = new Rectangle(area.X + left, area.Y + top, right - left + 1, bottom - top + 1);
             int offset = first + top * area.Width + left;
             int count = rect.Width * rect.Height;
+            bool read = false;
             // Every pixel in the rectangle must be opaque, including interior
             // gaps between sprites. Otherwise the original pixels are required.
             if (opaque == count && rect.Width == area.Width)
@@ -57,8 +58,12 @@ internal static class HostedImageOverlay
                 var buffer = ArrayPool<Color>.Shared.Rent(count);
                 try
                 {
-                    if (opaque != count)
-                        target.GetData(0, rect, buffer, 0, count);
+                    read = opaque != count;
+#if IOS
+                    if (read && HostedDynamicShader.TryReadMapPatch(target, rect, buffer))
+                        read = false;
+#endif
+                    if (read) target.GetData(0, rect, buffer, 0, count);
                     for (int y = 0; y < rect.Height; y++)
                     {
                         int row = offset + y * area.Width;
@@ -95,7 +100,7 @@ internal static class HostedImageOverlay
                 visible++;
                 beforePixels += area.Width * rect.Height; // original SMAPI only trims rows
                 if (opaque == count) direct++;
-                else readPixels += count;
+                else if (read) readPixels += count;
             }
         }
         if (Measure) { calls++; ticks += Stopwatch.GetTimestamp() - start; }
