@@ -69,6 +69,26 @@ internal static class ModConfigRowChecks
         check(!view.Owns(rows.ToList()),"new rows container");
         view.Restore();
         check(table.Count == 0 && rows.SequenceEqual(new[]{c,b}),"release borrowed rows on close");
+        foreach (int width in new[]{560,680,800})
+        {
+            foreach (int size in new[]{1,300,370})
+            {
+                var cols = ModOptionLayout.Split(width,size);
+                check(cols.Width >= size && cols.Left + ModOptionLayout.Gap < cols.Value &&
+                      cols.Value + cols.Width < width,"control and caption fit table");
+            }
+            var right = ModOptionLayout.Split(width,300).Width;
+            foreach (int digits in new[]{8,96,140})
+                check(ModOptionLayout.SliderWidth(right,digits) + ModOptionLayout.Thumb + digits <= right,
+                      "slider thumb clears current and future value");
+        }
+        static float Measure(string s) => s.Split('\n').Max(x=>System.Globalization.StringInfo.ParseCombiningCharacters(x).Length);
+        check(ModOptionLayout.Display("(no translation:ModConfigMenu.SubHeader.OtherInventories)")=="Other Inventories" &&
+              ModOptionLayout.Display("普通选项")=="普通选项","display fallback only for missing GMCM strings");
+        check(ModOptionLayout.FitChoice("蓝色房顶版本七",5,Measure)=="蓝色…本七","choice retains suffix");
+        string wrapped = ModOptionLayout.Wrap("光影效果与阴影\nTest UI\n✨e\u0301🪴效果",4,Measure);
+        check(wrapped=="光影效果\n与阴影\nTest\nUI\n✨e\u0301🪴效\n果","localized multiline caption and text elements");
+        check(ModOptionLayout.Wrap("1234567",3,Measure)=="123\n456\n7","long continuous identifier");
         check(ModConfigRows.Read(menu,table,new List<object[]> { new object[]{a,b} })==null,"unknown layout untouched");
     }
 }

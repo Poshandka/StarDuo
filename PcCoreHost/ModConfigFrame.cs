@@ -59,15 +59,21 @@ internal static partial class ModConfigNavigation
         var content=new Frame(area,drawUi.CreateDelegate<Action<SpriteBatch>>(ui),page);
         panel=area;
         // GameMenu includes the protruding tabs in its logical height.
-        int x=area.X+54, y=area.Y+126, right=area.Right-54;
+        int x=area.X+54, y=area.Y+116, right=area.Right-54;
         back=new Rectangle(x,y,118,66);
         keybind=infoButton=search=clear=Rectangle.Empty;
-        int tableTop=y+94;
+        int tableTop=y+104;
         int colWidth=area.Width-200;
         int maxHeight=area.Bottom-tableTop-(list ? 58 : 124);
         var labels=controls.Where(c=>c.GetType().FullName=="SpaceShared.UI.Label").ToArray();
         if (list)
         {
+            // A filtered list can later expand without another resize.
+            options!.VisitLabels(label =>
+            {
+                Move(label,ModOptionLayout.Inset);
+                FitLabel(label,colWidth-2*ModOptionLayout.Inset,false);
+            });
             var key=controls.FirstOrDefault(c=>c.GetType().FullName=="SpaceShared.UI.Button");
             if (key!=null && Property(key,"Bounds") is Rectangle bounds)
             {
@@ -83,15 +89,19 @@ internal static partial class ModConfigNavigation
             var manifest=Property(page,"Manifest");
             if (manifest!=null && Property(manifest,"UniqueID") as string=="Annosz.UiInfoSuite2" &&
                 game.pages.Any(IsInfoPage)) infoButton=new Rectangle(right-162,y,162,66);
-            var actions=labels.Where(c=>Property(c,"Callback") is Delegate).ToArray();
+            // On a sub-page GMCM hides Reset. Do not draw a blank button for it.
+            var actions=labels.Where(c=>Property(c,"Callback") is Delegate &&
+                !(LaunchSettings.Read<Func<bool>>(c,"ForceHide",false)?.Invoke() ?? false)).ToArray();
             int i=0;
             foreach(var label in labels)
             {
                 if (Property(label,"Callback") is Delegate)
                 {
+                    if (!actions.Contains(label)) continue;
                     int space=(right-x)/actions.Length;
-                    var button=new Rectangle(x+i++*space,area.Bottom-100,space-4,64);
+                    var button=new Rectangle(x+i++*space,area.Bottom-92,space-6,60);
                     content.Buttons.Add(button);
+                    FitLabel(label,button.Width-26,false);
                     Center(label,button);
                 }
                 else
@@ -101,18 +111,7 @@ internal static partial class ModConfigNavigation
                     Position(label,-16384,-16384);
                 }
             }
-            if (Property(table,"Children") is object[] elements && oldSize.X!=colWidth)
-            {
-                // Match GMCM's resize rule for the value column and slider widths.
-                float ratio=colWidth/oldSize.X;
-                foreach(var control in elements)
-                {
-                    if (control==scroll || Property(control,"LocalPosition") is not Vector2 local) continue;
-                    if (control.GetType().FullName=="SpaceShared.UI.Slider" && Property(control,"Width") is int size)
-                        Set(control,"RequestWidth",Math.Max(1,(int)Math.Round(size*ratio)));
-                    Position(control,(int)Math.Round(local.X*ratio),(int)local.Y);
-                }
-            }
+            LayoutOptions(table,colWidth);
         }
         Set(table,"Size",new Vector2(colWidth,maxHeight));
         Position(table,x+18,tableTop);

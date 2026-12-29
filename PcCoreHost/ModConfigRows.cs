@@ -23,6 +23,11 @@ internal sealed class ModConfigRows
         this.choices = choices;
     }
 
+    internal void VisitLabels(Action<object> visit)
+    {
+        foreach (object[] row in browsing) visit(row[0]);
+    }
+
     internal bool Owns(IList? current)
     {
         if (!ReferenceEquals(current,rows) || rows.Count != displayed.Length) return false;
