@@ -144,6 +144,7 @@ internal static class SpriteDrawCompatibility
         var tracker=module.GetType("ContentPatcherAnimations.Framework.AssetDrawTracker");
         var data=module.GetType("ContentPatcherAnimations.Framework.AssetDrawData");
         var begin=kernel?.GetMethod("Seen");
+        if (begin?.GetParameters().Length != 7 || AnimationDrawNames.DisableReuse) return;
         var pending=kernel?.GetNestedType("Pending");
         var commit=pending?.GetMethod("Commit");
         if (tracker==null || data==null || begin==null || commit==null || pending==null ||
@@ -196,6 +197,8 @@ internal static class SpriteDrawCompatibility
         Add(il.Create(OpCodes.Ldarg,after.Parameters[1]));
         Add(il.Create(OpCodes.Ldobj,area));
         Add(il.Create(OpCodes.Ldsfld,tick));
+        Add(il.Create(OpCodes.Ldsfld, module.ImportReference(
+            typeof(AnimationDrawNames).GetField(nameof(AnimationDrawNames.LocaleScope))!)));
         Add(il.Create(OpCodes.Ldloca,ticket));
         Add(il.Create(OpCodes.Call,module.ImportReference(begin)));
         Add(il.Create(OpCodes.Brtrue,body.Instructions.Last()));
@@ -380,17 +383,41 @@ public static class SpriteOverrideLookup
 // the last immutable asset name, never a texture, helper, tracker, tick or area.
 public static class AnimationDrawNames
 {
+    // Read once at launch. "310" keeps the old undotted-only path, "off"
+    // disables duplicate Track suppression without changing the draw chain.
+    private static readonly string? Mode = Environment.GetEnvironmentVariable("STARDUO_ANIMATION_REUSE");
+    internal static bool DisableReuse => Mode == "off";
+
+    // Referenced by the verified observer's IL. A fresh opaque token means
+    // pending draws and parsed names cannot leak across language maps.
+    public static object? LocaleScope;
+    internal static void InvalidateLocales()
+    {
+        if (Mode is not ("310" or "off")) LocaleScope = new object();
+    }
+
+    [ThreadStatic] private static WeakReference<IGameContentHelper>? lastHelper;
+    [ThreadStatic] private static object? lastScope;
     [ThreadStatic] private static string? lastName;
     [ThreadStatic] private static IAssetName? lastParsed;
 
     public static IAssetName Read(IGameContentHelper helper, string raw)
     {
         // The pinned parser only consults the mutable locale table after '.'.
+        var scope = LocaleScope;
         if (helper.GetType() != typeof(ModHelpers.GameContentHelper) ||
-            string.IsNullOrWhiteSpace(raw) || raw.Length > 256 || raw.Contains('.'))
+            string.IsNullOrWhiteSpace(raw) || raw.Length > 256 || (scope == null && raw.Contains('.')))
             return helper.ParseAssetName(raw);
-        if (raw == lastName && lastParsed != null) return lastParsed;
+        if (lastScope == scope && raw == lastName && lastParsed != null &&
+            (scope == null || (lastHelper != null && lastHelper.TryGetTarget(out var source) && source == helper)))
+            return lastParsed;
         var parsed = helper.ParseAssetName(raw);
+        if (scope != null)
+        {
+            if (lastHelper == null) lastHelper = new(helper);
+            else lastHelper.SetTarget(helper);
+        }
+        lastScope = scope;
         lastName = raw;
         lastParsed = parsed;
         return parsed;

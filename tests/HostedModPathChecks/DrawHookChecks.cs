@@ -133,15 +133,17 @@ internal static class DrawHookChecks
                 original.Body.Instructions.Count(i => i.Operand is MethodReference { Name: "Read",
                     DeclaringType.FullName: "StardewModdingAPI.Framework.ModLoading.AnimationDrawNames" }) == 1,
                 "live animation observer preserved");
-            check(original.Body.Instructions.Count(i=>i.Operand is MethodReference {Name:"Seen"})==1 &&
-                original.Body.Instructions.Count(i=>i.Operand is MethodReference {Name:"Commit"})==1,
+            int expected = AnimationDrawNames.DisableReuse ? 0 : 1;
+            check(original.Body.Instructions.Count(i=>i.Operand is MethodReference {Name:"Seen"})==expected &&
+                original.Body.Instructions.Count(i=>i.Operand is FieldReference {Name:"LocaleScope"})==expected &&
+                original.Body.Instructions.Count(i=>i.Operand is MethodReference {Name:"Commit"})==expected,
                 "only successful draws are reusable");
             using var snapshot = new MemoryStream();
             mod.Write(snapshot);
             using var rewritten=ModuleDefinition.ReadModule(new MemoryStream(snapshot.ToArray()));
             var tracker=rewritten.GetType("ContentPatcherAnimations.Framework.AssetDrawTracker");
             check(tracker.Methods.Count(m=>m.HasBody && m.Body.Instructions.Any(i=>
-                i.OpCode==OpCodes.Stfld && i.Operand is FieldReference {Name:"__StarDuo_Draws"}))==2,
+                i.OpCode==OpCodes.Stfld && i.Operand is FieldReference {Name:"__StarDuo_Draws"}))==2*expected,
                 "language and expiry invalidate pending draws");
             using var changed = ModuleDefinition.ReadModule(new MemoryStream(bytes));
             SpriteDrawCompatibility.RecordInput(changed, [.. bytes, 0]);
@@ -150,9 +152,10 @@ internal static class DrawHookChecks
         var rect = new Rectangle(2, 3, 5, 6);
         var helper = new StardewModdingAPI.Framework.ModHelpers.GameContentHelper();
         HostedAnimationDraws cache=null!, other=null!;
+        object? scope=null;
         bool Track(string name,Rectangle? area,int tick,bool ok=true)
         {
-            bool seen=HostedAnimationDraws.Seen(ref cache,helper,name,area,tick,out var pending);
+            bool seen=HostedAnimationDraws.Seen(ref cache,helper,name,area,tick,scope!,out var pending);
             if(ok) pending.Commit();
             return seen;
         }
@@ -160,7 +163,7 @@ internal static class DrawHookChecks
         check(!Track("Sea",null,1) && !Track("Sea",rect,2) && !Track("Sea",new Rectangle(1,3,5,6),2),
             "whole sprite, different tick and area never alias");
         check(!Track("Sea.zh",rect,2) && !Track("Sea.zh",rect,2) && !Track("sea",rect,2),"live locale and exact name");
-        check(!HostedAnimationDraws.Seen(ref other,helper,"sea",rect,2,out _),"other screen");
+        check(!HostedAnimationDraws.Seen(ref other,helper,"sea",rect,2,scope!,out _),"other screen");
         cache=null!;
         check(!Track("sea",rect,2),"expired state");
         var asset = AnimationDrawNames.Read(helper, "Tiles/Farm");
@@ -168,6 +171,29 @@ internal static class DrawHookChecks
         check(!ReferenceEquals(asset, AnimationDrawNames.Read(helper, "Tiles/farm")), "texture name changed");
         check(!ReferenceEquals(AnimationDrawNames.Read(helper, "Farm.zh"), AnimationDrawNames.Read(helper, "Farm.zh")),
             "locale-dependent names parsed live");
+        AnimationDrawNames.InvalidateLocales();
+        scope = AnimationDrawNames.LocaleScope;
+        bool scoped = Environment.GetEnvironmentVariable("STARDUO_ANIMATION_REUSE") is not ("310" or "off");
+        check((scope != null)==scoped, "opt-out preserves legacy parser");
+        const string raw = "Maps/Spring.zh-CN";
+        var localized = AnimationDrawNames.Read(helper, raw);
+        check(ReferenceEquals(localized,AnimationDrawNames.Read(helper,raw))==scoped, "scoped parser");
+        check(!Track(raw,rect,4,false) && !Track(raw,rect,4) && Track(raw,rect,4)==scoped,
+            "same exact locale, successful Track only");
+        check(!Track("Maps/Spring",rect,4) && !Track("Maps/Spring.ja-JP",rect,4) &&
+            !Track(raw,null,4) && !Track(raw,rect,5), "no alias across name, locale, area or tick");
+        var helper2 = new StardewModdingAPI.Framework.ModHelpers.GameContentHelper();
+        check(!ReferenceEquals(localized,AnimationDrawNames.Read(helper2,raw)) &&
+            !HostedAnimationDraws.Seen(ref cache,helper2,raw,rect,5,scope!,out _),"content helper isolation");
+        check(!HostedAnimationDraws.Seen(ref cache,helper,raw,rect,6,scope!,out var late),"uncommitted draw");
+        AnimationDrawNames.InvalidateLocales();
+        scope=AnimationDrawNames.LocaleScope;
+        check(!Track(raw,rect,5) && !Track(raw,rect,6,false), "new language table in same tick");
+        late.Commit();
+        check(!Track(raw,rect,6) && Track(raw,rect,6)==scoped,"late completion discarded");
+        var fresh = AnimationDrawNames.Read(helper,raw);
+        AnimationDrawNames.InvalidateLocales();
+        check(!ReferenceEquals(fresh,AnimationDrawNames.Read(helper,raw)), "parsed name invalidates");
         var space = typeof(SpaceCore.Patches.SpriteBatchPatcher);
         var recorder = typeof(SpriteDrawRecorder);
         Info Chain(MethodInfo draw)

@@ -14,8 +14,13 @@ namespace Microsoft.Xna.Framework.Graphics
         }
 
         private readonly Entry[] slots = new Entry[256];
-        private readonly Type helperType;
-        private HostedAnimationDraws(Type type) { helperType = type; }
+        private readonly WeakReference<object> content;
+        private readonly object localeScope;
+        private HostedAnimationDraws(object helper, object scope)
+        {
+            content = new WeakReference<object>(helper);
+            localeScope = scope;
+        }
 
         // The observer may throw, re-enter or expire its tracker. Publish to
         // the captured table only on normal return, never on a failed parse.
@@ -37,18 +42,23 @@ namespace Microsoft.Xna.Framework.Graphics
         }
 
         public static bool Seen(ref HostedAnimationDraws table, object helper, string name,
-            Rectangle? area, int tick, out Pending pending)
+            Rectangle? area, int tick, object localeScope, out Pending pending)
         {
             pending = default;
-            if (helper == null || string.IsNullOrEmpty(name) || name.Length > 256 || name.IndexOf('.') >= 0)
+            if (helper == null || string.IsNullOrEmpty(name) || name.Length > 256)
                 return false;
-            if (table == null)
+            // Without a live parser generation only undotted names are stable.
+            // Never strip a suffix or merge two spellings of an asset.
+            if (localeScope == null && name.IndexOf('.') >= 0) return false;
+            if (table == null || table.localeScope != localeScope)
             {
-                var type = helper.GetType();
-                if (type.FullName != "StardewModdingAPI.Framework.ModHelpers.GameContentHelper") return false;
-                table = new HostedAnimationDraws(type);
+                if (helper.GetType().FullName != "StardewModdingAPI.Framework.ModHelpers.GameContentHelper")
+                    return false;
+                // Detach the old table. A pending call from before a locale
+                // change may still complete after a nested draw.
+                table = new HostedAnimationDraws(helper, localeScope);
             }
-            if (table.helperType != helper.GetType()) return false;
+            if (!table.content.TryGetTarget(out var source) || source != helper) return false;
 
             var r = area.GetValueOrDefault();
             int index = HashCode.Combine(name, r.X, r.Y, r.Width, r.Height) & 255;

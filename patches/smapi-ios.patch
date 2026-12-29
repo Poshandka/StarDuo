@@ -1206,3 +1206,18 @@ diff --git a/src/SMAPI/Framework/InternalExtensions.cs b/src/SMAPI/Framework/Int
 
      /****
      ** ReaderWriterLockSlim
+diff --git a/src/SMAPI/Framework/ContentCoordinator.cs b/src/SMAPI/Framework/ContentCoordinator.cs
+--- a/src/SMAPI/Framework/ContentCoordinator.cs
++++ b/src/SMAPI/Framework/ContentCoordinator.cs
+@@ -160,2 +160,3 @@
+         this.LocaleCodes = new Lazy<Dictionary<string, LocalizedContentManager.LanguageCode>>(() => this.GetLocaleCodes(customLanguages: []));
++        ModLoading.AnimationDrawNames.InvalidateLocales();
+     }
+@@ -225,2 +226,3 @@
+         this.LocaleCodes = new Lazy<Dictionary<string, LocalizedContentManager.LanguageCode>>(() => this.GetLocaleCodes(customLanguages));
++        ModLoading.AnimationDrawNames.InvalidateLocales();
+         _ = this.LocaleCodes.Value;
+@@ -231,2 +233,3 @@
+     {
++        ModLoading.AnimationDrawNames.InvalidateLocales();
+         // reset baseline cache
