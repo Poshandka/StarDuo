@@ -10,6 +10,12 @@ internal sealed class HostedReferenceNames
     internal static readonly bool Enabled = OperatingSystem.IsIOS()
         && Environment.GetEnvironmentVariable("STARDUO_FULL_REFERENCE_NAMES") != "1";
 
+    // Only used with the audited 4.5.2 handlers. A type is a MemberReference too.
+    // Never skip an unresolved member, call site or nonstandard operand.
+    internal static bool PlainOperand(object? operand) => operand is null or string or int or long or float or double
+        or sbyte or byte or Mono.Cecil.Cil.Instruction or Mono.Cecil.Cil.Instruction[]
+        or Mono.Cecil.Cil.VariableDefinition or ParameterDefinition;
+
     private bool hasGeneric, hasArray, unknownMembers;
     private readonly HashSet<string> members = new(StringComparer.Ordinal);
 

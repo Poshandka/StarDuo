@@ -721,7 +721,7 @@ diff --git a/src/SMAPI/Framework/ModLoading/AssemblyLoader.cs b/src/SMAPI/Framew
      {
          ModuleDefinition module = assembly.MainModule;
          string filename = $"{assembly.Name.Name}.dll";
-@@ -396,6 +442,7 @@
+@@ -396,7 +442,24 @@
 -                bool rewritten = false;
 +                bool rewritten = paths?.BeforeValidation(instruction) ?? false;
                  foreach (IInstructionHandler handler in handlers)
@@ -729,7 +729,43 @@ diff --git a/src/SMAPI/Framework/ModLoading/AssemblyLoader.cs b/src/SMAPI/Framew
 +                paths?.Inspect(instruction);
                  return rewritten;
              }
-         );
+-        );
++        )
++        {
++            // Exact types only. Any other handler (even a subclass) gets the full walk.
++            ReferencesOnly = OperatingSystem.IsIOS()
++                && Environment.GetEnvironmentVariable("STARDUO_FULL_INSTRUCTIONS") != "1"
++                && handlers.All(handler => {
++                    var t = handler.GetType();
++                    return t == typeof(Rewriters.ReplaceReferencesRewriter)
++                        || t == typeof(Rewriters.HeuristicFieldRewriter)
++                        || t == typeof(Rewriters.HeuristicMethodRewriter)
++                        || t == typeof(Rewriters.StardewValley_1_5.ArchitectureAssemblyRewriter)
++                        || t == typeof(Rewriters.StardewValley_1_5.HarmonyDetector)
++                        || t == typeof(Finders.ReferenceToInvalidMemberFinder)
++                        || t == typeof(Finders.EventFinder) || t == typeof(Finders.FieldFinder)
++                        || t == typeof(Finders.TypeFinder);
++                })
++        };
+         bool anyRewritten = rewriter.RewriteModule();
+diff --git a/src/SMAPI/Framework/ModLoading/Framework/RecursiveRewriter.cs b/src/SMAPI/Framework/ModLoading/Framework/RecursiveRewriter.cs
+--- a/src/SMAPI/Framework/ModLoading/Framework/RecursiveRewriter.cs
++++ b/src/SMAPI/Framework/ModLoading/Framework/RecursiveRewriter.cs
+@@ -49,4 +49,7 @@
+     public RewriteInstructionDelegate RewriteInstructionImpl { get; }
+
++    /// <summary>Skip only instructions none of the current handlers can consume.</summary>
++    internal bool ReferencesOnly { get; init; }
++
+
+     /*********
+@@ -134,5 +137,5 @@
+                 {
+                     Instruction instruction = instructions[i];
+-                    if (instruction.OpCode.Code == Code.Nop)
++                    if (instruction.OpCode.Code == Code.Nop || (this.ReferencesOnly && HostedReferenceNames.PlainOperand(instruction.Operand)))
+                         continue;
+
 diff --git a/src/SMAPI/Framework/ModLoading/AssemblyParseResult.cs b/src/SMAPI/Framework/ModLoading/AssemblyParseResult.cs
 --- a/src/SMAPI/Framework/ModLoading/AssemblyParseResult.cs
 +++ b/src/SMAPI/Framework/ModLoading/AssemblyParseResult.cs

@@ -24,6 +24,12 @@ internal static class ReferenceNameChecks
         check(filter.PossibleType(host), "open definitions still use the full type map");
         check(!filter.PossibleType(item) && !filter.PossibleType(list), "known absent type shapes");
         check(filter.PossibleType(new GenericInstanceType(host)), "incomplete generic reference");
+        var branch = Mono.Cecil.Cil.Instruction.Create(Mono.Cecil.Cil.OpCodes.Ret);
+        foreach (object? operand in new object?[] { null, "test", 0, 42L, 1f, 2d, (byte)3, (sbyte)-1,
+                     branch, new[] { branch }, new Mono.Cecil.Cil.VariableDefinition(item), new ParameterDefinition(item) })
+            check(HostedReferenceNames.PlainOperand(operand), "plain instruction has no handler input");
+        foreach (object operand in new object[] { field, method, generic, item, list, new CallSite(item), new object() })
+            check(!HostedReferenceNames.PlainOperand(operand), "member, signature or unknown operand keeps validation");
         filter.AddType(list.FullName);
         check(filter.PossibleType(item) && filter.PossibleType(list), "nested syntax stays eligible");
         check(filter.PossibleType(new ByReferenceType(list)), "unrecognized specifications use full lookup");
