@@ -5,6 +5,10 @@ using Bridge = StardewModdingAPI.Framework.ModLoading.HostedFurnitureAppearance;
 if (args.Length != 2)
     throw new ArgumentException("Expected paths to AlternativeTextures.dll (8.1.1) and FurnitureFramework.dll (3.3.0).");
 
+if (!Bridge.IsDefaultVariation("-1") ||
+    new string?[]{null,"","0","-01","-1 ","1","invalid"}.Any(Bridge.IsDefaultVariation))
+    throw new Exception("only explicit, current default variations may bypass model lookup");
+
 const string armchair = "AT.Gintyann_Sunflowerfurniture.Furniture_Blue Armchair";
 if (Bridge.SplitCount(armchair, 2, Array.Empty<int>()) != 1 ||
     Bridge.SplitCount(armchair, 2, new[] { 0, 1 }) != 2 ||
@@ -17,7 +21,7 @@ if (Bridge.SplitCount(armchair, 2, Array.Empty<int>()) != 1 ||
 using (var at = ModuleDefinition.ReadModule(args[0]))
 {
     if (at.Mvid == new Guid("67fe10c8-89f0-4f1c-acd9-ad97a427f522"))
-        Check(args[0], Bridge.PrepareBucket, "GetSpecificTextureModel->FirstTexture",
+        Check(args[0], Bridge.PrepareBucket, "UpdatePostfix->OffsiteDefault", "GetSpecificTextureModel->FirstTexture",
             "GetSpecificTextureModel->IndexedTexture", "IsTextureVariationDisabled->EmptyVariations",
             "set_TextureId->TextureIdChanged", "StitchTexturesToModel->SplitCount", "UsePaintBucket->TryPaint");
     else

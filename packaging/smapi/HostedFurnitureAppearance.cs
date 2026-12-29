@@ -71,6 +71,7 @@ public static class HostedFurnitureAppearance
             !predicate.Body.Instructions.Any(i => i.OpCode == OpCodes.Ldc_I4_5) ||
             !method.Body.Instructions.Any(i => i.Operand is MethodReference { Name: "DoesObjectHaveAlternativeTextureById" })) return;
 
+        PrepareOffsiteDefault(image, method);
         DelayTexturePredicate(image, method, model, predicate);
         PrepareEmptyVariations(image);
         var replacement = new GenericInstanceMethod(image.ImportReference(
@@ -80,6 +81,50 @@ public static class HostedFurnitureAppearance
         scan.Operand = replacement;
         setter.Body.GetILProcessor().InsertBefore(setter.Body.Instructions.Last(), Hook(image, nameof(TextureIdChanged)));
     }
+
+    // Verified AT 8.1.1 only. The name guard, dangerous-sprite conversion and
+    // random variant assignment all run before the manager lookup. Both a
+    // missing model and variation -1 take the same loadedTexture reset.
+    private static void PrepareOffsiteDefault(ModuleDefinition image, MethodDefinition lookup)
+    {
+        var update=image.GetType("AlternativeTextures.Framework.Patches.Entities.MonsterPatch")?.Methods
+            .SingleOrDefault(m=>m.Name=="UpdatePostfix" && m.HasBody && m.IsStatic && m.Parameters.Count==3 &&
+                m.Parameters[0].ParameterType.FullName=="StardewValley.Monsters.Monster" &&
+                m.Parameters[2].ParameterType.FullName=="StardewValley.GameLocation");
+        if (update==null || update.Body.HasExceptionHandlers) return;
+        var ops=update.Body.Instructions;
+        // Match the two reset arms and the normal entry from both paths.
+        var start=ops.SingleOrDefault(i=>i.Offset==0x18d);
+        var reset=ops.SingleOrDefault(i=>i.Offset==0x1b3);
+        if (start?.OpCode!=OpCodes.Ldsfld || start.Operand is not FieldReference {Name:"textureManager"} ||
+            reset?.OpCode!=OpCodes.Ldarg_0 || !ops.Any(i=>i.Offset==0x5f && i.Operand==start) ||
+            !ops.Any(i=>i.Offset==0x1a2 && i.Operand==lookup) ||
+            !ops.Any(i=>i.Offset==0x1cb && i.Operand is "AlternativeTextureVariation") ||
+            !ops.Any(i=>i.Offset==0x1dc && i.OpCode==OpCodes.Ldc_I4_M1) ||
+            ops.Count(i=>i.OpCode==OpCodes.Stfld && i.Operand is FieldReference {Name:"loadedTexture"} &&
+                i.Previous.Operand is FieldReference {Name:"Empty"})!=2 || ops.Last().Offset!=0x23d) return;
+
+        // Keep the original branch destination, including the fall-through
+        // after AssignDefaultModData. No result survives this single call.
+        var il=update.Body.GetILProcessor();
+        var original=Instruction.Create(start.OpCode,(FieldReference)start.Operand);
+        start.OpCode=OpCodes.Ldarg_0;
+        start.Operand=null;
+        il.InsertAfter(start,original);
+        il.InsertBefore(original,Instruction.Create(OpCodes.Ldarg_2));
+        il.InsertBefore(original,Hook(image,nameof(OffsiteDefault)));
+        il.InsertBefore(original,Instruction.Create(OpCodes.Brtrue,reset));
+    }
+
+    public static bool OffsiteDefault(Character monster, GameLocation location)
+    {
+        if (location==null || ReferenceEquals(location,Game1.currentLocation) || Game1.IsMultiplayer) return false;
+        return monster.modData.TryGetValue("AlternativeTextureVariation",out var text) && IsDefaultVariation(text);
+    }
+
+    // Don't reinterpret custom signs, numeric aliases or malformed values.
+    internal static bool IsDefaultVariation(string? text) =>
+        text=="-1" && int.TryParse(text,out int value) && value==-1;
 
     // Even the 308 index hit constructed a display class and a delegate. On the
     // inspected AT build the initial five instructions only capture textureId.
