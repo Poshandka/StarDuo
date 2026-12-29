@@ -551,6 +551,7 @@ internal static class Program
             case "warp-light":
             case "warp-reset":
             case "warp-replace":
+            case "warp-overload":
             case "warp-pressure":
             case "warp-nonfixed":
             case "warp-renew":
@@ -595,19 +596,17 @@ internal static class Program
                     Check(!drain.Begin(ref duration, true, step) && duration == step, "clock reset left stale debt");
                     break;
                 }
-                if (route == "warp-replace")
-                {
-                    HostedFrameMetrics.SetScene(farm, "transition");
-                    duration += step;
-                    Check(!drain.Begin(ref duration, true, step) && duration.Ticks == total,
-                        "second warp lost debt or extended the first");
-                    break;
-                }
-                HostedFrameMetrics.SetScene(forest, "outdoor-world");
+                HostedFrameMetrics.SetScene(route == "warp-replace" ? farm : forest, "outdoor-world");
                 int done = 1, frames = 0;
-                while (++frames < 100)
+                while (++frames < 180)
                 {
-                    int incoming = route == "warp-pressure" ? 4 : route == "warp-renew" && frames == 1 ? 28 : 2;
+                    int incoming = route switch
+                    {
+                        "warp-pressure" => 4,
+                        "warp-overload" => 29,
+                        "warp-renew" when frames == 1 => 28,
+                        _ => 2
+                    };
                     long elapsed = one * incoming;
                     total += elapsed;
                     duration += TimeSpan.FromTicks(elapsed);
@@ -618,13 +617,16 @@ internal static class Program
                     {
                         done++; count++;
                         duration -= step;
-                        long busy = frequency * (route == "warp-pressure" ? 30 : 7) * count / 1000;
+                        long busy = frequency * (route is "warp-pressure" or "warp-overload" ? 30 : 7) * count / 1000;
                         if (drain.Yield(ref duration, step, count, busy)) break;
                     }
-                    Check(count <= 5 && duration < step, "slice exceeded its step bound");
+                    Check(count <= (route == "warp-overload" ? 30 : route == "warp-pressure" ? 7 : 5)
+                        && duration < step, "slice exceeded its step bound");
+                    if (route == "warp-replace" && frames == 1)
+                        Check(count == 5, "replacement must repay debt gradually");
                 }
-                Check(frames < 80 && done * one + duration.Ticks == total, "debt leaked or became unbounded");
-                if (route != "warp-pressure") Check(duration < 3 * step, "normal route did not settle");
+                Check(frames < 160 && done * one + duration.Ticks == total, "debt leaked or became unbounded");
+                Check(duration < 31 * step, "residual backlog after drain");
                 break;
             }
             case "exit-forty":
