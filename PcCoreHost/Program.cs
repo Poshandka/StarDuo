@@ -527,7 +527,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
         return library;
     }
 
-    private void Start(UIWindowScene scene, bool safeMode = false, int? resumeSelection = null)
+    private void Start(UIWindowScene scene, bool safeMode = false, int? resumeSelection = null, StartupTrial? trial = null)
     {
         if (launcherState == LauncherState.Loading && scene.ActivationState == UISceneActivationState.Background)
         {
@@ -564,10 +564,10 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
             }
             loading?.Show("正在启动游戏…");
         }
-        StartGameCore(scene, safeMode, resumeSelection, rotating);
+        StartGameCore(scene, safeMode, trial is null ? resumeSelection : 0, rotating, trial);
     }
 
-    private async void StartGameCore(UIWindowScene scene, bool safeMode, int? resumeSelection, bool rotating)
+    private async void StartGameCore(UIWindowScene scene, bool safeMode, int? resumeSelection, bool rotating, StartupTrial? trial)
     {
         try
         {
@@ -618,7 +618,15 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
             }
             LaunchSettings.SelectRecovery(safeMode);
             report["recoveryMode"] = safeMode;
-            if (usesSmapi && !safeMode) modLibrary?.ApplyBeforeGameStart();
+            if (usesSmapi && !safeMode && modLibrary is not null)
+            {
+                var skipped = modLibrary.ApplyBeforeGameStart(trial);
+                if (skipped.Length > 0)
+                {
+                    if (!Maintenance) diagnostics!.RecordStartupSkips(skipped);
+                    selected = selected.Except(skipped.Select(m => m.UniqueID), StringComparer.OrdinalIgnoreCase).ToArray();
+                }
+            }
             Step("modActivation");
             report["selectedModIds"] = selected;
             var gameDll = Path.Combine(gameRoot, "Stardew Valley.dll");
@@ -871,7 +879,8 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
         Window = new UIWindow(scene)
         {
             RootViewController = new UINavigationController(new ModRecoveryController(modLibrary, diagnostics!,
-                safeMode => Start(scene, safeMode), startupAttempted, error, earlier))
+                safeMode => Start(scene, safeMode), startupAttempted, error, earlier,
+                trial => Start(scene, trial: trial)))
         };
         Window.MakeKeyAndVisible();
         if (oldWindow is not null) oldWindow.Hidden = true;

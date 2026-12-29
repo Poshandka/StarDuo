@@ -24,6 +24,13 @@ public static class ModDiagnosticView
                 ? new("not-found", "未被 SMAPI 识别", "本次扫描没有找到这个 Mod，请检查文件和清单", IsError: true)
                 : new("waiting", "等待 SMAPI 加载");
         }
+        if (result.State == "skipped")
+        {
+            if (result.Version != package.Version)
+                return new("update-pending", "新版尚未加载", "下次启动后显示新版本的实际结果");
+            return result.Reason == "Trial" ? new("trial", "本次排查跳过", result.Details)
+                : new("blocked", "启动前已跳过", result.Details, IsError: true);
+        }
         string details = result.Details;
         if (result.LastError.Length > 0 && !details.Contains(result.LastError, StringComparison.Ordinal))
             details = details.Length == 0 ? result.LastError : details + "\n\n" + result.LastError;
@@ -38,6 +45,7 @@ public static class ModDiagnosticView
             }
             string reason = result.Reason switch
             {
+                "Incompatible" when ModLibrary.BlockedTmxl(result.UniqueID, result.Version) => ModLibrary.TmxlHint,
                 "Incompatible" => "游戏、SMAPI 版本或代码不兼容",
                 "InvalidManifest" => "Mod 清单或入口文件无效",
                 "Duplicate" => "发现重复的 Mod",

@@ -14,16 +14,20 @@ public sealed class ModRecoveryController : UITableViewController
     private readonly bool restartRequired;
     private readonly string? startupError;
     private readonly Action? earlier;
+    private readonly Action<StartupTrial>? tryStart;
+    private StartupTrial? trial;
     private bool scheduled;
     private ModState[] rows = [];
     private ModPackage? candidate;
     private ModPackage[] undo = [];
     private int ActionCount => earlier is null ? 3 : 4;
-    private int UndoRow => ActionCount + (candidate is null ? 0 : 1);
+    private int TrialRow => ActionCount + (candidate is null ? 0 : 1);
+    private int UndoRow => TrialRow + (trial is null ? 0 : 1);
 
     public ModRecoveryController(Library? library, ModDiagnostics diagnostics, Action<bool> start,
-        bool restartRequired = false, string? startupError = null, Action? earlier = null) : base(UITableViewStyle.InsetGrouped)
+        bool restartRequired = false, string? startupError = null, Action? earlier = null, Action<StartupTrial>? tryStart = null) : base(UITableViewStyle.InsetGrouped)
     {
+        this.tryStart = tryStart;
         this.library = library; this.diagnostics = diagnostics; this.start = start;
         this.restartRequired = restartRequired; this.startupError = startupError; this.earlier = earlier;
         Title = "模组诊断与恢复";
@@ -46,6 +50,8 @@ public sealed class ModRecoveryController : UITableViewController
         rows = library?.GetStates().OrderByDescending(row => ModDiagnosticView.Describe(row.Package, Record).IsError)
             .ThenBy(row => row.Package.Name).ToArray() ?? [];
         candidate = Library.RecoveryCandidate(Record, rows);
+        trial = !restartRequired && tryStart is not null && diagnostics.PreviousIncomplete
+            ? library?.PreviewStartupTrial(Record) : null;
         undo = library?.PreviewRecoveryUndo() ?? [];
         TableView.ReloadData();
     }
@@ -67,6 +73,19 @@ public sealed class ModRecoveryController : UITableViewController
             if (mod?.LastError is { Length: > 0 } message) detail += "\n最后错误记录：\n" + message;
         }
         return title + (detail.Length > 0 ? "\n" + detail : "\n可查看上次结果，或仅本次跳过用户模组启动。");
+    }
+
+    private void ConfirmTrial(StartupTrial preview)
+    {
+        if (tryStart is null || PresentedViewController is not null) return;
+        var names = string.Join("、", preview.Affected.Take(6).Select(p => p.Name));
+        if (preview.Affected.Length > 6) names += $"等 {preview.Affected.Length} 项";
+        var alert = UIAlertController.Create("仅本次排查启动？",
+            $"将跳过 {names}。上次停在 {preview.Root.Name} 初始化，原因尚未确定。\n\n保留原勾选，不自动续玩。请只验证能否进入标题页，避免在缺少内容包时保存游戏。下次正常启动恢复原选择。",
+            UIAlertControllerStyle.Alert);
+        alert.AddAction(UIAlertAction.Create("取消", UIAlertActionStyle.Cancel, null));
+        alert.AddAction(UIAlertAction.Create("仅本次跳过", UIAlertActionStyle.Default, _ => tryStart(preview)));
+        PresentViewController(alert, true, null);
     }
 
     private void SafeStart()
@@ -168,6 +187,12 @@ public sealed class ModRecoveryController : UITableViewController
                     content.SecondaryText = "核对清单后恢复勾选，保留其他选择";
                     cell.AccessibilityIdentifier = "StarDuoRecoveryUndo";
                 }
+                else if (path.Row == owner.TrialRow && owner.trial is { } preview)
+                {
+                    content.Text = "仅本次跳过 " + preview.Root.Name;
+                    content.SecondaryText = $"本次共跳过 {preview.Affected.Length} 项，含依赖它的模组。不自动续玩，保留原勾选。";
+                    cell.AccessibilityIdentifier = "StarDuoRecoveryTrial";
+                }
                 else if (owner.candidate is { } failed)
                 {
                     var view = ModDiagnosticView.Describe(failed, owner.Record);
@@ -206,7 +231,8 @@ public sealed class ModRecoveryController : UITableViewController
             tableView.DeselectRow(path, true);
             if (path.Section == 1)
             {
-                if (path.Row == owner.UndoRow) owner.ConfirmRecovery(owner, null);
+                if (path.Row == owner.TrialRow && owner.trial is { } trial) owner.ConfirmTrial(trial);
+                else if (path.Row == owner.UndoRow) owner.ConfirmRecovery(owner, null);
                 else if (path.Row == owner.ActionCount && owner.candidate is { } failed) owner.ConfirmRecovery(owner, failed);
                 else if (path.Row == 0) owner.SafeStart();
                 else if (path.Row == 1) owner.Manage();

@@ -87,6 +87,18 @@ public sealed partial class ModDiagnostics
         CancelRecoveryRequest(); // Consume the user's one-launch request only after recording this attempt.
     }
 
+    // Publish the complete exclusion list in one write before SMAPI starts scanning.
+    public void RecordStartupSkips(ModLoadResult[] skipped)
+    {
+        if (skipped.Length == 0) return;
+        lock (gate)
+        {
+            if (current is not { Phase: "preparing", SafeMode: false, Mods.Length: 0 } record) return;
+            Volatile.Write(ref current, record with { Mods = skipped.ToArray() });
+        }
+        Persist();
+    }
+
     public void SetLaunchSuspended(bool suspended)
     {
         // Keep queued Mod writes from restoring the unfinished-launch marker.

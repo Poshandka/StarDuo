@@ -14,6 +14,9 @@ public sealed partial class ModLibrary
             || m.State == "failed" && m.Reason is not ("MissingDependencies" or "Duplicate")).Take(2).ToArray();
         if (failures.Length != 1 || string.IsNullOrEmpty(failures[0].Version)) return null;
         var match = failures[0];
+        // Old launches may still report a rejected loader. It is already excluded
+        // from activation, so a persistent disable would not help isolate a crash.
+        if (match.Reason == "Incompatible" && BlockedTmxl(match.UniqueID, match.Version)) return null;
         bool Matches(string id) => StringComparer.OrdinalIgnoreCase.Equals(id, match.UniqueID);
         if (launch.SelectedIDs.Count(Matches) != 1 || launch.Mods.Count(m => Matches(m.UniqueID)) != 1) return null;
         var installed = states.Select(s => s.Package).Where(p => Matches(p.UniqueID)).ToArray();

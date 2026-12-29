@@ -151,20 +151,26 @@ public sealed partial class ModDiagnostics
             }
             var mods = record.Mods;
             Line($"勾选 {record.SelectedIDs.Length} · 已加载 {mods.Count(m => m.State == "loaded")} · 已注册内容包 {mods.Count(m => m.State == "content-pack")} · 失败 {mods.Count(Failed)}");
+            int skipped = mods.Count(m => m.State == "skipped");
+            if (skipped > 0) Line($"启动前跳过 {skipped} 项，保留原勾选。");
             Line("内容包注册不代表内容已验证，单项报错不一定导致中断。");
             if (mods.Length > 0 || record.SelectedIDs.Length > 0)
                 Line("模组状态 · ID / 版本（* 表示当时勾选）");
             var remaining = new HashSet<string>(record.SelectedIDs, StringComparer.OrdinalIgnoreCase);
-            foreach (var mod in mods.OrderByDescending(m => Failed(m) ? 2 : m.LastError.Length > 0 ? 1 : 0))
+            foreach (var mod in mods.OrderByDescending(m => Failed(m) ? 3 : m.State == "skipped" ? 2 : m.LastError.Length > 0 ? 1 : 0))
             {
                 if (truncated) return;
                 string state = mod.State switch
                 {
                     "found" => "已发现", "assembly-loaded" => "程序集已加载", "initializing" => "初始化中",
                     "loaded" => "已加载", "content-pack" => "已注册", "failed" => "加载失败",
+                    "skipped" => mod.Reason == "Trial" ? "排查跳过" : "不兼容跳过",
                     "entry-failed" => "初始化失败", "api-failed" => "接口失败", _ => "未确认"
                 };
                 Line($"{(remaining.Remove(mod.UniqueID) ? "*" : "-")} {state}  {Id(mod.UniqueID)} / {Number(mod.Version)}");
+                if (mod is { State: "skipped", Reason: "TMXL" })
+                    Line("  " + (mod.UniqueID.Equals("Platonymous.TMXLoader", StringComparison.OrdinalIgnoreCase)
+                        ? ModLibrary.TmxlHint : ModLibrary.TmxlDependency));
                 if (Failed(mod)) Line("  " + FailureClue(mod));
                 if (mod.LastError.Length > 0 && mod.LastError != mod.Details)
                     Line("  错误记录  " + ErrorClue(mod.LastError));
@@ -187,6 +193,8 @@ public sealed partial class ModDiagnostics
 
     private static string FailureClue(ModLoadResult mod)
     {
+        if (mod.Reason == "Incompatible" && ModLibrary.BlockedTmxl(mod.UniqueID, mod.Version))
+            return ModLibrary.TmxlHint;
         if (mod.Reason == "MissingDependencies")
         {
             // SMAPI puts the missing UniqueIDs inside parentheses. Do not copy the message.

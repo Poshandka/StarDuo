@@ -107,11 +107,13 @@ public sealed partial class ModLibrary
         lock (transaction)
         {
             var activated = ReadActivated();
+            var skipped = StartupSkips();
             return entries.Select(entry =>
             {
                 bool active = activated.Contains(entry.Key);
-                return new ModState(entry, active, entry.PendingDelete || entry.Enabled != active ||
-                    entry.ReplacedKeys?.Any(activated.Contains) == true);
+                var skip = skipped?.GetValueOrDefault(entry.UniqueID);
+                return new ModState(entry, active, entry.PendingDelete || (entry.Enabled && skip is null) != active ||
+                    entry.ReplacedKeys?.Any(activated.Contains) == true) { PackageWarning = skip?.Details ?? "" };
             }).ToArray();
         }
     }
@@ -595,18 +597,25 @@ public sealed partial class ModLibrary
     }
 
     /// <summary>Must run only before constructing SMAPI, when no game session owns the files.</summary>
-    public void ApplyBeforeGameStart()
+    public void ApplyBeforeGameStart() => ApplyBeforeGameStart(null);
+
+    public ModLoadResult[] ApplyBeforeGameStart(StartupTrial? trial)
     {
         lock (transaction)
         {
             ReconcileEnabled();
-            PublishSelection();
+            var skipped = StartupSkips(trial?.Root);
+            if (trial is not null && !TrialPackages(skipped!).SequenceEqual(trial.Affected))
+                throw new InvalidOperationException("排查范围已变化，请重新确认。");
+            PublishSelection(skipped);
+            return skipped?.Values.ToArray() ?? Array.Empty<ModLoadResult>();
         }
     }
 
-    private void PublishSelection()
+    private void PublishSelection(Dictionary<string, ModLoadResult>? skipped)
     {
-        var selected = entries.Where(entry => entry.Enabled && !entry.PendingDelete).ToArray();
+        var selected = entries.Where(entry => entry.Enabled && !entry.PendingDelete &&
+            skipped?.ContainsKey(entry.UniqueID) != true).ToArray();
         foreach (var entry in selected)
         {
             string folder = Path.Combine(packages, entry.Key);

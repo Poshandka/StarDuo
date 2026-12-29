@@ -18,6 +18,7 @@ static void Refuse(Action change, string message)
 var work = Directory.CreateTempSubdirectory("mod-recovery-");
 try
 {
+    StartupSkipChecks.Run(work.FullName, Check);
     LaunchInterruptionChecks.Run(work.FullName, Check);
     StartupReportChecks.Run(work.FullName, Check);
     FarmReportChecks.Run(work.FullName, Check);

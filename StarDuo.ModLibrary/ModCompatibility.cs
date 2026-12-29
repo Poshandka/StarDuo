@@ -168,6 +168,7 @@ public sealed partial class ModLibrary
             var p = state.Package;
             if (p.PendingDelete) { checkedStates.Add(state); continue; }
             var warnings = new List<string>();
+            if (state.PackageWarning.Length != 0) warnings.Add(state.PackageWarning);
             bool Is(string id) => p.UniqueID.Equals(id, StringComparison.OrdinalIgnoreCase);
             if (flooded && (Is("jibb.minecarts") || Is("Jessebot.Tsunami")))
                 warnings.Add("矿车与洪水地图可能冲突。小镇和社区中心站可能被淹，请停用其中一个或使用矿车适配副本。");
