@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-ios$(StarDuoIosSdkVersion)</TargetFramework>
+    <SupportedOSPlatformVersion>18.0</SupportedOSPlatformVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../AssemblyPreparation/*.cs" Exclude="../../AssemblyPreparation/Program.cs"/>
+    <Compile Include="$(PcPrivateInputs)/Mobile/Adapter.g.cs" />
+    <EmbeddedResource Include="$(PcPrivateInputs)/Mobile/Content.sha256" LogicalName="Content.sha256" />
+    <EmbeddedResource Include="../../packaging/windows-steam.json" LogicalName="App413150.json" />
+    <PackageReference Include="Mono.Cecil" Version="0.11.6" />
+    <ProjectReference Include="../../StarDuo.ModRuntime/StarDuo.ModRuntime.csproj" />
+    <ProjectReference Include="../../ModManagement/ModManagement.csproj" />
+    <Compile Include="../../PcCoreHost/HostedImageOverlay.cs" Link="HostedImageOverlay.cs" />
+    <Reference Include="MonoGame.Framework" HintPath="$(StarDuoMonoGameAssembly)" Private="false" />
+    <InternalsVisibleTo Include="PcCoreHost" />
+  </ItemGroup>
+</Project>

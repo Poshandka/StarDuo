@@ -156,6 +156,7 @@
     <Reference Include="System.Data.HashFunction.Core" HintPath="$(PcPrivateInputs)/GameInputs/System.Data.HashFunction.Core.dll" />
     <Reference Include="System.Data.HashFunction.Interfaces" HintPath="$(PcPrivateInputs)/GameInputs/System.Data.HashFunction.Interfaces.dll" />
     <Reference Include="System.Data.HashFunction.xxHash" HintPath="$(PcPrivateInputs)/GameInputs/System.Data.HashFunction.xxHash.dll" />
-    <BundleResource Include="$(PcPrivateInputs)/PreparedGame/CompiledCore.json" LogicalName="CompiledCore.json" />
+    <BundleResource Condition="'$(StarDuoOnDevice)' != 'true'" Include="$(PcPrivateInputs)/PreparedGame/CompiledCore.json" LogicalName="CompiledCore.json" />
   </ItemGroup>
+  <Import Project="../Mobile/Download.targets" Condition="'$(StarDuoOnDevice)' == 'true'" />
 </Project>

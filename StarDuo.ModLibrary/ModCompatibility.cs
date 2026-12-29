@@ -159,7 +159,7 @@ public sealed partial class ModLibrary
             .ToDictionary(s => s.Package.UniqueID, s => s.Package, StringComparer.OrdinalIgnoreCase);
         bool flooded = enabled.TryGetValue("jibb.minecarts", out var carts) && carts.Version == "4.6.0"
             && enabled.TryGetValue("Jessebot.Tsunami", out var water) && water.Version == "1.0.0"
-            && !AdaptedCarts(Path.Combine(packages, carts.Key));
+            && !AdaptedCarts(PackagePath(carts.Key));
         var firstLoad = new Dictionary<string, ModPackage>(StringComparer.OrdinalIgnoreCase);
         var conflicts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var checkedStates = new List<ModState>(states.Count);
@@ -185,7 +185,7 @@ public sealed partial class ModLibrary
                 warnings.Add("需要启用收集包内容，例如同版 Pure Vanilla。");
             try
             {
-                string folder = Path.Combine(packages, p.Key);
+                string folder = PackagePath(p.Key);
                 if (Is("Rafseazz.RSVCP") && MissingRidgesideMusic(folder) is > 0 and var count)
                     warnings.Add($"里奇赛德村缺少 {count} 个音乐文件。请在「导入/更新」选择作者主包补齐，勿用 1.5.6 旧音乐包。");
                 if (p.Enabled && Is("PeacefulEnd.AlternativeTextures") &&

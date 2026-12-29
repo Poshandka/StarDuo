@@ -41,7 +41,7 @@ public sealed partial class ModLibrary
 
     private ShaderPerspective ReadPerspective(ModPackage package)
     {
-        try { return new(LoadPerspective(Path.Combine(packages, package.Key, "config.json"), package).Enabled); }
+        try { return new(LoadPerspective(Path.Combine(PackagePath(package.Key), "config.json"), package).Enabled); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or ArgumentException)
         {
             return new(null, "无法读取三维透视设置。" + e.Message);
@@ -54,7 +54,7 @@ public sealed partial class ModLibrary
         {
             var package = entries.FirstOrDefault(item => item.Key == packageKey && !item.PendingDelete && IsDynamicShader(item))
                 ?? throw new InvalidOperationException("DynamicShader 已移除，请重新打开 Mod 详情。");
-            string path = Path.Combine(packages, package.Key, "config.json");
+            string path = Path.Combine(PackagePath(package.Key), "config.json");
             var (config, current) = LoadPerspective(path, package);
             if (current == enabled) return;
             config[ShaderPerspective.Field] = enabled;

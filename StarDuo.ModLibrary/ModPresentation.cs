@@ -15,7 +15,7 @@ public sealed partial class ModLibrary
     public ModPresentation GetPresentation(ModPackage package)
     {
         if(presentation.TryGetValue(package.Key,out var previous))return previous;
-        string folder=Path.Combine(packages,package.Key);
+        string folder=PackagePath(package.Key);
         string id=package.UniqueID.ToUpperInvariant();
         string description=id switch {
             "POLTERGEISTER.SEASONALCUTECHARACTERS" => "村民会随季节和节日换装，对话头像也会一起变化。",

@@ -28,7 +28,7 @@ public sealed partial class ModLibrary
     private Dictionary<string, ModLoadResult>? StartupSkips(ModPackage? trial = null)
     {
         var blocked = entries.Find(p => p.Enabled && !p.PendingDelete && BlockedTmxl(p.UniqueID, p.Version));
-        if (blocked is null && trial is null) return null;
+        if (blocked is null && trial is null && unavailable.Count == 0) return null;
         var skipped = new Dictionary<string, ModLoadResult>(StringComparer.OrdinalIgnoreCase);
         var dependents = entries.Where(p => p.Enabled && !p.PendingDelete)
             .SelectMany(p => ModDiagnosticView.RequiredIDs(p).Select(id => (id, p)))
@@ -46,6 +46,9 @@ public sealed partial class ModLibrary
             }
         }
         if (blocked is not null) Skip(blocked, "TMXL", TmxlHint, TmxlDependency);
+        if (unavailable.Count != 0)
+            foreach (var p in entries.Where(p => p.Enabled && !p.PendingDelete && unavailable.Contains(p.Key)))
+                Skip(p, "Files", "Mods 文件夹缺失或有重复副本，请检查原件或重新导入。", "依赖的 Mod 文件暂不可用。");
         if (trial is not null)
         {
             var current = entries.Find(p => p == trial && p.Enabled && !p.PendingDelete);

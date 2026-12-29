@@ -209,7 +209,8 @@ if launcher.count(model_init) != 1:
     raise ValueError('Cannot locate the launcher settings model')
 launcher = launcher.replace(model_init, '''let rows = UIDevice.current.userInterfaceIdiom == .pad ? file.settings :
         file.settings.filter { $0.env != "DM_POINTER_HIDE" && $0.env != "DM_SCROLL_GAIN" && $0.env != "DM_SCROLL_DIRECTION" }
-    let model = LauncherModel(rows)''')
+    let model = LauncherModel(rows)
+    if startLocalTitle(parent, model: model, done: done) { return true }''')
 changes = {
     '"Set by an env file"': '"由配置文件指定"',
     '?? "Game")': '?? "Stardew")',
@@ -335,6 +336,17 @@ for line in (
     '        .sheet(isPresented:$showPerformance){PerformanceSettings()}',
 ):
     launcher = replace_once(launcher, line + "\n", "")
+# The standalone downloader arms this only after a verified foreground play request.
+lab_view = launcher.index("private struct LauncherView: View")
+idx = launcher.index(".preferredColorScheme(.dark)", lab_view)
+launcher = launcher[:idx] + """.onAppear {
+            DispatchQueue.main.async { tryPendingStart() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            if pendingLocalPlay { DispatchQueue.main.async { tryPendingStart() } }
+        }
+        """ + launcher[idx:] + (ROOT/'Mobile/NativeStart.swift').read_text()
+launcher = replace_once(launcher, '@_cdecl("dm_show_launcher")', '@MainActor @_cdecl("dm_show_launcher")')
 launcher_copy = out/'Launcher.swift'
 launcher_copy.write_text(launcher.replace("dm_save_sync_text(", "saveSettingsText(").replace("companionText(", "settingsText("))
 save_center = SOURCE/'dm/ios/Sources/CloudSaves.swift'

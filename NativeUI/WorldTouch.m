@@ -93,7 +93,8 @@ void starduo_toolbar_layout(float x,float y,float w,float h,float step,int count
     return self;
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch {
-    return !starduo_is_pointer(touch);
+    // A resting palm next to a Pencil is not a second zoom finger.
+    return touch.type!=UITouchTypePencil && _primary.type!=UITouchTypePencil && !starduo_is_pointer(touch);
 }
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)recognizer {
     return recognizer!=_pinch||(_mode!=3&&_mode!=7&&starduo_native_pointer_mode()==1);
@@ -165,14 +166,24 @@ void starduo_toolbar_layout(float x,float y,float w,float h,float step,int count
     if(_holding)starduo_native_action("world.hold_end",0);
     _holding=NO;
 }
+static CGPoint sdContactPoint(UITouch *touch, UIView *view) {
+    return touch.type==UITouchTypePencil ? [touch preciseLocationInView:view] : [touch locationInView:view];
+}
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     if (starduo_route_pointer(self.superview, touches, event)) return;
+    // Maintain ownership through lift. Do not steal a live two-finger gesture.
+    if(_primary.type==UITouchTypePencil)return;
+    if(!_primary && !_suppressRemaining && !_active.count)
+        for(UITouch *touch in touches)
+            if(touch.type==UITouchTypePencil){[_active addObject:touch];break;}
     for (UITouch *touch in touches)
-        if (!starduo_is_pointer(touch) && ![_active containsObject:touch]) [_active addObject:touch];
+        if (touch.type!=UITouchTypePencil && _active.firstObject.type!=UITouchTypePencil &&
+            !starduo_is_pointer(touch) && ![_active containsObject:touch]) [_active addObject:touch];
+    if(!_active.count)return;
     _maxDirectTouches=MAX(_maxDirectTouches,_active.count);
     BOOL started=!_primary&&!_suppressRemaining;
     if(started){
-        _primary=_active.firstObject;_start=_last=[_primary locationInView:self];_mode=starduo_native_pointer_mode();_dragging=_holding=NO;
+        _primary=_active.firstObject;_start=_last=sdContactPoint(_primary,self);_mode=starduo_native_pointer_mode();_dragging=_holding=NO;
         _dragHistory=(SDDragHistory){0};
         sd_drag_sample(&_dragHistory,_start,_primary.timestamp);
         CGSize size = self.bounds.size;
@@ -224,15 +235,15 @@ void starduo_toolbar_layout(float x,float y,float w,float h,float step,int count
     _holdTimer=[NSTimer scheduledTimerWithTimeInterval:.45 repeats:NO block:^(NSTimer *timer){
         StarDuoWorldTouchView *owner=weak;
         if(owner&&owner->_active.count==1&&!owner->_dragging&&!owner->_pinching) {
-            owner->_holding=YES;[owner send:"world.hold" point:owner->_last];
+            owner->_holding=YES;[owner send:"world.hold" point:owner->_primary.type==UITouchTypePencil?owner->_start:owner->_last];
         }
     }];
     [NSRunLoop.mainRunLoop addTimer:_holdTimer forMode:NSRunLoopCommonModes];
 }
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     if (starduo_route_pointer(self.superview, touches, event)) return;
-    if(_pinching||!_primary||_suppressRemaining)return;
-    _last=[_primary locationInView:self];
+    if(_pinching||!_primary||_suppressRemaining||(_primary.type==UITouchTypePencil&&![touches containsObject:_primary]))return;
+    _last=sdContactPoint(_primary,self);
     if(_mode==6){
         if(hypot(_last.x-_start.x,_last.y-_start.y)>8)_dragging=YES;
         return;
@@ -251,7 +262,7 @@ void starduo_toolbar_layout(float x,float y,float w,float h,float step,int count
     if(_mode==0||_mode==7){[self send:"native_pointer" point:_last];return;}
     if(_mode!=1)return;
     for(UITouch *sample in [event coalescedTouchesForTouch:_primary])
-        sd_drag_sample(&_dragHistory,[sample locationInView:self],sample.timestamp);
+        sd_drag_sample(&_dragHistory,sdContactPoint(sample,self),sample.timestamp);
     sd_drag_sample(&_dragHistory,_last,_primary.timestamp);
     if(_dragging||hypot(_last.x-_start.x,_last.y-_start.y)>=8) {
         [self endHold];_dragging=YES;[self send:"world.drag" point:_last];
@@ -259,7 +270,7 @@ void starduo_toolbar_layout(float x,float y,float w,float h,float step,int count
 }
 - (void)finishTouches:(NSSet<UITouch *> *)touches cancelled:(BOOL)cancelled {
     BOOL primaryEnded=_primary&&[touches containsObject:_primary];
-    if(primaryEnded&&_primary)_last=[_primary locationInView:self];
+    if(primaryEnded&&_primary)_last=sdContactPoint(_primary,self);
     if(primaryEnded) {
         if(_mode==3){
             int hit=[self toolbarSlot:_last];
@@ -294,7 +305,11 @@ void starduo_toolbar_layout(float x,float y,float w,float h,float step,int count
             else starduo_native_action("world.drag_end",brake?1:0);
         }else if(!_suppressRemaining&&!cancelled) {
             if(_mode==2)starduo_native_action("native_dialogue_button",0);
-            else if(!_holding)[self send:"world.tap" point:_last];
+            else if(!_holding) {
+                CGPoint point = _primary.type==UITouchTypePencil ? _start : _last;
+                if(_primary.type!=UITouchTypePencil || CGRectContainsPoint(self.bounds,_last))
+                    [self send:"world.tap" point:point];
+            }
         }
         if(_mode==1)starduo_native_action("world.preview_cancel",0);
         [self endHold];_primary=nil;

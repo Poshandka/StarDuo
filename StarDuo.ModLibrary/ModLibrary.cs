@@ -87,7 +87,7 @@ public sealed partial class ModLibrary
     private readonly Dictionary<string, string> frameworkArchives = new(StringComparer.OrdinalIgnoreCase);
     private List<ModPackage> entries;
 
-    public ModLibrary(string libraryRoot, string smapiModsRoot, ImportLimits? limits = null)
+    public ModLibrary(string libraryRoot, string smapiModsRoot, ImportLimits? limits = null, string? filesFolder = null)
     {
         root = Path.GetFullPath(libraryRoot);
         packages = Path.Combine(root, "Packages");
@@ -100,6 +100,8 @@ public sealed partial class ModLibrary
             ? JsonSerializer.Deserialize<List<ModPackage>>(File.ReadAllText(catalog), Json) ?? throw new InvalidDataException("模组清单为空。")
             : new();
         ValidateCatalog();
+        filesRoot = filesFolder is null ? null : Path.GetFullPath(filesFolder);
+        OpenFiles();
     }
 
     public IReadOnlyList<ModState> GetStates()
@@ -129,7 +131,7 @@ public sealed partial class ModLibrary
             // Backfill only when the manager is opened, off the game thread.
             try
             {
-                using var doc = ReadManifest(FindManifest(Path.Combine(packages, package.Key)));
+                using var doc = ReadManifest(FindManifest(PackagePath(package.Key)));
                 if (!string.Equals(String(doc.RootElement, "UniqueID"), package.UniqueID, StringComparison.OrdinalIgnoreCase)) return state;
                 legacyNexusIds[package.Key] = id = NexusIdFrom(doc.RootElement);
             }
@@ -404,6 +406,8 @@ public sealed partial class ModLibrary
                 var additions = imported.Where(p => p.ReplacedKeys is null).ToArray();
                 var next = entries.Select(p => replacements.GetValueOrDefault(p.UniqueID, p)).Concat(additions).ToList();
                 Save(expectedFramework is null ? WithDependencies(next, additions) : next);
+                moved.Clear(); // A failed Files publication must never roll back committed packages.
+                foreach (var package in imported) PublishFolder(package);
             }
             return imported;
         }
@@ -469,7 +473,7 @@ public sealed partial class ModLibrary
     {
         // Whitelist only known player data. Never overlay stale binaries,
         // bundled presets, or arbitrary old Data directories onto a new mod.
-        string source = Path.Combine(packages, installed.Key);
+        string source = PackagePath(installed.Key);
         Copy("config.json");
         if (installed.UniqueID.Equals("PeacefulEnd.FashionSense", StringComparison.OrdinalIgnoreCase))
             Copy("Data", "Outfits.json");
@@ -639,6 +643,11 @@ public sealed partial class ModLibrary
     {
         lock (transaction)
         {
+            if (filesRoot is not null)
+                foreach (var p in entries)
+                    if (published.TryGetValue(p.Key, out string? folder) &&
+                        (!OrdinaryDirectory(filesRoot) || !OrdinaryDirectory(folder) || ReadKey(folder) != p.Key))
+                        unavailable.Add(p.Key);
             ReconcileEnabled();
             var skipped = StartupSkips(trial?.Root);
             if (trial is not null && !TrialPackages(skipped!).SequenceEqual(trial.Affected))
@@ -654,7 +663,7 @@ public sealed partial class ModLibrary
             skipped?.ContainsKey(entry.UniqueID) != true).ToArray();
         foreach (var entry in selected)
         {
-            string folder = Path.Combine(packages, entry.Key);
+            string folder = PackagePath(entry.Key);
             if (!Directory.Exists(folder))
                 throw new InvalidDataException("找不到已安装模组的文件夹：" + entry.Name);
             if (entry.UniqueID == "leroymilo.USJB" && entry.Version == "2.5.1" &&
@@ -671,7 +680,7 @@ public sealed partial class ModLibrary
             && Directory.EnumerateFileSystemEntries(activeRoot).Count() == selected.Length + 1
             && selected.All(entry => {
                 var link = new DirectoryInfo(Path.Combine(activeRoot, entry.Key));
-                return link.LinkTarget is string target && Path.GetFullPath(target, activeRoot) == Path.Combine(packages, entry.Key);
+                return link.LinkTarget is string target && Path.GetFullPath(target, activeRoot) == PackagePath(entry.Key);
             }))
             return;
         string next = Path.Combine(parent, ".StarDuo-next-" + Guid.NewGuid().ToString("N"));
@@ -681,7 +690,7 @@ public sealed partial class ModLibrary
         try
         {
             foreach (var entry in selected)
-                Directory.CreateSymbolicLink(Path.Combine(next, entry.Key), Path.GetRelativePath(next, Path.Combine(packages, entry.Key)));
+                Directory.CreateSymbolicLink(Path.Combine(next, entry.Key), Path.GetRelativePath(next, PackagePath(entry.Key)));
             File.WriteAllText(Path.Combine(next, ".activation.json"), JsonSerializer.Serialize(selected.Select(entry => entry.Key), Json));
             if (Directory.Exists(activeRoot)) { Directory.Move(activeRoot, previous); oldMoved = true; }
             Directory.Move(next, activeRoot); nextMoved = true;
@@ -700,12 +709,14 @@ public sealed partial class ModLibrary
         foreach (string key in entries.SelectMany(entry => entry.ReplacedKeys ?? Array.Empty<string>())
             .Concat(entries.Where(entry => entry.PendingDelete).Select(entry => entry.Key)))
         {
-            string source = Path.Combine(packages, key);
+            string source = PackagePath(key);
             string trash = Path.Combine(root, "Removed", key);
-            if (Directory.Exists(source))
+            if (OrdinaryDirectory(source) && (!published.ContainsKey(key) ||
+                (OrdinaryDirectory(filesRoot!) && ReadKey(source) == key && !unavailable.Contains(key))))
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(trash)!);
                 Directory.Move(source, trash);
+                published.TryRemove(key, out _);
             }
         }
         Save(entries.Where(entry => !entry.PendingDelete)
@@ -852,7 +863,7 @@ public sealed partial class ModLibrary
     private bool VerifiedLightingEntry(ModPackage entry)
     {
         if (string.IsNullOrWhiteSpace(entry.EntryDll)) return false;
-        string folder = Path.Combine(packages, entry.Key);
+        string folder = PackagePath(entry.Key);
         try
         {
             string file = Path.GetFullPath(Path.Combine(folder, entry.EntryDll.Replace('\\', '/')));

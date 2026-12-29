@@ -40,7 +40,7 @@ def checked_member(stream, prefixes, name):
     return checksum.hexdigest()
 
 
-def package(app, output, work, *, local_paths=(), update_core_sha256=None):
+def package(app, output, work, *, local_paths=(), update_core_sha256=None, standalone=False):
     app, output, work = app.resolve(), output.resolve(), work.resolve()
     caches = [value for key in ('STARDUO_BUILD_CACHE', 'NUGET_PACKAGES', 'DOTNET_CLI_HOME') if (value := os.environ.get(key))]
     prefixes = local_prefixes([Path.home(), app, work, *local_paths, *caches])
@@ -55,7 +55,13 @@ def package(app, output, work, *, local_paths=(), update_core_sha256=None):
     validate_identity(json.loads((app/STAMP).read_bytes()), 'mac-source', expected_build)
     manifest_path = app / 'StarDuoFullPackage.json'
     update_only = update_core_sha256 is not None
-    if update_only:
+    if standalone:
+        from Mobile.build import validate
+        if update_only or json.loads((app/STAMP).read_bytes()).get('resources') != 'on-device':
+            raise ValueError('Inconsistent standalone identity')
+        validate(app)
+        records = []
+    elif update_only:
         if manifest_path.exists() or (app / 'GameRuntime/Content').exists():
             raise ValueError('The update must contain only the runtime and app')
         records = []
@@ -71,12 +77,12 @@ def package(app, output, work, *, local_paths=(), update_core_sha256=None):
                 'StarDuo.Diagnostics.', 'StarDuo.LanValidation')
     if any(any(token in file.name for token in fixtures) for file in app.rglob('*')):
         raise ValueError('A test fixture must not be included in a deliverable')
-    if digest(app / 'GameRuntime/Stardew Valley.dll') != prepared_sha256:
+    if not standalone and digest(app / 'GameRuntime/Stardew Valley.dll') != prepared_sha256:
         raise ValueError('The runtime core differs from the freshly prepared game')
     expected = {record['path']: record for record in records}
     actual = {p.relative_to(app / 'GameRuntime').as_posix()
               for p in (app / 'GameRuntime/Content').rglob('*') if p.is_file()}
-    if set(expected) != actual or (not update_only and 'Content/Maps/Farm.xnb' not in expected):
+    if set(expected) != actual or (not (standalone or update_only) and 'Content/Maps/Farm.xnb' not in expected):
         raise ValueError('Game resources do not match the selected IPA format')
     work.mkdir(parents=True, exist_ok=True)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -140,7 +146,7 @@ def package(app, output, work, *, local_paths=(), update_core_sha256=None):
         'bundleName': info.get('CFBundleName'), 'version': info['CFBundleShortVersionString'],
         'build': info['CFBundleVersion'], 'minimumOS': info['MinimumOSVersion'],
         'families': info['UIDeviceFamily'], 'architecture': architecture, 'platform': 'iphoneos',
-        'unsigned': True, 'localPathScanPassed': True, 'resourcesSeparate': update_only, 'requiresResourceImport': update_only,
+        'unsigned': True, 'localPathScanPassed': True, 'resourcesSeparate': update_only or standalone, 'requiresResourceImport': update_only, 'onDevice': standalone,
         'contentFileCount': len(records), 'contentBytes': sum(r['bytes'] for r in records),
         'nativeBinaries': native, 'verifiedArchiveFiles': len(entries),
         'physicalDeviceTested': False,

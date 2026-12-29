@@ -25,7 +25,7 @@ public sealed partial class ModLibrary
             && current.Version is "2.5.17" or "2.5.18" && (same || source.Version == "2.5.17");
         if (!same && !music) return null;
 
-        string original = Path.Combine(packages, current.Key);
+        string original = PackagePath(current.Key);
         if (new DirectoryInfo(original).LinkTarget != null) throw new InvalidDataException("不能补装到链接目录。");
         List<string> extra = new();
         if (music)

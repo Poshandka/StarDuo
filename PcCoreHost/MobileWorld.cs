@@ -1252,21 +1252,25 @@ internal sealed class MobileWorld
         if(value.Action==Intent.Seed&&value.Input is SObject seed)
             return Utility.tryToPlaceItem(Game1.currentLocation,seed,tile.X*64+32,tile.Y*64+32);
         if(value.Actor!=null)return value.Actor.checkAction(farmer,Game1.currentLocation);
-        if(value.Subject is Chest chest)
-        {
-            var mutex=chest.GetMutex();if(mutex.IsLocked()){Mark(value,false);return true;}
-            var open=typeof(Chest).GetMethod("<checkForAction>b__60_0",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!;
-            var callback=(Action)open.CreateDelegate(typeof(Action),chest);
-            mutex.RequestLock(callback);return true;
-        }
-        if(value.Action is Intent.Check or Intent.LoadMachine)
+        if(value.Action is Intent.Chest or Intent.Check or Intent.LoadMachine)
         {
             held=false;
             // Dispatch one native action at the resolved tile. Some buildings
             // require a fresh action-button edge to open even when checkAction is called.
             bool previous=checkingTouchAction;
             checkingTouchAction=true;
-            try { if(!Game1.tryToCheckAt(Vector(tile),farmer))Mark(value,false); }
+            try
+            {
+                // Let the game's virtual entry choose gifts, mine rewards or storage.
+                // Only storage requires the scoped right-click edge. Do not acquire
+                // its mutex here: checkForAction owns the lock and open event.
+                if(value.Action==Intent.Chest)
+                {
+                    if(value.Subject is not Chest box || !ReferenceEquals(ObjectAt(tile),box) ||
+                       !box.checkForAction(farmer,false)) Mark(value,false);
+                }
+                else if(!Game1.tryToCheckAt(Vector(tile),farmer)) Mark(value,false);
+            }
             finally { checkingTouchAction=previous; }
             return true;
         }

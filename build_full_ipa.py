@@ -51,13 +51,16 @@ def main():
     parser.add_argument('--build-number', type=int, default=int((ROOT/'APP_BUILD').read_text()))
     parser.add_argument('--build-simulator', action='store_true', help='Also compile a matching simulator app for validation')
     target = parser.add_mutually_exclusive_group()
+    target.add_argument('--standalone', action='store_true', help='Build the universal on-device Steam and local import app without the game payload')
     target.add_argument('--windows-kit', action='store_true', help='Produce a Windows x64 kit with a portable device host')
     parser.add_argument('--windows10-compat', action='store_true', help='Use the Windows 10 compatibility launcher with --windows-kit')
     target.add_argument('--update-only', action='store_true', help='Reuse the game resources already installed on the device')
     parser.add_argument('--aot-profile', choices=('game','bcl','all'), help='iOS compilation profile (default: bcl for portable kits, game otherwise)')
     args = parser.parse_args()
     if args.aot_profile is None:
-        args.aot_profile = 'bcl' if args.windows_kit else 'game'
+        args.aot_profile = 'bcl' if args.windows_kit or args.standalone else 'game'
+    if args.standalone and args.aot_profile != 'bcl':
+        parser.error('The on-device target requires the bcl profile.')
     if args.windows_kit and args.aot_profile == 'all':
         parser.error('Portable Windows kits support --aot-profile game or bcl')
     if args.windows10_compat and not args.windows_kit:
@@ -76,6 +79,8 @@ def main():
         raise ValueError('Use a new private work directory outside the source, game, and dependency directories')
     platform = 'Windows10' if args.windows10_compat else 'Windows'
     filename = f'StarDuo-{args.version}-{platform}-x64.zip' if args.windows_kit else f'StarDuo-PC-{args.version}-Full-Universal-unsigned.ipa'
+    if args.standalone:
+        filename=f'Stardew-{args.version}-Standalone.ipa'
     if args.update_only:
         filename=f'Stardew-{args.version}-Update-unsigned.ipa'
     output = (args.output or work / 'Delivery' / filename).resolve()
@@ -145,7 +150,7 @@ def main():
         serializers = work / 'Serializers'
         run('generate-save-serializers', [sys.executable, ROOT / 'prepare_xml_startup.py', '--game-inputs', inputs, '--output', serializers])
         xml_serializers = serializers / 'bin/Release/net10.0/StarDuo.GameXmlSerializers.dll'
-        if not args.windows_kit:
+        if not (args.windows_kit or args.standalone):
             shutil.copy2(xml_serializers, prepared)
         run('wire-save-serializers', [dotnet, preparation, 'prepared-xml', instrumented, prepared / 'Stardew Valley.dll'])
         prepared_framework = prepared / 'MonoGame.Framework.dll'
@@ -176,20 +181,26 @@ def main():
         shutil.copy2(runtime_source/'GameRuntime/StardewModdingAPI.dll', smapi_input)
         run('prepare-smapi-content-hooks', [dotnet, preparation, 'smapi-hooks', smapi_input,
             game_runtime/'StardewModdingAPI.dll'])
-        shutil.copy2(xml_serializers, game_runtime)
+        if args.standalone:
+            from Mobile import build as mobile
+            source = mobile.stage(work, content, framework, prepared_framework, preparation, dotnet, run)
+            report['mobile'] = {'steamSource': mobile.MADEIRA, 'embeddedContent': False,
+                                'contentIndex': digest(work/'Mobile/Content.sha256')}
+        else:
+            shutil.copy2(xml_serializers, game_runtime)
         shutil.copy2(runtime_source/'stardew-wiki.json', runtime)
         for name in ('ModSeed.zip', 'ModSeed-GMCM.zip'):
             if (runtime_source/name).is_file():
                 shutil.copy2(runtime_source/name, runtime/name)
         shutil.copytree(launcher_assets, runtime / 'LauncherAssets', dirs_exist_ok=True)
         records = []
-        if not args.windows_kit:
+        if not (args.windows_kit or args.standalone):
             for name in RUNTIME_NAMES:
                 shutil.copy2(inputs / name, runtime / 'GameRuntime' / name)
             shutil.copy2(prepared / 'Stardew Valley.dll', runtime / 'GameRuntime/Stardew Valley.dll')
             run('extract-source-symbols', [dotnet, preparation, 'source-symbols', inputs / 'Stardew Valley.dll',
                 game_runtime / 'SourceSymbols/Stardew Valley.pe'])
-        if not args.windows_kit and not args.update_only:
+        if not (args.windows_kit or args.standalone or args.update_only):
             for source in sorted(content.rglob('*')):
                 relative = source.relative_to(content)
                 if any(part.startswith('.') for part in relative.parts):
@@ -245,11 +256,16 @@ def main():
                 '-p:TrimmerRemoveSymbols=true', '-p:DebugType=none', '-p:DebugSymbols=false',
                 '-p:MtouchUseLlvm=' + ('true' if optimize_device_core else 'false'),
                 '-p:BuildIpa=false', '-p:ArchiveOnBuild=false']
+            if args.standalone:
+                sdk = 'iphoneos' if rid == 'ios-arm64' else 'iphonesimulator'
+                command += mobile.arguments(work, framework, sdk, source, run)
             run('compile-' + rid, command)
             target_framework = 'net10.0-ios' + host.ios
             app = build_root / 'bin/PcCoreHost/Release' / target_framework / rid / 'PcCoreHost.app'
             aot_arch = 'x86_64' if rid == 'iossimulator-x64' else 'arm64'
-            if not args.windows_kit and not (app / ('StarDuo.GameXmlSerializers.aotdata.' + aot_arch)).is_file():
+            if args.standalone:
+                mobile.strip_build_inputs(app, work, framework, prepared_framework)
+            if not (args.windows_kit or args.standalone) and not (app / ('StarDuo.GameXmlSerializers.aotdata.' + aot_arch)).is_file():
                 raise RuntimeError('The generated save serializers were not included in the iOS AOT build.')
             run('remove-local-symbol-paths-' + rid, [dotnet, ROOT / 'GameApiInspect/bin/Debug/net10.0/GameApiInspect.dll',
                 '--relative-debug-paths', app, build_root])
@@ -258,6 +274,8 @@ def main():
             if rid == 'ios-arm64':
                 validate_identity(identity, identity['method'])
                 validate_info(plistlib.loads((app/'Info.plist').read_bytes()), identity)
+                if args.standalone:
+                    identity['resources'] = 'on-device'
                 (app/STAMP).write_text(json.dumps(identity, sort_keys=True)+'\n')
             apps[rid] = str(app)
         report['apps'] = apps
@@ -269,7 +287,7 @@ def main():
             print(json.dumps({'step': 'package-single-ipa', 'status': 'running'}), flush=True)
             report['package'] = package(Path(apps['ios-arm64']), output, work / 'Packaging',
                 local_paths=[ROOT, work, deps, game.parent, launcher_assets, dotnet.parent],
-                update_core_sha256=prepared_hash if args.update_only else None)
+                update_core_sha256=prepared_hash if args.update_only else None, standalone=args.standalone)
         # Re-read every source asset after the build to detect source changes.
         report['steamInputsUnchanged'] = digest(game / 'Stardew Valley.dll') == original_hash and all(
             digest(content / r['path'].removeprefix('Content/')) == r['sha256'] for r in records)

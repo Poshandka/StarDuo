@@ -30,11 +30,25 @@ internal static partial class ModConfigNavigation
         if (menu == game)
         {
             int index=game.currentTab;
+            if ((uint)index>=(uint)game.pages.Count) return false;
             var page=game.pages[index];
+            // GameMenu.draw adds eight pixels to its selected tab, including
+            // the farmer portrait. Offset just that tab for this draw, without
+            // ever switching the page index used for input or mod callbacks.
+            ClickableComponent? pressed=null;
+            foreach(var tab in game.tabs)
+                if(tab.visible && game.getTabNumberFromName(tab.name)==index)
+                { pressed=tab;break; }
+            var oldBounds=pressed?.bounds ?? Rectangle.Empty;
+            if(pressed!=null) pressed.bounds.Y-=8;
             // Never leave the placeholder installed during input or SMAPI events.
             game.pages[index]=content.Empty;
             try { draw(); }
-            finally { game.pages[index]=page; }
+            finally
+            {
+                if(pressed!=null) pressed.bounds=oldBounds;
+                game.pages[index]=page;
+            }
             return true;
         }
         if (!Recognizes(menu.GetType())) return false;
@@ -157,6 +171,8 @@ internal static partial class ModConfigNavigation
                 Caption(batch,new Rectangle(area.Center.X-185,area.Center.Y-35,370,70),"未找到匹配的 Mod");
             if (LaunchSettings.Read<object>(page,"ActiveKeybindOverlay",false) is { } overlay)
                 overlay.GetType().GetMethod("Draw",Flags,null,[typeof(SpriteBatch)],null)?.Invoke(overlay,[batch]);
+            else if(owner is GameMenu game)
+                ModMenuTab.DrawEmbeddedTooltip(batch,area,game);
             if (HostedInputDevices.Active) page.drawMouse(batch);
         }
     }

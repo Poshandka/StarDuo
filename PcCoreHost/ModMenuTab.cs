@@ -110,6 +110,12 @@ internal static class ModMenuTab
         if (__instance != owner || hit.IsEmpty || sharedTab || button == null ||
             __instance.GetChildMenu() != null) return;
         DrawHammer(__0,hit);
+        if (Hover(out var cursor) && hit.Contains(cursor))
+        {
+            IClickableMenu.drawHoverText(__0,Caption,Game1.smallFont);
+            // This postfix runs after GameMenu drew its cursor.
+            __instance.drawMouse(__0);
+        }
     }
 
     // The shared button is omitted by its owner whenever a child menu is open.
@@ -125,8 +131,34 @@ internal static class ModMenuTab
     {
         batch.Draw(Game1.mouseCursors, hit, new Rectangle(16,368,16,16), Color.White);
         batch.Draw(Game1.mouseCursors, new Rectangle(hit.X+8,hit.Y+14,48,48),new Rectangle(32,672,16,16),Color.White);
-        if (HostedInputDevices.HasActiveHover && hit.Contains(Game1.getMousePosition(true)))
-            IClickableMenu.drawHoverText(batch,Caption,Game1.smallFont);
+    }
+
+    // HasActiveHover describes a new movement sample only. The game cursor
+    // still owns the point when a player pauses to read the label.
+    private static bool Hover(out Point cursor)
+    {
+        cursor=default;
+        if(!HostedInputDevices.MouseOwnsWorld || Game1.options.gamepadControls ||
+            Game1.mouseCursorTransparency<=0 || Game1.player.CursorSlotItem!=null) return false;
+        var mouse=Mouse.GetState();
+        if (mouse.LeftButton!=ButtonState.Released || mouse.RightButton!=ButtonState.Released) return false;
+        cursor=Game1.getMousePosition(true);
+        if(HostedInputDevices.GetHoverMovement(out _,out var current))
+        {
+            float scale=Game1.options.uiScale;
+            if (scale>0) cursor=new Point((int)(current.X/scale),(int)(current.Y/scale));
+        }
+        return true;
+    }
+
+    internal static void DrawEmbeddedTooltip(SpriteBatch batch,Rectangle frame,GameMenu menu)
+    {
+        if(!Hover(out var cursor))return;
+        string? label=null;
+        if(new Rectangle(frame.Right-165,frame.Y+24,64,64).Contains(cursor))label=Caption;
+        else foreach(var tab in menu.tabs)
+            if(tab.visible && tab.bounds.Contains(cursor)){label=tab.label;break;}
+        if(!string.IsNullOrEmpty(label))IClickableMenu.drawHoverText(batch,label,Game1.smallFont);
     }
 }
 #endif

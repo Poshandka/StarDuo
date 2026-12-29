@@ -9,6 +9,15 @@ public sealed class SharedModFolder(string documents)
     private const string Pending = ".stardew-importing", Archive = "已导入";
     private readonly object gate = new();
 
+    // Make the drop folder visible to Files even before a vanilla cold launch.
+    // Never import or initialize the library on the home screen.
+    public void EnsureInbox()
+    {
+        try { Folder(root); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        { Console.WriteLine("Stardew Mods: inbox unavailable (" + e.GetType().Name + ")"); }
+    }
+
     // Run on the library worker. An empty drop folder must not initialize SMAPI or the catalog.
     public void Scan(Func<Library> open)
     {
@@ -30,6 +39,7 @@ public sealed class SharedModFolder(string documents)
                 {
                     string current = source.FullName;
                     bool folder = source is DirectoryInfo;
+                    if (!claimed && folder && library.IsInstalledFolder(current)) continue;
                     try
                     {
                         if (!claimed)
@@ -65,7 +75,7 @@ public sealed class SharedModFolder(string documents)
                             Move(current, AvailableName(inbox, source.Name), folder);
                     }
                 }
-                Log(string.Join("\n", messages));
+                if (messages.Count != 0) Log(string.Join("\n", messages));
             }
             catch (Exception error)
             {

@@ -17,10 +17,10 @@ ORIENTATIONS = frozenset('UIInterfaceOrientation' + s for s in (
 # No README, generated binaries, build output, local paths, Steam or Git metadata.
 # The same inputs must give the same ID in a checkout and a GitHub source ZIP.
 FOLDERS = ('AssemblyPreparation', 'GameApiInspect', 'ModManagement', 'NativeUI', 'PcCoreHost',
-           'PortableBuilder', 'StarDuo.ModLibrary', 'StarDuo.ModRuntime', 'TextCopy.Ios', 'Vendor',
+           'Mobile', 'PortableBuilder', 'StarDuo.ModLibrary', 'StarDuo.ModRuntime', 'TextCopy.Ios', 'Vendor',
            'desktop', 'packaging', 'patches', 'scripts')
 INPUTS = {'.py', '.cmd', '.cs', '.csproj', '.props', '.targets', '.swift', '.m', '.mm', '.h', '.c',
-          '.inc', '.json', '.plist', '.patch', '.txt', '.ico', '.png', '.html'}
+          '.ttf', '.sh', '.xml', '.inc', '.json', '.plist', '.patch', '.txt', '.ico', '.png', '.html'}
 
 
 def source_id(root=ROOT):
@@ -35,7 +35,7 @@ def source_id(root=ROOT):
         if path.is_symlink():
             raise ValueError('Unexpected link in build inputs: ' + path.name)
         data = path.read_bytes()
-        if path.suffix not in ('.ico', '.png'):
+        if path.suffix not in ('.ico', '.png', '.ttf'):
             data = data.replace(b'\r\n', b'\n')
         digest.update(path.relative_to(root).as_posix().encode() + b'\0' + hashlib.sha256(data).digest())
     return digest.hexdigest()

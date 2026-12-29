@@ -202,6 +202,7 @@ def main():
     target=parser.add_mutually_exclusive_group()
     target.add_argument('--update-only',action='store_true',help='Build an iOS update for an existing resource installation')
     target.add_argument('--desktop',action='store_true',help='Build a directly playable Mac app')
+    target.add_argument('--standalone', action='store_true', help='Build the universal on-device Steam and local import app without the game payload')
     target.add_argument('--windows-kit', action='store_true', help='Prepare one offline Windows 10 and 11 x64 kit on this Mac')
     parser.add_argument('--windows10-compat', action='store_true',
                         help='Legacy Windows 10 compatibility option for --windows-kit')
@@ -211,6 +212,7 @@ def main():
     parser.add_argument('--require-latest', action='store_true',
                         help='Require a clean Git checkout matching GitHub main before building and delivering')
     parser.add_argument('--cache',type=Path,default=Path.home()/'Library/Caches/StarDuoBuilder')
+    parser.add_argument('--simulator-out',type=Path,help='Also build a matching simulator .app outside the checkout')
     parser.add_argument('--build-report', type=Path, help='Keep a private copy of the iOS build verification JSON')
     parser.add_argument('--aot-profile', choices=('game','bcl','all'), help='iOS compilation profile (default: bcl for portable kits, game otherwise)')
     args = parser.parse_args()
@@ -223,13 +225,15 @@ def main():
             parser.error(f'GitHub check failed. Build stopped. {error}')
     identity = release()
     if args.aot_profile is None:
-        args.aot_profile = 'bcl' if args.windows_kit else 'game'
+        args.aot_profile = 'bcl' if args.windows_kit or args.standalone else 'game'
     if args.windows_kit and args.frameworks is not None:
         parser.error('Choose frameworks when building the game, not when exporting a Windows kit.')
     try:
         frameworks = None if args.frameworks is None else parse_frameworks(args.frameworks)
     except ValueError as error:
         parser.error(str(error))
+    if args.standalone and args.aot_profile != 'bcl':
+        parser.error('The on-device target requires the bcl profile.')
     if args.windows_kit and args.aot_profile == 'all':
         parser.error('Portable Windows kits support --aot-profile game or bcl')
     if args.desktop and args.build_report:
@@ -264,6 +268,8 @@ def main():
         name = f'StarDuo-{version}-{platform}-x64.zip'
     elif args.desktop:
         name = f'Stardew-{version}-Mac.zip'
+    elif args.standalone:
+        name = f'Stardew-{version}-Standalone.ipa'
     elif args.update_only:
         name = f'Stardew-{version}-Update.ipa'
     else:
@@ -277,6 +283,10 @@ def main():
         parser.error('Choose a new output path ending in ' + Path(name).suffix)
     if any(path.is_relative_to(folder) for path in (cache,output) for folder in (ROOT,game.parent)):
         parser.error('Keep the build cache and output outside the source and Steam folders')
+    simulator = args.simulator_out.expanduser().resolve() if args.simulator_out else None
+    if simulator and (args.desktop or args.windows_kit or simulator.suffix != '.app' or simulator.exists()
+                      or any(simulator.is_relative_to(p) for p in (ROOT, game.parent, output, cache))):
+        parser.error('Simulator output needs a fresh .app path outside the game, source and cache.')
     native_xcode = None if args.desktop else check_xcode(host)
     cache.mkdir(mode=0o700,parents=True,exist_ok=True)
     dotnet, node, env = setup(cache, desktop=args.desktop, host=host)
@@ -317,6 +327,8 @@ def main():
                 ios_env = {**env, 'ValidateXcodeVersion': 'false'}
             run([sys.executable,ROOT/'build_full_ipa.py','--game',game,'--dependencies',deps,'--dotnet',dotnet,
                  '--aot-profile',args.aot_profile,'--ui-source',sources[0],'--work-dir',work,'--output',result,
+                 *(['--standalone'] if args.standalone else []),
+                 *(['--build-simulator'] if simulator else []),
                  *(['--windows-kit'] if args.windows_kit else ['--update-only'] if args.update_only else []),
                  *(['--windows10-compat'] if args.windows10_compat else [])],cwd=ROOT,env=ios_env)
             if args.windows_kit:
@@ -327,6 +339,13 @@ def main():
                 result=complete
         if release() != identity or (args.require_latest and require_latest() != latest):
             raise ValueError('Source changed during the build. Start again with a clean checkout.')
+        if simulator:
+            import json
+            apps = json.loads((work/'full-build-verification.json').read_text())['apps']
+            sim_app = Path(apps['iossimulator-' + host.arch])
+            if not sim_app.resolve().is_relative_to(work) or sim_app.name != 'PcCoreHost.app':
+                raise ValueError('Unexpected simulator output')
+            shutil.copytree(sim_app, simulator, symlinks=True)
         if report_out:
             report_out.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
             deliver(work/'full-build-verification.json',report_out)

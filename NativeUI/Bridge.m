@@ -368,7 +368,8 @@ void starduo_native_callbacks(StarDuoAction a,StarDuoInput input,StarDuoImageReq
     actionCallback=a;inputCallback=input;imageCallback=image;
     images=[NSMutableDictionary new];requests=[NSMutableDictionary new];
     starduo_remote_test_start();
-    if(!getenv("STARDUO_REMOTE_TEST_ROLE"))starduo_start_tablet_host();
+    // In the standalone local client, discovery starts in the sharing sheet.
+    // Single-player startup must not advertise the iPad on the LAN.
 }
 void starduo_native_publish(const char *json) {
     NSData *data=[NSData dataWithBytes:json length:strlen(json)];
