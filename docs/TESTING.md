@@ -8,6 +8,8 @@ python3 tools/regress.py --out "$out/core"
 
 默认串行执行 Python 自动发现以及 DesktopModChecks、ModRecoveryChecks、HostedModPathChecks、FrameBudgetChecks、WindowsContentChecks。帧率场景逐一从新进程运行。只跑 Python 时加 `--suite quick`。输出 `summary.json` 和逐项日志，失败返回非零。摘要含版本、构建、源码指纹、提交、每项耗时、跳过原因对应的测试名和日志摘要。未提交工作可试跑，但没有可归档的干净提交。
 
+[322 统一工程回归与设备检查](UNIFIED-322.md)覆盖独立下载、资源导入和电脑打包共用的部分。
+
 ## 每轮运行哪些检查
 
 | 层级 | 适用范围 | 通过要求 |

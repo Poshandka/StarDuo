@@ -1,6 +1,8 @@
-# StarDuo 2.3.8
+# StarDuo
 
-[Build 307](APP_BUILD) · [Release notes in Chinese](RELEASES/2.3.8.md) · [Download the released builders (build 307)](https://github.com/Poshandka/StarDuo/releases/tag/v2.3.8) · [简体中文](README.md)
+This local branch contains the unpublished [2.4.0 build 322](docs/UNIFIED-322.md). The downloads below refer to the public 2.3.8 release.
+
+[Build 307](RELEASES/2.3.8.md) · [Release notes in Chinese](RELEASES/2.3.8.md) · [Download the released builders (build 307)](https://github.com/Poshandka/StarDuo/releases/tag/v2.3.8) · [简体中文](README.md)
 
 [Development workflow (Chinese)](CONTRIBUTING.md) · [Known issues](KNOWN_ISSUES.md) · [Change log](CHANGELOG.md)
 

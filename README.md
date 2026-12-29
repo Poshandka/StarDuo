@@ -1,6 +1,10 @@
-# StarDuo 2.3.8
+# StarDuo
 
-[正式构建 307](APP_BUILD) · [更新说明](RELEASES/2.3.8.md) · [下载正式版打包助手（构建 307）](https://github.com/Poshandka/StarDuo/releases/tag/v2.3.8) · [English](README.en.md)
+**本地开发版 2.4.0（322），尚未发布。** [统一工程的安装方式、构建与验证](docs/UNIFIED-322.md) · [当前构建号](APP_BUILD)
+
+以下下载链接与安装说明对应公开版 2.3.8。
+
+[正式构建 307](RELEASES/2.3.8.md) · [更新说明](RELEASES/2.3.8.md) · [下载正式版打包助手（构建 307）](https://github.com/Poshandka/StarDuo/releases/tag/v2.3.8) · [English](README.en.md)
 
 [开发手册](CONTRIBUTING.md) · [任务表](BACKLOG.md) · [已知问题](KNOWN_ISSUES.md) · [版本记录](CHANGELOG.md)
 
