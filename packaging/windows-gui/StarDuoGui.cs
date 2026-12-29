@@ -700,7 +700,7 @@ internal sealed partial class Packager : Form
         tips.SetToolTip(prepare, damaged.Length != 0 ? "从已下载的同版本 ZIP 恢复缺少或损坏的组件。"
             : "联网下载并校验已选缺件，保留其他已缓存的 Mod。");
         prepare.Enabled = !busy && needsRepair;
-        build.Enabled = !modScanning && (scanFailure.Length == 0 || picked.Count == 0) && ready && !busy && game.Text.Trim().Length != 0 && target.Text.Trim().Length != 0;
+        build.Enabled = !modScanning && unavailable.Count == 0 && (scanFailure.Length == 0 || picked.Count == 0) && ready && !busy && game.Text.Trim().Length != 0 && target.Text.Trim().Length != 0;
         reveal.Visible = product != null && !busy;
         progress.Visible = busy;
         bool idle = !busy && product == null && String.IsNullOrEmpty(status.Text);
@@ -726,6 +726,7 @@ internal sealed partial class Packager : Form
     private void Begin(Work action)
     {
         if (worker.IsBusy) return;
+        if (action == Work.Build && (modScanning || unavailable.Count > 0)) return;
         string archive = null;
         if (action == Work.Prepare && damaged.Length != 0)
         {

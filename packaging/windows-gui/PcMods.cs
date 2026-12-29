@@ -63,6 +63,22 @@ internal static class PcMods
             return (PcMod[])new DataContractJsonSerializer(typeof(PcMod[])).ReadObject(input);
     }
 
+    internal static void Reconcile(PcMod[] previous, PcMod[] rows, HashSet<string> picked,
+        Dictionary<string, string> unavailable)
+    {
+        var valid = new HashSet<string>(rows.Where(r => !r.blocked).Select(r => r.key));
+        foreach (var row in previous)
+            if (picked.Contains(row.key) && !valid.Contains(row.key)) unavailable[row.key] = row.id;
+        picked.IntersectWith(valid);
+        foreach (var key in unavailable.Keys.Where(valid.Contains).ToArray())
+        {
+            picked.Add(key);
+            unavailable.Remove(key);
+        }
+        foreach (var row in rows.Where(r => !r.blocked && picked.Contains(r.key)))
+            picked.UnionWith(row.needs);
+    }
+
     internal static string Build(string kit, string game, string folder, Action<string> status, bool desktop,
         string keys, string[] choices)
     {
@@ -101,13 +117,16 @@ internal sealed partial class Packager
     private readonly PixelButton pcButton = new PixelButton();
     private PcMod[] localRows = new PcMod[0];
     private HashSet<string> picked = new HashSet<string>();
+    // Keep the original fingerprint through a transient failed rescan. An
+    // updated manifest needs fresh consent, even if the ID is unchanged.
+    private readonly Dictionary<string, string> unavailable = new Dictionary<string, string>();
     private string scanFailure = "";
     private int modGeneration;
     private bool modScanning;
 
     private void SetPcButton()
     {
-        pcButton.Text = modScanning ? "正在扫描…" : scanFailure.Length > 0 ? "PC Mod · 检查" :
+        pcButton.Text = modScanning ? "正在扫描…" : scanFailure.Length > 0 || unavailable.Count > 0 ? "PC Mod · 检查" :
             "PC Mod  " + picked.Count + "/" + localRows.Length;
         pcButton.Enabled = !worker.IsBusy && !modScanning && frameworkState != null && damaged.Length == 0;
         tips.SetToolTip(pcButton, "选择游戏目录 Mods 中的 ZIP 或文件夹，查看兼容性与配置");
@@ -116,7 +135,7 @@ internal sealed partial class Packager
     private async void ScanMods(bool changedFolder)
     {
         int token = ++modGeneration;
-        if (changedFolder) { picked.Clear(); localRows = new PcMod[0]; }
+        if (changedFolder) { unavailable.Clear(); picked.Clear(); localRows = new PcMod[0]; }
         if (!initialized || worker.IsBusy || frameworkState == null || damaged.Length != 0)
         {
             modScanning = false;
@@ -133,20 +152,25 @@ internal sealed partial class Packager
             if (token != modGeneration || IsDisposed) return;
             var rows = await System.Threading.Tasks.Task.Run(() => PcMods.Scan(kit, path, win, keys));
             if (token != modGeneration || IsDisposed) return;
+            PcMods.Reconcile(localRows, rows, picked, unavailable);
             localRows = rows;
-            var valid = new HashSet<string>(rows.Where(r => !r.blocked).Select(r => r.key));
-            var removed = picked.RemoveWhere(k => !valid.Contains(k));
-            foreach (var r in rows.Where(r => picked.Contains(r.key)).ToArray()) picked.UnionWith(r.needs);
-            if (removed > 0) status.Text = "有 " + removed + " 项变化，请复核 PC Mod。";
+            if (unavailable.Count > 0) status.Text = "有 " + unavailable.Count + " 项无法带入，请点 PC Mod 复核。";
         }
         catch (Exception ex)
         {
-            if (token == modGeneration) { scanFailure = ex.Message; localRows = new PcMod[0]; }
+            if (token == modGeneration) { scanFailure = ex.Message; PcMods.Reconcile(localRows, new PcMod[0], picked, unavailable); localRows = new PcMod[0]; }
         }
         finally
         {
             if (token == modGeneration && !IsDisposed) { modScanning = false; UpdateControls(); }
         }
+    }
+
+    private string UnavailableMessage()
+    {
+        return "此前选中的 " + unavailable.Count + " 项已变化、缺失或不可用：" +
+            String.Join("、", unavailable.Values.Take(6)) + (unavailable.Count > 6 ? "…" : "") +
+            "。请检查版本和前置，可修复后重新扫描。";
     }
 
     private void ChoosePcMods()
@@ -191,11 +215,11 @@ internal sealed partial class Packager
                     if ((row.name + " " + info).IndexOf(search.Text, StringComparison.OrdinalIgnoreCase) < 0) continue;
                     var item = new ListViewItem(new[] { row.name, row.version, row.config ? "有" : "—",
                         (row.blocked ? "需处理 · " : "") + row.note }) {
-                        Tag = row, ToolTipText = info, Checked = chosen.Contains(row.key),
+                        Tag = row, ToolTipText = info, Checked = !row.blocked && chosen.Contains(row.key),
                         ForeColor = row.blocked ? System.Drawing.Color.DarkRed : Ink };
                     list.Items.Add(item);
                 }
-                detail.Text = scanFailure.Length > 0 ? scanFailure : localRows.Length == 0 ?
+                detail.Text = scanFailure.Length > 0 ? scanFailure : unavailable.Count > 0 ? UnavailableMessage() : localRows.Length == 0 ?
                     "请将 Mod 的 ZIP 或解压文件夹放进游戏目录的 Mods 文件夹，再点重新扫描。" :
                     "点选一行可查看路径和检查原因。";
                 list.EndUpdate();
@@ -233,7 +257,16 @@ internal sealed partial class Packager
                 ResetResult();
                 ScanMods(false);
             }
-            if (result == DialogResult.OK) { picked = chosen; ResetResult(); }
+            if (result == DialogResult.OK)
+            {
+                if (unavailable.Count > 0 && MessageBox.Show(this,
+                    UnavailableMessage() + "\r\n\r\n确定仅保留当前选择的 " + chosen.Count + " 项？",
+                    "确认 PC Mod 清单", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2)
+                    != DialogResult.Yes) return;
+                unavailable.Clear();
+                picked = chosen;
+                ResetResult();
+            }
         }
     }
 }
