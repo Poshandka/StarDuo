@@ -101,6 +101,24 @@ class PcMods(unittest.TestCase):
         self.assertIn('Missing.Required', rows['NoLoader']['note'])
         self.assertIn('SMAPI', rows['Future']['note'])
 
+    def test_tmxl_smapi_cutoff_only_blocks_required_chain(self):
+        loader = 'Platonymous.TMXLoader'
+        self.add('Map', provider=loader)
+        self.add('Child', Dependencies=[dict(UniqueID='Map')])
+        self.add('Optional', Dependencies=[dict(UniqueID=loader, IsRequired=False)])
+        base = self.add(loader.lower(), '1.24.1')
+        for target in ('ipa', 'windows'):
+            rows = self.rows(target)
+            self.assertIn('Harmony', rows[loader.lower()]['note'])
+            self.assertTrue(all(rows[k]['blocked'] for k in (loader.lower(), 'Map', 'Child')))
+            self.assertFalse(rows['Optional']['blocked'])
+        for v, blocked in [('1.24.3-alpha.20240226+1', True), ('1.24.3-alpha.20240227', False), ('1.24.3', False)]:
+            (base/'manifest.json').write_text(json.dumps(dict(
+                Name=loader, UniqueID=loader, Version=v, EntryDll='plugin.dll')))
+            rows = self.rows()
+            self.assertEqual(rows[loader]['blocked'], blocked, v)
+            self.assertEqual(rows['Child']['blocked'], blocked, v)
+
     def test_versions_and_builtin(self):
         self.add('Pack', provider='Pathoschild.ContentPatcher')
         self.add('Base', '2.1-rc.1')

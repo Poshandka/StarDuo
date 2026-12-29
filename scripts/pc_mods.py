@@ -293,7 +293,11 @@ def inspect_mod(row, path, mobile, members=None):
             re.fullmatch('con|prn|aux|nul|com[1-9]|lpt[1-9]', uid.split('.')[0], re.I)):
         raise ValueError('UniqueID 不能用作安全文件名')
     row.update(name=m['name'], id=uid, version=m['version'], key=digest)
-    version(m['version'])
+    installed = version(m['version'])
+    # SMAPI 4.5.2 smapi-internal/metadata.json, TMXL Map Toolkit, AssumeBroken.
+    if (SMAPI == '4.5.2' and uid.lower() == 'platonymous.tmxloader'
+            and installed <= version('1.24.3-alpha.20240226')):
+        raise ValueError('SMAPI 4.5.2 禁用此版 TMXL（Harmony 补丁失效）。请更新至高于 1.24.3-alpha.20240226 的兼容版，或停用依赖它的旧地图包')
     for k, name, actual in [('minimumapiversion', 'SMAPI', SMAPI), ('minimumgameversion', '游戏', GAME)]:
         if m.get(k) and version(m[k]) > version(actual):
             raise ValueError(f'需要 {name} {m[k]}，当前 {actual}')
