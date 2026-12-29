@@ -18,7 +18,8 @@ namespace Microsoft.Xna.Framework.Graphics
             generation = null;
             if (GetType() != typeof(Texture2D) || IsDisposed || Format != SurfaceFormat.Color ||
                 LevelCount != 1 || glTexture <= 0) return 0;
-            generation = HostedSheetToken ??= new object();
+            generation = HostedSheetToken;
+            if (generation == null) HostedSheetToken = generation = new object();
             return glTexture;
         }
         public bool HostedReadValid(object generation) =>
