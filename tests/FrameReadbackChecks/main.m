@@ -18,6 +18,7 @@ extern void starduo_gl_destroy(void *);
 
 extern void *starduo_readback_create(void);
 extern int starduo_readback_begin(void *,int,int,int,int,int64_t,int,int);
+extern int starduo_readback_texture(void *,GLuint,int,int);
 extern int starduo_readback_poll(void *,void *,int,int64_t *);
 extern void starduo_readback_destroy(void *);
 
@@ -75,6 +76,29 @@ int main(int argc,char **argv) {
         glGetIntegerv(GL_PACK_ALIGNMENT,&v);CHECK(v==8);glGetIntegerv(GL_PACK_ROW_LENGTH,&v);CHECK(v==4);
         CHECK(glGetError()==GL_NO_ERROR);
     }
+    // Same texture as GLES Texture2D.GetData, independent read/draw FBOs
+    // and deliberately nondefault pack state. Do not consume a second ticket.
+    CHECK(starduo_readback_texture(reader,0,3,5)<0);
+    CHECK(starduo_readback_texture(reader,texture,3,5)==1);
+    CHECK(starduo_readback_texture(reader,texture,3,5)==0);
+    glFlush();
+    uint32_t sheet[15];
+    int status=0;
+    int64_t token=-1;
+    for(int i=0;i<1000 && status==0;i++){
+        status=starduo_readback_poll(reader,sheet,sizeof(sheet),&token);
+        if(!status)usleep(1000);
+    }
+    CHECK(status==1 && token==0 && !memcmp(sheet,data,sizeof(sheet)));
+    GLint v;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&v);CHECK((GLuint)v==other);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&v);CHECK((GLuint)v==fb);
+    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING,&v);CHECK((GLuint)v==pack);
+    glGetIntegerv(GL_PACK_SKIP_ROWS,&v);CHECK(v==1);
+    glGetIntegerv(GL_PACK_SKIP_PIXELS,&v);CHECK(v==1);
+    glGetIntegerv(GL_PACK_ALIGNMENT,&v);CHECK(v==8);
+    glGetIntegerv(GL_PACK_ROW_LENGTH,&v);CHECK(v==4);
+    CHECK(glGetError()==GL_NO_ERROR);
     starduo_readback_destroy(reader);glDeleteBuffers(1,&pack);
     glDeleteFramebuffers(1,&fb);glDeleteFramebuffers(1,&other);glDeleteTextures(1,&texture);
 #if TARGET_OS_OSX
@@ -82,6 +106,6 @@ int main(int argc,char **argv) {
 #else
     starduo_gl_destroy(context);
 #endif
-    puts("PASS cropped render-target rows, flipped rows, single inflight, fence token and framebuffer/pack state");
+    puts("PASS static RGBA sheet, cropped render-target rows, flipped rows, single inflight, fence token and framebuffer/pack state");
     return 0;
 }
