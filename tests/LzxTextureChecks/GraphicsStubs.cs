@@ -27,7 +27,13 @@ namespace Microsoft.Xna.Framework.Content
 namespace Microsoft.Xna.Framework
 {
     public record struct Rectangle(int X, int Y, int Width, int Height);
-    public record struct Color(uint PackedValue);
+    public record struct Color(uint PackedValue)
+    {
+        public byte R => (byte)PackedValue;
+        public byte G => (byte)(PackedValue >> 8);
+        public byte B => (byte)(PackedValue >> 16);
+        public byte A => (byte)(PackedValue >> 24);
+    }
     static class MathHelper { public static bool IsPowerOfTwo(int n) => (n & (n - 1)) == 0; }
     static class Threading { public static void BlockOnUIThread(Action act) => act(); }
     static class HostedTimeline

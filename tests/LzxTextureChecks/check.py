@@ -62,8 +62,10 @@ def require_order(source, *markers):
 require_order((mg/'Graphics/Texture2D.cs').read_text(),
               'void SetData<T>(int level, Rectangle? rect, T[] data, int startIndex, int elementCount)',
               'ValidateParams(level, 0, rect, data, startIndex, elementCount, out checkedRect)',
+              'var previousSheet = HostedSheetToken;', 'HostedSheetToken = null;',
               'if (rect.HasValue)', 'else', 'PlatformSetData(level, data, startIndex, elementCount);',
-              'ObserveSheetUpload(this, level, 0, checkedRect.Width, checkedRect.Height, data, startIndex, elementCount)')
+              'if (HostedSheetToken != null) previousSheet = null;', 'HostedSheetToken = null;',
+              'ObserveSheetUpload(this, level, 0, checkedRect.Width, checkedRect.Height, data, startIndex, elementCount, previousSheet, checkedRect.X, checkedRect.Y)')
 gl = (mg/'Platform/Graphics/Texture2D.OpenGL.cs').read_text()
 require_order(gl, 'void PlatformSetDataBody<T>(int level, T[] data, int startIndex, int elementCount)',
               'GCHandle.Alloc(data, GCHandleType.Pinned)', 'startBytes = startIndex * elementSizeInByte',
