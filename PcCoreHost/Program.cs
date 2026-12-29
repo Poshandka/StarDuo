@@ -721,6 +721,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
                 {
                     renderMenu.SetValue(null, new Func<StardewValley.Menus.IClickableMenu,Action,bool>(ModConfigNavigation.RenderMenu));
                     ModConfigNavigation.CanEmbed = true;
+                    AppContext.SetData("StarDuo.ModTabLabel", (Func<string,string>)ModMenuTab.SharedLabel);
                 }
 #endif
                 var constants = smapi.GetType("StardewModdingAPI.Constants", throwOnError: true)!;

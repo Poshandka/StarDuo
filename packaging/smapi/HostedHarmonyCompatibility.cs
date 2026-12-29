@@ -62,7 +62,21 @@ internal static class HostedHarmonyCompatibility
             Include("GenericModConfigMenu.Framework.SpecificModConfigMenu", "draw");
         }
         if (external)
+        {
             Include("UIInfoSuite2.UIElements.LocationOfTownsfolk", "GetMapCoordinatesForNPC", "DrawNPC");
+            // Only the tooltip on this verified tab shares the host label.
+            // Preserve UI Info Suite's own settings page and its translations.
+            var rendered = module.GetType("UIInfoSuite2.Options.ModOptionsPageHandler")?.Methods
+                .SingleOrDefault(m => m.Name == "OnRenderedMenu" && m.HasBody);
+            if (rendered != null)
+            {
+                var call = rendered.Body.Instructions.FirstOrDefault(i => i.OpCode == OpCodes.Call &&
+                    i.Operand is MethodReference { FullName: "System.String UIInfoSuite2.I18n::OptionsTabTooltip()" });
+                if (call != null && call.Next?.Operand is FieldReference { Name: "smallFont" })
+                    rendered.Body.GetILProcessor().InsertAfter(call, Instruction.Create(OpCodes.Call,
+                        module.ImportReference(typeof(HostedModTab).GetMethod(nameof(HostedModTab.Label))!)));
+            }
+        }
         if (modId == "PeacefulEnd.AlternativeTextures" && version == "8.1.1"
             && (module.Mvid == new Guid("b033af9b-044e-47b1-9eab-b2e0fdc8b957") ||
                 module.Mvid == new Guid("67fe10c8-89f0-4f1c-acd9-ad97a427f522")))
@@ -475,4 +489,11 @@ internal static class HostedHarmonyCompatibility
             && !type.FullName.StartsWith("System.Span`1", StringComparison.Ordinal)
             && !type.FullName.StartsWith("System.ReadOnlySpan`1", StringComparison.Ordinal);
     }
+}
+
+
+public static class HostedModTab
+{
+    public static string Label(string original) =>
+        AppContext.GetData("StarDuo.ModTabLabel") is Func<string,string> adapt ? adapt(original) : original;
 }

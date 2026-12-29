@@ -22,6 +22,26 @@ internal static class ModApiChecks
         getter.Body.GetILProcessor().Emit(OpCodes.Ret);
         Verify(module, "spacechase0.GenericModConfigMenu", "1.16.0", getter);
 
+        check(HostedModTab.Label("original") == "original", "standalone suite label");
+        AppContext.SetData("StarDuo.ModTabLabel",(Func<string,string>)(_ => "Mod选项"));
+        try
+        {
+            check(HostedModTab.Label("original") == "Mod选项", "shared hammer tooltip");
+            if (Environment.GetEnvironmentVariable("STARDUO_TEST_SUITE_DLL") is { Length: > 0 } path)
+            {
+                using var suite = ModuleDefinition.ReadModule(path);
+                var body = suite.GetType("UIInfoSuite2.Options.ModOptionsPageHandler").Methods
+                    .Single(m => m.Name == "OnRenderedMenu").Body.Instructions;
+                int Hooks() => body.Count(i => i.Operand is MethodReference
+                    { DeclaringType.FullName: "StardewModdingAPI.Framework.ModLoading.HostedModTab" });
+                HostedHarmonyCompatibility.Prepare(suite,"Annosz.UiInfoSuite2","2.3.8");
+                check(Hooks()==0,"suite version guard");
+                HostedHarmonyCompatibility.Prepare(suite,"Annosz.UiInfoSuite2","2.3.7");
+                check(Hooks()==1,"one shared label hook");
+            }
+        }
+        finally { AppContext.SetData("StarDuo.ModTabLabel",null); }
+
         using var npcAssembly = AssemblyDefinition.CreateAssembly(new("NPCMapLocations", new Version(3, 5, 2, 0)),
             "NPCMapLocations.dll", ModuleKind.Dll);
         var npc = npcAssembly.MainModule;

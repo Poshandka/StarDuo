@@ -153,6 +153,7 @@ internal static partial class ModConfigNavigation
                 foreach(var b in Buttons) IClickableMenu.drawTextureBox(batch,b.X,b.Y,b.Width,b.Height,Color.White);
             }
             drawUi(batch);
+            ModMenuTab.DrawEmbedded(batch,area);
             if (list && matches==0)
                 Caption(batch,new Rectangle(area.Center.X-185,area.Center.Y-35,370,70),"未找到匹配的 Mod");
             if (LaunchSettings.Read<object>(page,"ActiveKeybindOverlay",false) is { } overlay)

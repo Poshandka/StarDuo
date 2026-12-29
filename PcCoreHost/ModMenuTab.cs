@@ -9,6 +9,13 @@ using StardewValley.Menus;
 // in-game tab art otherwise. Never insert a page or renumber third-party tabs.
 internal static class ModMenuTab
 {
+    private const string Caption = "Mod选项";
+
+    // UI Info Suite owns the hover callback when the hammer is shared.
+    internal static string SharedLabel(string original) =>
+        sharedTab && owner != null && Game1.activeClickableMenu == owner && !hit.IsEmpty && button != null
+            ? Caption : original;
+
     private static GameMenu? owner;
     private static OptionsPage? options;
     private static OptionsButton? button;
@@ -102,10 +109,24 @@ internal static class ModMenuTab
     {
         if (__instance != owner || hit.IsEmpty || sharedTab || button == null ||
             __instance.GetChildMenu() != null) return;
-        __0.Draw(Game1.mouseCursors, hit, new Rectangle(16,368,16,16), Color.White);
-        __0.Draw(Game1.mouseCursors, new Rectangle(hit.X+8,hit.Y+14,48,48),new Rectangle(32,672,16,16),Color.White);
+        DrawHammer(__0,hit);
+    }
+
+    // The shared button is omitted by its owner whenever a child menu is open.
+    // Only the embedded GMCM frame owns this drawing path. Keep its native
+    // selected offset without adding a GameMenu page or another input target.
+    internal static void DrawEmbedded(SpriteBatch batch, Rectangle frame)
+    {
+        var selected = new Rectangle(frame.Right - 165, frame.Y + 24, 64, 64);
+        DrawHammer(batch,selected);
+    }
+
+    private static void DrawHammer(SpriteBatch batch, Rectangle hit)
+    {
+        batch.Draw(Game1.mouseCursors, hit, new Rectangle(16,368,16,16), Color.White);
+        batch.Draw(Game1.mouseCursors, new Rectangle(hit.X+8,hit.Y+14,48,48),new Rectangle(32,672,16,16),Color.White);
         if (HostedInputDevices.HasActiveHover && hit.Contains(Game1.getMousePosition(true)))
-            IClickableMenu.drawHoverText(__0,button.label,Game1.smallFont);
+            IClickableMenu.drawHoverText(batch,Caption,Game1.smallFont);
     }
 }
 #endif
