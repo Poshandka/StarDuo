@@ -52,10 +52,30 @@ def check_path(path, folder=False):
     return info
 
 
-def read_manifest(path):
+def manifest_bytes(path):
     if file_size(path) > 1048576:
         raise ValueError('manifest.json 超过 1 MiB')
     raw = path.read_bytes()
+    try:
+        raw.decode('utf-8-sig')
+        return raw
+    except UnicodeDecodeError:
+        pass
+    # Some Chinese packs ship Windows-encoded metadata. Convert the private
+    # manifest only, never rewrite PC files, settings, translations or assets.
+    try:
+        if raw.startswith((b'\xff\xfe', b'\xfe\xff')):
+            return raw.decode('utf-16').encode('utf-8')
+        text = raw.decode('gb18030')
+        if re.search(r'[\u3400-\u9fff]', text) and text.encode('gb18030') == raw:
+            return text.encode('utf-8')
+    except (UnicodeError, LookupError):
+        pass
+    raise ValueError('无法识别清单编码，请将 manifest.json 另存为 UTF-8')
+
+
+def read_manifest(path):
+    raw = manifest_bytes(path)
     text = TOKENS.sub(lambda m: m[0] if m[0][0] == '"' else ' ', raw.decode('utf-8-sig'))
     text = COMMAS.sub(lambda m: m[0] if m[0][0] == '"' else '', text)
     data = json.loads(text)
@@ -514,7 +534,9 @@ def stage(root, target, frameworks, selection, out):
                 if 'entryCase' in r and rel == r['entryCase'][0]:
                     rel = r['entryCase'][1]
                 name = r['id'] + '/' + rel
-                if isinstance(path, ZipMember):
+                if rel.casefold() == 'manifest.json':
+                    z.writestr(r['id'] + '/manifest.json', manifest_bytes(path))
+                elif isinstance(path, ZipMember):
                     with path.open('rb') as src, z.open(name, 'w') as dest:
                         shutil.copyfileobj(src, dest, 256 * 1024)
                 else:

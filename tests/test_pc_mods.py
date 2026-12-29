@@ -256,3 +256,29 @@ class PcMods(unittest.TestCase):
         self.archive('mix.zip', [('A/', 'A')])
         with self.assertRaisesRegex(ValueError, '已变化'):
             pc.stage(self.root, 'ipa','cp',selection,self.home/'retry')
+
+    def test_chinese_manifest_encoding_only_in_private_copy(self):
+        for index, encoding in enumerate(['gbk', 'utf-16']):
+            uid = 'Example.M' + str(index)
+            data = dict(UniqueID=uid, Name='春天', Version='1.0', Description='测试星露谷',
+                        ContentPackFor=dict(UniqueID='Pathoschild.ContentPatcher'))
+            raw = json.dumps(data, ensure_ascii=False).encode(encoding)
+            if index == 0:
+                source = self.add(uid, provider='Pathoschild.ContentPatcher')/'manifest.json'
+                source.write_bytes(raw)
+                (source.parent/'config.json').write_bytes(b'{"a":1}\r\n')
+            else:
+                with zipfile.ZipFile(self.root/'中文包.zip', 'w') as z:
+                    z.writestr('Manifest.json', raw)
+                    z.writestr('config.json', b'{"a":1}\r\n')
+                    z.writestr('content.json', b'{}')
+            if not index:
+                original = raw
+        rows = self.rows(frameworks='cp')
+        self.assertTrue(len(rows) == 2 and all(not row['blocked'] for row in rows.values()))
+        pc.stage(self.root, 'ipa', 'cp', [r['key'] for r in rows.values()], self.stage)
+        self.assertEqual(source.read_bytes(), original)
+        for uid in rows:
+            with zipfile.ZipFile(self.stage/(uid+'.zip')) as z:
+                self.assertEqual(json.loads(z.read(uid+'/manifest.json').decode('utf-8'))['Name'], '春天')
+                self.assertEqual(z.read(uid+'/config.json'), b'{"a":1}\r\n')
