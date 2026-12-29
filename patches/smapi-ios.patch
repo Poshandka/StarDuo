@@ -80,7 +80,7 @@ diff --git a/src/SMAPI/Framework/ContentManagers/GameContentManager.cs b/src/SMA
          foreach (AssetEditOperation editor in editors)
          {
              IModMetadata mod = editor.Mod;
-@@ -238,6 +240,29 @@ internal class GameContentManager : BaseContentManager
+@@ -238,6 +240,33 @@ internal class GameContentManager : BaseContentManager
              try
              {
 +                var rsvAudio = OperatingSystem.IsIOS() && mod.Manifest.UniqueID == "Pathoschild.ContentPatcher"
@@ -90,7 +90,11 @@ diff --git a/src/SMAPI/Framework/ContentManagers/GameContentManager.cs b/src/SMA
 +                    : null;
 -                editor.ApplyEdit(asset);
 +                bool cpImage = mobile && asset.Data is Texture2D && mod.Manifest.UniqueID == "Pathoschild.ContentPatcher";
-+                using (var edit = cpImage && AppContext.GetData("StarDuo.FarmTexture") is Func<Texture2D, IDisposable?> start
++                var factory = cpImage ? AppContext.GetData("StarDuo.FarmTexture") : null;
++                if (cpImage && factory == null && Game1.gameMode != 0 && Game1.currentLocation?.IsOutdoors == true
++                    && TitleSheetReuse.IsMapSheet(info.NameWithoutLocale.Name))
++                    factory = AppContext.GetData("StarDuo.MapTexture");
++                using (var edit = factory is Func<Texture2D, IDisposable?> start
 +                    ? start((Texture2D)asset.Data!) : null)
 +                using (TitleSheetReuse.Enter(cpImage && (edit != null || (Game1.gameMode == 0 && !Context.IsWorldReady))))
 +                {
@@ -111,7 +115,7 @@ diff --git a/src/SMAPI/Framework/ContentManagers/GameContentManager.cs b/src/SMA
                  this.Monitor.Log($"{mod.DisplayName} edited {info.Name}{this.GetOnBehalfOfLabel(editor.OnBehalfOf)}.");
              }
              catch (Exception ex)
-@@ -268,3 +289,5 @@ internal class GameContentManager : BaseContentManager
+@@ -268,3 +293,5 @@ internal class GameContentManager : BaseContentManager
          // return result
 +        if (mobile)
 +            pending.Finish(info.NameWithoutLocale, asset.Data, this.Monitor);

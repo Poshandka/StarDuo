@@ -25,6 +25,12 @@ internal sealed class TitleSheetReuse : IDisposable
         active = this;
     }
 
+    // Only map sheets, never the player's sprites, UI or furniture. The host
+    // also checks the render thread, target type, mip count and format.
+    internal static bool IsMapSheet(string name) =>
+        name.Length > 5 && (name.StartsWith("Maps/", StringComparison.OrdinalIgnoreCase) ||
+            name.StartsWith(@"Maps\", StringComparison.OrdinalIgnoreCase));
+
     internal static TitleSheetReuse? Enter(bool eligible)
     {
         // An editor can load another asset. Don't share across editors or build

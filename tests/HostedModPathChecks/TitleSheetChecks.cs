@@ -77,6 +77,11 @@ internal static class TitleSheetChecks
         }
         check(icons.Waits == 5 && finished == 2 && !Icon(), "last icon wait before draw");
 
+        check(TitleSheetReuse.IsMapSheet("Maps/spring_town") && TitleSheetReuse.IsMapSheet(@"maps\spring_beach") &&
+            !TitleSheetReuse.IsMapSheet("Mods/Maps/foo") && !TitleSheetReuse.IsMapSheet("MapsExtra/foo") &&
+            !TitleSheetReuse.IsMapSheet("Maps/") && !TitleSheetReuse.IsMapSheet("LooseSprites/Cursors"),
+            "map sheet scope");
+
         const int w = 512, h = 256;
         byte[] bytes = Input(w, h);
         var colors = new Color[w * h];

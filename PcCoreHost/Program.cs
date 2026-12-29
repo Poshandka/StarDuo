@@ -16,6 +16,9 @@ using ModLibrary = StarDuo.ModLibrary.ModLibrary;
 // assemblies cannot access private game fields on Mono, even with access-check
 // attributes, so use the managed DynamicMethod generator for real Harmony IL.
 AppContext.SetData("MonoMod.DMDType","dynamicmethod");
+if (Environment.GetEnvironmentVariable("STARDUO_MAP_EDITS") != "313")
+    AppContext.SetData("StarDuo.MapTexture",
+        (Func<Microsoft.Xna.Framework.Graphics.Texture2D, IDisposable?>)Microsoft.Xna.Framework.Graphics.HostedFarmUploads.Begin);
 AppContext.SetData("StarDuo.ToolkitSidecars", (Func<DirectoryInfo, bool>)ToolkitImageScan.HasSidecars);
 AppContext.SetData("StarDuo.ImageOverlay", (Func<Microsoft.Xna.Framework.Graphics.Texture2D, Color[], int, Rectangle, byte, bool>)HostedImageOverlay.Apply);
 AppContext.SetData("StarDuo.LightingMapScan", (Func<object, int, int, ulong, ulong>)LightingMapScan.MixRange);
