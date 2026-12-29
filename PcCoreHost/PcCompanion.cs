@@ -58,6 +58,7 @@ internal sealed partial class PcCompanion : DrawableGameComponent
     private static extern float ToolbarBottomFraction();
 #endif
     private GameBitmapFont? bitmapFont;
+    private Func<GameBitmapFont>? preparedFont;
     private SpriteFont? controlFont;
     private readonly Dictionary<string,object> controlTextSizes=new();
 #if !MACOS_PC_CORE
@@ -1010,6 +1011,9 @@ internal sealed partial class PcCompanion : DrawableGameComponent
     public override void Draw(GameTime gameTime)
     {
         if(Game1.menuTexture==null||Game1.smallFont==null)return;
+#if !MACOS_PC_CORE
+        if (!drewFirstFrame && bitmapFont == null) preparedFont=GameBitmapFont.Prepare();
+#endif
         drewFirstFrame=true;
         batch??=new SpriteBatch(GraphicsDevice);
         DrawTouchToolbar();
@@ -1687,7 +1691,11 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         // One original bitmap font for all companion prose and numbers.
         // Controller labels retain their previous font and padded pixels.
         bool unicode=!controlLabel;
-        if(unicode)bitmapFont??=new GameBitmapFont();
+        if(unicode && bitmapFont==null)
+        {
+            bitmapFont=preparedFont?.Invoke() ?? new GameBitmapFont();
+            preparedFont=null;
+        }
         if(wrap>0&&!unicode)text=Game1.parseText(text,Game1.smallFont,wrap);
         var size=unicode?bitmapFont!.Measure(text,wrap):Game1.smallFont.MeasureString(text);
         int width=Math.Clamp(wrap>0?wrap:(int)Math.Ceiling(size.X)+(controlLabel?4:0),4,4096),height=Math.Clamp((int)Math.Ceiling(size.Y)+(controlLabel?8:0),4,2048);
