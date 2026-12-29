@@ -54,3 +54,6 @@ try
     Console.WriteLine("Content diagnostics and recovery passed.");
 }
 finally { Directory.Delete(game, true); }
+
+if (args is ["--assistant", var assistant]) RescanChecks.Run(assistant);
+else if (args.Length != 0) throw new ArgumentException("Expected --assistant <local builder>");
