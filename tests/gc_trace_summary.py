@@ -47,6 +47,10 @@ def kind(row):
     return "gen%d/%s" % (row[3], "serial" if row[4] else "nonserial")
 
 
+def stop_kind(before, after):
+    return before if before == after else before + "->" + after
+
+
 def boundaries(events):
     # Never sort, repair, or pair across missing or reordered notifications.
     opened, pairs, issues = {}, {6: [], 7: []}, Counter()
@@ -135,7 +139,7 @@ def summarize(data, slow_ms=33.33, top=12):
             n = min(right, b) - max(left, a)
             if n > 0:
                 total += n
-                types[before if before == after else before + "->" + after] += n
+                types[stop_kind(before, after)] += n
             i += 1
         return total, {name: ms(n) for name, n in types.items()}
 
@@ -180,6 +184,18 @@ def summarize(data, slow_ms=33.33, top=12):
         durations = [min(y, end)-max(x, start) for x, y, *_ in pairs[k] if x < end and y > start]
         result[name] = dict(count=len(durations), totalMs=ms(sum(durations)), maxMs=ms(max(durations, default=0)),
                             renderedOverlapMs=ms(sum(overlap(k, a, b)[0] for a, b, *_ in spans)))
+    # A concurrent build can still stop serially. Count each complete 7..8
+    # pair once, even across draws or when --top excludes the enclosing gap.
+    by_type = {}
+    for x, y, before, after in pairs[7]:
+        if x < end and y > start:
+            duration = min(y, end) - max(x, start)
+            by_type.setdefault(stop_kind(before, after), []).append(duration)
+    result["fullyStoppedByType"] = {
+        key: dict(count=len(v), maxMs=ms(max(v)), totalMs=ms(sum(v)),
+                  over100Ms=sum(t > 100 * MS for t in v))
+        for key, v in by_type.items()
+    }
     return result
 
 

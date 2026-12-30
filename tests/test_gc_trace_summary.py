@@ -76,6 +76,20 @@ class TraceTests(unittest.TestCase):
         self.assertEqual(result["slow"][0]["fullyStoppedMs"], 0)
         self.assertEqual(result["slow"][0]["stopRestartMs"], 0)
         self.assertEqual(result["collections"]["begin"], {"gen1": 1})
+        self.assertEqual(result["fullyStoppedByType"], {})
+
+    def test_serial_and_nonserial_stops_independent_of_top_and_draws(self):
+        events = [(1, 3, 7, 0, 0), (2, 5, 8, 0, 0),
+                  (3, 6, 7, 1, 1), (4, 156, 8, 1, 1),
+                  (5, 160, 7, 0, 0), (6, 161, 8, 0, 0),
+                  (7, 199, 7, 0, 0), (8, 202, 8, 1, 1)]
+        result = trace.summarize(fixture([frame(5), frame(160), frame(193)], events), top=0)
+        self.assertEqual(result["slow"], [])
+        self.assertEqual(result["fullyStoppedByType"], {
+            "gen0/nonserial": dict(count=2, maxMs=2, totalMs=3, over100Ms=0),
+            "gen1/serial": dict(count=1, maxMs=150, totalMs=150, over100Ms=1),
+            "gen0/nonserial->gen1/serial": dict(count=1, maxMs=1, totalMs=1, over100Ms=0),
+        })
 
     def test_bounds_and_truncation(self):
         data = fixture([], truncated=1)
