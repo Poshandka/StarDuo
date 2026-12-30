@@ -22,22 +22,24 @@ internal static class Program
         {
             var pixels = HostedWorldBudget.Fit(canvas.X,canvas.Y,2);
             var shadow = new Point(canvas.X+256,canvas.Y+320);
-            HostedWorldBudget.SetGeometry(canvas.X,canvas.Y,pixels.X,pixels.Y);
-            var mask = HostedWorldBudget.FitShadow("Shadow",shadow.X,shadow.Y);
+            HostedWorldBudget.SetGeometry(small.X,small.Y,small.X,small.Y); // preceding frame
+            var mask = HostedWorldBudget.FitShadow("Shadow",shadow.X,shadow.Y,canvas.X,canvas.Y);
             Check(mask.X < shadow.X && mask.Y < shadow.Y &&
                 (long)mask.X*canvas.X >= (long)shadow.X*pixels.X &&
                 (long)mask.Y*canvas.Y >= (long)shadow.Y*pixels.Y,"shadow covers all world pixels");
-            Check(HostedWorldBudget.FitShadow("BelowBuildingsShadow",shadow.X,shadow.Y)==mask &&
-                HostedWorldBudget.FitShadow("StackedMask",shadow.X,shadow.Y)==shadow,"only paired RGBA shadows");
-            Check(HostedWorldBudget.FitShadow("Shadow",shadow.X+1,shadow.Y).X==shadow.X+1,"mismatched logical size");
-            HostedWorldBudget.SetGeometry(canvas.X,canvas.Y,pixels.X-1,pixels.Y);
-            Check(HostedWorldBudget.FitShadow("Shadow",shadow.X,shadow.Y)==shadow,"unconfirmed pixel geometry");
+            Check(HostedWorldBudget.FitShadow("BelowBuildingsShadow",shadow.X,shadow.Y,canvas.X,canvas.Y)==mask &&
+                HostedWorldBudget.FitShadow("StackedMask",shadow.X,shadow.Y,canvas.X,canvas.Y)==shadow,"only paired RGBA shadows");
+            Check(HostedWorldBudget.FitShadow("Shadow",shadow.X+1,shadow.Y,canvas.X,canvas.Y).X==shadow.X+1,"mismatched logical size");
+            HostedWorldBudget.SetGeometry(canvas.X,canvas.Y,pixels.X,pixels.Y);
+            Check(HostedWorldBudget.FitShadow("Shadow",shadow.X,shadow.Y,canvas.X,canvas.Y)==mask,"zoom allocation matches published geometry");
         }
+        Check(HostedWorldBudget.FitShadow("Shadow",1723,1331,1467,1011)==new Point(1723,1331),"native viewport never enlarged");
+        Check(HostedWorldBudget.FitShadow("Shadow",3483,2544,2420,1668)==new Point(3483,2544),"stale pool rejected");
         HostedWorldBudget.SetGeometry(view.X,view.Y,hd.X,hd.Y);
         foreach (var mode in new[] { "original", "auto", "720", "900" })
         {
             HostedWorldBudget.Configure(mode);
-            Check(HostedWorldBudget.FitShadow("Shadow",2676,1988)==new Point(2676,1988),"other policies unchanged");
+            Check(HostedWorldBudget.FitShadow("Shadow",2676,1988,view.X,view.Y)==new Point(2676,1988),"other policies unchanged");
         }
         HostedWorldBudget.Configure("1080");
         HostedWorldBudget.SetGeometry(small.X,small.Y,small.X,small.Y);

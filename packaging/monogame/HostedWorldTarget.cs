@@ -9,11 +9,11 @@ namespace Microsoft.Xna.Framework.Graphics
         // Return null to let the mod allocate and validate the stock target.
         // Its existing try/catch still owns failed allocations and disposal.
         public static RenderTarget2D TryShadowSurface(GraphicsDevice device, string pass, int width,
-            int height, int limit, RenderTargetUsage usage)
+            int height, int limit, RenderTargetUsage usage, int viewWidth, int viewHeight)
         {
             if (device == null || width <= 0 || height <= 0 || width > limit || height > limit ||
                 usage != RenderTargetUsage.PreserveContents) return null;
-            var size = HostedWorldBudget.FitShadow(pass, width, height);
+            var size = HostedWorldBudget.FitShadow(pass, width, height, viewWidth, viewHeight);
             if (size.X == width && size.Y == height) return null;
             var target = new RenderTarget2D(device, size.X, size.Y, false, SurfaceFormat.Color,
                 DepthFormat.None, 0, usage);

@@ -46,7 +46,11 @@ internal static class LightingKernelCompatibility
     {
         var pool = module.GetType(Rendering + "RenderTargetPool");
         var method = pool?.Methods.FirstOrDefault(m => m.Name == "TryCreate" && m.HasBody && m.Parameters.Count == 4);
-        if (method == null || method.ReturnType.FullName != create.ReturnType.FullName || create.Parameters.Count != 6)
+        if (method == null || method.ReturnType.FullName != create.ReturnType.FullName || create.Parameters.Count != 8 ||
+            pool!.Fields.FirstOrDefault(f => f.Name == "_viewportWidth" && !f.IsStatic &&
+                f.FieldType.MetadataType == MetadataType.Int32) is not { } width ||
+            pool.Fields.FirstOrDefault(f => f.Name == "_viewportHeight" && !f.IsStatic &&
+                f.FieldType.MetadataType == MetadataType.Int32) is not { } height)
             return;
         var code = method.Body.Instructions;
         if (code.Count < 11 || code[0].OpCode != OpCodes.Ldarg_0 ||
@@ -67,6 +71,10 @@ internal static class LightingKernelCompatibility
         Add(il.Create(OpCodes.Ldarg_0));
         Add(il.Create(OpCodes.Call, max));
         Add(il.Create(OpCodes.Ldarg, method.Parameters[3]));
+        Add(il.Create(OpCodes.Ldarg_0));
+        Add(il.Create(OpCodes.Ldfld, width));
+        Add(il.Create(OpCodes.Ldarg_0));
+        Add(il.Create(OpCodes.Ldfld, height));
         Add(il.Create(OpCodes.Call, create));
         Add(il.Create(OpCodes.Dup));
         Add(il.Create(OpCodes.Brtrue, store));
