@@ -5,6 +5,7 @@ using Assembly = System.Reflection.Assembly;
 
 int checks = 0;
 ModConfigRowChecks.Run(Check);
+SpritePairChecks.Run(Check);
 void Check(bool passed, string message)
 {
     if (!passed) throw new InvalidOperationException(message);

@@ -128,7 +128,8 @@ public static class HostedPackCompatibility
             return Prefer("IoPT.Pam", "2.0.0", "FlashShifter.StardewValleyExpandedCP", "1.15.11");
         if (asset.IsEquivalentTo("Maps/FarmHouse"))
             return Prefer("DustBeauty.SeasonalGardenFarmhouse.v2", "1.6.0", "delloti.CozyFarmHouse", "0.8.0");
-        return 0;
+        return HostedSpritePair.Choose(asset.Name, a.UniqueID, a.Version.ToString(),
+            b.UniqueID, b.Version.ToString(), count);
     }
 
     private static bool PrepareInteriors(ModuleDefinition m)
