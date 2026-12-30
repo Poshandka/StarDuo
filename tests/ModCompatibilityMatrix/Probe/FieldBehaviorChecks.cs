@@ -62,9 +62,19 @@ public sealed partial class MatrixProbe
         {
             // Only the shop and purchase dialogue edits. This does not
             // complete a purchase or claim that the upgraded tool was granted.
+            var info = Helper.ModRegistry.Get("binarynova.instanttoolupgrades");
+            if (info == null || HarmonyLib.AccessTools.Property(info.GetType(), "Mod")?.GetValue(info)
+                is not StardewModdingAPI.IMod mod) return false;
             var text = Load<string>("Strings/StringsFromCSFiles");
-            bool shop = text.GetValueOrDefault("ShopMenu.cs.11474") == "I can upgrade your tools with more power.";
-            bool order = text.GetValueOrDefault("Tool.cs.14317") == "Thanks. I hope you get a lot of use out of your upgraded tool!";
+            bool Matches(string assetKey, string translationKey)
+            {
+                // Resolve the installed pack's locale, including SMAPI's fallback.
+                var expected = mod.Helper.Translation.Get(translationKey);
+                return expected.HasValue() && !string.IsNullOrWhiteSpace(expected.ToString())
+                    && text.GetValueOrDefault(assetKey) == expected.ToString();
+            }
+            bool shop = Matches("ShopMenu.cs.11474", "crafting-window");
+            bool order = Matches("Tool.cs.14317", "post-purchase-dialogue");
             Log($"upgrade-text locale={LocalizedContentManager.CurrentLanguageCode} shop={shop} order={order}");
             return shop && order;
         });

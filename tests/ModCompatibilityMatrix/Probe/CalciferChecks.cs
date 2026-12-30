@@ -31,23 +31,30 @@ public sealed partial class MatrixProbe
                 var mod = AccessTools.Property(info.GetType(), "Mod").GetValue(info)!;
                 var patches = mod.GetType().Assembly.GetType("Calcifer.Features.CategoryNameOverridePatches", true)!;
                 cache = (ConditionalWeakTable<string, string>)AccessTools.Field(patches, "CachedCategoryNameOverrides").GetValue(null)!;
-                if (cache.TryGetValue(crop.QualifiedItemId, out _)) return false;
             }
-            string baseline = crop.getCategoryName();
-            bool overridden;
+            // The postfix caches ordinary names too. Isolate all three reads
+            // and leave this exact string key in its original state.
+            string itemId = crop.QualifiedItemId;
+            string? previous = null;
+            cache?.TryGetValue(itemId, out previous);
             try
             {
+                cache?.Remove(itemId);
+                string baseline = crop.getCategoryName();
                 data.CustomFields = original == null ? new Dictionary<string, string>() : new Dictionary<string, string>(original);
                 data.CustomFields[key] = category;
-                // Exercise the game call site, not the mod's prefix directly.
-                overridden = baseline != category && crop.getCategoryName() == category;
+                cache?.Remove(itemId);
+                bool overridden = baseline != category && crop.getCategoryName() == category;
+                data.CustomFields = original;
+                cache?.Remove(itemId);
+                return overridden && crop.getCategoryName() == baseline;
             }
             finally
             {
                 data.CustomFields = original;
-                cache?.Remove(crop.QualifiedItemId);
+                cache?.Remove(itemId);
+                if (previous != null) cache!.Add(itemId, previous);
             }
-            return overridden && crop.getCategoryName() == baseline;
         });
     }
 }
