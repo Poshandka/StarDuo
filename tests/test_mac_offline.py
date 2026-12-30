@@ -71,6 +71,8 @@ def package(platform,game,content,runtime,work,stock,catalog,*,icon,frameworks,s
     assert game.parent == content.parent.parent
     assert icon == content.parent/'App.icns'
     result = ' '.join(sorted(p.name for p in frameworks.iterdir())) if frameworks else 'none'
+    if saves is not None:
+        result += ' ' + ' '.join(sorted(p.name for p in saves.iterdir()))
     (work/'desktop.zip').write_text(result)
 ''')
         self.env = dict(os.environ, STARDUO_OFFLINE_KIT=str(self.kit))
@@ -125,6 +127,29 @@ def package(platform,game,content,runtime,work,stock,catalog,*,icon,frameworks,s
                 self.assertEqual(self.build('mac', option).read_text(), ' '.join(mods) or 'none')
         self.assertEqual(previous.read_text(), 'previous')
         self.assertFalse(list(self.cache.glob('offline-run-*')))
+
+    def test_scan_and_bundle_selected_farms(self):
+        for helper in ('pc_mods.py', 'pc_saves.py'):
+            shutil.copyfile(ROOT/'scripts'/helper, self.root/helper)
+        saves = self.root/'自选 Saves'
+        for slot in ('阿星_10', 'Summer_20', 'Broken_30'):
+            write(saves/slot/slot, '<SaveGame><player><name>Star</name></player></SaveGame>')
+            if slot != 'Broken_30':
+                write(saves/slot/'SaveGameInfo', '<Farmer><name>Star</name></Farmer>')
+        scan = self.call('--scan-pc', self.game, 'mac', 'none', saves)
+        self.assertEqual(scan['mods'], [])
+        usable = {r['id']: r['key'] for r in scan['saves'] if not r['blocked']}
+        self.assertEqual(set(usable), {'阿星_10', 'Summer_20'})
+        plan = self.root/'save-choices.json'
+        write(plan, json.dumps([usable['阿星_10']]))
+        options = ('--saves', saves, plan)
+        result = self.call(self.game, self.root, self.cache, 'mac', *options)
+        self.assertEqual(Path(result['complete']).read_text(), 'none 阿星_10')
+        self.assertEqual(self.build('mac', 'none').read_text(), 'none')
+        self.call(self.game, saves, self.cache, 'mac', *options, ok=False)
+        (saves/'阿星_10/SaveGameInfo').unlink()
+        self.call(self.game, self.root, self.cache, 'ipa', *options, ok=False)
+        self.assertFalse(list(self.root.glob('*.ipa')))
 
     def test_rejections(self):
         for option in ('cp,cp', 'cp,none', '../cache'):
