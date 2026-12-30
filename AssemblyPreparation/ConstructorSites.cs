@@ -9,6 +9,15 @@ internal static class ConstructorSites
     internal const string JunimoConstructor =
         "System.Void StardewValley.Characters.Junimo::.ctor(Microsoft.Xna.Framework.Vector2,System.Int32,System.Boolean)";
 
+    // BETAS ShopOpened targets the three public Steam overloads. Dispatch
+    // only on a normal return, after base initialization and stock setup.
+    internal static readonly string[] ShopPostfixes =
+    [
+        "System.Void StardewValley.Menus.ShopMenu::.ctor(System.String,StardewValley.GameData.Shops.ShopData,StardewValley.GameData.Shops.ShopOwnerData,StardewValley.NPC,StardewValley.Menus.ShopMenu/OnPurchaseDelegate,System.Func`2<StardewValley.ISalable,System.Boolean>,System.Boolean)",
+        "System.Void StardewValley.Menus.ShopMenu::.ctor(System.String,System.Collections.Generic.Dictionary`2<StardewValley.ISalable,StardewValley.ItemStockInformation>,System.Int32,System.String,StardewValley.Menus.ShopMenu/OnPurchaseDelegate,System.Func`2<StardewValley.ISalable,System.Boolean>,System.Boolean)",
+        "System.Void StardewValley.Menus.ShopMenu::.ctor(System.String,System.Collections.Generic.List`1<StardewValley.ISalable>,System.Int32,System.String,StardewValley.Menus.ShopMenu/OnPurchaseDelegate,System.Func`2<StardewValley.ISalable,System.Boolean>,System.Boolean)",
+    ];
+
     // Alternative Textures uses only postfixes here. Keep the exact Steam
     // overloads so no other constructor, prefix or transpiler gets enabled.
     internal static readonly string[] TexturePostfixes =

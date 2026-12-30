@@ -262,6 +262,7 @@ if (args[0] is "instrument" or "data-hooks" or "render-hooks" or "xml-hooks" or 
             "System.Void StardewValley.Menus.ItemGrabMenu::.ctor(System.Collections.Generic.IList`1<StardewValley.Item>,System.Object)",
             "System.Void StardewValley.Menus.ItemGrabMenu::.ctor(System.Collections.Generic.IList`1<StardewValley.Item>,System.Boolean,System.Boolean,StardewValley.Menus.InventoryMenu/highlightThisItem,StardewValley.Menus.ItemGrabMenu/behaviorOnItemSelect,System.String,StardewValley.Menus.ItemGrabMenu/behaviorOnItemSelect,System.Boolean,System.Boolean,System.Boolean,System.Boolean,System.Boolean,System.Int32,StardewValley.Item,System.Int32,System.Object,StardewValley.Menus.ItemExitBehavior,System.Boolean)",
             ConstructorSites.JunimoConstructor,
+            .. ConstructorSites.ShopPostfixes,
             .. ConstructorSites.TexturePostfixes,
         ]
         : [];

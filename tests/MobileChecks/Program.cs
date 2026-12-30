@@ -17,8 +17,8 @@ try {
             var previous = System.Text.Json.JsonSerializer.Deserialize<Verifier.Receipt>(
                 File.ReadAllBytes(Path.Combine(slot, "verified.json")))!;
             var old = previous with { FrameworkSha256 = Verifier.Hash(args[3]) };
-            foreach (int rev in new[] { 0, 1, 2, 3, 47 })
-                if (LocalRepair.CanDeferUpgrade(old with { Adapter = rev }, args[3], result) != (rev < 3))
+            foreach (int rev in new[] { 0, 1, 2, 3, 4, 47 })
+                if (LocalRepair.CanDeferUpgrade(old with { Adapter = rev }, args[3], result) != (rev < 4))
                     return 41;
             if (LocalRepair.CanDeferUpgrade(old with { Adapter = 1, FrameworkSha256 = "different" }, args[3], result)
                 || LocalRepair.CanDeferUpgrade(old with { Adapter = 1 }, args[3], result with { MissingContent = 1 }))

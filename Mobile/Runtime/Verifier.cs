@@ -50,7 +50,7 @@ public static class Verifier
     }
     // Rebuild the prepared DLL from verified local originals on first launch
     // after the portable core gained the audited debris and menu paths.
-    public const int AdapterRevision = 3;
+    public const int AdapterRevision = 4;
     public static Receipt Prepare(string source,string store,string framework,bool steam,
         Action<string> tell,CancellationToken cancel,string? verifiedRuntime=null)
     {
