@@ -22,6 +22,10 @@ internal static class Program
             using var gameLock = new FileStream(Path.Combine(profile, ".running"), FileMode.OpenOrCreate,
                 FileAccess.ReadWrite, FileShare.None);
             Directory.SetCurrentDirectory(root);
+            var resources = OperatingSystem.IsMacOS() ? Path.GetFullPath(Path.Combine(root, "../Resources")) : root;
+            var config = OperatingSystem.IsMacOS() ? data : Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            if (Path.IsPathFullyQualified(config))
+                BundledSaves.Install(resources, Path.Combine(config, "StardewValley", "Saves"), profile);
             var mods = Path.Combine(profile, "Mods");
             var library = new ModLibrary(Path.Combine(profile, "ModLibrary"), mods);
             library.InstallBundledFrameworks(root);

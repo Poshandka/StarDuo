@@ -52,7 +52,7 @@ internal static class KitRepair
             result.Add(new Entry { Name = name, Length = size, Hash = parts[0] });
         }
         foreach (string required in new [] { "VERSION", "tools/StarDuo.Builder.exe", "tools/StarDuo.Builder.Win10.exe",
-            "tools/StarDuo.Builder.dll", "tools/coreclr.dll", "desktop/python/python.exe", "desktop/pack.py",
+            "tools/pc_saves.py", "tools/pc_mods.py", "tools/StarDuo.Builder.dll", "tools/coreclr.dll", "desktop/python/python.exe", "desktop/pack.py",
             "desktop/layout.json", "local/node.exe", "ios-host.zip" })
             if (!names.Contains(required)) throw new InvalidDataException(Incomplete);
         return result;

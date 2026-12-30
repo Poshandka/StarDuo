@@ -131,7 +131,8 @@ def build_kit(template, output, work, dotnet, local_paths=(), *, windows10_compa
         archive.writestr('Start-IPA.cmd', (gui/'Start-IPA.cmd').read_text().replace('\n', '\r\n').encode('ascii'))
         archive.write(gui/'StarDuoGui.cs', 'tools/StarDuoGui.cs')
         archive.write(gui/'PcMods.cs', 'tools/PcMods.cs')
-        archive.write(ROOT/'scripts/pc_mods.py', 'tools/pc_mods.py')
+        for helper in ('pc_mods.py', 'pc_saves.py'):
+            archive.write(ROOT/'scripts'/helper, 'tools/'+helper)
         archive.write(gui/'SteamContent.cs', 'tools/SteamContent.cs')
         archive.write(gui/'SteamContent.txt', 'tools/SteamContent.txt')
         archive.write(gui/'KitRepair.cs', 'tools/KitRepair.cs')

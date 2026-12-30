@@ -66,7 +66,7 @@ test "$#" -eq 5
 ls -1 "$STARDUO_OFFLINE_FRAMEWORKS" >> "$3"
 ''', True)
         write(self.kit/'desktop/pack.py', '''
-def package(platform,game,content,runtime,work,stock,catalog,*,icon,frameworks):
+def package(platform,game,content,runtime,work,stock,catalog,*,icon,frameworks,saves=None):
     assert platform == 'mac'
     assert game.parent == content.parent.parent
     assert icon == content.parent/'App.icns'

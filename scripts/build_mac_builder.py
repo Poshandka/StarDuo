@@ -160,7 +160,8 @@ def build(output, offline):
             shutil.copyfile(archive,directory/archive.name)
         (directory/'index.json').write_bytes(index)
         info['OfflineKitIndexSHA256'] = hashlib.sha256(index).hexdigest()
-        shutil.copyfile(ROOT/'scripts/pc_mods.py', resources/'pc_mods.py')
+        for helper in ('pc_mods.py', 'pc_saves.py'):
+            shutil.copyfile(ROOT/'scripts'/helper, resources/helper)
         shutil.copyfile(GUI/'offline.py', resources/'offline.py')
         (app / 'Contents/Info.plist').write_bytes(plistlib.dumps(info))
         icons = work / 'Builder.iconset'

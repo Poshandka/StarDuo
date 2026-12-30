@@ -82,7 +82,7 @@ def copy_assets(source,dest):
         shutil.copy2(file,target)
 
 
-def package(platform,game,content,assets,stage,stock,content_catalog,*,python=None,icon=None,frameworks=None):
+def package(platform,game,content,assets,stage,stock,content_catalog,*,python=None,icon=None,frameworks=None,saves=None):
     mac=platform=='mac'
     app=stage/('Stardew.app' if mac else 'Stardew')
     runtime=app/'Contents/MacOS' if mac else app
@@ -92,6 +92,8 @@ def package(platform,game,content,assets,stage,stock,content_catalog,*,python=No
     if tree_hash(game_files) != catalog['sha256']:
         raise ValueError('Steam file verification failed. Check the game version and verify its files in Steam.')
     copy_content(content, resources, content_catalog, mac)
+    if saves is not None:
+        copy_assets(saves, resources/'BundledSaves')
     copy_assets(assets,runtime)
     if frameworks is not None and frameworks.is_dir():
         copy_assets(frameworks,runtime/'FrameworkMods')

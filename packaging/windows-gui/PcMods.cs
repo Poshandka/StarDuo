@@ -26,12 +26,12 @@ internal sealed class PcMod
 internal static class PcMods
 {
     internal static string Call(string kit, string action, string input, bool desktop, string keys,
-        string work = null, string[] choices = null)
+        string work = null, string[] choices = null, bool saves = false)
     {
         var tool = Path.Combine(kit, "desktop", "python", "python.exe");
-        var script = Path.Combine(kit, "tools", "pc_mods.py");
+        var script = Path.Combine(kit, "tools", saves ? "pc_saves.py" : "pc_mods.py");
         if (!File.Exists(tool) || !File.Exists(script))
-            throw new IOException("请完整解压包含 PC Mod 扫描工具的新版助手。");
+            throw new IOException("请完整解压包含存档和 PC Mod 扫描工具的新版助手。");
         var args = "-I -B -X utf8 " + PackageJob.Quote(script) + " " + action + " " +
             PackageJob.Quote(input) + (desktop ? " windows " : " ipa ") + keys;
         if (work != null) args += " " + PackageJob.Quote(work);
@@ -53,12 +53,12 @@ internal static class PcMods
         }
     }
 
-    internal static PcMod[] Scan(string kit, string game, bool desktop, string keys)
+    internal static PcMod[] Scan(string kit, string game, bool desktop, string keys, string saves = null)
     {
         if (String.IsNullOrWhiteSpace(game)) return new PcMod[0];
         var root = Path.Combine(PackageJob.Folder(game), "Mods");
         if (!PackageJob.HasGame(Path.GetDirectoryName(root))) return new PcMod[0];
-        var json = Call(kit, "scan", root, desktop, keys);
+        var json = Call(kit, "scan", saves ?? root, desktop, keys, saves: saves != null);
         using (var input = new MemoryStream(Encoding.UTF8.GetBytes(json)))
             return (PcMod[])new DataContractJsonSerializer(typeof(PcMod[])).ReadObject(input);
     }
@@ -80,25 +80,43 @@ internal static class PcMods
     }
 
     internal static string Build(string kit, string game, string folder, Action<string> status, bool desktop,
-        string keys, string[] choices)
+        string keys, string[] choices, string saveRoot, string[] saves)
     {
-        if (choices.Length == 0) return PackageJob.Build(kit, game, folder, status, desktop, keys);
         var root = PackageJob.Folder(game);
         if (String.IsNullOrWhiteSpace(folder)) throw new IOException("请选择保存位置。");
         var target = Path.GetFullPath(folder.Trim().Trim('"'));
         var stage = Path.Combine(target, ".StarDuo-" + Guid.NewGuid().ToString("N"));
-        foreach (var protect in new[] { root, Path.Combine(kit, "desktop") })
+        foreach (var protect in new[] { root, Path.Combine(kit, "desktop"), saveRoot })
             if (stage.StartsWith(protect.TrimEnd('\\', '/') + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-                throw new IOException("请在游戏和工具目录之外保存成品。");
+                throw new IOException("请在游戏、存档和工具目录之外保存成品。");
+        if (choices.Length == 0 && saves.Length == 0)
+            return PackageJob.Build(kit, game, folder, status, desktop, keys);
         var mods = Path.Combine(stage, "selected");
+        var farms = Path.Combine(stage, "farms");
         Directory.CreateDirectory(stage);
         try
         {
-            status("正在核验所选 Mod 与前置…");
-            Call(kit, "stage", Path.Combine(root, "Mods"), desktop, keys, mods, choices);
+            if (saves.Length != 0)
+            {
+                status("正在核对所选存档…");
+                Call(kit, "stage", saveRoot, desktop, keys, farms, saves, true);
+            }
+            if (choices.Length != 0)
+            {
+                status("正在核验所选 Mod 与前置…");
+                Call(kit, "stage", Path.Combine(root, "Mods"), desktop, keys, mods, choices);
+            }
             var temp = PackageJob.Build(kit, game, stage, status, desktop, keys);
-            status("正在写入并核对 " + choices.Length + " 个 Mod…");
-            Call(kit, "attach", temp, desktop, keys, mods, choices);
+            if (choices.Length != 0)
+            {
+                status("正在写入并核对 " + choices.Length + " 个 Mod…");
+                Call(kit, "attach", temp, desktop, keys, mods, choices);
+            }
+            if (saves.Length != 0)
+            {
+                status("正在写入并核对 " + saves.Length + " 个存档…");
+                Call(kit, "attach", temp, desktop, keys, farms, saves, true);
+            }
             var dest = PackageJob.NextOutput(target, File.ReadAllText(Path.Combine(kit, "VERSION")).Trim(), desktop);
             File.Move(temp, dest); // Same-volume, no overwrite. Never edit an existing product.
             return dest;
@@ -114,6 +132,15 @@ internal static class PcMods
 
 internal sealed partial class Packager
 {
+    private readonly PixelButton saveButton = new PixelButton();
+    private string saveRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        "StardewValley", "Saves");
+    private PcMod[] farms = new PcMod[0];
+    private HashSet<string> saveSelection = new HashSet<string>();
+    private readonly Dictionary<string, string> missingFarms = new Dictionary<string, string>();
+    private bool allMods = true, allSaves = true;
+    private bool Scanned { get { return !modScanning && unavailable.Count == 0 && missingFarms.Count == 0 && scanFailure.Length == 0; } }
+
     private readonly PixelButton pcButton = new PixelButton();
     private PcMod[] localRows = new PcMod[0];
     private HashSet<string> picked = new HashSet<string>();
@@ -128,20 +155,23 @@ internal sealed partial class Packager
     {
         pcButton.Text = modScanning ? "正在扫描…" : scanFailure.Length > 0 || unavailable.Count > 0 ? "PC Mod · 检查" :
             "PC Mod  " + picked.Count + "/" + localRows.Length;
-        pcButton.Enabled = !worker.IsBusy && !modScanning && frameworkState != null && damaged.Length == 0;
+        saveButton.Text = modScanning ? "正在扫描…" : scanFailure.Length > 0 || missingFarms.Count > 0 ? "存档 · 检查" :
+            "存档  " + saveSelection.Count + "/" + farms.Length;
+        tips.SetToolTip(saveButton, "默认带入完整的过夜存档，已有进度不覆盖。可更改 Saves 目录。");
+        saveButton.Enabled = pcButton.Enabled = !worker.IsBusy && !modScanning && frameworkState != null && damaged.Length == 0;
         tips.SetToolTip(pcButton, "选择游戏目录 Mods 中的 ZIP 或文件夹，查看兼容性与配置");
     }
 
     private async void ScanMods(bool changedFolder)
     {
         int token = ++modGeneration;
-        if (changedFolder) { unavailable.Clear(); picked.Clear(); localRows = new PcMod[0]; }
+        if (changedFolder) { allMods = true; unavailable.Clear(); picked.Clear(); localRows = new PcMod[0]; }
         if (!initialized || worker.IsBusy || frameworkState == null || damaged.Length != 0)
         {
             modScanning = false;
             return;
         }
-        string path = game.Text, keys = SelectedKeys();
+        string path = game.Text, keys = SelectedKeys(), saves = saveRoot;
         bool win = desktop;
         modScanning = true;
         scanFailure = "";
@@ -152,13 +182,24 @@ internal sealed partial class Packager
             if (token != modGeneration || IsDisposed) return;
             var rows = await System.Threading.Tasks.Task.Run(() => PcMods.Scan(kit, path, win, keys));
             if (token != modGeneration || IsDisposed) return;
+            var slots = await System.Threading.Tasks.Task.Run(() => PcMods.Scan(kit, path, win, keys, saves));
+            if (token != modGeneration || IsDisposed) return;
             PcMods.Reconcile(localRows, rows, picked, unavailable);
+            PcMods.Reconcile(farms, slots, saveSelection, missingFarms);
             localRows = rows;
-            if (unavailable.Count > 0) status.Text = "有 " + unavailable.Count + " 项无法带入，请点 PC Mod 复核。";
+            farms = slots;
+            if (allMods) picked.UnionWith(rows.Where(r => !r.blocked).Select(r => r.key));
+            if (allSaves) saveSelection.UnionWith(slots.Where(r => !r.blocked).Select(r => r.key));
+            if (unavailable.Count + missingFarms.Count > 0)
+                status.Text = "此前选择有变化，请检查存档和 PC Mod。";
         }
         catch (Exception ex)
         {
-            if (token == modGeneration) { scanFailure = ex.Message; PcMods.Reconcile(localRows, new PcMod[0], picked, unavailable); localRows = new PcMod[0]; }
+            if (token == modGeneration)
+            {
+                scanFailure = ex.Message;
+                status.Text = "无法扫描存档或 Mod，请检查目录权限后重新扫描。";
+            }
         }
         finally
         {
@@ -166,34 +207,37 @@ internal sealed partial class Packager
         }
     }
 
-    private string UnavailableMessage()
+    private string UnavailableMessage(Dictionary<string, string> unavailable)
     {
         return "此前选中的 " + unavailable.Count + " 项已变化、缺失或不可用：" +
             String.Join("、", unavailable.Values.Take(6)) + (unavailable.Count > 6 ? "…" : "") +
             "。请检查版本和前置，可修复后重新扫描。";
     }
 
-    private void ChoosePcMods()
+    private void ChooseLocal(bool saves)
     {
-        var chosen = new HashSet<string>(picked);
+        var rows = saves ? farms : localRows;
+        var missing = saves ? missingFarms : unavailable;
+        var chosen = new HashSet<string>(saves ? saveSelection : picked);
         using (var dialog = new Form {
-            Text = "电脑上的 Mod", BackColor = Paper, ForeColor = Ink, Font = body,
+            Text = saves ? "随包带入存档" : "电脑上的 Mod", BackColor = Paper, ForeColor = Ink, Font = body,
             FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
             MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false,
             AutoScaleMode = AutoScaleMode.None, ClientSize = new System.Drawing.Size(Px(704), Px(528))
         })
         {
             var title = new Label { Bounds = Box(20, 12, 664, 34), Font = heading };
-            var search = new TextBox { Bounds = Box(68, 55, 237, 30), AccessibleName = "搜索 Mod" };
+            var search = new TextBox { Bounds = Box(68, 55, 237, 30), AccessibleName = saves ? "搜索存档" : "搜索 Mod" };
             var list = new ListView { Bounds = Box(20, 96, 664, 256), CheckBoxes = true,
                 View = View.Details, FullRowSelect = true, MultiSelect = false, HideSelection = false,
                 BackColor = Field, ForeColor = Ink, ShowItemToolTips = true, HeaderStyle = ColumnHeaderStyle.Nonclickable };
             list.Columns.Add("名称", Px(216)); list.Columns.Add("版本", Px(80));
-            list.Columns.Add("配置", Px(54)); list.Columns.Add("检查结果", Px(286));
+            list.Columns.Add(saves ? "附加" : "配置", Px(54)); list.Columns.Add("检查结果", Px(286));
             var detail = new TextBox { Bounds = Box(22, 360, 660, 53), ReadOnly = true, Multiline = true,
                 ScrollBars = ScrollBars.Vertical, BackColor = Paper, ForeColor = Ink, BorderStyle = BorderStyle.None };
             var hint = new Label { Bounds = Box(20, 416, 670, 46),
-                Text = "自动勾选必需前置。静态检查不能保证运行。配置随新 Mod 导入，已有同 ID 不覆盖。\r\n安装后在游戏「Mod 管理」中启用。成品可能含个人配置，请勿公开。" };
+                Text = saves ? "默认带入全部完整的过夜存档，启动时只导入本机没有的农场，已有进度不覆盖。\r\n成品含个人存档，请勿分发。"
+                        : "自动勾选必需前置。静态检查不能保证运行。配置随新 Mod 导入，已有同 ID 不覆盖。\r\n安装后在游戏「Mod 管理」中启用。成品可能含个人配置，请勿公开。" };
             var all = new Button { Text = "全选可用", Bounds = Box(318, 48, 112, 37) };
             var none = new Button { Text = "清空", Bounds = Box(438, 48, 92, 37) };
             var again = new Button { Text = "重新扫描", Bounds = Box(544, 48, 140, 37), DialogResult = DialogResult.Retry };
@@ -201,15 +245,33 @@ internal sealed partial class Packager
             var done = new Button { Text = "确定", Bounds = Box(552, 472, 132, 38), DialogResult = DialogResult.OK };
             dialog.Controls.AddRange(new Control[] { title, new Label { Text = "搜索", Bounds = Box(20, 55, 48, 30) },
                 search, list, detail, hint, all, none, again, cancel, done });
+            if (saves)
+            {
+                var browse = new Button { Text = "更改存档目录", Bounds = Box(20, 472, 148, 38) };
+                browse.Click += (sender, e) => {
+                    using (var picker = new FolderBrowserDialog { Description = "选择包含各角色文件夹的 Saves 目录",
+                        SelectedPath = saveRoot, ShowNewFolderButton = false })
+                    {
+                        if (picker.ShowDialog(dialog) != DialogResult.OK) return;
+                        saveRoot = Path.GetFullPath(picker.SelectedPath);
+                        allSaves = true;
+                        saveSelection.Clear();
+                        missingFarms.Clear();
+                        farms = new PcMod[0];
+                        dialog.DialogResult = DialogResult.Retry;
+                    }
+                };
+                dialog.Controls.Add(browse);
+            }
             dialog.CancelButton = cancel;
             bool rendering = false;
-            Action count = () => title.Text = "PC Mod    已选 " + chosen.Count + " / " + localRows.Length +
-                "      需处理 " + localRows.Count(r => r.blocked) + " 项";
+            Action count = () => title.Text = (saves ? "存档    已选 " : "PC Mod    已选 ") + chosen.Count + " / " + rows.Length +
+                "      需处理 " + rows.Count(r => r.blocked) + " 项";
             Action render = () => {
                 rendering = true;
                 list.BeginUpdate();
                 list.Items.Clear();
-                foreach (var row in localRows)
+                foreach (var row in rows)
                 {
                     var info = row.id + "  ·  " + row.path + "\r\n" + row.note;
                     if ((row.name + " " + info).IndexOf(search.Text, StringComparison.OrdinalIgnoreCase) < 0) continue;
@@ -219,7 +281,7 @@ internal sealed partial class Packager
                         ForeColor = row.blocked ? System.Drawing.Color.DarkRed : Ink };
                     list.Items.Add(item);
                 }
-                detail.Text = scanFailure.Length > 0 ? scanFailure : unavailable.Count > 0 ? UnavailableMessage() : localRows.Length == 0 ?
+                detail.Text = scanFailure.Length > 0 ? scanFailure : missing.Count > 0 ? UnavailableMessage(missing) : saves ? saveRoot + (rows.Length == 0 ? "\r\n未找到过夜存档，请选择包含角色文件夹的 Saves 目录。" : "") : rows.Length == 0 ?
                     "请将 Mod 的 ZIP 或解压文件夹放进游戏目录的 Mods 文件夹，再点重新扫描。" :
                     "点选一行可查看路径和检查原因。";
                 list.EndUpdate();
@@ -238,7 +300,7 @@ internal sealed partial class Packager
                 else
                 {
                     chosen.Remove(row.key);
-                    foreach (var r in localRows) if (r.needs.Contains(row.key)) chosen.Remove(r.key);
+                    foreach (var r in rows) if (r.needs.Contains(row.key)) chosen.Remove(r.key);
                 }
                 rendering = true;
                 foreach (ListViewItem item in list.Items)
@@ -246,25 +308,27 @@ internal sealed partial class Packager
                 rendering = false;
                 count();
             };
-            all.Click += (s, e) => { chosen = new HashSet<string>(localRows.Where(r => !r.blocked).Select(r => r.key)); render(); };
+            all.Click += (s, e) => { chosen = new HashSet<string>(rows.Where(r => !r.blocked).Select(r => r.key)); render(); };
             none.Click += (s, e) => { chosen.Clear(); render(); };
             search.TextChanged += (s, e) => render();
             render();
             var result = dialog.ShowDialog(this);
             if (result == DialogResult.Retry)
             {
-                picked = chosen;
+                if (saves && rows == farms && !chosen.SetEquals(saveSelection)) { saveSelection = chosen; allSaves = false; }
+                if (!saves && !chosen.SetEquals(picked)) { picked = chosen; allMods = false; }
                 ResetResult();
                 ScanMods(false);
             }
             if (result == DialogResult.OK)
             {
-                if (unavailable.Count > 0 && MessageBox.Show(this,
-                    UnavailableMessage() + "\r\n\r\n确定仅保留当前选择的 " + chosen.Count + " 项？",
-                    "确认 PC Mod 清单", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2)
+                if (missing.Count > 0 && MessageBox.Show(this,
+                    UnavailableMessage(missing) + "\r\n\r\n确定仅保留当前选择的 " + chosen.Count + " 项？",
+                    saves ? "确认存档清单" : "确认 PC Mod 清单", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2)
                     != DialogResult.Yes) return;
-                unavailable.Clear();
-                picked = chosen;
+                missing.Clear();
+                if (saves) { saveSelection = chosen; allSaves = false; }
+                else { picked = chosen; allMods = false; }
                 ResetResult();
             }
         }
