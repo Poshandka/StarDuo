@@ -1,0 +1,9 @@
+{
+  "Name": "StarDuo QA Bush",
+  "Author": "StarDuo QA",
+  "Description": "A single sapling for isolated placement and overnight tests.",
+  "UniqueID": "StarDuoQA.BushPack",
+  "Version": "1.0.0",
+  "ContentPackFor": { "UniqueID": "Pathoschild.ContentPatcher" },
+  "Dependencies": [{ "UniqueID": "furyx639.CustomBush", "MinimumVersion": "1.5.2" }]
+}

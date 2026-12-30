@@ -133,6 +133,7 @@ python3 -B "$T/suite.py" --imports "$WORK/imports" --profiles "$WORK/profiles" \
 | 组名 | 输入与判定 |
 | --- | --- |
 | trialfashion | 使用 `{"trialfashion":["PeacefulEnd.FashionSense","Fishbloc.GrianFashion"]}` 单独运行。两次都核实上衣和鞋子的非透明像素。首次通过 Fashion Sense API 换上 Fisherman 上衣和 MCC P23 - Shoes，经过至少两次 Rendered 回调和过夜分别核对穿搭 ID。新进程先读回两件穿搭，再在内存中恢复原搭配。测试副本保留过夜结果。 |
+| bushverify 或该前缀加小写字母 | 单独导入本目录的 `CustomBushFixture`，计划选 `StarDuoQA.BushPack` 及 GMCM，使用 Custom Bush 1.5.2 与 Content Patcher。核对 12 个补丁，实种自定义树苗与原版茶苗，检查空花盆的预判和放置。次日及冷读检查自定义标记、产物，摇落后检查掉落和采收状态。仅用标准测试农场。 |
 | loopverify | Better Pigs、Conversation Topic Utilities、Passable Farm Animals、Bundles Open Sooner。重启后查四处补丁调用，执行产出倍率、碰撞与对话辅助方法，临时完成一个收集包检查布告栏，随后恢复原值 |
 | menuverify | Better Fish Ponds、Fish Pond Aquaponics、Bigger Storage、Hats On Animals、Pending Secret Notes、Prismatic Dinosaur、Tune Bobbers。分别检查菜单后置入口、60 格与 36 格的连续切换、帽子按钮、怪物名称和浮标系数 |
 | gameverify | Elevator Bell Remover、Sounds Patcher、Garden Pot Options、AutoToolSelect、Item Every Second、MineOnDay1。包含短音效解码、切换种植选项、切换工具和一组实际掉落 |

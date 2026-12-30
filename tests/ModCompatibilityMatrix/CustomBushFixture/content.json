@@ -1,0 +1,30 @@
+{
+  "Format": "2.0.0",
+  "Changes": [
+    {
+      "Action": "EditData",
+      "Target": "Data/Objects",
+      "Entries": {
+        "StarDuoQA_Bush": {
+          "Name": "QA Sapling",
+          "DisplayName": "QA Sapling",
+          "Description": "Isolated farm test",
+          "Type": "Basic",
+          "Category": -74,
+          "SpriteIndex": 251
+        }
+      }
+    },
+    {
+      "Action": "EditData",
+      "Target": "furyx639.CustomBush/Data",
+      "Entries": {
+        "(O)StarDuoQA_Bush": {
+          "AgeToProduce": 1,
+          "ConditionsToProduce": [ "TRUE" ],
+          "ItemsProduced": [{ "Id": "QA", "ItemId": "(O)24", "Chance": 1 }]
+        }
+      }
+    }
+  ]
+}

@@ -45,6 +45,28 @@ internal static class TranspiledLoopChecks
         int value = 41;
         check(increment.CreateDelegate<Increment>()(ref value) == 42 && value == 42, "byref update exactly once");
 
+        var nested = Method(typeof(int), typeof(object));
+        il = nested.GetILGenerator();
+        var count = il.DeclareLocal(typeof(int));
+        il.BeginExceptionBlock();
+        il.Emit(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Callvirt, typeof(object).GetMethod(nameof(object.GetHashCode))!);
+        il.Emit(OpCodes.Pop);
+        il.BeginCatchBlock(typeof(NullReferenceException));
+        il.Emit(OpCodes.Pop);
+        il.Emit(OpCodes.Ldc_I4_1);
+        il.Emit(OpCodes.Stloc, count);
+        il.BeginFinallyBlock();
+        il.Emit(OpCodes.Ldloc, count);
+        il.Emit(OpCodes.Ldc_I4_1);
+        il.Emit(OpCodes.Add);
+        il.Emit(OpCodes.Stloc, count);
+        il.EndExceptionBlock();
+        il.Emit(OpCodes.Ldloc, count);
+        il.Emit(OpCodes.Ret);
+        var tracked = nested.CreateDelegate<Func<object?, int>>();
+        check(tracked(null) == 2 && tracked(new object()) == 1, "patch catch and finally keep their own scope");
+
         var throwing = Method(typeof(void), typeof(Exception));
         il = throwing.GetILGenerator();
         il.Emit(OpCodes.Ldarg_0);

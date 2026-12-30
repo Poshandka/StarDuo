@@ -153,6 +153,7 @@ public sealed partial class MatrixProbe : Mod
                     if (ChildScenario && !token.StartsWith("cp", StringComparison.Ordinal)) CheckChildDialogue();
                     if (token is "centerverify" or "trialcommunity") CheckCommunityPack();
                 }
+                if (token.StartsWith("bushverify", StringComparison.Ordinal)) CheckBush();
                 if (!reloading && !sleeping)
                 {
                     Require(Game1.currentLocation.Name == "FarmHouse", "fixture must start in farmhouse");
