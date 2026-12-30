@@ -32,11 +32,15 @@ public sealed partial class CoreSceneDelegate
             report["localPreparationMs"]=Stopwatch.GetElapsedTime(prepareStarted).TotalMilliseconds;
             long loadStarted = Stopwatch.GetTimestamp();
             var gameRoot = Path.Combine(documentRoot,"Game");
-            source.ResolveFrom(gameRoot);
+            var tile = await Task.Run(() => source.MapReader(gameRoot, Path.Combine(documentRoot, "RuntimeCache")), token);
+            token.ThrowIfCancellationRequested();
+            if (!page.CanEnterLocal()) throw new OperationCanceledException();
+            report["localDeferredMapTransforms"] = tile != Path.Combine(gameRoot,"xTile.dll");
+            source.ResolveFrom(gameRoot, tile);
             foreach (var entry in Directory.EnumerateFiles(gameRoot,"*.dll",SearchOption.TopDirectoryOnly))
             {
                 if(source.IsGameDependency(Path.GetFileName(entry)))
-                    AssemblyLoadContext.Default.LoadFromAssemblyPath(entry);
+                    AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFileName(entry) == "xTile.dll" ? tile : entry);
             }
             var original = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(gameRoot,SteamLab.Verifier.Main));
             _ = original.GetType("StardewValley.Game1",true);

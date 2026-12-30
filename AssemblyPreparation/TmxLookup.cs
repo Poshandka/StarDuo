@@ -9,7 +9,7 @@ using Mono.Cecil.Rocks;
 // even when it has just resolved the same GID in the same layer.
 internal static class TmxLookup
 {
-    internal static bool Prepare(string source, string target, AssemblyDefinition assembly, string? pairedTile = null)
+    internal static bool Prepare(string source, string target, AssemblyDefinition assembly, string? pairedTile = null, bool mobile = false)
     {
         var module = assembly.MainModule;
         if (assembly.Name.Name != "TMXTile" || assembly.Name.HasPublicKey ||
@@ -108,6 +108,22 @@ internal static class TmxLookup
         }
         else
         {
+            if (mobile)
+            {
+                // Portable TMX must also work with a previous verified game.
+                // Only an unflagged, non-animated, freshly cloned tile can take
+                // the optional path. Unknown xTile images retain both setters.
+                var api = typeof(StarDuo.ModRuntime.IPlainTile);
+                var action = api.GetMethod(nameof(StarDuo.ModRuntime.IPlainTile.PrepareZeroTransforms))!;
+                var fallback = il.Create(OpCodes.Pop);
+                il.Emit(OpCodes.Ldloc, temp);
+                il.Emit(OpCodes.Isinst, module.ImportReference(api));
+                il.Emit(OpCodes.Dup);
+                il.Emit(OpCodes.Brfalse, fallback);
+                il.Emit(OpCodes.Callvirt, module.ImportReference(action));
+                il.Emit(OpCodes.Br, done);
+                il.Append(fallback);
+            }
             var extensions = module.GetType("TMXTile.TMXExtensions").Methods;
             foreach (string name in new[] { "RotationValue", "Flip" })
             {

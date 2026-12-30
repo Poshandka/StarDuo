@@ -17,6 +17,54 @@ public static class Verifier
         return Convert.ToHexStringLower(SHA256.HashData(file));
     }
 
+    // The verified launch tree and receipt are immutable. The optional
+    // derivative lives outside the game, is rebuilt from verified bytes, and
+    // has a real file location for SMAPI. A cache hit still checks every byte.
+    [System.Diagnostics.CodeAnalysis.DynamicDependency(
+        System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicMethods,
+        typeof(StarDuo.ModRuntime.IPlainTile))]
+    public static string MapReader(string game, string cache, string expectedHash)
+    {
+        string source = Path.Combine(game, "xTile.dll");
+        if (Environment.GetEnvironmentVariable("STARDUO_EAGER_TMX") == "1")
+            return source;
+        try
+        {
+            Ordinary(source);
+            var bytes = File.ReadAllBytes(source);
+            if (Convert.ToHexStringLower(SHA256.HashData(bytes)) != expectedHash)
+                throw new InvalidDataException("地图组件校验失败。");
+            var candidate = TmxIdentity.DeviceImage(bytes);
+            if (candidate == null) return source;
+            Directory.CreateDirectory(cache);
+            Ordinary(cache, true);
+            string dir = Path.Combine(cache, "MapReader");
+            Directory.CreateDirectory(dir);
+            Ordinary(dir, true);
+            var path = Path.Combine(dir, "xTile.dll");
+            if (File.Exists(path))
+            {
+                Ordinary(path);
+                if (File.ReadAllBytes(path).AsSpan().SequenceEqual(candidate)) return path;
+            }
+            string temp = Path.Combine(dir, Guid.NewGuid().ToString("N") + ".tmp");
+            try
+            {
+                using (var fs = new FileStream(temp, FileMode.CreateNew, FileAccess.Write))
+                    fs.Write(candidate);
+                File.Move(temp, path, true);
+            }
+            finally { File.Delete(temp); }
+            return path;
+        }
+        catch (InvalidDataException) { throw; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or
+                                  Mono.Cecil.AssemblyResolutionException or NotSupportedException)
+        {
+            return source;
+        }
+    }
+
     internal static void Ordinary(string path, bool directory=false)
     {
         var attrs=File.GetAttributes(path);

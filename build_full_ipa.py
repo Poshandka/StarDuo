@@ -160,8 +160,8 @@ def main():
         run('prepare-garden-pot-rules', [dotnet, preparation, 'data-hooks', game / 'StardewValley.GameData.dll',
                                           inputs / 'StardewValley.GameData.dll'])
         # Both the on-device verifier and the offline assistants run
-        # portable-tile-hooks on the owner's xTile. Neither installs the private
-        # identity helper. Keep static GID lookup, using the public setters.
+        # portable-tile-hooks on the owner's xTile. Neither can assume a
+        # source-paired helper. Mobile optionally detects IPlainTile at runtime.
         pair_tiles = (not (args.windows_kit or args.standalone) and os.environ.get('STARDUO_STOCK_TMX') != '1'
                       and os.environ.get('STARDUO_EAGER_TMX') != '1')
         tile_mode = 'tmx-tile-hooks' if pair_tiles else 'render-hooks'
@@ -176,7 +176,8 @@ def main():
         shutil.copytree(runtime_source/'GameRuntime/smapi-internal', game_runtime/'smapi-internal')
         tmx = runtime_source/'GameRuntime/smapi-internal/TMXTile.dll'
         if tmx.is_file() and os.environ.get('STARDUO_STOCK_TMX') != '1':
-            run('prepare-tmx-static-lookup', [dotnet, preparation, 'tmx-lookup', tmx,
+            lookup = 'mobile-tmx-lookup' if args.standalone and os.environ.get('STARDUO_EAGER_TMX') != '1' else 'tmx-lookup'
+            run('prepare-tmx-static-lookup', [dotnet, preparation, lookup, tmx,
                 game_runtime/'smapi-internal/TMXTile.dll', *([inputs / 'xTile.dll'] if pair_tiles else [])])
         smapi_input = inputs/'StardewModdingAPI.dll'
         shutil.copy2(runtime_source/'GameRuntime/StardewModdingAPI.dll', smapi_input)

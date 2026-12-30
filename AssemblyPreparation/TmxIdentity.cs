@@ -2,7 +2,8 @@ using System.Security.Cryptography;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 
-// Only the paired, source-built xTile / TMXTile images use this contract.
+// A source pair uses a direct call. The standalone loader independently
+// tests an optional interface and never references a private xTile method.
 // The two explicit Int32 zero transforms are visible and mutable on first
 // access. No interning, no cache lifetime, no changes to other map formats.
 internal static class TmxIdentity
@@ -15,6 +16,28 @@ internal static class TmxIdentity
         if (Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(source))) !=
             "0EC7D5C21A085AB0E32E2F3A60EA993201104BFBF75BB389519E283BB728913D")
             return false;
+        AddSupport(module, false);
+        return true;
+    }
+
+    // Adapter 4, Steam Windows 1.6.15. Only the already verified, prepared
+    // xTile is eligible. Never edit it or its original in place. The exact
+    // image already contains ordinary render hooks and portable dispatch.
+    internal static byte[]? DeviceImage(byte[] input)
+    {
+        if (Convert.ToHexString(SHA256.HashData(input)) !=
+            "000E7ABC384125A3D8BB002D71614FBA243AAB03C9D843D82B80666028BAF68B")
+            return null;
+        using var stream = new MemoryStream(input, writable: false);
+        using var image = ModuleDefinition.ReadModule(stream);
+        AddSupport(image, true);
+        using var output = new MemoryStream();
+        image.Write(output);
+        return output.ToArray();
+    }
+
+    static void AddSupport(ModuleDefinition module, bool device)
+    {
         var component = module.GetType(Component);
         var field = component.Fields.Single(f => f.IsPrivate && f.Name == "m_propertyCollection");
         var bag = field.FieldType.Resolve();
@@ -73,6 +96,13 @@ internal static class TmxIdentity
         // Only called immediately after StaticTile.Clone in the pinned loader.
         var mark = new MethodDefinition(Mark, MethodAttributes.Public | MethodAttributes.HideBySig,
             module.TypeSystem.Void);
+        if (device)
+        {
+            var contract = module.ImportReference(typeof(StarDuo.ModRuntime.IPlainTile));
+            component.Interfaces.Add(new InterfaceImplementation(contract));
+            mark.Name = nameof(StarDuo.ModRuntime.IPlainTile.PrepareZeroTransforms);
+            mark.Attributes |= MethodAttributes.Virtual | MethodAttributes.Final | MethodAttributes.NewSlot;
+        }
         component.Methods.Add(mark);
         il = mark.Body.GetILProcessor();
         il.Emit(OpCodes.Ldarg_0);
@@ -80,7 +110,6 @@ internal static class TmxIdentity
         il.Emit(OpCodes.Ldc_I4_1);
         il.Emit(OpCodes.Stfld, pending);
         il.Emit(OpCodes.Ret);
-        return true;
     }
 
     internal static MethodReference? PairedMethod(ModuleDefinition loader, string? path)

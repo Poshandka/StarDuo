@@ -163,13 +163,16 @@ internal sealed class LocalGame(string root, Verifier.Receipt receipt)
         return result;
     }
 
-    public void ResolveFrom(string game)
+    public string MapReader(string game, string cache)
+        => Verifier.MapReader(game, cache, receipt.Fingerprints["xTile.dll"]);
+
+    public void ResolveFrom(string game, string tile)
     {
         AssemblyLoadContext.Default.Resolving += (context, name) =>
         {
             var file=name.Name+".dll";
             if(!receipt.Fingerprints.ContainsKey(file)) return null;
-            return context.LoadFromAssemblyPath(Path.Combine(game,file));
+            return context.LoadFromAssemblyPath(file == "xTile.dll" ? tile : Path.Combine(game,file));
         };
     }
 }

@@ -7,6 +7,8 @@ using StarDuo.ModRuntime;
 using Attr = Mono.Cecil.MethodAttributes;
 
 string? pairedTile = args.Length == 4 && args[0] == "tmx-lookup" ? args[3] : null;
+bool mobileLookup = args.Length == 3 && args[0] == "mobile-tmx-lookup";
+if (mobileLookup) args[0] = "tmx-lookup";
 if (pairedTile != null) args = args[..3];
 bool compactTile = args.Length == 3 && args[0] == "tmx-tile-hooks";
 if (compactTile) args[0] = "render-hooks";
@@ -40,7 +42,7 @@ if (args[0] == "instrument" && assembly.Name.Name == "Stardew Valley")
 if (portableTiles && assembly.Name.Name != "xTile") throw new ArgumentException("Expected xTile input.");
 if (args[0] == "tmx-lookup")
 {
-    Console.WriteLine(JsonSerializer.Serialize(new { StaticTmxLookup = TmxLookup.Prepare(source, target, assembly, pairedTile) }));
+    Console.WriteLine(JsonSerializer.Serialize(new { StaticTmxLookup = TmxLookup.Prepare(source, target, assembly, pairedTile, mobileLookup) }));
     return 0;
 }
 if(args[0]=="prepared-xml")

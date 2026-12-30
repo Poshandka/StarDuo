@@ -1,6 +1,25 @@
 using SteamLab;
 using StarDuo.ModManagement;
 try {
+    if (args.Length==3 && args[0]=="tile-reader")
+    {
+        var source = Path.Combine(args[1], "xTile.dll");
+        var hash = Verifier.Hash(source);
+        var file = Verifier.MapReader(args[1], args[2], hash);
+        if (file == source || Verifier.Hash(source) != hash ||
+            file != Verifier.MapReader(args[1], args[2], hash)) return 43;
+        using var module = Mono.Cecil.ModuleDefinition.ReadModule(file);
+        var type = module.GetType("xTile.ObjectModel.Component");
+        if (!type.Interfaces.Any(i => i.InterfaceType.FullName == typeof(StarDuo.ModRuntime.IPlainTile).FullName) ||
+            !type.Methods.Any(m => m.Name=="PrepareZeroTransforms" && m.IsVirtual && m.IsFinal)) return 44;
+        var changed=File.ReadAllBytes(source);
+        changed[^1] ^= 1;
+        if (TmxIdentity.DeviceImage(changed) != null) return 45;
+        try { Verifier.MapReader(args[1], args[2], "mismatch"); return 46; }
+        catch (InvalidDataException) { }
+        Console.WriteLine("PASS optional map clone, original, reuse, mismatch, unknown image");
+        return 0;
+    }
     if (args.Length==5 && args[0]=="repair"){
         var mode=Enum.Parse<LocalRepair.Mode>(args[4]);
         using var stop=new CancellationTokenSource();
