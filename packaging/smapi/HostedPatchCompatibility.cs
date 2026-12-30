@@ -184,7 +184,8 @@ public static class HostedPatchCompatibility
                 return true;
             }
 
-            case "siliconmodding.NPCTokens" when module.Mvid == new Guid("8630e7e5-1ec2-411a-b647-606a53de28a8"):
+            case "siliconmodding.NPCTokens" when module.Mvid == new Guid("8630e7e5-1ec2-411a-b647-606a53de28a8") ||
+                                                module.Mvid == new Guid("a61cce38-662e-4055-99ec-2307cda31407"):
             {
                 // 1.0.2 yields displayName, then falls through to the separate
                 // gender/else chain on the next MoveNext, yielding a second null.
@@ -198,19 +199,27 @@ public static class HostedPatchCompatibility
                 var name = body.FirstOrDefault(i => i.Operand is MethodReference
                     { Name: "get_displayName", DeclaringType.FullName: "StardewValley.Character" });
                 var resume = name?.Next?.Next?.Next?.Next;
+                // The second 1.0.2 build has a single unconditional branch at
+                // each switch exit. Validate both destinations before editing.
+                static Instruction? Destination(Instruction? site)
+                    => site != null && (site.OpCode == OpCodes.Br || site.OpCode == OpCodes.Br_S)
+                        ? site.Operand as Instruction : site;
                 if (dispatch?.Operand is not Instruction[] targets || targets.Length <= 2 ||
-                    dispatch.Next?.OpCode != OpCodes.Ldc_I4_0 || dispatch.Next.Next?.OpCode != OpCodes.Ret ||
+                    Destination(dispatch.Next) is not { } done ||
+                    done.OpCode != OpCodes.Ldc_I4_0 || done.Next?.OpCode != OpCodes.Ret ||
                     name?.Next?.Next?.Operand is not FieldReference { Name: "<>2__current" } ||
                     resume?.OpCode != OpCodes.Ldc_I4_2 ||
                     resume.Next?.Operand is not FieldReference { Name: "<>1__state" } ||
                     resume.Next.Next?.OpCode != OpCodes.Ldc_I4_1 || resume.Next.Next.Next?.OpCode != OpCodes.Ret ||
-                    resume.Next.Next.Next.Next != targets[2] || targets[2].Next?.OpCode != OpCodes.Ldc_I4_M1)
+                    Destination(targets[2]) is not { } resumed || resume.Next.Next.Next.Next != resumed ||
+                    resumed.Next?.OpCode != OpCodes.Ldc_I4_M1)
                     return false;
                 resume.OpCode = OpCodes.Ldc_I4_M1;
                 return true;
             }
 
-            case "binarynova.instanttoolupgrades" when module.Mvid == new Guid("10276149-e1de-4d51-8ce5-b118516449c6"):
+            case "binarynova.instanttoolupgrades" when module.Mvid == new Guid("10276149-e1de-4d51-8ce5-b118516449c6") ||
+                                                     module.Mvid == new Guid("161bc546-d5f3-40d5-a2a0-ec06e85b1657"):
             {
                 // Match the base asset while applying the author's own edit
                 // to the requested locale. No replacement strings in the host.
