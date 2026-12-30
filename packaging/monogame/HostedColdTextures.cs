@@ -48,7 +48,7 @@ namespace Microsoft.Xna.Framework.Graphics
             if (budget <= 0) return null;
             var sheet = new HostedColdLevel(width, height);
             // LZ4 bound for one block, including incompressible final rows.
-            work ??= new byte[BlockSize + BlockSize / 255 + 16];
+            if (work == null) work = new byte[BlockSize + BlockSize / 255 + 16];
             try
             {
                 for (int i = 0; i < sheet.blocks.Length; ++i)
@@ -94,7 +94,7 @@ namespace Microsoft.Xna.Framework.Graphics
         {
             int count = Math.Min(Height - index * Rows, Rows) * Stride;
             var src = blocks[index];
-            work ??= new byte[BlockSize + BlockSize / 255 + 16];
+            if (work == null) work = new byte[BlockSize + BlockSize / 255 + 16];
             fixed (byte* p = src)
             fixed (byte* dst = work)
                 if (HostedDynamicShader.Unpack(IntPtr.Zero, IntPtr.Zero, p, dst, src.Length, count) != count)
