@@ -1,7 +1,11 @@
-// Shared by the two Windows GUI products. Only names, sizes and SHA-256 values
-// for the supported Steam Content tree are embedded, never the game resources.
+// Shared by the Windows GUI and the offline builders for both platforms.
+// Keep compatible with the Windows .NET Framework 4.x compiler.
+#if NET
+#nullable disable
+#endif
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
@@ -37,7 +41,7 @@ internal sealed class SteamContent
         root = folder;
         using (var stream = typeof(SteamContent).Assembly.GetManifestResourceStream("StarDuo.SteamContent"))
         {
-            const string bad = "素材检查清单缺失或无效，请重新解压完整的 Windows 助手。";
+            const string bad = "素材检查清单缺失或无效，请重新解压完整的打包助手。";
             if (stream == null) throw new InvalidDataException(bad);
             using (var reader = new StreamReader(stream, Encoding.UTF8))
             {
@@ -58,7 +62,7 @@ internal sealed class SteamContent
 
     // No second full read on a normal build. If the cheap check detects
     // anything, check the remaining hashes too, so one report covers mixed cases.
-    internal static void Check(string game, bool full, Action<string> status)
+    internal static int Check(string game, bool full, Action<string> status, string customKit = null)
     {
         status("正在核对 Steam 素材目录…");
         var scan = new SteamContent(Path.Combine(game, "Content"));
@@ -69,8 +73,21 @@ internal sealed class SteamContent
             if (!scan.unknown.Exists(prefix => entry.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
                 scan.missing.Add(entry.Name);
         }
+        // The GUI fast pass checks structure. Only a full scan can approve
+        // replacements, including those with the same size as the originals.
+        if (customKit != null && (!full || scan.Count > scan.changed.Count))
+        {
+            // Report structural errors first. Never send mismatched paths to Node.
+            scan.changed.Clear();
+            if (scan.Count > 0) scan.Report(true);
+            return 0;
+        }
         if (full || scan.Count > 0) scan.VerifyFiles(status);
-        if (scan.Count > 0) scan.Report();
+        int accepted = 0;
+        if (customKit != null && scan.changed.Count > 0)
+            accepted = scan.CheckTextures(customKit, status);
+        if (scan.Count > 0) scan.Report(customKit != null);
+        return accepted;
     }
 
     private int Count
@@ -116,6 +133,41 @@ internal sealed class SteamContent
             }
             catch (IOException) { unreadable.Add(name); }
             catch (UnauthorizedAccessException) { unreadable.Add(name); }
+        }
+    }
+
+    private int CheckTextures(string kit, Action<string> status)
+    {
+        status("正在检查 " + changed.Count + " 项自定义素材…");
+        string local = Path.Combine(kit, "local");
+        string node = Environment.OSVersion.Platform == PlatformID.Win32NT ? "node.exe" : "node";
+        var start = new ProcessStartInfo(Path.Combine(local, node), "custom_content.mjs") {
+            WorkingDirectory = local, UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
+        };
+        start.EnvironmentVariables.Remove("NODE_OPTIONS");
+        start.EnvironmentVariables.Remove("NODE_PATH");
+        start.EnvironmentVariables["STARDUO_CONTENT_ROOT"] = root;
+        using (var process = Process.Start(start))
+        {
+            var output = process.StandardOutput.ReadToEndAsync();
+            var error = process.StandardError.ReadToEndAsync();
+            using (var input = process.StandardInput.BaseStream)
+            {
+                byte[] names = Encoding.UTF8.GetBytes(String.Join("\n", changed));
+                input.Write(names, 0, names.Length);
+            }
+            if (!process.WaitForExit(120000))
+            {
+                process.Kill();
+                throw new IOException("自定义贴图检查超时，请检查替换的 XNB。");
+            }
+            if (process.ExitCode != 0)
+                throw new IOException("自定义贴图读取器未完成检查，请核对助手组件。\n" + error.Result);
+            var accepted = new HashSet<string>(output.Result.Split(new[] { '\r', '\n' },
+                StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal);
+            return changed.RemoveAll(accepted.Contains);
         }
     }
 
@@ -165,7 +217,7 @@ internal sealed class SteamContent
         text.AppendLine();
     }
 
-    private void Report()
+    private void Report(bool custom)
     {
         var text = new StringBuilder();
         const string verify = "备份后到 Steam → 属性 → 已安装文件 → 验证完整性。";
@@ -174,7 +226,9 @@ internal sealed class SteamContent
         Group(text, "多余", extra, "请将确认是备份或自定义的文件移到游戏目录外。");
         Group(text, "路径大小写不同", casing, "先改为临时名称，再改成箭头右侧的名称。");
         Group(text, "缺失", missing, verify);
-        Group(text, "大小或内容不符", changed, verify);
+        Group(text, "大小或内容不符", changed, custom
+            ? "仅支持原路径上的有效 XNB 贴图。请先备份，再检查文件类型和可读性。"
+            : "若替换过美化贴图，可勾选「自定义素材兼容模式」。其他情况请" + verify);
         throw new SteamContentError(root, "发现 " + Count + " 项素材问题", text.ToString().TrimEnd());
     }
 }

@@ -15,7 +15,7 @@ READ_TEXTURES = """
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-const [content, xnb] = process.argv.slice(2);
+const [content, xnb, mode] = process.argv.slice(2);
 console.info = console.debug = console.log = () => {};
 const load = file => import(pathToFileURL(join(xnb, 'dist', file)));
 const core = await load('core/xnb-core.module.js');
@@ -23,16 +23,22 @@ core.setReaders(await load('readers/xnb-readers.module.js'));
 for (const [name, w, h] of [['LooseSprites/yellowLettersLogo', 228, 104],
                               ['Minigames/Clouds', 512, 1002], ['LooseSprites/Cursors', 704, 2256]]) {
     const file = await readFile(join(content, name + '.xnb'));
-    const tex = (await core.unpackToXnbData(file)).content.export;
-    if (tex.width !== w || tex.height !== h || tex.data.length !== 4*w*h)
+    const tex = core.bufferToXnb(file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength)).content.export;
+    if (tex.data.length !== 4*tex.width*tex.height || tex.width < w || tex.height < h ||
+        (mode !== '--custom-content' && (tex.width !== w || tex.height !== h)))
         throw Error('Unexpected Steam texture: ' + name);
-    process.stdout.write(tex.data);
+    // Some replacements extend the sheet. Read only the original rectangle
+    // for the generated icon, leaving the full in-game XNB untouched.
+    if (tex.width === w) process.stdout.write(tex.data.subarray(0, 4*w*h));
+    else for (let y = 0; y < h; ++y)
+        process.stdout.write(tex.data.subarray(4*y*tex.width, 4*(y*tex.width+w)));
 }
 """
 
 
-def title_icon(node, xnb, content):
-    raw = subprocess.check_output([node, '--input-type=module', '-', content, xnb], input=READ_TEXTURES.encode())
+def title_icon(node, xnb, content, *, custom_content=False):
+    options = ['--custom-content'] if custom_content else []
+    raw = subprocess.check_output([node, '--input-type=module', '-', content, xnb, *options], input=READ_TEXTURES.encode())
     split = 228*104*4
     end = split + 512*1002*4
     if len(raw) != end + 704*2256*4:
@@ -164,10 +170,11 @@ def write_icons(rgb, destination):
 
 
 if __name__ == '__main__':
-    node, xnb, content, destination = map(Path, sys.argv[1:])
+    node, xnb, content, destination = map(Path, sys.argv[1:5])
     override = Path(__file__).resolve().parents[1]/'AppIcon.png'
     if not override.is_file():
         override = (Path.home()/'Library/Application Support/StarDuoBuilder/AppIcon.png' if sys.platform == 'darwin'
                     else Path(os.environ.get('APPDATA', Path.home()))/'StarDuoBuilder/AppIcon.png')
-    rgb = read_png(override) if override.is_file() else title_icon(node, xnb, content)
+    rgb = read_png(override) if override.is_file() else title_icon(
+        node, xnb, content, custom_content=sys.argv[5:] == ['--custom-content'])
     write_icons(rgb, destination)

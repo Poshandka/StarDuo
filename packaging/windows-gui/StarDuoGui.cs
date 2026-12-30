@@ -163,7 +163,7 @@ internal static class PackageJob
     }
 
     internal static string Build(string kit, string gamePath, string targetPath, Action<string> status, bool desktop,
-        string frameworks = null)
+        string frameworks = null, bool customContent = false)
     {
         string toolset = Path.Combine(kit, "desktop");
         string script = Path.Combine(toolset, "pack.py");
@@ -188,13 +188,14 @@ internal static class PackageJob
         if (desktop && output.StartsWith(toolset + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("请在工具包的 desktop 文件夹外保存 ZIP。");
 
-        SteamContent.Check(game, false, status);
+        SteamContent.Check(game, false, status, customContent ? kit : null);
         status(desktop ? "正在核对 Windows 离线工具…" : "正在核对 iOS 组件和游戏版本…");
         // The desktop script prints the final path to a pipe, which may be outside the system code page.
         string args = (desktop ? "-I -B -X utf8 " + Quote(script) + " --desktop " : "")
                     + Quote(game) + " --output " + Quote(output);
         if (frameworks != null)
             args += " --frameworks " + Selection(ParseSelection(frameworks));
+        if (customContent) args += " --custom-content";
         var start = new ProcessStartInfo(program, args) {
             WorkingDirectory = kit, UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardOutput = true, RedirectStandardError = true
@@ -214,6 +215,7 @@ internal static class PackageJob
                 else if (line.StartsWith("Checking the Steam game")) status("正在校验游戏文件并制作桌面版…");
                 else if (line.StartsWith("Verified the iOS template")) status("正在准备游戏程序…");
                 else if (line.StartsWith("Copying and checking")) status("正在复制并校验游戏资源…");
+                else if (line.StartsWith("Custom textures: ")) status(line);
                 else if (line.StartsWith("Building the offline")) status("正在生成百科、图标和存档支持…");
                 else if (line.StartsWith("Writing the iPhone")) status("正在写入并校验完整 IPA…");
             }
@@ -227,7 +229,7 @@ internal static class PackageJob
                     details.Contains("Steam file verification failed") || details.Contains("game resources") ||
                     details.IndexOf(Path.Combine(game, "Content") + Path.DirectorySeparatorChar,
                         StringComparison.OrdinalIgnoreCase) >= 0)
-                    SteamContent.Check(game, true, status);
+                    SteamContent.Check(game, true, status, customContent ? kit : null);
                 if (details.Length > 1400) details = details.Substring(details.Length - 1400);
                 throw new IOException(Hint(details) + "\n\n退出码 " + process.ExitCode + "\n" + details);
             }
@@ -281,6 +283,7 @@ internal sealed partial class Packager : Form
     private string environmentDetail;
     private bool environmentReady;
     private readonly ToolTip tips = new ToolTip();
+    private readonly PixelCheck customContent = new PixelCheck();
     private readonly PixelCheck[] mods = { new PixelCheck(), new PixelCheck(), new PixelCheck() };
     private readonly string[] modTitles = {
         "Content Patcher 2.9.1", "SpaceCore 1.28.4", "Generic Mod Config Menu 1.16.0"
@@ -341,6 +344,11 @@ internal sealed partial class Packager : Form
         Put(note, "", 56, 222, 608, 38).TextAlign = ContentAlignment.MiddleCenter;
         AddPath(game, "Steam 游戏文件夹", 310);
         Put(pathHint, "可拖入 Stardew Valley 文件夹", 274, 277, 210, 26).TextAlign = ContentAlignment.MiddleRight;
+        Put(customContent, "自定义素材兼容模式", 292, 270, 194, 34).Mark = images["check"];
+        customContent.InkColor = Ink;
+        customContent.AccessibleName = customContent.Text;
+        tips.SetToolTip(customContent, "保留 Content 原路径上替换的 XNB 贴图。只读检查，不会还原游戏文件。");
+        customContent.CheckedChanged += (s, e) => { UpdateNote(); ResetResult(); };
         Put(pcButton, "PC Mod  0/0", 492, 269, 172, 36).Skin = images["wood"];
         pcButton.Font = small;
         pcButton.Click += (s, e) => ChoosePcMods();
@@ -466,7 +474,7 @@ internal sealed partial class Packager : Form
         Put(input, "", 69, y + 10, 474, 24);
         var choose = Put(new PixelButton(), "选择", 568, y, 96, 40);
         input.TextChanged += (sender, e) => {
-            if (input == game) ScanMods(true);
+            if (input == game) { customContent.Checked = false; ScanMods(true); }
             choose.Text = String.IsNullOrWhiteSpace(input.Text) ? "选择" : "更改";
             ResetResult();
         };
@@ -492,10 +500,16 @@ internal sealed partial class Packager : Form
         windows.Skin = images[desktop ? "tab-on" : "tab-off"];
         ipa.Invalidate();
         windows.Invalidate();
-        note.Text = desktop ? "生成 Windows x64 压缩包，完整解压后打开 Stardew.exe。"
-                            : "适用于 iPhone 和 iPad，自行签名后安装。";
+        UpdateNote();
         ResetResult();
         if (initialized) Begin(Work.Check);
+    }
+
+    private void UpdateNote()
+    {
+        note.Text = customContent.Checked ? "保留原路径上替换的 XNB 贴图，其他文件照常校验。原游戏不变。"
+            : desktop ? "生成 Windows x64 压缩包，完整解压后打开 Stardew.exe。"
+            : "适用于 iPhone 和 iPad，自行签名后安装。";
     }
 
     private void AddWebsite(PixelButton button, string title, string icon, int x, string address)
@@ -669,6 +683,8 @@ internal sealed partial class Packager : Form
         SetPcButton();
         release.Enabled = !busy && !String.IsNullOrEmpty(release.VersionText);
         pathHint.Visible = String.IsNullOrWhiteSpace(game.Text);
+        customContent.Visible = !String.IsNullOrWhiteSpace(game.Text);
+        customContent.Enabled = !busy;
         environmentReady = ready && missing == 0 && !(busy && current == Work.Check);
         if (checkError != null)
         {
@@ -717,7 +733,8 @@ internal sealed partial class Packager : Form
     private sealed class Request
     {
         internal Work Action;
-        internal bool Desktop;
+        internal bool Desktop, CustomContent;
+        internal int Textures;
         internal string Game, Output, Selection, Archive;
         internal string[] Damaged, State, LocalMods;
         internal string Product;
@@ -748,7 +765,7 @@ internal sealed partial class Packager : Form
         status.Text = action == Work.Check ? "正在检测本机环境…" : action == Work.Prepare
             ? "正在检查所需组件…" : "正在检查文件夹…";
         worker.RunWorkerAsync(new Request {
-            Action = action, Desktop = desktop, Game = game.Text,
+            Action = action, Desktop = desktop, Game = game.Text, CustomContent = customContent.Checked,
             Output = target.Text, Selection = SelectedKeys(), Archive = archive, LocalMods = picked.ToArray()
         });
         UpdateControls();
@@ -758,22 +775,27 @@ internal sealed partial class Packager : Form
     {
         var job = (Request)e.Argument;
         e.Result = job;
-        if (job.Action == Work.RecheckContent)
-        {
-            SteamContent.Check(PackageJob.Folder(job.Game), true, text => worker.ReportProgress(0, text));
-            return;
-        }
         if (job.Archive != null)
         {
             worker.ReportProgress(0, "正在从原始 ZIP 恢复工具…");
-            KitRepair.Restore(kit, job.Archive, job.Desktop);
+            KitRepair.Restore(kit, job.Archive, job.Desktop, job.CustomContent);
         }
-        job.Damaged = KitRepair.Damaged(kit, job.Desktop);
+        job.Damaged = KitRepair.Damaged(kit, job.Desktop, job.CustomContent);
         if (job.Damaged.Length != 0) return;
+        if (job.Action == Work.RecheckContent)
+        {
+            job.Textures = SteamContent.Check(PackageJob.Folder(job.Game), true,
+                text => worker.ReportProgress(0, text), job.CustomContent ? kit : null);
+            return;
+        }
         if (job.Action == Work.Build)
         {
-            job.Product = PcMods.Build(kit, job.Game, job.Output, text => worker.ReportProgress(0, text),
-                job.Desktop, job.Selection, job.LocalMods);
+            job.Product = PcMods.Build(kit, job.Game, job.Output, text => {
+                const string prefix = "Custom textures: ";
+                if (text.StartsWith(prefix) && Int32.TryParse(text.Substring(prefix.Length), out job.Textures))
+                    text = "已核对 " + job.Textures + " 张自定义贴图…";
+                worker.ReportProgress(0, text);
+            }, job.Desktop, job.Selection, job.LocalMods, job.CustomContent);
             return;
         }
         if (job.Action == Work.Prepare && job.Selection != "none")
@@ -808,23 +830,22 @@ internal sealed partial class Packager : Form
             return;
         }
         var job = (Request)e.Result;
-        if (job.Action == Work.RecheckContent)
-        {
-            status.Text = "素材检查通过，可以重新生成。";
-            UpdateControls();
-            return;
-        }
         damaged = job.Damaged;
         if (damaged.Length > 0)
         {
             status.Text = "请先恢复缺少或损坏的组件。";
+        }
+        else if (job.Action == Work.RecheckContent)
+        {
+            status.Text = job.CustomContent ? "检查通过，已识别 " + job.Textures + " 张自定义贴图。" : "素材检查通过，可以重新生成。";
         }
         else if (job.Action == Work.Build)
         {
             product = job.Product;
             for (int i = 0; i < mods.Length; ++i)
                 if (mods[i].Checked) frameworkState[i] = "ready";
-            status.Text = "已生成 · PC Mod " + job.LocalMods.Length + " 个 · " + Path.GetFileName(product);
+            status.Text = job.CustomContent ? "已生成 · 保留自定义贴图 " + job.Textures + " 张 · PC Mod " + job.LocalMods.Length + " 个"
+                : "已生成 · PC Mod " + job.LocalMods.Length + " 个 · " + Path.GetFileName(product);
             tips.SetToolTip(status, job.LocalMods.Length == 0 ? "本次未选电脑上的 Mod。点「PC Mod」选择后重新生成。"
                 : "已核对勾选的 Mod。安装后请在 Mod 管理中启用，已有同 ID 的版本及配置保留。");
         }

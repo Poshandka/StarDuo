@@ -19,6 +19,11 @@ static int Run(string[] arguments)
             return 0;
         }
         string kit = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
+        if (arguments is ["--check-custom-content", var staged])
+        {
+            CheckCustomContent(kit, Path.GetFullPath(staged));
+            return 0;
+        }
         if (arguments is ["--check-kit"])
         {
             BuildIdentity.CheckKit(kit);
@@ -33,17 +38,22 @@ static int Run(string[] arguments)
                 arguments.Length == 4 ? LocalFrameworks.ParseSelection(arguments[3]) : null);
             return 0;
         }
-        string usage = "Usage: " + (OperatingSystem.IsMacOS() ? "StarDuo.Builder" : "starduo.cmd") + " \"<Steam Stardew Valley folder>\" [--output \"<new .ipa file>\"] [--with-frameworks | --frameworks <none or subset of cp,spacecore,gmcm>]";
+        string usage = "Usage: " + (OperatingSystem.IsMacOS() ? "StarDuo.Builder" : "starduo.cmd") + " \"<Steam Stardew Valley folder>\" [--output \"<new .ipa file>\"] [--custom-content] [--with-frameworks | --frameworks <none or subset of cp,spacecore,gmcm>]";
         if (arguments is ["--help"] or ["-h"]) { Console.WriteLine(usage); return 0; }
         if (arguments.Length == 0) throw new ArgumentException(usage);
         bool fromKit = !arguments[0].StartsWith("-", StringComparison.Ordinal);
         var options = new Dictionary<string, string>(StringComparer.Ordinal);
         if (fromKit) options.Add("--game", arguments[0]);
-        bool withFrameworks = false;
+        bool withFrameworks = false, customContent = false;
         string[]? frameworks = null;
         for (int i = fromKit ? 1 : 0; i < arguments.Length; i++)
         {
             string option = arguments[i];
+            if (option == "--custom-content" && !customContent)
+            {
+                customContent = true;
+                continue;
+            }
             if (fromKit && option is "--with-frameworks" or "--frameworks")
             {
                 if (withFrameworks || frameworks != null) throw new ArgumentException(usage);
@@ -68,6 +78,8 @@ static int Run(string[] arguments)
             throw new IOException("Choose a new .ipa output path.");
         bool macKit = fromKit && OperatingSystem.IsMacOS();
         var (game, content) = FindGame(requested, macKit);
+        if ((File.GetAttributes(content) & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidDataException("Linked Steam Content directories are not supported.");
         if (macKit && Inside(output, Path.GetFullPath(Path.Combine(game, ".."))))
             throw new IOException("Choose a destination outside the Steam game directory.");
         if (Inside(output, game) || Inside(output, content)) throw new IOException("Write the output outside the Steam game directory.");
@@ -98,7 +110,7 @@ static int Run(string[] arguments)
         using var catalog = JsonDocument.Parse(catalogFile);
         var knownAssemblies = catalog.RootElement.GetProperty("assemblies");
         bool recognized = knownAssemblies.GetProperty("Stardew Valley.dll").GetString() == originalHash;
-        if (fromKit && !recognized)
+        if ((fromKit || customContent) && !recognized)
             throw new InvalidDataException($"Use the unmodified {(macKit ? "Mac" : "Windows")} Steam release 1.6.15.24356. Verify the game files in Steam.");
         if (!root.GetProperty("supportedOriginalSHA256").EnumerateArray().Any(x => x.GetString() == originalHash))
             throw new InvalidDataException("This game build has not been validated for this host. No output was created.");
@@ -140,7 +152,7 @@ static int Run(string[] arguments)
         foreach (string name in dependencies.Append("Stardew Valley.dll").Append("MonoGame.Framework.dll"))
         {
             string path = Path.Combine(game, name), copy = Path.Combine(input, name);
-            if (macKit && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            if ((macKit || customContent) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
                 throw new InvalidDataException("Linked Steam assemblies are not supported: " + name);
             File.Copy(path, copy);
             string checksum = Hash(copy);
@@ -189,6 +201,7 @@ static int Run(string[] arguments)
             resources.Add(new { path = "Content/" + relative, bytes = new FileInfo(file).Length, sha256 = checksum });
             hashes.Add(relative, checksum);
         }
+        int customTextures = 0;
         if (recognized)
         {
             using var treeHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -196,14 +209,18 @@ static int Run(string[] arguments)
                 treeHash.AppendData(Encoding.UTF8.GetBytes("Content/" + pair.Key + "\0" + pair.Value + "\n"));
             if (hashes.Count != catalog.RootElement.GetProperty("contentFiles").GetInt32()
                 || Convert.ToHexStringLower(treeHash.GetHashAndReset()) != catalog.RootElement.GetProperty("contentSHA256").GetString())
-                throw new InvalidDataException("Steam Content is incomplete or modified. Verify the installed game files in Steam and try again.");
+            {
+                if (!customContent)
+                    throw new InvalidDataException("Steam Content 与原版不符。已替换美化贴图可勾选「自定义素材兼容模式」。其他情况请先备份再检查游戏完整性。");
+                customTextures = CheckCustomContent(kit, runtime);
+            }
         }
         if (macKit)
             LocalFrameworks.CopyOffline(app, withFrameworks, frameworks);
         else if (fromKit && buildLocalAssets)
             LocalFrameworks.CopyToApp(kit, app, withFrameworks, frameworks);
         if (buildLocalAssets)
-            LocalGameAssets.Prepare(kit, game, input, Path.Combine(runtime, "Content"), app, work);
+            LocalGameAssets.Prepare(kit, input, Path.Combine(runtime, "Content"), app, work, customTextures > 0);
         if (options.TryGetValue("--mods", out string? mods))
         {
             string folder = Path.GetFullPath(mods);
@@ -277,7 +294,7 @@ static int Run(string[] arguments)
             output = Publish(temporary, output, defaultOutput);
             var receipt = new { status = "passed", buildIdentity = delivered, output = Path.GetFileName(output), bytes = new FileInfo(output).Length, sha256 = ipaHash,
                 hostSHA256 = templateHash, originalSHA256 = originalHash, preparedSHA256 = preparedHash,
-                contentFiles = resources.Count, archiveFiles = packaged.Count, runtimeStrategy = "portable-interpreter",
+                contentFiles = resources.Count, customTextures, archiveFiles = packaged.Count, runtimeStrategy = "portable-interpreter",
                 macToolsInvoked = OperatingSystem.IsMacOS() && buildLocalAssets, gameFilesUploaded = false, gameInputsUnchanged = true,
                 frameworkReferencesChecked = apiAudit.RootElement.GetProperty("Checked").GetInt32(),
                 frameworkReferencesMissing = apiAudit.RootElement.GetProperty("Missing").GetArrayLength(),
@@ -290,6 +307,11 @@ static int Run(string[] arguments)
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
         return 0;
+    }
+    catch (SteamContentError error)
+    {
+        Console.Error.WriteLine("Steam Content: " + error.Message + "\n" + error.Details);
+        return 1;
     }
     catch (Exception error)
     {
@@ -305,6 +327,15 @@ static int Run(string[] arguments)
             catch (UnauthorizedAccessException) { Console.Error.WriteLine("Temporary files could not be removed: " + work); }
         }
     }
+}
+
+// Inspect the private copy that will actually be archived. Both desktop ZIPs
+// invoke this same check, with the same embedded index as the IPA builder.
+static int CheckCustomContent(string kit, string staged)
+{
+    int count = SteamContent.Check(staged, true, _ => { }, kit);
+    Console.WriteLine("Custom textures: " + count);
+    return count;
 }
 
 static string Publish(string temporary, string output, bool numberExisting)

@@ -56,6 +56,9 @@ final class Builder: ObservableObject {
     @Published var cache = URL(fileURLWithPath: prefs.string(forKey: "Cache")
         ?? files.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("StarDuoBuilder").path)
     @Published var product = Product.ipa
+    @Published var customContent = false
+    private var textureCount = 0
+    private var contentError: String?
     @Published var running = false
     @Published var cancelling = false
     @Published var message = ""
@@ -268,6 +271,8 @@ final class Builder: ObservableObject {
 
     func clear() {
         failed = false
+        textureCount = 0
+        contentError = nil
         message = ""
         details = ""
         result = nil
@@ -277,6 +282,7 @@ final class Builder: ObservableObject {
         guard !running else { return }
         endProbe()
         gameDirectory = nil
+        customContent = false
         pcRows = []
         pcProblem = ""
         pcSelected = ModSelection()
@@ -332,6 +338,14 @@ final class Builder: ObservableObject {
         if text.hasPrefix("正在检查电脑上的 Mod") { message = "正在核对 Mod 和前置…" }
         if text.hasPrefix("Verified the iOS template") { message = "正在适配本机 Steam 游戏…" }
         if text.hasPrefix("Copying and checking") { message = "正在校验并复制游戏资源…" }
+        if text.hasPrefix("Custom textures: "), let count = Int(text.dropFirst("Custom textures: ".count)) {
+            textureCount = count
+            message = "已核对 \(count) 张自定义贴图…"
+        }
+        if text.contains("Steam Content") {
+            contentError = customContent ? "素材检查未通过，请在构建记录中查看原因。"
+                : "请检查游戏文件。若替换过 XNB 贴图，可开启自定义素材兼容模式。"
+        }
         if text.hasPrefix("Building the offline") { message = "正在生成百科、图标和存档支持…" }
         if text.hasPrefix("Writing the iPhone") { message = "正在封装并验证完整 IPA…" }
         if text.hasPrefix("正在准备") { message = text }
@@ -362,6 +376,7 @@ final class Builder: ObservableObject {
                 message = "已停止打包"; return
             }
             var args = [game.path, destination.path, cache.path, product.rawValue, "--frameworks", keys]
+            if customContent { args.append("--custom-content") }
             var plan: URL?
             defer { if let plan { try? files.removeItem(at: plan) } }
             if !pcSelected.keys.isEmpty {
@@ -382,12 +397,13 @@ final class Builder: ObservableObject {
             guard code == 0, let file = complete, files.fileExists(atPath: file.path) else {
                 failed = true
                 if details.contains("No space left") { message = "磁盘空间不足，请更换缓存或保存位置。" }
+                else if let contentError { message = contentError }
                 else if details.contains("error: ") { message = String((details.components(separatedBy: "error: ").last ?? "").prefix(85)) }
                 else { message = "打包未完成。请查看构建记录后重试。" }
                 return
             }
             result = file
-            message = "已生成 " + file.lastPathComponent
+            message = "已生成 " + file.lastPathComponent + (customContent ? " · 保留 \(textureCount) 张自定义贴图" : "")
             prefs.set(game.path, forKey: "Game")
             prefs.set(destination.path, forKey: "Destination")
             prefs.set(cache.path, forKey: "Cache")
@@ -756,8 +772,13 @@ private struct Panel: View {
                 Group {
                     choices
                     HStack {
-                        Text(model.product.note).foregroundStyle(Farm.caption)
+                        Text(model.customContent ? "保留替换的 XNB 贴图，原文件不变" : model.product.note)
+                            .foregroundStyle(Farm.caption).lineLimit(1).minimumScaleFactor(0.88)
                         Spacer()
+                        Toggle("自定义素材兼容模式", isOn: $model.customContent)
+                            .toggleStyle(.checkbox).fixedSize()
+                            .help("保留 Content 原路径上替换的 XNB 贴图。游戏程序和其余资源仍须通过校验。")
+                            .onChange(of: model.customContent) { model.clear() }
                         Button(model.checking ? "正在扫描…" : model.pcProblem.isEmpty ?
                                "PC Mod  \(model.pcSelected.keys.count)/\(model.pcRows.count)" : "PC Mod · 检查") {
                             pickingMods = true

@@ -22,7 +22,6 @@ from scripts.public_inputs import FRAMEWORK_NOTICES
 
 def verify_content_index(gui):
     """The GUI's diagnostic list must describe the same tree as both packagers."""
-    catalog = json.loads((gui.parent/'windows-steam.json').read_text())
     hashes = {}
     for line in (gui/'SteamContent.txt').read_text(encoding='utf-8').splitlines():
         checksum, size, name = line.split(' ', 2)
@@ -33,9 +32,11 @@ def verify_content_index(gui):
     digest = hashlib.sha256()
     for name in sorted(hashes):
         digest.update(('Content/' + name + '\0' + hashes[name] + '\n').encode())
-    if (len(hashes) != catalog['contentFiles'] or digest.hexdigest() != catalog['contentSHA256']
-            or len({name.lower() for name in hashes}) != len(hashes)):
-        raise ValueError('Windows GUI content index does not match the Steam catalog.')
+    for platform in ('windows', 'mac'):
+        catalog = json.loads((gui.parent/(platform+'-steam.json')).read_text())
+        if (len(hashes) != catalog['contentFiles'] or digest.hexdigest() != catalog['contentSHA256']
+                or len({name.lower() for name in hashes}) != len(hashes)):
+            raise ValueError('Content index does not match the '+platform+' Steam catalog.')
 
 
 def verify_template(template, paths):
