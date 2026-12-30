@@ -33,11 +33,14 @@
     <DefineConstants>$(DefineConstants);PORTABLE_PC_HOST</DefineConstants>
     <MtouchInterpreter>all,-MonoGame.Framework,-StarDuo.ModRuntime,-Microsoft.iOS</MtouchInterpreter>
   </PropertyGroup>
+  <!-- The standalone app uses the portable interpreter list, but should share
+       the source build's collector. Keep the offline template and serializers
+       separate. Respect both SDK overrides and the default nursery size. -->
+  <PropertyGroup Condition="'$(PrecompilePcCore)' == 'true' and ('$(PortablePcHost)' != 'true' or '$(StarDuoOnDevice)' == 'true')">
+    <EnableSGenConc Condition="'$(RuntimeIdentifier)' == 'ios-arm64' and '$(EnableSGenConc)' == '' and '$(MtouchEnableSGenConc)' == ''">true</EnableSGenConc>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(PrecompilePcCore)' == 'true' and '$(PortablePcHost)' != 'true'">
     <DefineConstants>$(DefineConstants);PRECOMPILED_CHECKPOINT_XML</DefineConstants>
-    <!-- Concurrent major marking shortens stop-the-world work on physical
-         devices. Keep the SDK nursery size and honor explicit build overrides. -->
-    <EnableSGenConc Condition="'$(RuntimeIdentifier)' == 'ios-arm64' and '$(EnableSGenConc)' == '' and '$(MtouchEnableSGenConc)' == ''">true</EnableSGenConc>
     <MtouchInterpreter>$(MtouchInterpreter),-StarDuo.GameXmlSerializers</MtouchInterpreter>
   </PropertyGroup>
   <ItemGroup Condition="'$(PrecompilePcCore)' == 'true' and '$(PortablePcHost)' != 'true'">
