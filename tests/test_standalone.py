@@ -59,6 +59,17 @@ class StandaloneTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'portable TMXTile'):
                     build.validate(self.app)
 
+    def test_report_linked_collector_not_runtime_help_strings(self):
+        host = self.app/'PcCoreHost'
+        serial = b'\x00nursery-size=512k,major=marksweep\x00'
+        concurrent = b'\x00nursery-size=512k,major=marksweep-conc\x00'
+        for data, expected in [(serial, 'marksweep'), (concurrent, 'marksweep-conc'),
+                               (serial + concurrent, None), (b'marksweep-conc\x00', None),
+                               (serial[:-1]+b'-future\x00', None), (b'', None)]:
+            with self.subTest(expected=expected):
+                host.write_bytes(data)
+                self.assertEqual(build.embedded_sgen_major(host), expected)
+
     def test_preserve_321_container_and_background_identifier(self):
         self.assertEqual(build.BUNDLE, 'org.nxnative.labs.steam413150')
         for key, value in [('CFBundleIdentifier', 'test.other'), ('UIDeviceFamily', [2]),
