@@ -28,6 +28,8 @@ public static class HostedPackCompatibility
                 return PrepareInteriors(m);
             case ("shekurika.EventLookup", "0.2.9") when m.Mvid == new Guid("8a0ed5db-ffa9-49f9-88ad-375626ec1ff6"):
                 return PrepareEventIndex(m);
+            case ("mizzion.onesprinkleronescarecrow", "2.2.0") when m.Mvid == new Guid("157aff36-4feb-4328-a0b2-6051ab2b8ff0"):
+                return PrepareScarecrow(m);
             case ("ofts.jojaExp", "1.1.0") when m.Mvid == new Guid("739b738f-dd44-4b66-820f-100bf8b5b93a"):
                 return PrepareShopSort(m);
             default:
@@ -37,6 +39,42 @@ public static class HostedPackCompatibility
 
     private static MethodReference Helper(ModuleDefinition m, string name)
         => m.ImportReference(typeof(HostedPackCompatibility).GetMethod(name)!);
+
+    // A pack which requests BigCraftables before this mod registers its
+    // editor can leave the game's static table behind the SMAPI content view.
+    private static bool PrepareScarecrow(ModuleDefinition module)
+    {
+        var entry = module.GetType("OneSprinklerOneScarecrow.ModEntry");
+        if (entry?.BaseType?.FullName != "StardewModdingAPI.Mod") return false;
+        var method = entry.Methods.SingleOrDefault(m => m.Name == "OnSaveLoaded" && m.HasBody
+            && !m.IsStatic && m.Parameters.Count == 2
+            && m.Parameters[1].ParameterType.FullName == "StardewModdingAPI.Events.SaveLoadedEventArgs");
+        if (method == null) return false;
+        var instructions = method.Body.Instructions;
+        if (instructions.Count != 5 || instructions[0].OpCode != OpCodes.Ldarg_0 ||
+            instructions[1].Operand is not MethodReference { Name: "AddRecipes" } ||
+            instructions[2].OpCode != OpCodes.Ldarg_0 ||
+            instructions[3].Operand is not MethodReference { Name: "FixLegacyItems" } ||
+            instructions[4].OpCode != OpCodes.Ret) return false;
+        var il = method.Body.GetILProcessor();
+        var first = instructions[0];
+        il.InsertBefore(first, il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(first, il.Create(OpCodes.Call, Helper(module, nameof(RefreshScarecrow))));
+        return true;
+    }
+
+    public static void RefreshScarecrow(IMod mod)
+    {
+        const string id = "Mizzion.HaxorScarecrow", name = "Data/BigCraftables";
+        var current = Game1.bigCraftableData;
+        if (current == null || current.ContainsKey(id)) return;
+        var content = mod.Helper.GameContent;
+        var resolved = content.Load<Dictionary<string, StardewValley.GameData.BigCraftables.BigCraftableData>>(name);
+        // Let SMAPI replay every editor in its original order. Never insert
+        // an item which another mod intentionally removed, or reset all data.
+        if (resolved.ContainsKey(id) && !current.ContainsKey(id))
+            content.InvalidateCache(name);
+    }
 
     // On hybrid globalization, IgnoreSymbols throws inside Array.Sort. Only
     // redirect this comparison of two display names, never the shop loader.

@@ -3,7 +3,7 @@ using Mono.Cecil;
 using Mono.Cecil.Cil;
 using C = StardewModdingAPI.Framework.ModLoading.HostedPackCompatibility;
 
-if (args.Length != 1) throw new ArgumentException("Expected the unmodified JojaExpress.dll (1.1.0).");
+if (args.Length is not (1 or 2)) throw new ArgumentException("Expected JojaExpress.dll 1.1.0 and optionally OneSprinklerOneScarecrow.dll 2.2.0.");
 using var joja = ModuleDefinition.ReadModule(args[0]);
 const string id = "ofts.jojaExp", version = "1.1.0";
 var mvid = joja.Mvid;
@@ -33,3 +33,26 @@ foreach (var tag in new[] { "zh-CN", "fr-FR", "en-US" })
     }
 }
 Console.WriteLine("PASS Joja Express comparator, identity, shape and 432 ICU comparisons");
+
+if (args.Length == 2)
+{
+    using var crop = ModuleDefinition.ReadModule(args[1]);
+    const string pack = "mizzion.onesprinkleronescarecrow";
+    var callback = crop.GetType("OneSprinklerOneScarecrow.ModEntry").Methods.Single(m => m.Name == "OnSaveLoaded");
+    var uid = crop.Mvid;
+    crop.Mvid = Guid.Empty;
+    if (C.Prepare(pack, "2.2.0", crop)) throw new Exception("Unexpected build");
+    crop.Mvid = uid;
+    var il = callback.Body.Instructions;
+    var end = il.Last();
+    end.OpCode = OpCodes.Nop;
+    if (C.Prepare(pack, "2.2.0", crop)) throw new Exception("Unexpected callback shape");
+    end.OpCode = OpCodes.Ret;
+    if (C.Prepare(pack, "2.2.1", crop) || !C.Prepare(pack, "2.2.0", crop) || C.Prepare(pack, "2.2.0", crop)
+        || !il.Select(i => i.Operand).OfType<MethodReference>().Select(m => m.Name)
+            .SequenceEqual([nameof(C.RefreshScarecrow), "AddRecipes", "FixLegacyItems"]))
+        throw new Exception("Missing or duplicate scarecrow repair");
+    using var bytes = new MemoryStream();
+    crop.Write(bytes);
+    Console.WriteLine("PASS OneSprinklerOneScarecrow identity, shape, original calls and idempotency");
+}
