@@ -237,6 +237,7 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         Install(typeof(HUDMessage).GetMethod(nameof(HUDMessage.draw))!,
             prefix:HudPatch(nameof(MobileHud.BeginMessage)),finalizer:HudPatch(nameof(MobileHud.EndMessage)));
         var instructionType=assembly.GetType("HarmonyLib.CodeInstruction",true)!;
+        var resize=typeof(MobileHud).GetMethod(nameof(MobileHud.WorldWindowResize))!.MakeGenericMethod(instructionType);
         if(MobileHud.Tablet){
             foreach (var name in new[] { nameof(Toolbar.isWithinBounds), nameof(Toolbar.receiveLeftClick),
                 nameof(Toolbar.receiveRightClick), nameof(Toolbar.performHoverAction) })
@@ -249,7 +250,6 @@ internal sealed partial class PcCompanion : DrawableGameComponent
                     prefix:HudPatch(handler));
             }
             Install(typeof(ShopMenu).GetMethod(nameof(ShopMenu.performHoverAction))!,prefix:HudPatch(nameof(MobileHud.ShopHover)));
-            var resize=typeof(MobileHud).GetMethod(nameof(MobileHud.TabletMenuResize))!.MakeGenericMethod(instructionType);
             Install(typeof(Game1).GetMethod(nameof(Game1.SetWindowSize))!,
                 prefix:HudPatch(nameof(MobileHud.BeforeConfigResize)),
                 postfix:HudPatch(nameof(MobileHud.AfterConfigResize)),
@@ -257,6 +257,8 @@ internal sealed partial class PcCompanion : DrawableGameComponent
             Install(typeof(ItemGrabMenu).GetMethod(nameof(ItemGrabMenu.gameWindowSizeChanged))!,
                 prefix:HudPatch(nameof(MobileHud.BeforeChestResize)),postfix:HudPatch(nameof(MobileHud.AfterChestResize)));
         }
+        else if(MobileCamera.FitZoomAtAllocation)
+            Install(typeof(Game1).GetMethod(nameof(Game1.SetWindowSize))!,transpiler:Activator.CreateInstance(patchType,[resize]));
         var worldComposite=typeof(MobileCamera).GetMethod(nameof(MobileCamera.ReplaceWorldComposite))!.MakeGenericMethod(instructionType);
         Install(typeof(Game1).GetMethod("renderScreenBuffer",BindingFlags.Instance|BindingFlags.NonPublic)!,
             transpiler:Activator.CreateInstance(patchType,[worldComposite]));

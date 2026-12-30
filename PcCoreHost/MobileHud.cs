@@ -214,7 +214,7 @@ internal static class MobileHud
 
     // SetWindowSize builds the old and new menu bounds from the world camera.
     // Both bounds passed to menu resize callbacks need to use the UI viewport.
-    public static IEnumerable<T> TabletMenuResize<T>(IEnumerable<T> instructions) where T:class
+    public static IEnumerable<T> WorldWindowResize<T>(IEnumerable<T> instructions) where T:class
     {
         var operand=typeof(T).GetField("operand")!;
         var world=typeof(Game1).GetField(nameof(Game1.viewport))!;
@@ -243,7 +243,7 @@ internal static class MobileHud
             operand.SetValue(body[match],factory);
         }
         foreach(var instruction in body){
-            if(Equals(operand.GetValue(instruction),world))operand.SetValue(instruction,ui);
+            if(Tablet && Equals(operand.GetValue(instruction),world))operand.SetValue(instruction,ui);
             yield return instruction;
         }
     }

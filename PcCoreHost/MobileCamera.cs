@@ -16,6 +16,9 @@ internal static class MobileCamera
     private const long WorldTextureBytes=2L*1920*1080*4;
     private static int preferredTier=-2;
     private static Point lastHud;
+    private static Point appliedView;
+    internal static readonly bool FitZoomAtAllocation =
+        Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_ZOOM_ALLOCATION") != "1";
     private static void ConfigureWorldBudget()
     {
         if (preferredTier != -2) return;
@@ -30,21 +33,32 @@ internal static class MobileCamera
         return HostedWorldBudget.Fit(width, height, preferredTier == -1 ? HostedWorldBudget.Tier : preferredTier);
     }
 
-    // Keep the stock allocation/assignment lifecycle, but avoid a temporary
-    // full-size world (and a second set of shader targets) on same-size events.
+    // Keep the stock assignment and disposal. The first draw after a zoom
+    // runs before ApplyWorldBudget can normally replace the oversized target.
     public static RenderTarget2D CreateWorldTarget(GraphicsDevice device,int width,int height,bool mipMap,
         SurfaceFormat format,DepthFormat depth,int samples,RenderTargetUsage usage)
     {
         if(installed && preferredTier!=-2 && !mipMap && format==SurfaceFormat.Color && depth==DepthFormat.None &&
             samples==0 && usage==RenderTargetUsage.PreserveContents && MobileWorld.Ready &&
-            Game1.game1 is { takingMapScreenshot:false, screen:{IsDisposed:false,IsContentLost:false} old } &&
-            GameRunner.instance.gameInstances.Count==1 && device==old.GraphicsDevice &&
-            width==old.Width && height==old.Height &&
-            WorldTargetPlan.CanCarryTarget(width,height,old.ActualWidth,old.ActualHeight,TargetSize(width,height),HostedWorldBudget.Holding))
+            Game1.game1 is { takingMapScreenshot:false, screen:{IsDisposed:false,IsContentLost:false} old } game &&
+            GameRunner.instance.gameInstances.Count==1 && device==old.GraphicsDevice)
         {
-            var next=new RenderTarget2D(device,old.ActualWidth,old.ActualHeight,mipMap,format,depth,samples,usage);
-            next.SetHostedWorldSize(width,height);
-            return next;
+            var wanted=TargetSize(width,height);
+            bool carry=MobileHud.Tablet && width==old.Width && height==old.Height &&
+                WorldTargetPlan.CanCarryTarget(width,height,old.ActualWidth,old.ActualHeight,wanted,HostedWorldBudget.Holding);
+            var window=game.localMultiplayerWindow;
+            bool zoom=FitZoomAtAllocation && !carry && device.RenderTargetCount==0 && MobileWorld.WorldInput &&
+                Game1.activeClickableMenu==null && !Game1.IsMultiplayer &&
+                WorldTargetPlan.CanFitZoom(appliedView,new Point(window.Width,window.Height),
+                    new Point(old.Width,old.Height),new Point(old.ActualWidth,old.ActualHeight),
+                    width,height,Game1.options.zoomLevel,wanted);
+            if(carry || zoom)
+            {
+                var next=new RenderTarget2D(device,wanted.X,wanted.Y,mipMap,format,depth,samples,usage);
+                next.SetHostedWorldSize(width,height);
+                if(zoom) HostedTimeline.Add(HostedTimeline.Kind.ZoomAllocation,width,height,(long)wanted.X*wanted.Y);
+                return next;
+            }
         }
         return new RenderTarget2D(device,width,height,mipMap,format,depth,samples,usage);
     }
@@ -63,6 +77,8 @@ internal static class MobileCamera
             ResizeWorldBuffer(game,device,new Point(window.Width,window.Height),world.Width,world.Height);
             world=game.screen;
         }
+        var view=game.localMultiplayerWindow;
+        appliedView=new Point(view.Width,view.Height);
         bool changed=HostedWorldBudget.LogicalWidth!=world.Width || HostedWorldBudget.LogicalHeight!=world.Height ||
             HostedWorldBudget.PixelWidth!=world.ActualWidth || HostedWorldBudget.PixelHeight!=world.ActualHeight;
         if(changed || lastHud.X!=hud.ActualWidth || lastHud.Y!=hud.ActualHeight)

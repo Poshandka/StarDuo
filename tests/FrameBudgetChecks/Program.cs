@@ -14,6 +14,38 @@ internal static class Program
         HostedWorldBudget.SetGeometry(width,height,pixels.X,pixels.Y);
         HostedFrameMetrics.WorldBudgetChanged();
     }
+    static void CheckZoomAllocation()
+    {
+        Point view=new(2420,1668), small=new(1467,1011), hd=new(1567,1080);
+        HostedWorldBudget.Configure("1080");
+        HostedWorldBudget.SetGeometry(small.X,small.Y,small.X,small.Y);
+        Check(WorldTargetPlan.CanFitZoom(view,view,small,small,2420,1668,1,hd),"small world to 100%");
+        HostedWorldBudget.SetGeometry(2420,1668,hd.X,hd.Y);
+        Check(WorldTargetPlan.CanFitZoom(view,view,view,hd,3227,2224,.75f,hd),"100% to 75%");
+        Check(!WorldTargetPlan.CanFitZoom(view,view,view,hd,3226,2224,.75f,hd),"rounding mismatch");
+        Check(!WorldTargetPlan.CanFitZoom(view,view,view,view,3227,2224,.75f,hd),"stale physical geometry");
+        Check(!WorldTargetPlan.CanFitZoom(small,view,view,hd,3227,2224,.75f,hd),"resized drawable");
+        Check(!WorldTargetPlan.CanFitZoom(view,new(1668,2420),view,hd,2224,3227,.75f,new(1080,1567)),"rotation");
+        Check(!WorldTargetPlan.CanFitZoom(view,view,view,hd,2420,1668,1,hd),"same-size path unchanged");
+        Check(!WorldTargetPlan.CanFitZoom(view,view,view,hd,3227,2224,.75f,new(3227,2224)),"stock pixels");
+        foreach(float z in new[]{0,-1,float.NaN,float.PositiveInfinity})
+            Check(!WorldTargetPlan.CanFitZoom(view,view,view,hd,3227,2224,z,hd),"unknown zoom");
+        foreach(var name in new[]{"720","900","1080","hd","auto","original"})
+        foreach(Point window in new Point[]{new(2420,1668),new(1668,2420),new(2622,1206),new(1792,828)})
+        {
+            int tier=HostedWorldBudget.Configure(name);
+            if(tier==-1) tier=HostedWorldBudget.Tier;
+            var pixels=HostedWorldBudget.Fit(window.X,window.Y,tier);
+            HostedWorldBudget.SetGeometry(window.X,window.Y,pixels.X,pixels.Y);
+            foreach(float z in new[]{.75f,.80f,.9f,1.25f,1.5f})
+            {
+                int w=(int)Math.Ceiling(window.X*(1f/z)), h=(int)Math.Ceiling(window.Y*(1f/z));
+                var fit=HostedWorldBudget.Fit(w,h,tier);
+                Check(WorldTargetPlan.CanFitZoom(window,window,window,pixels,w,h,z,fit)==(fit.X<w && fit.Y<h),
+                    "same physical target as normal budget, no upsampling");
+            }
+        }
+    }
     static void Main(string[] args)
     {
         if (args.Length != 1) throw new ArgumentException("Choose a frame budget check (e.g. stable, tablet, world or recovery).");
@@ -1170,6 +1202,7 @@ internal static class Program
                 break;
             }
             case "stable":
+                CheckZoomAllocation();
                 foreach (var (name, tier, shortEdge) in new[] { ("720",0,720), ("900",1,900), ("1080",2,1080) })
                 {
                     Check(HostedWorldBudget.Configure(name)==tier && !HostedWorldBudget.Automatic,"fixed selection");
@@ -1191,6 +1224,9 @@ internal static class Program
                 foreach (int tier in new[]{1,0})
                 {
                     Check(HostedWorldBudget.Request(false) && HostedWorldBudget.Tier==tier && HostedWorldBudget.Pending,"single step");
+                    Check(!WorldTargetPlan.CanFitZoom(new(2400,1800),new(2400,1800),new(2400,1800),
+                        new(HostedWorldBudget.PixelWidth,HostedWorldBudget.PixelHeight),3200,2400,.75f,
+                        HostedWorldBudget.Fit(3200,2400,tier)), "zoom cannot confirm pending quality");
                     Check(!WorldTargetPlan.CanCarryTarget(2400,1800,HostedWorldBudget.PixelWidth,HostedWorldBudget.PixelHeight,
                         new Point(HostedWorldBudget.PixelWidth,HostedWorldBudget.PixelHeight),HostedWorldBudget.Holding),"pending tier retained");
                     PublishGeometry(2400,1800);
