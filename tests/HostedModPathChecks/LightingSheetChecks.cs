@@ -259,6 +259,41 @@ internal static class LightingSheetChecks
         check(interrupted.Reads == 2, "a read cannot repopulate a retired cache");
         if (string.IsNullOrEmpty(library)) return;
 
+        // The compressed data exceeds one workspace. Two raw copies cannot
+        // coexist in the cache. Include an incomplete final block and a patch
+        // which crosses a block boundary.
+        HostedDynamicShader.ReleaseLightingSheets();
+        var large = new Texture2D { Width = 400, Height = 4096, Pixels = new Color[400 * 4096] };
+        var noise = new Random(331);
+        for (int offset = 0; offset < large.Pixels.Length; offset += 4096)
+            noise.NextBytes(MemoryMarshal.AsBytes(large.Pixels.AsSpan(offset, 1100)));
+        var other = new Texture2D { Width = 400, Height = 4096, Pixels = large.Pixels.ToArray() };
+        other.Pixels[^1] = new Color(71);
+        var restored = new Color[large.Pixels.Length];
+        HostedDynamicShader.ReadLightingSheet(large, restored);
+        HostedDynamicShader.ReadLightingSheet(other, restored);
+        HostedDynamicShader.ReadLightingSheet(large, restored);
+        check(large.Reads == 1 && restored.AsSpan().SequenceEqual(large.Pixels), "large blocked sheet survives second upload");
+        HostedDynamicShader.ReadLightingSheet(other, restored);
+        check(other.Reads == 1 && restored.AsSpan().SequenceEqual(other.Pixels), "last partial block matches");
+        var region = new Color[400];
+        check(!HostedDynamicShader.TryReadMapPatch(other, new(0, 655, 400, 1), region),
+            "large sheet retains original map patch fallback");
+        var generation = other.HostedSheetToken;
+        other.HostedSheetToken = null!;
+        other.Pixels[655 * 400 + 170] = new Color(92);
+        HostedDynamicShader.ObserveSheetUpload(other, 0, 0, 400, 1, region, 0, 400, generation, 0, 655);
+        HostedDynamicShader.ReadLightingSheet(other, restored);
+        check(other.Reads == 2 && restored.AsSpan().SequenceEqual(other.Pixels), "cross-block write invalidated");
+        var odd = new Texture2D { Width = 257, Height = 4097, Pixels = new Color[257 * 4097] };
+        odd.Pixels[^1] = new Color(1337);
+        restored = new Color[odd.Pixels.Length];
+        HostedDynamicShader.ReadLightingSheet(odd, restored);
+        Array.Clear(restored);
+        HostedDynamicShader.ReadLightingSheet(odd, restored);
+        check(odd.Reads == 1 && restored.AsSpan().SequenceEqual(odd.Pixels), "short final LZ4 block");
+        HostedDynamicShader.ReleaseLightingSheets();
+
         // Seven two-MiB sheets cannot all fit as raw pixels. Use the actual
         // native codec and compare every channel, including transparent pixels.
         const int count = 512 * 1024;

@@ -40,7 +40,10 @@ namespace Microsoft.Xna.Framework.Graphics
             internal Color[] Data;
             internal byte[] Packed;
             internal int Pixels;
-            internal int Bytes => Packed?.Length ?? Pixels * 4;
+            internal byte[][] Blocks;
+            internal int BlockBytes;
+            internal bool Compressed => Packed != null || Blocks != null;
+            internal int Bytes => Blocks != null ? BlockBytes : Packed?.Length ?? Pixels * 4;
         }
 
         // A small, byte-bounded LRU on the rendering thread. Only used for the
@@ -204,9 +207,9 @@ namespace Microsoft.Xna.Framework.Graphics
         [DllImport("__Internal", EntryPoint = "Java_org_lwjgl_util_lz4_LZ4_nLZ4_1decompress_1safe")]
         private static extern unsafe int Unpack(IntPtr env, IntPtr type, void* src, void* dst, int bytes, int limit);
 
-        private static unsafe int TryPack(ReadOnlySpan<Color> pixels)
+        private static unsafe int TryPack(ReadOnlySpan<Color> pixels, bool tail = false)
         {
-            if (codecUnavailable || pixels.Length < MinPackedPixels || sizeof(Color) != 4) return 0;
+            if (codecUnavailable || (!tail && pixels.Length < MinPackedPixels) || sizeof(Color) != 4) return 0;
             if (workspace == null) workspace = new byte[WorkspaceBytes];
             try
             {
@@ -222,15 +225,54 @@ namespace Microsoft.Xna.Framework.Graphics
             }
         }
 
+        // A 400 x 4096 sheet can compress well but still overflow the 1 MiB
+        // output buffer. Keep independent lossless blocks under the same LRU
+        // limit, without allocating a second full sheet or a larger workspace.
+        private const int BlockPixels = WorkspaceBytes / 4;
+        private static readonly bool WholeSheets =
+            Environment.GetEnvironmentVariable("STARDUO_WHOLE_LIGHTING_SHEETS") == "1";
+
+        private static Sheet TryBlocks(ReadOnlySpan<Color> pixels)
+        {
+            if (codecUnavailable) return null;
+            var blocks = new byte[(pixels.Length + BlockPixels - 1) / BlockPixels][];
+            int bytes = 0;
+            for (int i = 0; i < blocks.Length; ++i)
+            {
+                int offset = i * BlockPixels;
+                var block = pixels.Slice(offset, Math.Min(BlockPixels, pixels.Length - offset));
+                int n = TryPack(block, true);
+                if (n <= 0) return null;
+                bytes += n;
+                blocks[i] = workspace.AsSpan(0, n).ToArray();
+            }
+            return new Sheet { Blocks = blocks, BlockBytes = bytes };
+        }
+
         private static unsafe bool Restore(Sheet sheet, Color[] pixels)
         {
-            if (sheet.Packed == null)
+            if (!sheet.Compressed)
             {
                 Array.Copy(sheet.Data, pixels, pixels.Length);
                 return true;
             }
             try
             {
+                if (sheet.Blocks != null)
+                {
+                    int offset = 0;
+                    foreach (var block in sheet.Blocks)
+                    {
+                        int n = Math.Min(BlockPixels, pixels.Length - offset);
+                        if (n <= 0) return false;
+                        fixed (byte* src = block)
+                        fixed (Color* dst = &pixels[offset])
+                            if (Unpack(IntPtr.Zero, IntPtr.Zero, src, dst, block.Length, n * 4) != n * 4)
+                                return false;
+                        offset += n;
+                    }
+                    return offset == pixels.Length;
+                }
                 fixed (byte* src = sheet.Packed)
                 fixed (Color* dst = pixels)
                     return Unpack(IntPtr.Zero, IntPtr.Zero, src, dst, sheet.Packed.Length, pixels.Length * 4) == pixels.Length * 4;
@@ -333,12 +375,14 @@ namespace Microsoft.Xna.Framework.Graphics
             {
                 var hit = slots[i];
                 if (hit.Token != token || hit.Pixels != source.Width * source.Height) continue;
-                if (hit.Packed != null)
+                if (hit.Compressed)
                 {
                     var pixels = new Color[hit.Pixels];
                     if (!Restore(hit, pixels)) return null;
                     hit.Data = pixels;
                     hit.Packed = null;
+                    hit.Blocks = null;
+                    hit.BlockBytes = 0;
                 }
                 if (i > 0)
                 {
@@ -351,7 +395,7 @@ namespace Microsoft.Xna.Framework.Graphics
                 {
                     var item = slots[j];
                     remaining -= item.Bytes;
-                    if (remaining < 0 || (item.Packed == null && ++plain > 8))
+                    if (remaining < 0 || (!item.Compressed && ++plain > 8))
                     {
                         Array.Clear(slots, j, slots.Length - j);
                         break;
@@ -410,16 +454,18 @@ namespace Microsoft.Xna.Framework.Graphics
         private static void Remember(object token, ReadOnlySpan<Color> pixels)
         {
             var slots = sheets;
-            int packed = TryPack(pixels);
-            int bytes = packed > 0 ? packed : pixels.Length * 4;
+            bool large = !WholeSheets && pixels.Length > 4 * BlockPixels;
+            var split = large ? TryBlocks(pixels) : null;
+            int packed = large ? 0 : TryPack(pixels);
+            int bytes = split?.Bytes ?? (packed > 0 ? packed : pixels.Length * 4);
             int budget = catalog == null ? SheetBudget : SheetBudget - ArtBytes;
             if (bytes > budget - WorkspaceBytes) workspace = null;
             if (bytes > budget) return;
             int keep = 0, used = bytes + (workspace?.Length ?? 0);
-            int plain = packed > 0 ? 0 : 1;
+            int plain = split != null || packed > 0 ? 0 : 1;
             while (keep < slots.Length - 1 && slots[keep] is Sheet current)
             {
-                if (used + current.Bytes > budget || (current.Packed == null && ++plain > 8)) break;
+                if (used + current.Bytes > budget || (!current.Compressed && ++plain > 8)) break;
                 used += current.Bytes;
                 ++keep;
             }
@@ -429,7 +475,8 @@ namespace Microsoft.Xna.Framework.Graphics
             for (int i = keep; i < slots.Length && slots[i] != null; ++i)
                 if (packed > 0 ? slots[i].Packed?.Length == packed : slots[i].Data?.Length == pixels.Length)
                 { reuse = slots[i]; break; }
-            if (packed > 0)
+            if (split != null) reuse = split;
+            else if (packed > 0)
             {
                 if (reuse == null) reuse = new Sheet { Packed = new byte[packed] };
                 Array.Copy(workspace, reuse.Packed, packed);
