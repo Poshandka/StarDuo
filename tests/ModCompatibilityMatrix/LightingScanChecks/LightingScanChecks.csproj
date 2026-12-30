@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../../StarDuo.ModLibrary/LightingModules.cs" Link="LightingModules.cs" />
+    <Compile Include="../../../packaging/smapi/HostedTileProperties.cs" Link="HostedTileProperties.cs" />
     <Compile Include="../../../packaging/smapi/LightingMapReuse.cs" Link="LightingMapReuse.cs" />
     <Compile Include="../../../packaging/smapi/LightingKernelCompatibility.cs" Link="LightingKernelCompatibility.cs" />
     <Compile Include="../../../packaging/monogame/HostedLightingKernels.cs" Link="HostedLightingKernels.cs" />

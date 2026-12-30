@@ -38,7 +38,7 @@ Assembly Load(string path, bool patched = false)
         if (tileReads)
         {
             bool ds = path == args[1];
-            var component = Assembly.Load("xTile").GetType("xTile.ObjectModel.Component", throwOnError: true)!;
+            var component = StardewModdingAPI.Framework.Content.HostedTileProperties.ReadProbe;
             if (LightingKernelCompatibility.BindTileReads(mod, component, ds) != (ds ? 2 : 3)
                 || LightingKernelCompatibility.BindTileReads(mod, component, ds) != 0)
                 throw new Exception("Unexpected shader tile bindings");
@@ -54,6 +54,13 @@ Assembly Load(string path, bool patched = false)
     }
     using var stream = new MemoryStream();
     mod.Write(stream); stream.Position = 0;
+    if (tileReads && patched)
+    {
+        using var rebuilt = ModuleDefinition.ReadModule(new MemoryStream(stream.ToArray()));
+        if (rebuilt.GetMemberReferences().Any(x => x.DeclaringType?.Scope.Name == "xTile" &&
+            x.Name.StartsWith("__StarDuo", StringComparison.Ordinal)))
+            throw new Exception("Direct reference to private runtime-only xTile method");
+    }
     return context.LoadFromStream(stream);
 }
 context.Resolving += (alc, name) =>

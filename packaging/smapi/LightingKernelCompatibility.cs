@@ -14,15 +14,13 @@ internal static class LightingKernelCompatibility
     // Never use PlainProperties for water. A tile with zero rotation/flip can
     // still have a Water property. Only an unopened bag guarantees no custom keys.
     // Check it live, without a map cache or a dependency on tile identity.
-    internal static int BindTileReads(ModuleDefinition module, Type component, bool dynamicShader)
+    internal static int BindTileReads(ModuleDefinition module, System.Reflection.MethodInfo? check, bool dynamicShader)
     {
-        const string probe = "__StarDuo_Unopened";
-        if (Environment.GetEnvironmentVariable("STARDUO_EAGER_TILE_READS") == "1"
-            || component.FullName != "xTile.ObjectModel.Component"
-            || component.GetMethod(probe, Type.EmptyTypes) is not { IsStatic: false } check
-            || check.ReturnType != typeof(bool))
+        if (Environment.GetEnvironmentVariable("STARDUO_EAGER_TILE_READS") == "1" ||
+            check is not { IsStatic: true } || check.ReturnType != typeof(bool) ||
+            check.GetParameters().Length != 1 || check.GetParameters()[0].ParameterType.FullName != "xTile.ObjectModel.Component")
             return 0;
-
+        var unopened = module.ImportReference(check);
         int count = 0;
         void Bind(string type, string method, string? next = null)
         {
@@ -33,12 +31,11 @@ internal static class LightingKernelCompatibility
             var body = m.Body.Instructions;
             var original = body[0];
             var bag = body.FirstOrDefault(i => i.Operand is MethodReference { Name: "get_Properties" })?.Operand as MethodReference;
-            if (bag?.DeclaringType.FullName != component.FullName ||
-                body.Any(i => i.Operand is MethodReference { Name: probe })) return;
+            if (bag?.DeclaringType.FullName != "xTile.ObjectModel.Component" ||
+                body.Any(i => i.Operand is MethodReference call && call.FullName == unopened.FullName)) return;
             // Keep the real tile-index tests and every animation frame on the water path.
             var indexRead = next == null ? null : body.FirstOrDefault(i => i.Operand is MethodReference c && c.Name == next)?.Previous;
             if (next != null && indexRead?.OpCode != OpCodes.Ldarg_0) return;
-            var unopened = new MethodReference(probe, module.TypeSystem.Boolean, bag.DeclaringType) { HasThis = true };
             var il = m.Body.GetILProcessor();
             void Prepend(Instruction i) => il.InsertBefore(original, i);
             Prepend(il.Create(OpCodes.Ldarg_0));
