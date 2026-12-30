@@ -24,6 +24,11 @@ public sealed partial class MatrixProbe
             try { Log($"feature {id} {test} {(action() ? "hit" : "miss")}"); }
             catch (Exception ex) { Log($"feature {id} {test} exception {ex.GetBaseException().GetType().Name}"); }
         }
+        if (token == "packcompat")
+        {
+            CheckHostedPacks(Check);
+            return;
+        }
         if (token.StartsWith("cp", StringComparison.Ordinal))
         {
             if (token.StartsWith("cpbasering", StringComparison.Ordinal) || token.StartsWith("cpgrowring", StringComparison.Ordinal))
