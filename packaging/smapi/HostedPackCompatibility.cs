@@ -5,6 +5,7 @@ using System.IO;
 using HarmonyLib;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
+using Code = Mono.Cecil.Cil.Code;
 using StardewValley;
 
 namespace StardewModdingAPI.Framework.ModLoading;
