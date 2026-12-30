@@ -21,7 +21,9 @@ if (Bridge.SplitCount(armchair, 2, Array.Empty<int>()) != 1 ||
 using (var at = ModuleDefinition.ReadModule(args[0]))
 {
     if (at.Mvid == new Guid("67fe10c8-89f0-4f1c-acd9-ad97a427f522"))
-        Check(args[0], Bridge.PrepareBucket, "UpdatePostfix->OffsiteDefault", "GetSpecificTextureModel->FirstTexture",
+        Check(args[0], Bridge.PrepareBucket, "Entry->RegisterPaint", "LeftClickPaintBrush->TryBrush", "RightClickPaintBrush->TryBrush",
+            "AddAlternativeTexture->TextureIdChanged", "UpdateTexture->TextureIdChanged", "SetTextureStatus->TextureIdChanged",
+            "UpdatePostfix->OffsiteDefault", "GetSpecificTextureModel->FirstTexture",
             "GetSpecificTextureModel->IndexedTexture", "IsTextureVariationDisabled->EmptyVariations",
             "set_TextureId->TextureIdChanged", "StitchTexturesToModel->SplitCount", "UsePaintBucket->TryPaint");
     else
@@ -70,7 +72,7 @@ static void CheckLookup()
 }
 
 Check(args[1], Bridge.PrepareFramework,
-    "Entry->Register", "GetOffset->Artwork", "GetSittingDepth->HasSeat",
+    "draw->SelectedSheet", "drawAtNonTileSpot->SelectedSheet", "Entry->Register", "GetOffset->Artwork", "GetSittingDepth->HasSeat",
     "GetSittingDirection->HasSeat", "GetSourceImage->Artwork", "OnButtonPressed->ReserveBucket");
 
 static void Check(string path, Func<ModuleDefinition, bool> prepare, params string[] expected)

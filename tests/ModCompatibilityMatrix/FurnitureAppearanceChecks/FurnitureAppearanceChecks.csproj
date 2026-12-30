@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../../packaging/smapi/HostedFurnitureAppearance.cs" Link="HostedFurnitureAppearance.cs" />
+    <Compile Include="../../../packaging/smapi/HostedFurnitureSheets.cs" Link="HostedFurnitureSheets.cs" />
     <Reference Include="Mono.Cecil" HintPath="$(Smapi)/Mono.Cecil.dll" />
     <Reference Include="SMAPI.Toolkit.CoreInterfaces" HintPath="$(Smapi)/SMAPI.Toolkit.CoreInterfaces.dll" />
     <Reference Include="StardewModdingAPI" HintPath="$(Smapi)/StardewModdingAPI.dll" />

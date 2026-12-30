@@ -13,7 +13,7 @@ using StardewValley.Objects;
 namespace StardewModdingAPI.Framework.ModLoading;
 
 /// <summary>Let a hand-held AT paint bucket choose between FF's own artwork for a single item.</summary>
-public static class HostedFurnitureAppearance
+public static partial class HostedFurnitureAppearance
 {
     private const string Key = "Starduo.FurnitureAppearance";
     private const string TypeName = "FurnitureFramework.Data.FType.FType";
@@ -40,6 +40,7 @@ public static class HostedFurnitureAppearance
             Instruction.Create(OpCodes.Ldarg_0), Instruction.Create(OpCodes.Ldarg_1), Instruction.Create(OpCodes.Ldarg_2),
             Instruction.Create(OpCodes.Ldarg_3), Hook(image, nameof(TryPaint)), Instruction.Create(OpCodes.Brfalse, start),
             Instruction.Create(OpCodes.Ldarg_3), Instruction.Create(OpCodes.Call, cancel), Instruction.Create(OpCodes.Ret));
+        PreparePaintTools(image);
         PrepareSingleSplit(image);
         PreparePackAliases(image);
         PrepareTextureLookup(image);
@@ -472,6 +473,7 @@ public static class HostedFurnitureAppearance
             il.InsertBefore(next, Instruction.Create(OpCodes.Ldfld, field));
             il.InsertBefore(next, Hook(image, nameof(Artwork)));
         }
+        PrepareSheets(image, type);
         Prefix(init, Instruction.Create(OpCodes.Ldarg_0), Hook(image, nameof(Register)));
         Prefix(input, Instruction.Create(OpCodes.Ldarg_2), Hook(image, nameof(ReserveBucket)),
             Instruction.Create(OpCodes.Brfalse, input.Body.Instructions.First()), Instruction.Create(OpCodes.Ret));
@@ -514,7 +516,8 @@ public static class HostedFurnitureAppearance
         if (lookup == null || variants == null) return null;
         object?[] args = [item, null];
         if (lookup.Invoke(null, args) is true && args[1] != null && variants.GetValue(args[1]) is IDictionary group
-            && group.Count > 1 && group.Contains(item.ItemId)) return group;
+            && group.Count > 0 && group.Contains(item.ItemId)
+            && (group.Count > 1 || SavedSheet(item) != null || Sheets(item).Count > 0)) return group;
         return null;
     }
 
@@ -524,7 +527,7 @@ public static class HostedFurnitureAppearance
     // FF processes its slot keys before game tools. Never take an object while painting its table.
     public static bool ReserveBucket(ButtonPressedEventArgs e)
     {
-        if (!Context.IsWorldReady || Game1.activeClickableMenu != null || !UsingBucket(Game1.player)) return false;
+        if (!Context.IsWorldReady || Game1.activeClickableMenu != null || (!UsingBucket(Game1.player) && !UsingBrush(Game1.player))) return false;
         var pixel = e.Cursor.AbsolutePixels;
         return Target(Game1.currentLocation, (int)pixel.X, (int)pixel.Y, out _) != null;
     }
@@ -581,7 +584,10 @@ public static class HostedFurnitureAppearance
         if (item == null || family == null) return false;
         var records = Game1.content.Load<Dictionary<string,string>>("Data/Furniture");
         var styles = family.Keys.Cast<string>().Where(records.ContainsKey).OrderBy(id => id, StringComparer.Ordinal).ToArray();
-        if (styles.Length < 2 || !styles.Contains(item.ItemId)) return false;
+        var skins = Sheets(item);
+        string? saved = SavedSheet(item);
+        int total = styles.Length + skins.Count;
+        if ((total < 2 && saved == null) || !styles.Contains(item.ItemId)) return false;
         var tool = who.CurrentTool;
         string originalId = item.ItemId;
         string current = Artwork(originalId, item, family);
@@ -590,7 +596,7 @@ public static class HostedFurnitureAppearance
         {
             if (who != Game1.player || Game1.currentLocation != location || who.CurrentTool != tool || !UsingBucket(who)
                 || Game1.eventUp || Game1.currentMinigame != null || !location.furniture.Contains(item)
-                || item.ItemId != originalId || Family(item) is not { } latest || Artwork(originalId, item, latest) != current)
+                || item.ItemId != originalId || SavedSheet(item) != saved || Family(item) is not { } latest || Artwork(originalId, item, latest) != current)
                 return null;
             return latest;
         }
@@ -598,25 +604,28 @@ public static class HostedFurnitureAppearance
         {
             const int pageSize = 4;
             var answers = new List<Response>();
-            for (int i = first; i < Math.Min(styles.Length, first + pageSize); i++)
+            for (int i = first; i < Math.Min(total, first + pageSize); i++)
             {
-                string label = Label(styles[i], chinese);
-                if (styles[i] == originalId && current != originalId) label += chinese ? "（原款）" : " (original)";
-                if (current == styles[i]) label += chinese ? "（当前）" : " (active)";
+                var skin = i < styles.Length ? null : skins[i - styles.Length];
+                string label = skin?.Label ?? Label(styles[i], chinese);
+                if (skin == null && styles[i] == originalId && (current != originalId || saved != null))
+                    label += chinese ? "（原款）" : " (original)";
+                if (skin == null ? saved == null && current == styles[i] : saved == skin.Id)
+                    label += chinese ? "（当前）" : " (active)";
                 answers.Add(new Response("Style" + i, label));
             }
             if (first > 0) answers.Add(new Response("Prev", chinese ? "上一页" : "Previous"));
-            if (first + pageSize < styles.Length) answers.Add(new Response("Next", chinese ? "下一页" : "Next"));
+            if (first + pageSize < total) answers.Add(new Response("Next", chinese ? "下一页" : "Next"));
             answers.Add(new Response("Cancel", chinese ? "取消" : "Cancel"));
             string prompt = chinese ? "选择家具外观" : "Choose furniture style";
-            if (styles.Length > pageSize) prompt += $"  {first / pageSize + 1}/{(styles.Length + pageSize - 1) / pageSize}";
+            if (total > pageSize) prompt += $"  {first / pageSize + 1}/{(total + pageSize - 1) / pageSize}";
             location.createQuestionDialogue(prompt, answers.ToArray(), (player, answer) =>
             {
                 if (answer == "Cancel" || player != who || ActiveFamily() is not { } latest) return;
                 if (answer is "Prev" or "Next")
                 {
                     int page = first + (answer == "Prev" ? -pageSize : pageSize);
-                    if (page < 0 || page >= styles.Length) return;
+                    if (page < 0 || page >= total) return;
                     // answerDialogue clears location.afterQuestion *after* our handler.
                     // Open the next page only after the old dialogue finishes closing.
                     Game1.afterDialogues += () =>
@@ -626,11 +635,18 @@ public static class HostedFurnitureAppearance
                     };
                     return;
                 }
-                for (int i = first; i < Math.Min(styles.Length, first + pageSize); i++)
+                for (int i = first; i < Math.Min(total, first + pageSize); i++)
                 {
-                    if (answer != "Style" + i || !latest.Contains(styles[i])) continue;
-                    if (styles[i] == originalId) item.modData.Remove(Key);
-                    else item.modData[Key] = styles[i];
+                    if (answer != "Style" + i) continue;
+                    if (i < styles.Length)
+                    {
+                        if (latest.Contains(styles[i])) ApplyStyle(item, styles[i], null);
+                    }
+                    else
+                    {
+                        var choice = skins[i - styles.Length];
+                        if (Sheets(item).Any(t => t.Id == choice.Id)) ApplyStyle(item, originalId, choice.Id);
+                    }
                     break;
                 }
             });
