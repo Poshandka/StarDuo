@@ -38,6 +38,36 @@ internal static class ColdLevelChecks
                 "complete sheet and short final block");
         }
         finally { level.Release(); }
+        if (!OperatingSystem.IsWindows())
+        {
+            string scratch = Directory.CreateTempSubdirectory("sheet-check-").FullName;
+            var sheet = HostedColdLevel.TryPack(original, width, height)!;
+            try
+            {
+                check(!sheet.TryMap(scratch, long.MaxValue) && !sheet.TryMap(Path.Combine(scratch, "missing")),
+                    "space and path failure stay in RAM");
+                check(sheet.Read(0, 0, width, height, pixels) && pixels.SequenceEqual(original),
+                    "read after failed mapping");
+                check(sheet.TryMap(scratch, 0) && !sheet.TryMap(scratch, 0) &&
+                    !Directory.EnumerateFileSystemEntries(scratch).Any(), "unlinked immutable backing");
+                Array.Clear(src);
+                check(sheet.Read(0, 0, width, height, pixels) && pixels.SequenceEqual(original),
+                    "mapping outlives its descriptor");
+                Parallel.For(0, 16, i =>
+                {
+                    var data = new byte[160 * 12 * 4];
+                    int y = sheet.Rows - 6;
+                    if (!sheet.Read(i, y, 160, 12, data)) throw new Exception("mapped region");
+                    for (int row = 0; row < 12; ++row)
+                        if (!data.AsSpan(row * 640, 640).SequenceEqual(original.AsSpan((row + y) * stride + i * 4, 640)))
+                            throw new Exception("bad mapped pixels");
+                });
+            }
+            finally { sheet.Release(); Directory.Delete(scratch); }
+            sheet.Release();
+            check(!sheet.Read(0, 0, width, height, pixels) && HostedColdLevel.Report() == before,
+                "mapped bytes retired exactly once, stale read falls back");
+        }
         new Random(333).NextBytes(pixels);
         check(HostedColdLevel.TryPack(pixels, width, height) == null &&
             HostedColdLevel.Report() == before, "incompressible fallback and balanced accounting");

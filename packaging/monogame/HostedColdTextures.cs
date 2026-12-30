@@ -1,4 +1,6 @@
 using System;
+using System.IO;
+using System.IO.MemoryMappedFiles;
 using System.Runtime.InteropServices;
 using System.Threading;
 #if IOS
@@ -18,9 +20,21 @@ namespace Microsoft.Xna.Framework.Graphics
         private static bool unavailable;
         private static bool verified;
 
-        private readonly byte[][] blocks;
+        // Keep small sheets in memory. Only large content sets use temporary
+        // storage. The live limit above covers both kinds of backing. Also
+        // cap writes for the entire process so hot replacements cannot churn.
+        private static long mappedBytes;
+#if IOS
+        private static readonly bool RamOnly =
+            Environment.GetEnvironmentVariable("STARDUO_RAM_TEXTURES") == "1";
+        private static long writeBudgetUsed;
+        private static int mapDisabled;
+#endif
+        private byte[][] blocks;
+        private int[] offsets;
+        private MemoryMappedViewAccessor view;
         internal readonly int Rows, Stride, Height;
-        private int bytes;
+        private int bytes, retired;
 
         private HostedColdLevel(int width, int height)
         {
@@ -31,7 +45,7 @@ namespace Microsoft.Xna.Framework.Graphics
         }
 
         internal static string Report() =>
-            $"waitingBytes={Interlocked.Read(ref logical)} storedBytes={Interlocked.Read(ref packed)}";
+            $"waitingBytes={Interlocked.Read(ref logical)} storedBytes={Interlocked.Read(ref packed)} mappedBytes={Interlocked.Read(ref mappedBytes)}";
 
         internal static bool Eligible(int width, int height) =>
             !unavailable && width > 0 && width <= BlockSize / 4 && height > 0 &&
@@ -81,11 +95,68 @@ namespace Microsoft.Xna.Framework.Graphics
                 return null;
             }
             Interlocked.Add(ref logical, data.Length);
+#if IOS
+            if (!RamOnly && sheet.bytes >= 32 * 1024 && Interlocked.Read(ref packed) >= (12L << 20) &&
+                Volatile.Read(ref mapDisabled) == 0 && Interlocked.Read(ref writeBudgetUsed) < Limit * 2)
+            {
+                if (Interlocked.Add(ref writeBudgetUsed, sheet.bytes) <= Limit * 2 && !sheet.TryMap())
+                    Volatile.Write(ref mapDisabled, 1);
+            }
+#endif
             return sheet;
+        }
+
+        // Unlink an exclusively created file *before* writing any pixels.
+        // No game file, named cache, or writable file descriptor backs a
+        // published view. A failed admission leaves the original blocks intact.
+        internal bool TryMap(string directory = null, long reserve = 1L << 30)
+        {
+            if (blocks == null || Volatile.Read(ref retired) != 0) return false;
+            MemoryMappedViewAccessor candidate = null;
+            try
+            {
+                string root = directory ?? Path.GetTempPath();
+                if (new DriveInfo(root).AvailableFreeSpace - bytes < reserve) return false;
+                var starts = new int[blocks.Length + 1];
+                string name = Path.Combine(root, Path.GetRandomFileName());
+                using (var f = new FileStream(name, FileMode.CreateNew, FileAccess.ReadWrite,
+                                              FileShare.Delete, 1, FileOptions.None))
+                {
+                    File.Delete(name);
+                    for (int i = 0; i < blocks.Length; ++i)
+                    {
+                        f.Write(blocks[i], 0, blocks[i].Length);
+                        starts[i + 1] = starts[i] + blocks[i].Length;
+                    }
+                    f.Flush();
+                    if (f.Length != bytes || starts[blocks.Length] != bytes) return false;
+                    using (var map = MemoryMappedFile.CreateFromFile(f, null, bytes,
+                        MemoryMappedFileAccess.Read, HandleInheritability.None, leaveOpen: true))
+                        candidate = map.CreateViewAccessor(0, bytes, MemoryMappedFileAccess.Read);
+                }
+                offsets = starts;
+                view = candidate;
+                candidate = null;
+                blocks = null;
+                Interlocked.Add(ref mappedBytes, bytes);
+                return true;
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException ||
+                e is ArgumentException || e is NotSupportedException || e is System.Security.SecurityException)
+            {
+                return false;
+            }
+            finally { candidate?.Dispose(); }
         }
 
         internal void Release()
         {
+            if (Interlocked.Exchange(ref retired, 1) != 0) return;
+            if (view != null)
+            {
+                lock (view) view.Dispose();
+                Interlocked.Add(ref mappedBytes, -bytes);
+            }
             Interlocked.Add(ref packed, -bytes);
             Interlocked.Add(ref logical, -Stride * Height);
         }
@@ -93,7 +164,22 @@ namespace Microsoft.Xna.Framework.Graphics
         internal unsafe ReadOnlySpan<byte> Inflate(int index)
         {
             int count = Math.Min(Height - index * Rows, Rows) * Stride;
-            var src = blocks[index];
+            if (view == null) return Decode(blocks[index], count);
+            var handle = view.SafeMemoryMappedViewHandle;
+            byte* address = null;
+            handle.AcquirePointer(ref address);
+            try
+            {
+                int start = offsets[index];
+                // Decode copies into thread-local storage. No pointer escapes.
+                return Decode(new ReadOnlySpan<byte>(address + view.PointerOffset + start,
+                    offsets[index + 1] - start), count);
+            }
+            finally { handle.ReleasePointer(); }
+        }
+
+        private static unsafe ReadOnlySpan<byte> Decode(ReadOnlySpan<byte> src, int count)
+        {
             if (work == null) work = new byte[BlockSize + BlockSize / 255 + 16];
             fixed (byte* p = src)
             fixed (byte* dst = work)
@@ -105,6 +191,15 @@ namespace Microsoft.Xna.Framework.Graphics
         // MonoGame validates the requested rectangle and destination before the
         // platform call. Decode only the blocks intersecting the requested rows.
         internal bool Read(int x, int y, int width, int height, Span<byte> dst)
+        {
+            if (Volatile.Read(ref retired) != 0) return false;
+            if (view == null) return ReadRows(x, y, width, height, dst);
+            // Do not retire the view between rows of a background GetData.
+            lock (view)
+                return Volatile.Read(ref retired) == 0 && ReadRows(x, y, width, height, dst);
+        }
+
+        private bool ReadRows(int x, int y, int width, int height, Span<byte> dst)
         {
             if (x < 0 || y < 0 || width < 1 || height < 1 || x > Stride / 4 - width ||
                 y > Height - height || dst.Length != 4 * width * height) return false;
