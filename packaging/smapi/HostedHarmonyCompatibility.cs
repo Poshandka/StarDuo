@@ -92,6 +92,14 @@ internal static class HostedHarmonyCompatibility
             Include(standard + "FurniturePatch", "DrawPrefix", "DrawInMenuPrefix");
             Include(standard + "BedFurniturePatch", "DrawPrefix");
         }
+        // HHD interposes on these two patches in Precise Furniture.
+        if (modId == "Espy.PreciseFurniture" && version == "1.1.1"
+            && module.Mvid == new Guid("cf709aad-fd00-4fee-92e9-1e7e73ae923c"))
+        {
+            const string ns = "PreciseFurniture.Framework.Patches.StandardObjects.";
+            Include(ns + "FishTankFurniturePatch", "GetTankBoundsPostfix");
+            Include(ns + "FurniturePatch", "GetSeatPositionsPrefix");
+        }
         if (modId == "tlitookilakin.HappyHomeDesigner" && version == "2.7.1"
             && module.Mvid == new Guid("9708b56a-29d0-4229-a38a-dee5fd2d66fc"))
             Include("HappyHomeDesigner.Patches.AltTex", "ObjectDraw");

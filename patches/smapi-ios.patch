@@ -80,7 +80,7 @@ diff --git a/src/SMAPI/Framework/ContentManagers/GameContentManager.cs b/src/SMA
          foreach (AssetEditOperation editor in editors)
          {
              IModMetadata mod = editor.Mod;
-@@ -238,6 +240,33 @@ internal class GameContentManager : BaseContentManager
+@@ -238,6 +240,37 @@ internal class GameContentManager : BaseContentManager
              try
              {
 +                var rsvAudio = OperatingSystem.IsIOS() && mod.Manifest.UniqueID == "Pathoschild.ContentPatcher"
@@ -102,6 +102,10 @@ diff --git a/src/SMAPI/Framework/ContentManagers/GameContentManager.cs b/src/SMA
 +                }
 +                if (mobile && editor.OnBehalfOf is { } packOwner && mod.Manifest.UniqueID == "Pathoschild.ContentPatcher")
 +                    pending.Edited(packOwner);
++                if (mobile && mod.Manifest.UniqueID == "Pathoschild.ContentPatcher" && editor.OnBehalfOf is { } soundPack
++                    && soundPack.Manifest.UniqueID == "Juppa.VampireSebby" && soundPack.Manifest.Version.ToString() == "1.0.4"
++                    && info.NameWithoutLocale.IsEquivalentTo("Data/AudioChanges"))
++                    StardewModdingAPI.Framework.ModLoading.HostedPackCompatibility.RepairSounds(soundPack.DirectoryPath, asset.Data!);
 +                if (rsvAudio?.RestoreMissing(asset.Data) is > 0 and var missing)
 +                    this.Monitor.Log($"Ridgeside Village: skipped {missing} missing music files in Assets/Music. Existing cues retained. Check the main mod package.", LogLevel.Warn);
 +                if (OperatingSystem.IsIOS() && asset.Data is IDictionary<string, StardewValley.GameData.Machines.MachineData> machines
@@ -115,7 +119,7 @@ diff --git a/src/SMAPI/Framework/ContentManagers/GameContentManager.cs b/src/SMA
                  this.Monitor.Log($"{mod.DisplayName} edited {info.Name}{this.GetOnBehalfOfLabel(editor.OnBehalfOf)}.");
              }
              catch (Exception ex)
-@@ -268,3 +293,5 @@ internal class GameContentManager : BaseContentManager
+@@ -268,3 +297,5 @@ internal class GameContentManager : BaseContentManager
          // return result
 +        if (mobile)
 +            pending.Finish(info.NameWithoutLocale, asset.Data, this.Monitor);

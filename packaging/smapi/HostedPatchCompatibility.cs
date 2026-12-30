@@ -323,6 +323,9 @@ public static class HostedPatchCompatibility
         if (!OperatingSystem.IsIOS())
             return false;
 
+        if (HostedPackCompatibility.Prepare(modId, modVersion, module))
+            return true;
+
         if (modId == "Esca.TransparencySettings")
             return HostedTreeTransparency.Prepare(modId, modVersion, module);
 

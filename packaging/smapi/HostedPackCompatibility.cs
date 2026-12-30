@@ -1,0 +1,228 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.IO;
+using HarmonyLib;
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+using StardewValley;
+
+namespace StardewModdingAPI.Framework.ModLoading;
+
+// Called only by the iOS loader, before Harmony discovers the Mod's patches.
+// Require both an exact build and the expected shape. Never change Mod files.
+public static class HostedPackCompatibility
+{
+    internal static bool Prepare(string id, string? version, ModuleDefinition m)
+    {
+        switch (id, version)
+        {
+            case ("Spiderbuttons.BETAS", "3.5.2") when m.Mvid == new Guid("957f0c34-2b81-4907-a05c-dd73f076c4fc"):
+                return PrepareMonster(m);
+            case ("Juppa.VampireSebbyCode", "1.0.4") when m.Mvid == new Guid("5673d31a-f00b-419d-9644-d8d2c255e800"):
+                return PrepareDialogue(m);
+            case ("Pathoschild.ContentPatcher", "2.9.1") when m.Mvid == new Guid("d26326d5-5063-4482-a4b9-474ca1d7f1b1"):
+                return PrepareInteriors(m);
+            case ("shekurika.EventLookup", "0.2.9") when m.Mvid == new Guid("8a0ed5db-ffa9-49f9-88ad-375626ec1ff6"):
+                return PrepareEventIndex(m);
+            default:
+                return false;
+        }
+    }
+
+    private static MethodReference Helper(ModuleDefinition m, string name)
+        => m.ImportReference(typeof(HostedPackCompatibility).GetMethod(name)!);
+
+    private static bool PrepareMonster(ModuleDefinition m)
+    {
+        var body = m.GetType("BETAS.Triggers.MonsterKilled")?.Methods
+            .SingleOrDefault(v => v.Name == "Transpiler" && v.HasBody)?.Body;
+        if (body == null) return false;
+        var insert = body.Instructions.SingleOrDefault(i => i.OpCode == OpCodes.Callvirt
+            && i.Operand is MethodReference { Name: "Insert", DeclaringType.FullName: "HarmonyLib.CodeMatcher" } method
+            && method.Parameters.Count == 1 && method.Parameters[0].ParameterType.FullName == "HarmonyLib.CodeInstruction[]");
+        if (insert == null || !body.Instructions.Any(i => i.Operand is MethodReference { Name: "SetOpcodeAndAdvance" }))
+            return false;
+        insert.OpCode = OpCodes.Call;
+        insert.Operand = Helper(m, nameof(AppendDeathTrigger));
+        return true;
+    }
+
+    // Harmony 2.4 rejects Insert at Count. BETAS has already changed the last
+    // return to ldarg.1. Keep its labels, earlier exits and the author's call.
+    public static CodeMatcher AppendDeathTrigger(CodeMatcher matcher, CodeInstruction[] tail)
+    {
+        var code = matcher.Instructions();
+        if (matcher.Pos != code.Count || code.Count == 0 || code[^1].opcode != System.Reflection.Emit.OpCodes.Ldarg_1
+            || tail.Length != 5 || tail[3].operand is not System.Reflection.MethodInfo { Name: "Trigger",
+                DeclaringType.FullName: "BETAS.Triggers.MonsterKilled" } || tail[4].opcode != System.Reflection.Emit.OpCodes.Ret)
+            return matcher.Insert(tail);
+        code.AddRange(tail);
+        return matcher;
+    }
+
+    private static bool PrepareDialogue(ModuleDefinition m)
+    {
+        var t = m.GetType("ModEntry")?.NestedTypes.SingleOrDefault(v => v.Name == "Patch_Dialogue_Constructors");
+        var targets = t?.Methods.SingleOrDefault(v => v.Name == "TargetMethods" && v.IsStatic && v.HasBody);
+        if (targets == null || !targets.Body.Instructions.Any(i => i.Operand is MethodReference { Name: "GetDeclaredConstructors" }))
+            return false;
+        var body = new MethodBody(targets);
+        var il = body.GetILProcessor();
+        il.Emit(OpCodes.Call, Helper(m, nameof(DialogueTargets)));
+        il.Emit(OpCodes.Ret);
+        targets.Body = body;
+        return true;
+    }
+
+    public static IEnumerable<System.Reflection.MethodBase> DialogueTargets()
+    {
+        var site = AccessTools.DeclaredMethod(typeof(Dialogue), "StarDuoDialogueKey",
+            [typeof(NPC), typeof(string), typeof(string)]);
+        if (site == null) throw new MissingMethodException("Rebuild the local game adapter to enable Vampire Sebby dialogue.");
+        return [site];
+    }
+
+    // The four distributed WAVs have uppercase extensions. Use an exact
+    // sibling only, without scanning arbitrary directories or altering cues
+    // owned by other packs.
+    internal static void RepairSounds(string root, object data)
+    {
+        if (data is not IDictionary<string, StardewValley.GameData.AudioCueData> cues
+            || !Path.IsPathFullyQualified(root)) return;
+        foreach (var id in new[] { "blood_drip", "ColorMeBlue", "clothes", "fruitbat" })
+        {
+            if (!cues.TryGetValue(id, out var cue) || cue.Id != id || cue.FilePaths is not [string path]
+                || !string.Equals(Path.Combine(root, "assets", "Sound", id + ".wav"), path, StringComparison.Ordinal)
+                || File.Exists(path)) continue;
+            var actual = Path.ChangeExtension(path, "WAV");
+            if (File.Exists(actual)) cue.FilePaths[0] = actual;
+        }
+    }
+
+    // Only resolve a pair of existing, validated, exclusive loaders. Keep the
+    // other pack's edits, all later map editors and normal conflict reporting.
+    public static int InteriorChoice(IAssetName asset, IContentPack first, IContentPack next, int count)
+    {
+        if (count != 2) return 0;
+        var a = first.Manifest;
+        var b = next.Manifest;
+        static bool Match(IManifest m, string id, string version)
+            => m.UniqueID == id && m.Version.ToString() == version;
+        int Prefer(string wanted, string version, string other, string otherVersion)
+        {
+            if (Match(a, wanted, version) && Match(b, other, otherVersion)) return -1;
+            if (Match(b, wanted, version) && Match(a, other, otherVersion)) return 1;
+            return 0;
+        }
+        if (asset.IsEquivalentTo("Maps/JoshHouse"))
+            return Prefer("IoPT.Alex", "1.0.0", "FlashShifter.StardewValleyExpandedCP", "1.15.11");
+        if (asset.IsEquivalentTo("Maps/Trailer"))
+            return Prefer("IoPT.Pam", "2.0.0", "FlashShifter.StardewValleyExpandedCP", "1.15.11");
+        if (asset.IsEquivalentTo("Maps/FarmHouse"))
+            return Prefer("DustBeauty.SeasonalGardenFarmhouse.v2", "1.6.0", "delloti.CozyFarmHouse", "0.8.0");
+        return 0;
+    }
+
+    private static bool PrepareInteriors(ModuleDefinition m)
+    {
+        var body = m.GetType("ContentPatcher.Framework.PatchManager")?.Methods
+            .SingleOrDefault(v => v.Name == "ApplyPatchesToAsset" && v.HasBody && v.Parameters.Count == 3)?.Body;
+        if (body == null) return false;
+        Instruction? At(int offset) => body.Instructions.SingleOrDefault(i => i.Offset == offset);
+        if (At(0x153) is not { OpCode.Code: Code.Brfalse, Operand: Instruction take } || take.Offset != 0x40c
+            || At(0x158) is not { OpCode.Code: Code.Nop } conflict
+            || At(0x414) is not { OpCode.Code: Code.Ldloc_2 } keep
+            || At(0x10)?.Operand is not MethodReference { Name: "get_NameWithoutLocale" } name
+            || At(0x44a)?.Operand is not FieldReference { Name: "loader" } loader
+            || At(0x44f)?.Operand is not MethodReference { Name: "get_ContentPack" } pack
+            || At(0x40d)?.OpCode != OpCodes.Ldloc_3) return false;
+        var choice = new VariableDefinition(m.TypeSystem.Int32);
+        body.Variables.Add(choice);
+        var il = body.GetILProcessor();
+        void Add(Instruction i) => il.InsertBefore(conflict, i);
+        Add(il.Create(OpCodes.Ldarg_1));
+        Add(il.Create(OpCodes.Callvirt, name));
+        Add(il.Create(OpCodes.Ldloc_0));
+        Add(il.Create(OpCodes.Ldfld, loader));
+        Add(il.Create(OpCodes.Callvirt, pack));
+        Add(il.Create(OpCodes.Ldloc_3));
+        Add(il.Create(OpCodes.Callvirt, pack));
+        Add(il.Create(OpCodes.Ldarg_2));
+        Add(il.Create(OpCodes.Ldlen));
+        Add(il.Create(OpCodes.Conv_I4));
+        Add(il.Create(OpCodes.Call, Helper(m, nameof(InteriorChoice))));
+        Add(il.Create(OpCodes.Stloc, choice));
+        Add(il.Create(OpCodes.Ldloc, choice));
+        Add(il.Create(OpCodes.Ldc_I4_0));
+        Add(il.Create(OpCodes.Blt, keep));
+        Add(il.Create(OpCodes.Ldloc, choice));
+        Add(il.Create(OpCodes.Brtrue, take));
+        return true;
+    }
+    // 0.2.9 eagerly indexes every location on SaveLoaded, DayStarted and
+    // tick six. Preserve the initial build and Caroline handling. Debounce
+    // subsequent rebuilds until an actual reader needs the new data.
+    private static bool PrepareEventIndex(ModuleDefinition m)
+    {
+        var entry = m.GetType("EventTable.ModEntry");
+        var index = m.GetType("EventTable.EventManager");
+        if (entry == null || index == null || index.Fields.Any(f => f.Name == "StarDuoPending")) return false;
+        var populate = index.Methods.SingleOrDefault(v => v.Name == "populate" && v.IsStatic && !v.HasParameters);
+        var reset = index.Methods.SingleOrDefault(v => v.Name == "Reset" && v.IsStatic && v.HasBody);
+        var readers = index.Methods.Where(v => v.HasBody && v.Name is "GetEventsByName" or "GetEventById" or "AvailableEvents").ToArray();
+        if (populate == null || reset == null || readers.Length != 3) return false;
+        var sites = entry.Methods.Where(v => v.HasBody && v.Name is "OnDayStarted" or "OnUpdateTicked")
+            .SelectMany(v => v.Body.Instructions).Where(i => i.OpCode == OpCodes.Call && i.Operand == populate).ToArray();
+        if (sites.Length != 2) return false;
+
+        var pending = new FieldDefinition("StarDuoPending", FieldAttributes.Static | FieldAttributes.Private, m.TypeSystem.Boolean);
+        index.Fields.Add(pending);
+        var invalidate = new MethodDefinition("StarDuoInvalidate", MethodAttributes.Static | MethodAttributes.Assembly, m.TypeSystem.Void);
+        index.Methods.Add(invalidate);
+        var mark = invalidate.Body.GetILProcessor();
+        mark.Emit(OpCodes.Ldc_I4_1);
+        mark.Emit(OpCodes.Stsfld, pending);
+        mark.Emit(OpCodes.Ret);
+        foreach (var site in sites) site.Operand = invalidate;
+
+        // Reset runs at the start of populate and on return to title. Clear
+        // before reading to avoid recursive rebuilding in event callbacks.
+        var clear = reset.Body.GetILProcessor();
+        var start = reset.Body.Instructions[0];
+        clear.InsertBefore(start, clear.Create(OpCodes.Ldc_I4_0));
+        clear.InsertBefore(start, clear.Create(OpCodes.Stsfld, pending));
+        foreach (var read in readers)
+        {
+            var il = read.Body.GetILProcessor();
+            var first = read.Body.Instructions[0];
+            il.InsertBefore(first, il.Create(OpCodes.Ldsfld, pending));
+            il.InsertBefore(first, il.Create(OpCodes.Brfalse, first));
+            il.InsertBefore(first, il.Create(OpCodes.Call, populate));
+        }
+
+        // 0.2.9 traces every requested asset, even those it never handles.
+        // Bypass only its diagnostic string for unrelated names.
+        var handler = entry.Methods.Single(v => v.Name == "OnAssetRequested");
+        var trace = handler.Body.Instructions.SingleOrDefault(i => i.Offset == 0x30
+            && i.Operand is MethodReference { Name: "Log", DeclaringType.Name: "IMonitor" });
+        if (trace?.Next is { OpCode.Code: Code.Ldarg_2 })
+        {
+            var il = handler.Body.GetILProcessor();
+            var first = handler.Body.Instructions[0];
+            foreach (var name in new[] { "ButtonsPath", "StatusCoverPath", "BlocklistPath" })
+            {
+                var field = entry.Fields.Single(v => v.Name == name);
+                il.InsertBefore(first, il.Create(OpCodes.Ldarg_2));
+                il.InsertBefore(first, il.Create(OpCodes.Ldsfld, field));
+                il.InsertBefore(first, il.Create(OpCodes.Call, Helper(m, nameof(IsOwnAsset))));
+                il.InsertBefore(first, il.Create(OpCodes.Brtrue, first));
+            }
+            il.InsertBefore(first, il.Create(OpCodes.Ret));
+        }
+        return true;
+    }
+
+    public static bool IsOwnAsset(StardewModdingAPI.Events.AssetRequestedEventArgs e, string name)
+        => e.NameWithoutLocale.IsEquivalentTo(name);
+}
