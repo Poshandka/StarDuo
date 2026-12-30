@@ -46,6 +46,71 @@ internal static class Program
             }
         }
     }
+    static void CheckShortCarry()
+    {
+        var step=TimeSpan.FromTicks(166667);
+        long heavy=System.Diagnostics.Stopwatch.Frequency/50;
+        var drain=new HostedWarpCatchUp();
+        HostedFrameMetrics.SetScene(new object(),"outdoor-world");
+        HostedFramePacing.AllowWorldSlices=true;
+        HostedFrameMetrics.Thermal=0;
+        drain.Reset();
+        void Frame(int hz=30, double draw=.027, int steps=2) =>
+            HostedFrameMetrics.End(hz,hz,"load",true,.033,steps,.006*steps,draw,0,0,0,10);
+        TimeSpan remaining=step*4;
+        Frame(60);
+        Check(!drain.Begin(ref remaining,true,step),"do not change full rate");
+        Frame(30,.016);
+        Check(!drain.Begin(ref remaining,true,step),"fast draw");
+        Frame();
+        HostedFrameMetrics.Thermal=2;
+        Check(!drain.Begin(ref remaining,true,step),"serious protection");
+        HostedFrameMetrics.Thermal=0;
+        Check(!drain.Begin(ref remaining,false,step),"no variable step");
+        Check(drain.Begin(ref remaining,true,step),"heavy four-step callback");
+        remaining-=step*3;
+        Check(!drain.Yield(ref remaining,step,3,heavy/2),"fast update should finish");
+        HostedFramePacing.AllowWorldSlices=false;
+        Check(!drain.Yield(ref remaining,step,3,heavy),"interrupted by menu");
+        HostedFramePacing.AllowWorldSlices=true;
+        for(int next=0; next<=7; next++)
+        {
+            var fraction=TimeSpan.FromTicks(8123);
+            remaining=step*4+fraction;
+            Check(drain.Begin(ref remaining,true,step),"eligible");
+            remaining-=step*2;
+            Check(!drain.Yield(ref remaining,step,2,heavy),"cannot hold two steps");
+            remaining-=step;
+            Check(drain.Yield(ref remaining,step,3,heavy) && remaining==fraction,"whole tick only");
+            remaining+=step*next;
+            HostedFramePacing.AllowWorldSlices=next!=1;
+            bool split=drain.Begin(ref remaining,true,step);
+            Check(split==(next==7) && remaining==step*(next+1)+fraction,"repay immediately including menu or new stall");
+            HostedFramePacing.AllowWorldSlices=true;
+        }
+        drain.Reset();
+        long elapsed=0,stepsDone=0;
+        remaining=TimeSpan.Zero;
+        for(int i=0;i<=10000;i++)
+        {
+            var incoming=i==10000 ? 0 : (i%3==1 ? 2 : 4)*step.Ticks+i%41;
+            remaining+=TimeSpan.FromTicks(incoming);
+            elapsed+=incoming;
+            bool split=drain.Begin(ref remaining,true,step);
+            int count=0;
+            while(remaining>=step)
+            {
+                remaining-=step; stepsDone++; count++;
+                if(split && drain.Yield(ref remaining,step,count,heavy))break;
+            }
+            long debt=elapsed-stepsDone*step.Ticks-remaining.Ticks;
+            Check(debt==0 || debt==step.Ticks,"debt outside one tick");
+        }
+        Check(stepsDone*step.Ticks+remaining.Ticks==elapsed,"short cadence changed elapsed time");
+        Frame(60);
+        HostedFramePacing.AllowWorldSlices=false;
+    }
+
     static void Main(string[] args)
     {
         if (args.Length != 1) throw new ArgumentException("Choose a frame budget check (e.g. stable, tablet, world or recovery).");
@@ -608,6 +673,7 @@ internal static class Program
             case "world-exit":
             case "world-pressure":
             {
+                if(args[0]=="world-burst")CheckShortCarry();
                 var drain = new HostedWarpCatchUp();
                 var step = TimeSpan.FromTicks(166667);
                 HostedFrameMetrics.SetScene(new object(),"outdoor-world");

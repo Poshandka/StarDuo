@@ -12,16 +12,18 @@ namespace Microsoft.Xna.Framework
             Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_WARP_UPDATES") == "1";
         private static readonly bool OriginalWorldUpdates =
             Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_WORLD_UPDATES") == "1";
+        private static readonly bool OriginalShortUpdates =
+            Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_SHORT_UPDATES") == "1";
         private static readonly long Budget = System.Diagnostics.Stopwatch.Frequency * 24 / 1000;
         private int location, slices, drainLimit;
         private long deferred;
-        private bool worldBurst;
+        private bool worldBurst, shortBurst;
 
         internal void Reset()
         {
             location = HostedFrameMetrics.LocationEpoch;
             deferred = slices = drainLimit = 0;
-            worldBurst = false;
+            worldBurst = shortBurst = false;
         }
 
         internal bool Begin(ref TimeSpan accumulated, bool fixedStep, TimeSpan target)
@@ -29,12 +31,36 @@ namespace Microsoft.Xna.Framework
             int next = HostedFrameMetrics.LocationEpoch;
             bool changed = location != next;
             location = next;
+            // A 4/2 sequence at 30 Hz can deliver as 3/3. The held step must
+            // be paid on the very next tick, even if another short miss follows.
+            // A new long interruption still goes through normal burst recovery.
+            if (shortBurst)
+            {
+                shortBurst = false;
+                if (deferred != 0)
+                {
+                    accumulated += TimeSpan.FromTicks(deferred);
+                    deferred = 0;
+                    if (accumulated.Ticks < 8 * target.Ticks) return false;
+                }
+            }
             if (!changed && deferred == 0)
             {
-                // Leave ordinary 1/2/3-step display cadence and short stalls alone.
-                // A previous menu, event or multiplayer frame must not arm this.
-                if (accumulated.Ticks < 8 * target.Ticks || OriginalWorldUpdates ||
+                if (accumulated.Ticks < 4 * target.Ticks || OriginalWorldUpdates ||
                     !HostedFramePacing.AllowWorldSlices) return false;
+                if (accumulated.Ticks < 8 * target.Ticks)
+                {
+                    if (accumulated.Ticks >= 5 * target.Ticks || Disabled || OriginalShortUpdates ||
+                        !fixedStep || Math.Abs(target.Ticks - TimeSpan.TicksPerSecond / 60) > 1 ||
+                        HostedFrameMetrics.RequestedHz != 30 || HostedFrameMetrics.NextHz != 30 ||
+                        !HostedFrameMetrics.Drew || HostedFrameMetrics.Thermal >= 2 ||
+                        HostedFrameMetrics.Updates < 1 || HostedFrameMetrics.Updates > 3 ||
+                        HostedFrameMetrics.DrawMs >= 1000d/30 ||
+                        HostedFrameMetrics.DrawMs + 2 * HostedFrameMetrics.UpdateMs / HostedFrameMetrics.Updates <= 1000d/30)
+                        return false;
+                    worldBurst = shortBurst = true;
+                    return true;
+                }
             }
             long prior = deferred;
             deferred = 0;
@@ -64,7 +90,17 @@ namespace Microsoft.Xna.Framework
             // The game can start a minigame or conversation during a slice.
             // Leave the remaining time in the fixed-step loop in that case.
             if (remaining < target || (worldBurst && !HostedFramePacing.AllowWorldSlices)) return false;
-            if (drainLimit != 0 ? completed < drainLimit : completed < 5 && busyTicks < Budget)
+            if (shortBurst)
+            {
+                // Three measured steps plus the projected fourth and last draw
+                // must threaten a 50 ms frame. Never defer multiple steps here.
+                if (completed != 3 || remaining.Ticks >= target.Ticks * 2 ||
+                    location != HostedFrameMetrics.LocationEpoch ||
+                    HostedFrameMetrics.DrawMs + busyTicks * (4000d / (3d * System.Diagnostics.Stopwatch.Frequency)) < 50)
+                    return false;
+                HostedTimeline.Add(HostedTimeline.Kind.UpdateCarry, completed, 1, HostedFrameMetrics.Sequence + 1);
+            }
+            else if (drainLimit != 0 ? completed < drainLimit : completed < 5 && busyTicks < Budget)
                 return false;
             deferred = remaining.Ticks / target.Ticks * target.Ticks;
             remaining -= TimeSpan.FromTicks(deferred);
