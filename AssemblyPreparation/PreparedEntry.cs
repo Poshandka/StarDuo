@@ -23,7 +23,8 @@ internal static class PreparedEntry
         try
         {
             source.Position = 0;
-            if (Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(source)) == expected)
+            using var sha = System.Security.Cryptography.SHA256.Create();
+            if (Convert.ToHexString(sha.ComputeHash(source)) == expected)
                 verified.Add(module, new object());
         }
         finally { source.Position = position; }
