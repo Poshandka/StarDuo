@@ -372,8 +372,8 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
 +    // following UpdateTicked callback. Loading a save suppresses these events.
 +    public bool CanStartHostCheckpoint() => Context.IsGameLaunched && SCore.TicksElapsed >= 5;
 +
-+    private IEnumerator<int>? HostedCheckpointLoader;
-+    private bool HostedCheckpointParsed;
++    private IEnumerator<int>? HostedSaveLoader;
++    private bool HostedSaveParsed;
 +
 +    private void NotifyHostMod(string id, string state, string reason = "", string details = "")
 +    {
@@ -428,7 +428,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
  
              // validate manifests
              resolver.ValidateManifests(mods, Constants.ApiVersion, Constants.GameVersion, toolkit.GetUpdateUrl, getFileLookup: this.GetFileLookup);
-@@ -715,11 +810,15 @@
+@@ -715,11 +810,20 @@
              *********/
              // Run async tasks synchronously to avoid issues due to mod events triggering
              // concurrently with game code.
@@ -440,42 +440,48 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
 +            if (Game1.currentLoader is { } loader)
 +            {
 +                bool hostedCheckpoint = this.HostCheckpointLoading?.Invoke() == true;
-+                bool continuing = hostedCheckpoint && ReferenceEquals(this.HostedCheckpointLoader, loader);
-+                bool saveParsed = continuing && this.HostedCheckpointParsed;
++                // Keep the loader and its stage events on the game thread. On a solo
++                // iOS save load, allow UIKit to run between expensive MoveNext calls.
++                bool continuing = ReferenceEquals(this.HostedSaveLoader, loader);
++                bool slice = hostedCheckpoint || (this.HostOwnsLifetime && OperatingSystem.IsIOS()
++                    && Game1.multiplayerMode == Game1.singlePlayer && !Context.IsSplitScreen
++                    && Environment.GetEnvironmentVariable("STARDUO_UNSLICED_LOAD") != "1");
++                bool saveParsed = continuing && this.HostedSaveParsed;
 +                if (!continuing)
 +                    this.Monitor.Log("Game loader synchronizing...", Monitor.ContextLogLevel);
 +
-+                long batchStart = hostedCheckpoint ? Stopwatch.GetTimestamp() : 0;
++                long batchStart = slice ? Stopwatch.GetTimestamp() : 0;
                  while (true)
                  {
                      Game1.game1.UpdateTitleScreenDuringLoadingMode();
-@@ -749,7 +848,24 @@
+@@ -749,7 +853,25 @@
                      }
  
                      if (step is null)
 -                        break; // done
 +                    {
-+                        this.HostedCheckpointLoader = null;
++                        this.HostedSaveLoader = null;
 +                        break;
 +                    }
 +
-+                    if (hostedCheckpoint && Game1.gameMode == Game1.loadingMode
++                    if (slice && ReferenceEquals(loader, Game1.currentLoader) && Game1.gameMode == Game1.loadingMode
 +                        && Stopwatch.GetTimestamp() - batchStart >= Stopwatch.Frequency * 8 / 1000)
 +                    {
 +                        if (!continuing)
-+                            this.Monitor.Log("The mobile checkpoint loader yields between stages.", Monitor.ContextLogLevel);
-+                        this.HostedCheckpointLoader = loader;
-+                        this.HostedCheckpointParsed = saveParsed;
-+                        // Preserve the ordered, synchronous tasks and their load events. The
-+                        // native page covers the game until it can draw a complete frame.
-+                        this.Game.SuppressDraw();
++                            this.Monitor.Log("The mobile save loader yields between stages.", Monitor.ContextLogLevel);
++                        this.HostedSaveLoader = loader;
++                        this.HostedSaveParsed = saveParsed;
++                        // Regular loads can draw the game's own loading screen.
++                        // Checkpoints stay behind the native page until fully restored.
++                        if (hostedCheckpoint)
++                            this.Game.SuppressDraw();
 +                        this.Game.ResetElapsedTime();
 +                        return;
 +                    }
                  }
  
                  this.Monitor.Log("Game loader done.", Monitor.ContextLogLevel);
-@@ -836,10 +952,12 @@
+@@ -836,10 +958,12 @@
                  ** Save created/loaded events
                  *********/
 +                using var refresh = instance.IsBetweenCreateEvents
@@ -489,7 +495,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
 -                    events.SaveCreated.RaiseEmpty();
 +                    events.SaveCreated.RaiseForFarm(refresh == null ? null : this.HostStartupScope);
                  }
-@@ -850,6 +968,9 @@
+@@ -850,6 +974,9 @@
                      instance.IsBetweenSaveEvents = false;
                      this.Monitor.Log($"Context: after save, starting {Game1.currentSeason} {Game1.dayOfMonth} Y{Game1.year}.", Monitor.ContextLogLevel);
                      events.Saved.RaiseEmpty();
@@ -499,7 +505,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
                      events.DayStarted.RaiseEmpty();
                  }
 
-@@ -883,6 +1002,12 @@
+@@ -883,6 +1008,12 @@
 
                      // raise events
 +                    // AfterLoadTimer may defer readiness beyond SaveCreated. A new
@@ -514,7 +520,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
 +                    events.SaveLoaded.RaiseForFarm(farmScope);
 +                    events.DayStarted.RaiseForFarm(farmScope);
                  }
-@@ -1117,7 +1237,20 @@
+@@ -1117,7 +1243,20 @@
                      Context.IsGameLaunched = true;
 
                      if (events.GameLaunched.HasListeners)
@@ -536,7 +542,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
                  }
 
                  // preloaded
-@@ -1769,7 +1902,10 @@
+@@ -1769,7 +1908,10 @@
                              this.Monitor.Newline();
                              this.Monitor.Log($"You can update {updates.Count} mod{(updates.Count != 1 ? "s" : "")}:", LogLevel.Alert);
                              foreach ((IModMetadata mod, ISemanticVersion newVersion, string newUrl) in updates)
@@ -547,7 +553,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
                          }
                          else
                              this.Monitor.Log("   All mods up to date.");
-@@ -1963,11 +2099,16 @@
+@@ -1963,11 +2105,16 @@
              // load mods
              foreach (IModMetadata mod in mods)
              {
@@ -565,7 +571,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
              }
          }
 
-@@ -1998,10 +2139,14 @@
+@@ -1998,10 +2145,14 @@
                  // call entry method
                  try
                  {
@@ -580,7 +586,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
                      metadata.LogAsMod($"Mod crashed on entry and might not work correctly. Technical details:\n{ex.GetLogSummary()}", LogLevel.Error);
                  }
  
-@@ -2021,6 +2166,7 @@
+@@ -2021,6 +2172,7 @@
                  }
                  catch (Exception ex)
                  {
@@ -588,7 +594,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
                      this.Monitor.Log($"Failed loading mod-provided API for {metadata.DisplayName}. Integrations with other mods may not work. Error: {ex.GetLogSummary()}", LogLevel.Error);
                  }
  
-@@ -2033,6 +2179,7 @@
+@@ -2033,6 +2185,7 @@
  
          // unlock mod integrations
          this.ModRegistry.AreAllModsInitialized = true;
