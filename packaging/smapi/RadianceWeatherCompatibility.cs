@@ -16,6 +16,7 @@ internal static class RadianceWeatherCompatibility
             || !RadiancePerformanceCompatibility.Verified(module))
             return false;
 
+        LightingKernelCompatibility.BindTileReads(module, typeof(xTile.ObjectModel.Component), dynamicShader: false);
         var weather = module.GetType("SDVRadiance.PrecipitationSystem");
         var screen = weather.NestedTypes.Single(type => type.Name == "ScreenPrecipitation");
         var draw = weather.Methods.Single(method => method.Name == "DrawSkyGroup");

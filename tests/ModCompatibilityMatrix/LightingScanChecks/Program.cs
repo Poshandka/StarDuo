@@ -12,7 +12,8 @@ using StarDuo.Compatibility;
 
 // Pass the local Steam assembly directory and DynamicShader.dll. No game or
 // Mod binaries belong in this project. Run the real Scan twice in memory.
-if ((args.Length != 2 && args.Length < 5) || !Directory.Exists(args[0]) || !File.Exists(args[1]))
+bool tileReads = args.Length == 4;
+if ((!tileReads && args.Length != 2 && args.Length < 5) || !Directory.Exists(args[0]) || !File.Exists(args[1]))
     throw new ArgumentException("Expected Steam assemblies folder and DynamicShader.dll [original and prepared TMXTile.dll, map paths]");
 using (var file = File.OpenRead(args[1]))
     if (!LightingModules.MatchesImage("Nook.DynamicShader", file))
@@ -34,11 +35,22 @@ Assembly Load(string path, bool patched = false)
     if (patched)
     {
         mod.Assembly.Name.Name += "InMemoryTest";
-        LightingKernelCompatibility.Apply(mod, typeof(Kernel));
-        if (!mod.GetType("DynamicShader.Core.Rendering.CharacterNormalBuilder").Methods.Single(m => m.Name == "Gaussian")
-            .Body.Instructions.Any(i => i.Operand is MethodReference { Name: nameof(Kernel.FilterCharacter) }))
-            throw new InvalidDataException("Character lighting hook did not bind");
-        LightingMapReuse.BindScan(mod, mod.GetType("DynamicShader.Core.Rendering.Perspective.PerspectiveTileHeights"));
+        if (tileReads)
+        {
+            bool ds = path == args[1];
+            var component = Assembly.Load("xTile").GetType("xTile.ObjectModel.Component", throwOnError: true)!;
+            if (LightingKernelCompatibility.BindTileReads(mod, component, ds) != (ds ? 2 : 3)
+                || LightingKernelCompatibility.BindTileReads(mod, component, ds) != 0)
+                throw new Exception("Unexpected shader tile bindings");
+        }
+        else
+        {
+            LightingKernelCompatibility.Apply(mod, typeof(Kernel));
+            if (!mod.GetType("DynamicShader.Core.Rendering.CharacterNormalBuilder").Methods.Single(m => m.Name == "Gaussian")
+                .Body.Instructions.Any(i => i.Operand is MethodReference { Name: nameof(Kernel.FilterCharacter) }))
+                throw new InvalidDataException("Character lighting hook did not bind");
+            LightingMapReuse.BindScan(mod, mod.GetType("DynamicShader.Core.Rendering.Perspective.PerspectiveTileHeights"));
+        }
     }
     using var stream = new MemoryStream();
     mod.Write(stream); stream.Position = 0;
@@ -47,12 +59,21 @@ Assembly Load(string path, bool patched = false)
 context.Resolving += (alc, name) =>
 {
     if (name.Name is not ("MonoGame.Framework" or "xTile" or "Stardew Valley" or "StardewValley.GameData")) return null;
+    if (tileReads && name.Name == "xTile") return Load(args[3]);
     return Load(Path.Combine(args[0], name.Name + ".dll"));
 };
 AppContext.SetData("StarDuo.FillLightingLayer", (Action<object, int, int, int, object, object, int[], int[]>)LightingMapScan.Populate);
 var visits = new int[5]; AppContext.SetData("StarDuo.LightingVisits", visits);
 var pair = new[] { Load(args[1]), Load(args[1], true) };
 Console.WriteLine(pair[0].ManifestModule.ModuleVersionId);
+if (tileReads)
+{
+    using var file = File.OpenRead(args[2]);
+    if (!LightingModules.MatchesImage("phuicmt.SDVRadiance", file))
+        throw new InvalidDataException("Unsupported SDV-Radiance build");
+    TileReads.Compare(pair, [Load(args[2]), Load(args[2], true)]);
+    return;
+}
 Run(pair, visits);
 CompareCorners(pair);
 CompareCharacters(pair);

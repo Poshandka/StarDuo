@@ -11,6 +11,64 @@ internal static class LightingKernelCompatibility
 {
     private const string Rendering = "DynamicShader.Core.Rendering.";
 
+    // Never use PlainProperties for water. A tile with zero rotation/flip can
+    // still have a Water property. Only an unopened bag guarantees no custom keys.
+    // Check it live, without a map cache or a dependency on tile identity.
+    internal static int BindTileReads(ModuleDefinition module, Type component, bool dynamicShader)
+    {
+        const string probe = "__StarDuo_Unopened";
+        if (Environment.GetEnvironmentVariable("STARDUO_EAGER_TILE_READS") == "1"
+            || component.FullName != "xTile.ObjectModel.Component"
+            || component.GetMethod(probe, Type.EmptyTypes) is not { IsStatic: false } check
+            || check.ReturnType != typeof(bool))
+            return 0;
+
+        int count = 0;
+        void Bind(string type, string method, string? next = null)
+        {
+            var m = module.GetType(type)?.Methods.FirstOrDefault(candidate => candidate.Name == method && candidate.IsStatic
+                && candidate.HasBody && candidate.Parameters.Count == 1 && candidate.Parameters[0].ParameterType.FullName == "xTile.Tiles.Tile"
+                && candidate.ReturnType.MetadataType is MetadataType.Boolean or MetadataType.Byte);
+            if (m == null || m.Body.ExceptionHandlers.Any(h => h.TryStart == m.Body.Instructions[0] || next != null)) return;
+            var body = m.Body.Instructions;
+            var original = body[0];
+            var bag = body.FirstOrDefault(i => i.Operand is MethodReference { Name: "get_Properties" })?.Operand as MethodReference;
+            if (bag?.DeclaringType.FullName != component.FullName ||
+                body.Any(i => i.Operand is MethodReference { Name: probe })) return;
+            // Keep the real tile-index tests and every animation frame on the water path.
+            var indexRead = next == null ? null : body.FirstOrDefault(i => i.Operand is MethodReference c && c.Name == next)?.Previous;
+            if (next != null && indexRead?.OpCode != OpCodes.Ldarg_0) return;
+            var unopened = new MethodReference(probe, module.TypeSystem.Boolean, bag.DeclaringType) { HasThis = true };
+            var il = m.Body.GetILProcessor();
+            void Prepend(Instruction i) => il.InsertBefore(original, i);
+            Prepend(il.Create(OpCodes.Ldarg_0));
+            Prepend(il.Create(OpCodes.Brfalse, original));
+            Prepend(il.Create(OpCodes.Ldarg_0));
+            Prepend(il.Create(OpCodes.Call, unopened));
+            if (indexRead != null)
+                Prepend(il.Create(OpCodes.Brtrue, indexRead));
+            else
+            {
+                Prepend(il.Create(OpCodes.Brfalse, original));
+                Prepend(il.Create(OpCodes.Ldc_I4_0));
+                Prepend(il.Create(OpCodes.Ret));
+            }
+            count++;
+        }
+        if (dynamicShader)
+        {
+            Bind(Rendering + "Scene.MapSemantics.MapObjectTopologyBuilder", "IsHorizontallyFlipped");
+            Bind(Rendering + "Water.WaterTopologyBuilder", "IsWaterSurfaceOverlay", "HasWaterIndexProperty");
+        }
+        else
+        {
+            Bind("SDVRadiance.MapLayers", "Orientation");
+            Bind("SDVRadiance.MapTileNeighbours", "Turned");
+            Bind("SDVRadiance.MapTileNeighbours", "IsWater", "get_TileIndexProperties");
+        }
+        return count;
+    }
+
     internal static void Apply(ModuleDefinition module, Type? host)
     {
         if (host == null) return;

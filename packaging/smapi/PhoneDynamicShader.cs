@@ -19,6 +19,7 @@ public static class PhoneDynamicShader
             || !RadiancePerformanceCompatibility.Verified(module))
             return false;
 
+        LightingKernelCompatibility.BindTileReads(module, typeof(xTile.ObjectModel.Component), dynamicShader: true);
         var renderer = module.GetType("DynamicShader.Core.Rendering.DepthOfFieldRenderer");
         const string scaleName = "stardewDisplaySampleScale";
         if (renderer.Fields.Any(field => field.Name == scaleName)) return false;
