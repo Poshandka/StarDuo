@@ -6,6 +6,25 @@ internal static class HarmonyOriginalBodies
 {
     internal static void PrepareTranspiledLoops(ModuleDefinition module)
     {
+        // MethodCopier(config) only builds a reader when it actually copies IL.
+        // The forwarding path returns earlier. Carry that distinction on this
+        // definition, including during recursive or concurrent patch generation.
+        var definition = module.GetType("MonoMod.Utils.DynamicMethodDefinition");
+        var copied = new FieldDefinition("__StarDuo_CopiedBody", FieldAttributes.Assembly, module.TypeSystem.Boolean);
+        definition.Fields.Add(copied);
+        var patch = module.GetType("HarmonyLib.MethodCreatorConfig").Fields
+            .Single(f => f.Name == "patch" && f.FieldType.FullName == definition.FullName);
+        var copier = module.GetType("HarmonyLib.MethodCopier");
+        var ctor = copier.Methods.Single(m => m.IsConstructor && m.Parameters.Count == 1 &&
+            m.Parameters[0].ParameterType.FullName == patch.DeclaringType.FullName);
+        var afterReader = ctor.Body.Instructions.Single(i => i.OpCode == OpCodes.Stfld &&
+            i.Operand is FieldReference { Name: "reader", DeclaringType.FullName: "HarmonyLib.MethodCopier" }).Next;
+        var ctorIl = ctor.Body.GetILProcessor();
+        ctorIl.InsertBefore(afterReader, ctorIl.Create(OpCodes.Ldarg_1));
+        ctorIl.InsertBefore(afterReader, ctorIl.Create(OpCodes.Ldfld, patch));
+        ctorIl.InsertBefore(afterReader, ctorIl.Create(OpCodes.Ldc_I4_1));
+        ctorIl.InsertBefore(afterReader, ctorIl.Create(OpCodes.Stfld, copied));
+
         var make = module.GetType("MonoMod.Utils.DMDEmitDynamicMethodGenerator")
             .Methods.Single(m => m.Name == "GenerateCore");
         var emit = make.Body.Instructions.Single(i => i.OpCode == OpCodes.Call &&
@@ -16,6 +35,9 @@ internal static class HarmonyOriginalBodies
             emit.Previous.Previous.Previous.OpCode != OpCodes.Ldarg_1)
             throw new InvalidOperationException("Unexpected Harmony DynamicMethod emitter.");
         var first = emit.Previous.Previous.Previous;
+        il.InsertBefore(first, il.Create(OpCodes.Ldarg_1));
+        il.InsertBefore(first, il.Create(OpCodes.Ldfld, copied));
+        il.InsertBefore(first, il.Create(OpCodes.Brfalse, first));
         il.InsertBefore(first, il.Create(OpCodes.Ldloc, dm));
         il.InsertBefore(first, il.Create(OpCodes.Ldloc, ilVar));
         il.InsertBefore(first, il.Create(OpCodes.Ldarg_1));

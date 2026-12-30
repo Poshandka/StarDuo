@@ -79,10 +79,6 @@ internal static class ModApiChecks
         map.Mvid = new Guid("afcb94a4-2ba0-4b40-ad69-6b74d67cdc85");
         Verify(map, "mushymato.MMAP", "1.15.2", target);
 
-        // Harmony can supply a Cecil MethodDefinition or MethodReference.
-        // Reflection on the hidden DeclaringType property is ambiguous for the former.
-        var detect = typeof(StarDuo.ModRuntime.TranspiledLoops).GetMethod("HasFurnitureLookup",
-            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
         var optimizer = new TypeDefinition("MiscMapActionsProperties.Framework.Wheels", "Optimization",
             TypeAttributes.Public, map.TypeSystem.Object);
         map.Types.Add(optimizer);
@@ -113,27 +109,6 @@ internal static class ModApiChecks
         opt.Name = "Enable_doesTileHaveProperty_Optimization";
         check(Use() && site.OpCode == OpCodes.Nop && site.Operand == null && site.Previous.Operand == end
             && !Use(), "skip just optional tile lookup once, preserve other code");
-
-        var lookup = new MethodDefinition("CheckFurnitureTileProperties", MethodAttributes.Static, map.TypeSystem.String);
-        optimizer.Methods.Add(lookup);
-        lookup.Parameters.Add(new ParameterDefinition(target.Parameters[0].ParameterType));
-        foreach (var type in new[] { map.TypeSystem.Int32, map.TypeSystem.Int32, map.TypeSystem.String, map.TypeSystem.String })
-            lookup.Parameters.Add(new ParameterDefinition(type));
-        var call = Instruction.Create(OpCodes.Call, lookup);
-        var sample = new MethodDefinition("TileProperty", MethodAttributes.Static, map.TypeSystem.Void);
-        sample.Body.Instructions.Add(call);
-        bool Matched() => (bool)detect.Invoke(null, new object[] { sample.Body })!;
-        check(Matched(), "recognize MMAP furniture lookup definition");
-        var reference = new MethodReference(lookup.Name, lookup.ReturnType, optimizer);
-        foreach (var arg in lookup.Parameters)
-            reference.Parameters.Add(new ParameterDefinition(arg.ParameterType));
-        call.Operand = reference;
-        check(Matched(), "recognize MMAP furniture lookup reference");
-        reference.DeclaringType = owner;
-        check(!Matched(), "skip unrelated furniture lookup");
-        reference.DeclaringType = optimizer;
-        reference.Parameters.RemoveAt(1);
-        check(!Matched(), "skip furniture lookup with different signature");
 
         void Verify(ModuleDefinition original, string id, string version, MethodDefinition expected)
         {

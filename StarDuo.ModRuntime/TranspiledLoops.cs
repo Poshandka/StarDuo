@@ -11,63 +11,29 @@ public static class TranspiledLoops
     {
         if (!OperatingSystem.IsIOS())
             return;
-        string name = method.Name;
-        bool bundles = PatchOf(name, "StardewValley.Locations.CommunityCenter.shouldNoteAppearInArea_Patch");
-        bool tileProperty = PatchOf(name, "StardewValley.GameLocation.doesTileHaveProperty_Patch");
-        // Furniture Framework and Happy Home Designer both transpile
-        // GameLocation.checkAction. On iOS the generated third hook can
-        // crash Mono's optimizer before SMAPI reaches the title.
-        bool tileAction = PatchOf(name, "StardewValley.GameLocation.checkAction_Patch");
-        bool grab = PatchOf(name, "StardewValley.Utility.canGrabSomethingFromHere_Patch");
-        bool gift = PatchOf(name, "StardewValley.NPC.tryToReceiveActiveObject_Patch");
-        if (!gift && !bundles && !tileProperty && !tileAction && !grab && !PatchOf(name, "StardewValley.FarmAnimal.behaviors_Patch")
-            && !PatchOf(name, "StardewValley.NPC.checkForNewCurrentDialogue_Patch")
-            && !PatchOf(name, "StardewValley.GameLocation.isCollidingPosition_Patch"))
-            return;
-
-        // Harmony embeds its own Cecil. Don't take a dependency on SMAPI's
-        // different Cecil assembly or keep any generated methods alive.
-        var body = Get(Get(definition, "Definition"), "Body");
-        var handlers = (IList)Get(body, "ExceptionHandlers");
-        // BETAS 3.5.2 clones the friendship before checking whether the
-        // NPC can accept gifts. Mono can stall compiling the resulting
-        // method. Retain both relationship triggers and the original test.
-        if (gift && !HasCall(body, "FriendlyCloner",
-            "StardewValley.Friendship BETAS.Triggers.RelationshipChanged::FriendlyCloner(StardewValley.Friendship)"))
-            return;
-        if (handlers.Count == 0 && !tileAction && !grab && !gift)
-            return; // a plain prefix/postfix only forwards to the AOT original
-        // MMAP's optional furniture lookup introduces an early return before
-        // the map fallback. Keep the transpiler and all other Mod hooks intact.
-        if (tileProperty && !HasFurnitureLookup(body))
-            return;
-        if (grab && !HasCall(body, "HasHeldObject",
-            "System.Boolean FurnitureFramework.Data.FType.FType::HasHeldObject(StardewValley.Objects.Furniture)"))
-            return;
-        if (bundles)
+        // Only the copied-body path reaches here. The bundles fix repairs a
+        // distinct Cecil emission issue and must run before the body is emitted.
+        if (PatchOf(method.Name, "StardewValley.Locations.CommunityCenter.shouldNoteAppearInArea_Patch"))
         {
-            NormalizeEnumerator(body, handlers);
-            return;
+            var body = Get(Get(definition, "Definition"), "Body");
+            NormalizeEnumerator(body, (IList)Get(body, "ExceptionHandlers"));
         }
 
-        // On Mono 10.0.15 the SSA pass crashes or spins compiling these
-        // transpiled loops. An explicit throw within a catchable region selects
-        // Mono's non-SSA path for this method only (transform.c, CEE_THROW).
-        // A non-null instance is required by these instance methods.
-        // Close the guard BEFORE the original body: no game/mod exceptions
-        // are intercepted, and the process keeps its normal optimizer settings.
+        EmitGuard(generator);
+    }
+
+    private static void EmitGuard(ILGenerator generator)
+    {
+        // Mono 10's SSA optimizer can fault before CreateDelegate returns
+        // (e.g. Custom Bush's Object.placementAction). CEE_THROW in a try
+        // with a catch selects the non-SSA transform for this method only.
+        // ldnull is always false and unlike ldc.i4 is not constant-folded
+        // by Mono's initial branch decoder. Never read an argument or wrap
+        // the actual patch body, even for zero-argument and static methods.
         var ok = generator.DefineLabel();
         generator.BeginExceptionBlock();
-        generator.Emit(OpCodes.Ldarg_0);
-        if (grab)
-        {
-            // The static Utility hook takes an integer coordinate. Compare
-            // it with itself: zero and negative positions are both legal.
-            generator.Emit(OpCodes.Dup);
-            generator.Emit(OpCodes.Beq, ok);
-        }
-        else
-            generator.Emit(OpCodes.Brtrue, ok);
+        generator.Emit(OpCodes.Ldnull);
+        generator.Emit(OpCodes.Brfalse, ok);
         generator.Emit(OpCodes.Ldnull);
         generator.Emit(OpCodes.Throw);
         generator.MarkLabel(ok);
@@ -75,25 +41,6 @@ public static class TranspiledLoops
         generator.Emit(OpCodes.Pop);
         generator.Emit(OpCodes.Rethrow);
         generator.EndExceptionBlock();
-    }
-
-    private static bool HasFurnitureLookup(object body)
-        => HasCall(body, "CheckFurnitureTileProperties",
-            "System.String MiscMapActionsProperties.Framework.Wheels.Optimization::CheckFurnitureTileProperties(StardewValley.GameLocation,System.Int32,System.Int32,System.String,System.String)");
-
-    private static bool HasCall(object body, string name, string signature)
-    {
-        foreach (var instruction in (IList)Get(body, "Instructions"))
-        {
-            if (Get(instruction!, "OpCode").ToString() != "call")
-                continue;
-            var method = Get(instruction!, "Operand");
-            // MethodDefinition hides MethodReference.DeclaringType. FullName
-            // is unambiguous for both operands and includes the exact signature.
-            if (Get(method, "Name").ToString() == name && Get(method, "FullName").ToString() == signature)
-                return true;
-        }
-        return false;
     }
 
     private static bool PatchOf(string name, string prefix)
