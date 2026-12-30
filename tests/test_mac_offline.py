@@ -62,14 +62,16 @@ test -f "$1/MacOS/Stardew Valley.dll"
 test "$2" = '--output'
 test "$4" = '--frameworks'
 echo "$5" > "$3"
+if [ "$#" -gt 5 ]; then test "$6" = '--custom-content'; echo "$6" >> "$3"; fi
 ls -1 "$STARDUO_OFFLINE_FRAMEWORKS" >> "$3"
 ''', True)
         write(self.kit/'desktop/pack.py', '''
-def package(platform,game,content,runtime,work,stock,catalog,*,icon,frameworks):
+def package(platform,game,content,runtime,work,stock,catalog,*,icon,frameworks,custom_content):
     assert platform == 'mac'
     assert game.parent == content.parent.parent
     assert icon == content.parent/'App.icns'
-    (work/'desktop.zip').write_text(' '.join(sorted(p.name for p in frameworks.iterdir())) if frameworks else 'none')
+    result = ' '.join(sorted(p.name for p in frameworks.iterdir())) if frameworks else 'none'
+    (work/'desktop.zip').write_text(result + (' --custom-content' if custom_content else ''))
 ''')
         self.env = dict(os.environ, STARDUO_OFFLINE_KIT=str(self.kit))
 
@@ -131,6 +133,20 @@ def package(platform,game,content,runtime,work,stock,catalog,*,icon,frameworks):
         write(self.game/'MacOS/Stardew Valley.dll', 'modified')
         self.build('ipa', 'none', ok=False)
         self.assertFalse(list(self.root.glob('*.ipa')))
+
+    def test_custom_content_is_per_build_and_cannot_replace_the_game_program(self):
+        self.prepare_cache()
+        for target in ('ipa', 'mac'):
+            result = self.call(self.game, self.root, self.cache, target, '--custom-content', '--frameworks', 'cp')
+            output = Path(result['complete']).read_text()
+            self.assertIn('--custom-content', output)
+            self.assertIn(NAMES['cp']+'.zip', output)
+            self.assertNotIn('--custom-content', self.build(target, 'none').read_text())
+            self.call(self.game, self.game, self.cache, target, '--custom-content', ok=False)
+        write(self.game/'MacOS/Stardew Valley.dll', 'modified')
+        for target in ('ipa', 'mac'):
+            error = self.call(self.game, self.root, self.cache, target, '--custom-content', ok=False)
+            self.assertIn('原版 Steam', error)
 
     def test_cancel_worker(self):
         write(self.builder, '#!/bin/sh\necho running\nsleep 30\n', True)

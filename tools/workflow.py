@@ -91,7 +91,7 @@ def check_report(path, stamp, commit, *, strict=False):
         require(item['status'] == 'passed' and item['log'] == name + '.log'
                 and digest(path.parent / item['log']) == item['sha256'], f'Check failed or log changed: {name}')
     py = checks[0]
-    optional = {'test_local_steam_portable_entry_matches_source', 'test_portable_backend'}
+    optional = {'test_local_steam_portable_entry_matches_source', 'test_portable_backend', 'test_local_custom_textures'}
     skipped = py.get('omitted', [])
     require(py['tests'] > py['skipped'] == len(skipped) and set(skipped) <= optional,
             'Missing or unexpected Python cases')

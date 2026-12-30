@@ -1,4 +1,5 @@
 """Check the Windows diagnostic index against the authoritative Steam catalog."""
+import json
 from pathlib import Path
 import shutil
 import tempfile
@@ -20,7 +21,9 @@ class WindowsContent(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work) / 'windows-gui'
             folder.mkdir()
-            shutil.copyfile(GUI.parent / 'windows-steam.json', folder.parent / 'windows-steam.json')
+            for platform in ('windows', 'mac'):
+                name = platform + '-steam.json'
+                shutil.copyfile(GUI.parent/name, folder.parent/name)
             src = (GUI / 'SteamContent.txt').read_text(encoding='utf-8')
             first, tail = src.split('\n', 1)
             for label, data in [('missing', tail), ('duplicate', first+'\n'+src),
@@ -30,3 +33,10 @@ class WindowsContent(unittest.TestCase):
                     (folder / 'SteamContent.txt').write_text(data, encoding='utf-8')
                     with self.assertRaises(ValueError):
                         verify_content_index(folder)
+            (folder/'SteamContent.txt').write_text(src, encoding='utf-8')
+            mac = folder.parent/'mac-steam.json'
+            catalog = json.loads(mac.read_bytes())
+            catalog['contentFiles'] = 0
+            mac.write_text(json.dumps(catalog), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'mac Steam'):
+                verify_content_index(folder)

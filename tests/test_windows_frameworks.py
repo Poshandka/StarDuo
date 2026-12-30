@@ -52,7 +52,8 @@ class WindowsFrameworks(unittest.TestCase):
         game.mkdir()
         (game / 'Stardew Valley.dll').touch()
         self.cache.mkdir()
-        for i, args in enumerate(([], ['--with-frameworks'], ['--frameworks', 'cp,gmcm'], ['--frameworks', 'none'])):
+        for i, args in enumerate(([], ['--with-frameworks'], ['--frameworks', 'cp,gmcm'], ['--frameworks', 'none'],
+                                  ['--frameworks', 'none', '--custom-content'])):
             output = self.kit / f'{i}.zip'
             argv = ['pack.py', '--desktop', str(game), '-o', str(output), *args]
             with mock.patch.object(pack, 'HERE', desktop), mock.patch.object(pack.sys, 'argv', argv), \
@@ -60,6 +61,7 @@ class WindowsFrameworks(unittest.TestCase):
                 with mock.patch("builtins.print"):
                     pack.windows_main()
                 package.assert_called_once()
+                self.assertEqual(package.call_args.kwargs['custom_content'], '--custom-content' in args)
                 if 'none' in args:
                     run.assert_not_called()
                 else:
