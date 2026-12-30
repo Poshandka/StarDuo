@@ -32,8 +32,11 @@ resolver.AddSearchDirectory(Path.Combine(Path.GetDirectoryName(source)!,"../Game
 resolver.AddSearchDirectory(Path.GetDirectoryName(typeof(PreparedXmlSerializers).Assembly.Location)!);
 resolver.AddSearchDirectory(Path.GetDirectoryName(typeof(object).Assembly.Location)!);
 resolver.AddSearchDirectory(Path.Combine(Path.GetDirectoryName(source)!, "smapi-internal"));
-using var assembly = AssemblyDefinition.ReadAssembly(source, new ReaderParameters { AssemblyResolver = resolver });
+using var original = File.OpenRead(source);
+using var assembly = AssemblyDefinition.ReadAssembly(original, new ReaderParameters { AssemblyResolver = resolver });
 var module = assembly.MainModule;
+if (args[0] == "instrument" && assembly.Name.Name == "Stardew Valley")
+    PreparedEntry.VerifyCore(module, original);
 if (portableTiles && assembly.Name.Name != "xTile") throw new ArgumentException("Expected xTile input.");
 if (args[0] == "tmx-lookup")
 {
@@ -375,6 +378,7 @@ if (args[0] == "instrument" && assembly.Name.Name == "Stardew Valley")
         .Sum(m => m.Body.Instructions.Count(i => i.OpCode == OpCodes.Call && i.Operand is MethodReference call
             && call.DeclaringType.FullName == owner.FullName && call.Name == name)) ?? 0;
     debrisSites = new {
+        verifiedCore = PreparedEntry.SupportsOptimizedCore(module),
         capacity = Sites("StardewValley.Farmer",typeof(DebrisCapacity),nameof(DebrisCapacity.KnownFullFrom)),
         collector = Sites("StardewValley.Debris",typeof(DebrisCapacity),nameof(DebrisCapacity.GetSingleFarmer))
             + Sites("StardewValley.Debris",typeof(DebrisCapacity),nameof(DebrisCapacity.GetSingleFarmerAt)),
@@ -644,7 +648,7 @@ static void PrepareSingleCollector(ModuleDefinition module, TypeDefinition debri
         void Add(Instruction ins) => il.InsertBefore(anchor, ins);
         Add(il.Create(OpCodes.Ldarg_0));
         Add(il.Create(OpCodes.Ldarg_2));
-        bool checkPosition = PreparedEntry.SupportsDrops(module);
+        bool checkPosition = PreparedEntry.SupportsOptimizedCore(module);
         if (checkPosition)
             foreach (string axis in new[] { "X", "Y" })
             {

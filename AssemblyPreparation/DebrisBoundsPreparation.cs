@@ -52,7 +52,7 @@ internal static class DebrisBoundsPreparation
     // the explosion, the physics and the multiplayer event remain intact.
     private static void PrepareBounceSound(MethodDefinition update)
     {
-        if (!PreparedEntry.SupportsDrops(update.Module)) return;
+        if (!PreparedEntry.SupportsOptimizedCore(update.Module)) return;
         var cue = update.Body.Instructions.SingleOrDefault(i => i.OpCode == OpCodes.Ldstr && Equals(i.Operand, "shiny4"));
         var start = cue?.Previous;
         if (start?.OpCode != OpCodes.Ldarg || start.Operand != update.Parameters[1] ||
@@ -79,7 +79,7 @@ internal static class DebrisBoundsPreparation
     {
         // The exact Steam implementation checks host pause, then polls an instance
         // queue via a second generic getter. Both can cancel interpolation.
-        if (module.Mvid != new Guid("e2d77e0c-417e-41ec-b5ab-ab6e915ce317")) return;
+        if (!PreparedEntry.SupportsOptimizedCore(module)) return;
         var position = module.GetType("StardewValley.Network.NetPosition")?.Methods
             .SingleOrDefault(m => m.Name == "Get" && !m.HasParameters && m.HasBody);
         var baseRead = idle.DeclaringType.Methods.SingleOrDefault(m => m.Name == "Get" && !m.HasParameters && m.HasBody);

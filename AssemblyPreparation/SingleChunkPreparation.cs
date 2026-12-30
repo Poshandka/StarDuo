@@ -124,7 +124,7 @@ internal static class SingleChunkPreparation
     internal static void Insert(MethodDefinition position)
     {
         var module = position.Module;
-        if (!PreparedEntry.SupportsDrops(module) || position.ReturnType.FullName != "Microsoft.Xna.Framework.Vector2") return;
+        if (!PreparedEntry.SupportsOptimizedCore(module) || position.ReturnType.FullName != "Microsoft.Xna.Framework.Vector2") return;
         var list = module.GetType("Netcode.NetObjectShrinkList`1");
         if (list == null || list.Methods.Any(m => m.Name == "__StarDuo_LiveSlots")) return;
         var source = list.Methods.Single(m => m.Name == "get_Item").Body.Instructions;

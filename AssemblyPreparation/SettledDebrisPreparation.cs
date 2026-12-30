@@ -4,13 +4,9 @@ using StarDuo.ModRuntime;
 
 internal static class SettledDebrisPreparation
 {
-    // The source builder verifies this Steam core. Only its audited inert branch
-    // is eligible. Other assemblies keep their complete physics implementation.
-    private static readonly Guid SupportedCore = new("e2d77e0c-417e-41ec-b5ab-ab6e915ce317");
-
     internal static void Insert(MethodDefinition update)
     {
-        if (update.Module.Mvid != SupportedCore) return;
+        if (!PreparedEntry.SupportsOptimizedCore(update.Module)) return;
         var body = update.Body.Instructions;
         var entry = body.SingleOrDefault(i => i.Operand is MethodReference { Name: "updateHoverPosition" })?.Next;
         var wall = body.SingleOrDefault(i => i.OpCode == OpCodes.Ldfld

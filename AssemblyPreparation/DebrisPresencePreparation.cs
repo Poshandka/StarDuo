@@ -12,7 +12,7 @@ internal static class DebrisPresencePreparation
     internal static void Insert(MethodDefinition update)
     {
         var module = update.Module;
-        if (module.Mvid != new Guid("e2d77e0c-417e-41ec-b5ab-ab6e915ce317")) return;
+        if (!PreparedEntry.SupportsOptimizedCore(module)) return;
         var call = update.Body.Instructions.SingleOrDefault(i => i.OpCode == OpCodes.Callvirt &&
             i.Operand is MethodReference { Name: "Any", DeclaringType.FullName: "StardewValley.Network.FarmerCollection" });
         if (call?.Operand is not MethodDefinition any || any.HasParameters ||

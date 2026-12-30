@@ -61,3 +61,13 @@ STARDUO_BENCH_MONSTERS=1 "$dotnet_x64" "$check" "$out/game" "$game"
 ```sh
 STARDUO_TEST_SAAT_DLL="$saat" "$dotnet_x64" "$check" "$out/game" "$game" "$runtime" "$runtime/smapi-internal"
 ```
+
+## 两种 Steam 原件的改写对照
+
+将 `tool` 指向本次构建的 `AssemblyPreparation.dll`，`mac` 和 `windows` 分别指向两份原版 DLL 所在目录，`work` 指向仓库和游戏目录外的私有临时目录。
+
+```sh
+python3 tests/DebrisEventChecks/core_parity.py "$tool" "$mac" "$windows" "$work"
+```
+
+脚本检查两种输入的调用点，另在临时副本上保留 MVID 并改变内容，验证不启用专用优化。运行行为仍需分别执行上面的差分。

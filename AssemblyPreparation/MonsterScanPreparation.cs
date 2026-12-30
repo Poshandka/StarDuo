@@ -10,7 +10,7 @@ internal static class MonsterScanPreparation
     // but avoid allocating a state machine for every 15-slot breath scan.
     internal static void Prepare(ModuleDefinition module)
     {
-        if (module.Mvid != new Guid("e2d77e0c-417e-41ec-b5ab-ab6e915ce317")) return;
+        if (!PreparedEntry.SupportsOptimizedCore(module)) return;
         var dino = module.GetType("StardewValley.Monsters.DinoMonster");
         var dispatch = dino?.Methods.SingleOrDefault(m => m.Name == "ShouldMonsterBeRemoved" && !m.HasParameters);
         var site = dispatch?.Body.Instructions.SingleOrDefault(i => i.OpCode == OpCodes.Call &&

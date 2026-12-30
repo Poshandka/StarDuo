@@ -10,7 +10,7 @@ internal static class GeodePreviewPreparation
     // independent of this optimization. Only copy these two audited Steam bodies.
     internal static void Prepare(ModuleDefinition module)
     {
-        if (!PreparedEntry.SupportsDrops(module)) return;
+        if (!PreparedEntry.SupportsOptimizedCore(module)) return;
         var utility = module.GetType("StardewValley.Utility");
         var obj = module.GetType("StardewValley.Object");
         var roll = utility?.Methods.FirstOrDefault(m => m.FullName ==

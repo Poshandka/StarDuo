@@ -10,7 +10,7 @@ internal static class ScheduleQueuePreparation
 
     internal static void Prepare(ModuleDefinition module)
     {
-        if (module.Mvid != new Guid("e2d77e0c-417e-41ec-b5ab-ab6e915ce317")) return;
+        if (!PreparedEntry.SupportsOptimizedCore(module)) return;
         var controller = module.GetType("StardewValley.Pathfinding.PathFindController");
         var dispatch = controller?.Methods.SingleOrDefault(m => m.Name == "findPathForNPCSchedules" &&
             m.IsStatic && m.Parameters.Count == 5);

@@ -9,7 +9,7 @@ internal static class CollectionIconPreparation
     // type, constructor, navigation IDs, progress, and all other icons intact.
     internal static bool Prepare(ModuleDefinition module)
     {
-        if (!PreparedEntry.SupportsDrops(module) ||
+        if (!PreparedEntry.SupportsOptimizedCore(module) ||
             module.GetType("StardewValley.Menus.CollectionsPage") is not { } page) return false;
         var ctor = page.Methods.SingleOrDefault(m => m.IsConstructor && !m.IsStatic && m.HasBody &&
             m.Parameters.Count == 4 && m.Parameters.All(p => p.ParameterType.MetadataType == MetadataType.Int32));

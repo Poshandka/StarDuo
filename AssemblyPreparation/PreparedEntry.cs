@@ -6,8 +6,30 @@ using Attr = Mono.Cecil.MethodAttributes;
 
 internal static class PreparedEntry
 {
-    private static readonly Guid Game = new("e2d77e0c-417e-41ec-b5ab-ab6e915ce317");
-    internal static bool SupportsDrops(ModuleDefinition module) => module.Mvid == Game;
+    // Audited Steam builds share these method bodies. A Mod can rewrite a file
+    // without changing its MVID, so bind the original bytes to this module only.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ModuleDefinition, object> verified = new();
+
+    internal static void VerifyCore(ModuleDefinition module, System.IO.Stream source)
+    {
+        var expected = module.Mvid.ToString("D") switch
+        {
+            "e2d77e0c-417e-41ec-b5ab-ab6e915ce317" => "8937C582CAD1C1127017944778C4102467BF299AEA44869491F28AB0EC84CD73", // macOS
+            "aa1f513a-94f0-4ef6-a35f-2d5b4a3721bf" => "7F1E5B8E58D2758B78570BA771BBEB03D33522F62188BF6C32EDF0CF626DEAEE", // Windows / on-device
+            _ => null
+        };
+        if (expected == null) return;
+        var position = source.Position;
+        try
+        {
+            source.Position = 0;
+            if (Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(source)) == expected)
+                verified.Add(module, new object());
+        }
+        finally { source.Position = position; }
+    }
+
+    internal static bool SupportsOptimizedCore(ModuleDefinition module) => verified.TryGetValue(module, out _);
 
     internal static void Add(MethodDefinition method, MethodReference attributeConstructor, MethodReference compilerGeneratedConstructor,
         MethodReference? nonInstancedConstructor = null, bool constructorPostfix = false)
@@ -194,7 +216,7 @@ internal static class PreparedEntry
     // item-ID migration) still dispatch normally. Keep the original for Harmony.
     private static bool EmitShortDropBody(MethodDefinition method, MethodDefinition clone, ILProcessor il)
     {
-        if (method.HasParameters || method.IsStatic || !SupportsDrops(method.Module) ||
+        if (method.HasParameters || method.IsStatic || !SupportsOptimizedCore(method.Module) ||
             clone.Body.HasExceptionHandlers) return false;
         var ops = clone.Body.Instructions;
         if (method.DeclaringType.FullName == "StardewValley.ItemTypeDefinitions.ParsedItemData" &&
@@ -243,8 +265,8 @@ internal static class PreparedEntry
             "StardewValley.Network.NetPosition" => method.Name is "get_X" or "get_Y",
             "StardewValley.Character" => method.Name is "get_Position" or "get_currentLocation",
             "StardewValley.Farmer" => method.Name == "get_UniqueMultiplayerID" ||
-                SupportsDrops(method.Module) && method.Name is ("get_Items" or "get_MaxItems"),
-            "StardewValley.Item" => SupportsDrops(method.Module) && method.Name is ("get_IsRecipe" or "get_Quality"),
+                SupportsOptimizedCore(method.Module) && method.Name is ("get_Items" or "get_MaxItems"),
+            "StardewValley.Item" => SupportsOptimizedCore(method.Module) && method.Name is ("get_IsRecipe" or "get_Quality"),
             _ => false
         };
         if (!selected) return false;
