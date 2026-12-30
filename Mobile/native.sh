@@ -25,6 +25,8 @@ for i in "${!files[@]}"; do
         python3 -B adapt-steam.py "$src" "${files[$i]}"
     fi
 done
+python3 -B adapt-steam.py "$m/../SteamCloud.swift" "$dest/CloudMessages.swift"
+files+=("$dest/CloudMessages.swift")
 opts=(-target "$target" -sdk "$sdkr" -module-name NativeSteam -swift-version 5 -import-objc-header "$m/lzma_shim.h" -module-cache-path "$3/SwiftCache")
 if [[ ${4:-} = check ]]; then
    exec xcrun --sdk "$sdk" swiftc "${opts[@]}" -typecheck "${files[@]}"

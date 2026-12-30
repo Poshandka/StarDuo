@@ -100,6 +100,7 @@ public sealed partial class MobileHome
         }
         finally
         {
+            if (!opening) CancelCloudLaunch();
             if (cancel==token) {cancel=null;Running(false);}
         }
     }

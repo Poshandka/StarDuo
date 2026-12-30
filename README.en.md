@@ -183,6 +183,10 @@ Starting with build 206, open Stardew once, then go to **Files → On My iPad (o
 - **Saves** contains your actual overnight saves. Paste the entire unzipped `FarmerName_number` folder, then open **Load** on the game title screen. Existing farms and future overnight saves appear here too. If names conflict on the first upgrade, the farm already in use stays active and the incoming copy is kept in the sibling `存档冲突` folder.
 - **Mods** accepts ZIPs and unpacked mod folders. Return to Stardew or open the mod manager to import them. Results appear in `Mods/导入结果.txt`. After import, the original moves into `Mods/已导入` and can be removed. Enable or remove installed mods in the manager. Enabled mods load on the next game launch.
 
+### Steam Cloud in the standalone test build
+
+Local build 2.5.0 (335) adds **云存档** after game file verification. Back up both devices, close the game on your computer and wait for Steam to finish syncing. Sign in and select one farm to compare overnight saves. Confirm uploads or downloads manually, or enable overnight uploads for that farm for the current session. Avoid playing on both devices at once. See the [sync and recovery guide in Chinese](docs/STEAM-CLOUD.md). For public release 2.4.0, use the manual import steps below.
+
 ### Import a Steam or App Store farm through the Save Center
 
 1. Sleep in the original game to save overnight. For Steam, copy the farmer folder ending in an underscore and a number into Files on your iPhone or iPad. Extract it first if you received a ZIP. App Store farms are under **On My iPhone** or **On My iPad → Stardew Valley**.

@@ -63,6 +63,21 @@ if src.name=='DepotDownloader.swift':
     swap('steamID: accountID,','steamID: 0,',2)
     swap('var accountID: UInt64 = 0','')
     swap('if session.steamID != 0 { accountID = session.steamID }','')
+elif src.name=='SteamCloud.swift':
+    # Only the wire types and single-entry ZIP reader. No desktop paths, login or sync policy.
+    if sha256(src.read_bytes()).hexdigest()!='3b1ccd2a678c8e4078fbcf8a339abe5ea58f2fc174a6dd21c70b0c70a544d738':
+        raise SystemExit("Review changed Steam Cloud messages upstream.")
+    def section(start, end):
+        i = s.index(start)
+        return s[i:s.index(end, i)]
+    s = (section('// SPDX-License-Identifier', '// MARK: - Where a cloud path')
+         + section('struct SteamCloudDownloadInfo', '    private static let http: URLSession')
+         + section('    /// The first entry of a ZIP archive', '    /// Fetches one cloud file') + '}\n'
+         + section('struct SteamCloudUploadBlock: Sendable', 'extension SteamCloudTransfer'))
+    # An invalid prefix must never turn an existing save into an apparently empty slot.
+    swap('listing.files = raw.map { entry in', 'listing.files = try raw.map { entry in')
+    swap('if let index = entry.prefixIndex, prefixes.indices.contains(index) { file.prefix = prefixes[index] }',
+         'if let index = entry.prefixIndex { guard prefixes.indices.contains(index) else { throw SteamFileError.invalid("prefix index") }; file.prefix = prefixes[index] }')
 elif src.name=='SteamProtocol.swift':
     swap('enum SteamServiceMethod: String {','enum SteamServiceMethod: String {\n    case mainlandDirectory = "ContentServerDirectory.GetServersForSteamPipe#1"')
 elif src.name=='SteamConnection.swift':

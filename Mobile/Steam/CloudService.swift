@@ -1,0 +1,147 @@
+import Foundation
+
+@MainActor final class CloudService: FarmCloud {
+    private let link = SteamSession()
+    private let app = EntitlementGate.app
+    private let machine = UInt64.random(in: 1...UInt64(Int64.max))
+    private(set) var account: UInt64 = 0
+
+    func login(_ auth: LabAuth) async throws {
+        try cloudCheck(!auth.accountName.isEmpty && !auth.refreshToken.isEmpty, .account)
+        SteamSignIn.transient = (auth.accountName, auth.refreshToken)
+        defer { SteamSignIn.transient = nil }
+        try await link.connectAndLogin()
+        try cloudCheck(link.connectionState == .authenticated && link.steamID != 0, .account)
+        let id = link.steamID
+        let library = SteamLibraryFetcher(session: link)
+        try cloudCheck(try await library.ownedAppIDs().contains(app), .ownership)
+        guard let game = try await library.fetchInstallInfo(appID: app),
+              EntitlementGate.allows(owned: true, id: game.appID, buildID: game.branchBuildID,
+                                     branch: game.branch, folder: game.installDir, hasWindows: game.supportsWindows),
+              game.saveFiles.contains(where: { rule in
+                  let path = rule.path.replacingOccurrences(of: "\\", with: "/").lowercased()
+                      .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                  return rule.root.lowercased() == "winappdataroaming" &&
+                         (path == "stardewvalley/saves" && rule.recursive || path == "stardewvalley/saves/*") &&
+                         ["*", "*.*", ""].contains(rule.pattern)
+              }) else { throw CloudFailure.rules }
+        try Task.checkCancellation()
+        try cloudCheck(link.steamID == id, .account)
+        account = id
+    }
+
+    func close() async {
+        account = 0
+        SteamSignIn.transient = nil
+        await link.suspend()
+        link.logoff()
+    }
+
+    private func rpc(_ method: SteamServiceMethod, _ message: ProtobufEncoder,
+                     duplicateOK: Bool = false) async throws -> (Int32, Data) {
+        try Task.checkCancellation()
+        try await link.ensureConnected()
+        try cloudCheck(link.connectionState == .authenticated && account == link.steamID && account != 0, .account)
+        let response = try await link.callServiceMethodWithResult(method: method, body: message.data, timeout: 30)
+        try cloudCheck(account == link.steamID && account != 0, .account)
+        try cloudCheck([0, 1].contains(response.eresult) || (duplicateOK && response.eresult == 29), .transport)
+        return (response.eresult, response.body)
+    }
+
+    func catalog() async throws -> CloudCatalog {
+        var request = ProtobufEncoder()
+        request.writeUInt32(fieldNumber: 1, value: app)
+        let (_, data) = try await rpc(.cloudGetAppFileChangelist, request)
+        return try CloudCatalog(wire: data)
+    }
+
+    func download(_ entry: SteamCloudFile) async throws -> Data {
+        var request = ProtobufEncoder()
+        request.writeUInt32(fieldNumber: 1, value: app)
+        request.writeString(fieldNumber: 2, value: entry.path)
+        let (_, data) = try await rpc(.cloudClientFileDownload, request)
+        return try await CloudHTTP.download(SteamCloudDownloadInfo.parse(data), entry)
+    }
+
+    private func acknowledgement(_ bytes: Data) throws -> UInt64 {
+        var response = ProtobufDecoder(bytes)
+        while let tag = try response.readTag() {
+            if tag.fieldNumber == 1 && tag.wireType == .varint {
+                let value = try response.readVarint()
+                try cloudCheck(value != 0, .transport)
+                return value
+            }
+            try response.skip(wireType: tag.wireType)
+        }
+        throw CloudFailure.transport
+    }
+
+    private func complete(_ id: UInt64, success: Bool) async throws {
+        var request = ProtobufEncoder()
+        request.writeUInt32(fieldNumber: 1, value: app)
+        request.writeUInt64(fieldNumber: 2, value: id)
+        request.writeUInt32(fieldNumber: 3, value: success ? 1 : 2)
+        _ = try await rpc(.cloudCompleteAppUploadBatch, request)
+    }
+
+    private func send(_ data: Data, path: String, batch: UInt64) async throws {
+        let sha = steamDigest(data)
+        var part = ProtobufEncoder()
+        part.writeUInt32(fieldNumber: 1, value: app)
+        part.writeUInt32(fieldNumber: 2, value: UInt32(data.count))
+        part.writeUInt32(fieldNumber: 3, value: UInt32(data.count))
+        part.writeBytes(fieldNumber: 4, value: sha)
+        part.writeUInt64(fieldNumber: 5, value: UInt64(Date().timeIntervalSince1970))
+        part.writeString(fieldNumber: 6, value: path)
+        part.writeUInt32(fieldNumber: 7, value: UInt32.max)
+        part.writeUInt32(fieldNumber: 9, value: link.cellID)
+        part.writeUInt64(fieldNumber: 13, value: batch)
+        let (status, bytes) = try await rpc(.cloudClientBeginFileUpload, part, duplicateOK: true)
+        let reply = try SteamCloudUploadBlock.parse(bytes)
+        try cloudCheck(!reply.encrypt, .transport)
+        // Deduplication is tentative until both files have been downloaded again.
+        if SteamCloudUploadBlock.alreadyStored(result: status, blocks: reply.blocks.count) { return }
+        try cloudCheck(status != 29, .transport)
+        var failed: Error?
+        do { try await CloudHTTP.upload(data, blocks: reply.blocks) } catch { failed = error }
+        var commit = ProtobufEncoder()
+        commit.writeBool(fieldNumber: 1, value: failed == nil)
+        commit.writeUInt32(fieldNumber: 2, value: app)
+        commit.writeBytes(fieldNumber: 3, value: sha)
+        commit.writeString(fieldNumber: 4, value: path)
+        let (_, result) = try await rpc(.cloudClientCommitFileUpload, commit)
+        if let failed { throw failed }
+        try cloudCheck(try acknowledgement(result) == 1, .transport)
+    }
+
+    func upload(_ farm: CloudFarm, paths: [String], valid: (CloudUploadPhase) async throws -> Void) async throws {
+        try cloudCheck(paths.count == 2, .rules)
+        let owner = account
+        var start = ProtobufEncoder()
+        start.writeUInt32(fieldNumber: 1, value: app)
+        start.writeString(fieldNumber: 2, value: "StarDuo")
+        for path in paths { start.writeString(fieldNumber: 3, value: path) }
+        start.writeUInt64(fieldNumber: 5, value: machine)
+        start.writeUInt64(fieldNumber: 6, value: UInt64(EntitlementGate.build))
+        let (_, body) = try await rpc(.cloudBeginAppUploadBatch, start)
+        let id = try acknowledgement(body)
+        do {
+            for (path, data) in zip(paths, farm.body) {
+                try await valid(.file)
+                try await send(data, path: path, batch: id)
+            }
+            try await valid(.commit)
+            try Task.checkCancellation()
+        } catch {
+            // rpc checks cancellation before sending. Give only the abort its own task
+            // and never send it through a signed-out or replaced session.
+            await Task { @MainActor in
+                guard self.account == owner, self.link.steamID == owner,
+                      self.link.connectionState == .authenticated else { return }
+                try? await self.complete(id, success: false)
+            }.value
+            throw error
+        }
+        try await complete(id, success: true)
+    }
+}

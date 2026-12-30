@@ -28,7 +28,8 @@ def stage_steam(work):
         subprocess.run(['git', '-C', source, 'fetch', '--no-tags', '--depth=1', SOURCE, MADEIRA], check=True)
     result = work/'Madeira'
     result.mkdir()
-    subset = ['app/Madeira/SwiftSteam', 'app/Madeira/SteamInstall.swift', 'app/Madeira/SteamKeyValues.swift',
+    subset = ['app/Madeira/SwiftSteam', 'app/Madeira/SteamCloud.swift',
+              'app/Madeira/SteamInstall.swift', 'app/Madeira/SteamKeyValues.swift',
               'LICENSE', 'LICENSE-BCD.md', 'LICENSE-EXCEPTION.md', 'THIRD-PARTY-NOTICES.md', 'LICENSES']
     archive = subprocess.check_output(['git', '-C', source, 'archive', MADEIRA, *subset])
     subprocess.run(['tar', '-x', '-C', result], check=True, input=archive)

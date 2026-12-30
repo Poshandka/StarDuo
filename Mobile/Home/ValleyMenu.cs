@@ -21,6 +21,8 @@ public sealed partial class MobileHome {
     readonly WoodButton play=new("从 Steam 下载",SurfaceKind.Honey,Sprite.Cloud,true);
     readonly WoodButton open=new("本地校验",SurfaceKind.Pine,Sprite.Chest,true);
     readonly WoodButton internet=new("检测网络",SurfaceKind.Pine,Sprite.Planet,true);
+    readonly WoodButton files=new("游戏文件",SurfaceKind.Small,Sprite.Chest);
+    readonly WoodButton cloud=new("云存档",SurfaceKind.Small,Sprite.Cloud);
     readonly WoodButton help=new("",SurfaceKind.Small,Sprite.Help);
     readonly WoodButton github=new("GitHub",SurfaceKind.Small,Sprite.GitHub);
     readonly WoodButton redBook=new("小红书",SurfaceKind.Small,Sprite.RedBook);
@@ -49,7 +51,12 @@ public sealed partial class MobileHome {
         View!.BackgroundColor=Art.Color(0x36b8fc);
         View.AddSubviews(meadow,titleArt,home,shade,sheet);
         shade.BackgroundColor=UIColor.FromRGBA(23,34,52,76);
-        home.AddSubviews(sign,play,open,internet,history,github,redBook,help);
+        home.AddSubviews(sign,play,open,internet,files,cloud,history,github,redBook,help);
+        cloud.AccessibilityIdentifier="StarDuo.Home.SteamCloud";
+        cloud.AccessibilityLabel="Steam 云存档";
+        cloud.AccessibilityHint="登录 Steam 比较和同步过夜存档";
+        cloud.TouchUpInside+=(_,_)=>OpenCloud();
+        files.TouchUpInside+=(_,_)=>FilesMenu();
         github.AccessibilityIdentifier="StarDuo.Home.GitHub";
         redBook.AccessibilityIdentifier="StarDuo.Home.RedBook";
         github.AccessibilityHint="打开 StarDuo 项目主页";
@@ -150,6 +157,8 @@ public sealed partial class MobileHome {
             open.Caption="设置与模组";
         }
         home.Hidden=false;sheet.Hidden=shade.Hidden=true;
+        internet.Hidden=previous!=null && FailedLaunchSettings==null;
+        files.Hidden=cloud.Hidden=!internet.Hidden;
         history.Hidden=previous==null;titleArt.Hidden=false;
         View!.SetNeedsLayout();
     }
@@ -181,7 +190,7 @@ public sealed partial class MobileHome {
     void FilesMenu()=>Show(Panel.Information,Sprite.Chest,"游戏文件","Stardew 独立版 · "+NSBundle.MainBundle.ObjectForInfoDictionary("CFBundleShortVersionString")+" ("+NSBundle.MainBundle.ObjectForInfoDictionary("CFBundleVersion")+")",
         "先检查本机文件，只修复缺失或损坏的部分。\n存档、模组和设置会保留。","校验并修复",Choice.Repair,"更多方式",Choice.Actions);
     void Guide()=>Show(Panel.Information,Sprite.Book,"使用说明","在 iPad 上玩星露谷物语",
-        "首次从 Steam 下载或校验本地文件，完成后进入游戏。以后直接点「开始游戏」。\n\n到「设置与模组」管理模组、导入存档和继续上次进度。独立版与 PC 打包版各自保存数据。","知道了",Choice.Back);
+        "首次从 Steam 下载或校验本地文件，完成后进入游戏。以后直接点「开始游戏」。\n\n在「云存档」比较 Steam 过夜进度，或到「设置与模组」手动导入。两种安装各自保存数据。","知道了",Choice.Back);
     void Consent(){
         string details=previous!=null?"将先复用本机已验证文件。登录后由 Steam 核对分块并补齐差异。":Resuming?"上次进度已保留。重新验证购买许可后，将校验已有分块并补齐缺失内容。":
             "仅下载你已购买的游戏。建议预留 2 GB 空间。";
@@ -335,6 +344,9 @@ public sealed partial class MobileHome {
             play.Frame=Frame(cx-row/2,y,row,rh);
             open.Frame=Frame(cx-row/2,y+rh+gap,row,rh);
             internet.Frame=Frame(cx-row/2,y+2*(rh+gap),row,rh);
+            double halfRow=(row-gap)/2;
+            files.Frame=Frame(cx-row/2,y+2*(rh+gap),halfRow,rh);
+            cloud.Frame=Frame(cx+gap/2,y+2*(rh+gap),halfRow,rh);
             // Keep the two links centered even before there is a receipt.
             double spacing=Math.Clamp(Math.Round(small*.20),8,14);
             double linkWidth=small*2.90;
@@ -413,6 +425,7 @@ public sealed partial class MobileHome {
     void PreviewScreen(string? test){
         switch(test){
             case "files":FilesMenu();break;
+            case "cloud":OpenCloud();break;
             case "help":help.SendActionForControlEvents(UIControlEvent.TouchUpInside);break;
             case "local-info":open.SendActionForControlEvents(UIControlEvent.TouchUpInside);break;
             case "steam-info":play.SendActionForControlEvents(UIControlEvent.TouchUpInside);break;
