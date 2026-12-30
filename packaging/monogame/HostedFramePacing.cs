@@ -2,7 +2,7 @@ using System;
 
 namespace Microsoft.Xna.Framework
 {
-    // Fixed-step debt after the first expensive draw of a new location.
+    // Fixed-step debt after a warp or a long interruption during solo gameplay.
     // Preserve every step accepted by Game.Tick. Keep only whole deferred
     // steps here, so the ordinary per-callback elapsed clamp and fractional
     // remainder are unchanged. No timer reads on the normal frame path.
@@ -10,14 +10,18 @@ namespace Microsoft.Xna.Framework
     {
         private static readonly bool Disabled =
             Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_WARP_UPDATES") == "1";
+        private static readonly bool OriginalWorldUpdates =
+            Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_WORLD_UPDATES") == "1";
         private static readonly long Budget = System.Diagnostics.Stopwatch.Frequency * 24 / 1000;
         private int location, slices, drainLimit;
         private long deferred;
+        private bool worldBurst;
 
         internal void Reset()
         {
             location = HostedFrameMetrics.LocationEpoch;
             deferred = slices = drainLimit = 0;
+            worldBurst = false;
         }
 
         internal bool Begin(ref TimeSpan accumulated, bool fixedStep, TimeSpan target)
@@ -25,7 +29,13 @@ namespace Microsoft.Xna.Framework
             int next = HostedFrameMetrics.LocationEpoch;
             bool changed = location != next;
             location = next;
-            if (!changed && deferred == 0) return false;
+            if (!changed && deferred == 0)
+            {
+                // Leave ordinary 1/2/3-step display cadence and short stalls alone.
+                // A previous menu, event or multiplayer frame must not arm this.
+                if (accumulated.Ticks < 8 * target.Ticks || OriginalWorldUpdates ||
+                    !HostedFramePacing.AllowWorldSlices) return false;
+            }
             long prior = deferred;
             deferred = 0;
             accumulated += TimeSpan.FromTicks(prior);
@@ -33,6 +43,7 @@ namespace Microsoft.Xna.Framework
                 return false;
             if (prior == 0)
             {
+                worldBurst = !changed;
                 slices = drainLimit = 0;
                 if (accumulated.Ticks < target.Ticks * 8) return false;
             }
@@ -50,7 +61,9 @@ namespace Microsoft.Xna.Framework
 
         internal bool Yield(ref TimeSpan remaining, TimeSpan target, int completed, long busyTicks)
         {
-            if (remaining < target) return false;
+            // The game can start a minigame or conversation during a slice.
+            // Leave the remaining time in the fixed-step loop in that case.
+            if (remaining < target || (worldBurst && !HostedFramePacing.AllowWorldSlices)) return false;
             if (drainLimit != 0 ? completed < drainLimit : completed < 5 && busyTicks < Budget)
                 return false;
             deferred = remaining.Ticks / target.Ticks * target.Ticks;
@@ -63,6 +76,7 @@ namespace Microsoft.Xna.Framework
     public sealed class HostedFramePacing
     {
         public static bool GameplayActive { get; set; }
+        public static bool AllowWorldSlices { get; set; }
         public static int UserFrameCap { get; set; } = 60;
         public static bool ReduceMenuRate { get; set; } = true;
         private static long menuSince = -1, pointerUntil;

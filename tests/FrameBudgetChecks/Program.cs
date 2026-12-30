@@ -547,6 +547,77 @@ internal static class Program
                 Check(rate == 60, "did not re-evaluate a new scene");
                 break;
             }
+            case "lighting-timeline":
+            {
+                HostedTimeline.Enable();
+                for (int i = 0; i < 2048; ++i)
+                {
+                    var stamp = HostedTimeline.BeginShaderSample(24);
+                    HostedTimeline.EndShaderSample(stamp,24);
+                }
+                HostedTimeline.EndShaderSample(HostedTimeline.BeginShaderSample(3),3);
+                Check(HostedTimeline.BeginShaderSample(-1)==0 && HostedTimeline.BeginShaderSample(48)==0,"shader slot bounds");
+                HostedFrameMetrics.End(60,60,"nominal",true,.016,1,.004,.01,0,0,0,1);
+                HostedFrameMetrics.End(60,30,"overload",true,.5,29,.14,.02,.001,.002,.13,1.648);
+                var events=HostedTimeline.Take(out var dropped);
+                Check(dropped==0 && events.Length==6,"unexpected timeline entries");
+                Check(Array.Exists(events, e=>e.Type==HostedTimeline.Kind.ShaderCalls && e.A==24 && e.B==2048 &&
+                    e.C>10 && e.C<200),"tile sample count");
+                Check(Array.Exists(events,e=>e.Type==HostedTimeline.Kind.ShaderCalls && e.A==3 && e.B==1 && e.C==1),"batch count");
+                Check(Array.Exists(events,e=>e.Type==HostedTimeline.Kind.LateCallback && e.A==500000 &&
+                    Math.Abs(e.B-648000)<=1 && e.C==29),"long interval discarded");
+                Check(Array.Exists(events,e=>e.Type==HostedTimeline.Kind.CallbackWork && e.A==140000 && e.B==20000 && e.C==3000),"stage separation");
+                Check(HostedTimeline.Take(out dropped).Length==0,"repeated samples");
+                HostedTimeline.Disable();
+                Check(HostedTimeline.BeginShaderSample(1)==0,"inactive recording");
+                break;
+            }
+            case "world-burst":
+            case "world-exit":
+            case "world-pressure":
+            {
+                var drain = new HostedWarpCatchUp();
+                var step = TimeSpan.FromTicks(166667);
+                HostedFrameMetrics.SetScene(new object(),"outdoor-world");
+                drain.Reset();
+                var dt = TimeSpan.FromMilliseconds(500);
+                Check(!drain.Begin(ref dt,true,step),"inactive world");
+                HostedFramePacing.AllowWorldSlices = true;
+                Check(!drain.Begin(ref dt,false,step) && !drain.Begin(ref dt,true,step*2),"wrong clock");
+                for (int i=1; i<=7; i++)
+                {
+                    dt=step*i;
+                    Check(!drain.Begin(ref dt,true,step),"ordinary display cadence");
+                }
+                dt=TimeSpan.FromMilliseconds(500);
+                long accepted=dt.Ticks, done=0;
+                int frames=0;
+                bool pressure=args[0]=="world-pressure";
+                for (;frames<200;frames++)
+                {
+                    bool sliced=drain.Begin(ref dt,true,step);
+                    int steps=0;
+                    while (dt>=step)
+                    {
+                        dt-=step;
+                        done++;
+                        steps++;
+                        if (args[0]=="world-exit" && frames==1 && steps==1)
+                            HostedFramePacing.AllowWorldSlices=false;
+                        if (sliced && drain.Yield(ref dt,step,steps,
+                            steps * System.Diagnostics.Stopwatch.Frequency*(pressure ? 25 : 6)/1000))break;
+                    }
+                    Check(dt<step,"fractional remainder");
+                    if (frames==0)Check(sliced && steps==(pressure ? 1 : 4),"first burst remained unbounded");
+                    if (frames==1 && args[0]=="world-exit")Check(steps>5,"new menu did not release remaining debt");
+                    if (accepted==done*step.Ticks+dt.Ticks)break;
+                    long incoming = step.Ticks * (1+frames%3);
+                    accepted+=incoming;
+                    dt+=TimeSpan.FromTicks(incoming);
+                }
+                Check(frames<160 && accepted==done*step.Ticks+dt.Ticks,"accepted simulation time changed");
+                break;
+            }
             case "warp-slices":
             case "warp-light":
             case "warp-reset":

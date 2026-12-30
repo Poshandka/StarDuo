@@ -481,6 +481,9 @@ internal sealed partial class PcCompanion : DrawableGameComponent
 #endif
 #if !MACOS_PC_CORE
         HostedFramePacing.GameplayActive = !suspended && Game.IsActive && MobileWorld.Ready && Game1.activeClickableMenu == null;
+        HostedFramePacing.AllowWorldSlices = HostedFramePacing.GameplayActive && Game1.multiplayerMode == 0 && !Game1.IsMultiplayer &&
+            !Game1.eventUp && !Game1.fadeToBlack && Game1.locationRequest == null && Game1.currentMinigame == null &&
+            HostedFrameMetrics.ScenePhase is "outdoor-world" or "indoor-world";
         if (HostedTimeline.Enabled && Ready)
         {
             int tool = Game1.player.CurrentToolIndex;
