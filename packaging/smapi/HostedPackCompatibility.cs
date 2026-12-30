@@ -225,11 +225,40 @@ public static class HostedPackCompatibility
             b.UniqueID, b.Version.ToString(), count);
     }
 
+    private static readonly string? Kitchen = Environment.GetEnvironmentVariable("DM_KITCHEN_STYLE");
+
+    public static int KitchenPriority(int priority, object current, object? preferred) =>
+        preferred != null && ReferenceEquals(preferred, current)
+            ? Math.Max(priority, (int)StardewModdingAPI.Events.AssetEditPriority.Late + 1) : priority;
+
+    public static object? SelectKitchen(object groups, IAssetName name)
+    {
+        if (!HostedKitchenOrder.Supported(Kitchen)
+            || !(name.IsEquivalentTo("Maps/farmhouse_tiles") || name.IsEquivalentTo("farmhouse_tiles"))) return null;
+        return HostedKitchenOrder.Select((System.Collections.IList)groups, Kitchen!, Describe);
+    }
+
+    private static (string style, int slot) Describe(object patch)
+    {
+        var type = patch.GetType();
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Public
+            | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        if (type.FullName != "ContentPatcher.Framework.Patches.EditImagePatch"
+            || type.GetProperty("ContentPack", flags)?.GetValue(patch) is not IContentPack owner) return default;
+        var id = owner.Manifest;
+        string? style = HostedKitchenOrder.Style(id.UniqueID, id.Version.ToString());
+        if (style == null || type.GetField("ToArea", flags)?.GetValue(patch) is not { } area) return default;
+        object?[] args = [null, null];
+        if (area.GetType().GetMethod("TryGetRectangle", flags)?.Invoke(area, args) is not true
+            || args[0] is not Microsoft.Xna.Framework.Rectangle r) return default;
+        return (style, HostedKitchenOrder.Slot(r.X, r.Y, r.Width, r.Height));
+    }
+
     private static bool PrepareInteriors(ModuleDefinition m)
     {
         var body = m.GetType("ContentPatcher.Framework.PatchManager")?.Methods
             .SingleOrDefault(v => v.Name == "ApplyPatchesToAsset" && v.HasBody && v.Parameters.Count == 3)?.Body;
-        if (body == null) return false;
+        if (body == null || body.Instructions.Any(i => i.Operand is MethodReference { Name: nameof(InteriorChoice) })) return false;
         Instruction? At(int offset) => body.Instructions.SingleOrDefault(i => i.Offset == offset);
         if (At(0x153) is not { OpCode.Code: Code.Brfalse, Operand: Instruction take } || take.Offset != 0x40c
             || At(0x158) is not { OpCode.Code: Code.Nop } conflict
@@ -238,6 +267,27 @@ public static class HostedPackCompatibility
             || At(0x44a)?.Operand is not FieldReference { Name: "loader" } loader
             || At(0x44f)?.Operand is not MethodReference { Name: "get_ContentPack" } pack
             || At(0x40d)?.OpCode != OpCodes.Ldloc_3) return false;
+        // CP groups editors by owner before handing each group to SMAPI. Move only
+        // the chosen, active kitchen rectangles. Leave unrelated edits in their groups.
+        if (At(0x477)?.Operand is MethodReference { Name: "SortAndGroupEditPatches" }
+            && At(0x47c)?.Operand is VariableDefinition groups && groups.Index == 21
+            && At(0x47e) is { OpCode.Code: Code.Nop } sorted
+            && At(0x4a5)?.Operand is VariableDefinition current && current.Index == 23
+            && At(0x4cb)?.Operand is MethodReference { Name: "get_Priority", ReturnType.MetadataType: MetadataType.Int32 }
+            && At(0x4d0) is { OpCode.Code: Code.Ldloc_S } afterPriority)
+        {
+            var preferred = new VariableDefinition(m.TypeSystem.Object);
+            body.Variables.Add(preferred);
+            var edit = body.GetILProcessor();
+            edit.InsertBefore(sorted, edit.Create(OpCodes.Ldloc, groups));
+            edit.InsertBefore(sorted, edit.Create(OpCodes.Ldarg_1));
+            edit.InsertBefore(sorted, edit.Create(OpCodes.Callvirt, name));
+            edit.InsertBefore(sorted, edit.Create(OpCodes.Call, Helper(m, nameof(SelectKitchen))));
+            edit.InsertBefore(sorted, edit.Create(OpCodes.Stloc, preferred));
+            edit.InsertBefore(afterPriority, edit.Create(OpCodes.Ldloc_S, current));
+            edit.InsertBefore(afterPriority, edit.Create(OpCodes.Ldloc, preferred));
+            edit.InsertBefore(afterPriority, edit.Create(OpCodes.Call, Helper(m, nameof(KitchenPriority))));
+        }
         var choice = new VariableDefinition(m.TypeSystem.Int32);
         body.Variables.Add(choice);
         var il = body.GetILProcessor();

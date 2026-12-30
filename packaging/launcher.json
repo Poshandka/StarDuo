@@ -138,6 +138,21 @@
    "off": "0"
   },
   {
+   "env": "DM_KITCHEN_STYLE",
+   "kind": "choice",
+   "section": "游戏",
+   "label": "厨房外观优先级",
+   "note": "多套美化同时修改农舍厨房时，优先显示选中的款式。未安装或未生效时沿用原顺序。重启游戏后生效。",
+   "default": "auto",
+   "options": [
+    ["auto", "沿用 Mod 顺序"],
+    ["sunflower", "Gintyann 向日葵厨房"],
+    ["industrial", "Industrial 工业风厨房"],
+    ["yellog", "Yellog 独立厨房"],
+    ["furniture", "Yellog 家具包内置厨房"]
+   ]
+  },
+  {
    "env": "DM_WORLD_BUDGET",
    "kind": "choice",
    "section": "游戏",

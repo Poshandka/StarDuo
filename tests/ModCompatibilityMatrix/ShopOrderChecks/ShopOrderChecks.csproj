@@ -10,6 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../../packaging/smapi/HostedPackCompatibility.cs" Link="HostedPackCompatibility.cs" />
+    <Compile Include="../../../packaging/smapi/HostedKitchenOrder.cs" Link="HostedKitchenOrder.cs" />
     <Compile Include="../../../packaging/smapi/HostedSpritePair.cs" Link="HostedSpritePair.cs" />
     <PackageReference Include="Mono.Cecil" Version="0.11.6" />
     <Reference Include="StardewModdingAPI" HintPath="$(SmapiEntry)" />

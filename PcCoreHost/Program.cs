@@ -779,6 +779,9 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
             // Use the same choice for the game, SMAPI and managed Mod code.
             var selectedLanguage = NativeLauncher.Language;
             Environment.SetEnvironmentVariable("DM_LANG", selectedLanguage);
+            var kitchen = NSUserDefaults.StandardUserDefaults.StringForKey("launcher.DM_KITCHEN_STYLE")
+                ?? Environment.GetEnvironmentVariable("DM_KITCHEN_STYLE") ?? "auto";
+            Environment.SetEnvironmentVariable("DM_KITCHEN_STYLE", kitchen);
             StarDuo.ModRuntime.ProfilePaths.LauncherSelectedLanguage = true;
             report["requestedGameLanguage"] = selectedLanguage;
             StardewValley.LocalizedContentManager.CurrentLanguageCode = selectedLanguage.Split('-')[0] switch

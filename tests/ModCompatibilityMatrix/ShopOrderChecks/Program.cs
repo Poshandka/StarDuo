@@ -3,7 +3,7 @@ using Mono.Cecil;
 using Mono.Cecil.Cil;
 using C = StardewModdingAPI.Framework.ModLoading.HostedPackCompatibility;
 
-if (args.Length is not (1 or 2)) throw new ArgumentException("Expected JojaExpress.dll 1.1.0 and optionally OneSprinklerOneScarecrow.dll 2.2.0.");
+if (args.Length is not (1 or 2 or 3)) throw new ArgumentException("Expected JojaExpress.dll 1.1.0 and optionally OneSprinklerOneScarecrow.dll 2.2.0, ContentPatcher.dll 2.9.1.");
 using var joja = ModuleDefinition.ReadModule(args[0]);
 const string id = "ofts.jojaExp", version = "1.1.0";
 var mvid = joja.Mvid;
@@ -34,7 +34,7 @@ foreach (var tag in new[] { "zh-CN", "fr-FR", "en-US" })
 }
 Console.WriteLine("PASS Joja Express comparator, identity, shape and 432 ICU comparisons");
 
-if (args.Length == 2)
+if (args.Length >= 2)
 {
     using var crop = ModuleDefinition.ReadModule(args[1]);
     const string pack = "mizzion.onesprinkleronescarecrow";
@@ -55,4 +55,23 @@ if (args.Length == 2)
     using var bytes = new MemoryStream();
     crop.Write(bytes);
     Console.WriteLine("PASS OneSprinklerOneScarecrow identity, shape, original calls and idempotency");
+}
+
+if (args.Length == 3)
+{
+    using var cp = ModuleDefinition.ReadModule(args[2]);
+    string patcher = "Pathoschild.ContentPatcher";
+    if (C.Prepare(patcher, "2.9.0", cp) || !C.Prepare(patcher, "2.9.1", cp) || C.Prepare(patcher, "2.9.1", cp))
+        throw new Exception("CP compatibility gate");
+    using var data = new MemoryStream();
+    cp.Write(data);
+    data.Position=0;
+    using var again = ModuleDefinition.ReadModule(data);
+    var m = again.GetType("ContentPatcher.Framework.PatchManager").Methods.Single(x=>x.Name=="ApplyPatchesToAsset");
+    foreach (var name in new[]{nameof(C.SelectKitchen),nameof(C.KitchenPriority),nameof(C.InteriorChoice)})
+        if (m.Body.Instructions.Count(x=>x.Operand is MethodReference r && r.Name==name)!=1)
+            throw new Exception(name);
+    if(m.Body.Instructions.Any(i=>i.OpCode.OperandType==OperandType.ShortInlineBrTarget && i.Operand==null))
+        throw new Exception("invalid branch");
+    Console.WriteLine("PASS CP identity, kitchen ordering and existing sprite priority calls");
 }
