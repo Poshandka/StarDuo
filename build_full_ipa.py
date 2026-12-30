@@ -183,12 +183,15 @@ def main():
         shutil.copy2(runtime_source/'GameRuntime/StardewModdingAPI.dll', smapi_input)
         run('prepare-smapi-content-hooks', [dotnet, preparation, 'smapi-hooks', smapi_input,
             game_runtime/'StardewModdingAPI.dll'])
+        from Mobile import build as mobile
+        report['steamCloudSource'] = mobile.MADEIRA
         if args.standalone:
-            from Mobile import build as mobile
             source = mobile.stage(work, content, framework, prepared_framework, preparation, dotnet, run)
             report['mobile'] = {'steamSource': mobile.MADEIRA, 'embeddedContent': False,
                                 'contentIndex': digest(work/'Mobile/Content.sha256')}
         else:
+            (work/'Mobile').mkdir(exist_ok=True)
+            source = mobile.stage_steam(work/'Mobile')
             shutil.copy2(xml_serializers, game_runtime)
         shutil.copy2(runtime_source/'stardew-wiki.json', runtime)
         for name in ('ModSeed.zip', 'ModSeed-GMCM.zip'):
@@ -258,9 +261,11 @@ def main():
                 '-p:TrimmerRemoveSymbols=true', '-p:DebugType=none', '-p:DebugSymbols=false',
                 '-p:MtouchUseLlvm=' + ('true' if optimize_device_core else 'false'),
                 '-p:BuildIpa=false', '-p:ArchiveOnBuild=false']
+            sdk = 'iphoneos' if rid == 'ios-arm64' else 'iphonesimulator'
             if args.standalone:
-                sdk = 'iphoneos' if rid == 'ios-arm64' else 'iphonesimulator'
                 command += mobile.arguments(work, framework, sdk, source, run)
+            else:
+                run('steam-cloud-' + sdk, ['/bin/bash', mobile.ROOT/'native.sh', sdk, source, work/'Mobile', 'cloud'])
             run('compile-' + rid, command)
             target_framework = 'net10.0-ios' + host.ios
             app = build_root / 'bin/PcCoreHost/Release' / target_framework / rid / 'PcCoreHost.app'

@@ -3,8 +3,6 @@
     <DefineConstants>$(DefineConstants);ON_DEVICE_GAME</DefineConstants>
     <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
     <MobileRoot>$(MSBuildThisFileDirectory)</MobileRoot>
-    <MobileSdk Condition="$(RuntimeIdentifier.StartsWith('iossimulator-'))">iphonesimulator</MobileSdk>
-    <MobileSdk Condition="'$(RuntimeIdentifier)'=='ios-arm64'">iphoneos</MobileSdk>
     <MtouchInterpreter>$(MtouchInterpreter),-Local,-ModManagement,-StarDuo.ModLibrary</MtouchInterpreter>
   </PropertyGroup>
   <ItemGroup>
@@ -16,11 +14,6 @@
     <BundleResource Include="$(MobileRoot)Fonts/*.ttf" LogicalName="%(Filename)%(Extension)" />
     <BundleResource Include="$(MobileRoot)Fonts/**/*.txt" LogicalName="Fonts/%(RecursiveDir)%(Filename)%(Extension)" />
     <BundleResource Include="$(MobileVerificationFramework)" LogicalName="ios-framework.bin" />
-    <NativeReference Include="$(PcPrivateInputs)/Mobile/$(MobileSdk)/libNativeSteam.a">
-      <Kind>Static</Kind><ForceLoad>true</ForceLoad><LinkWithSwiftSystemLibraries>true</LinkWithSwiftSystemLibraries>
-      <Frameworks>Foundation UIKit CoreImage Security Network BackgroundTasks</Frameworks>
-      <LinkerFlags>-lz -lcompression -llzma</LinkerFlags>
-    </NativeReference>
     <TrimmerRootDescriptor Include="$(MobileRoot)RuntimeRoots.xml" />
   </ItemGroup>
   <Target Name="CheckMobileInputs" BeforeTargets="PrepareForBuild">

@@ -1,3 +1,4 @@
+#if !STARDUO_CLOUD_ONLY
 import Foundation
 import UIKit
 import BackgroundTasks
@@ -106,3 +107,4 @@ import BackgroundTasks
 @_cdecl("sd_lab_finish") @MainActor public func finishBG(_ success:Int32){LabContinuation.shared.finish(success != 0)}
 @_cdecl("sd_lab_progress") @MainActor public func reportProgress(_ units:Int32){ LabContinuation.shared.report(Int64(units)) }
 @_cdecl("sd_lab_meter") @MainActor public func readMeter(_ index:Int32)->Int64 { SteamHost.shared.meter.value(index) }
+#endif

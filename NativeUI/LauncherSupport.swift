@@ -114,10 +114,18 @@ func settingsDate(_ date: Date) -> String {
     date.formatted(Date.FormatStyle(date: .numeric, time: .shortened, locale: stardewSettingsLocale))
 }
 
+struct PcSteamCloud: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> UIViewController {
+        Unmanaged<UIViewController>.fromOpaque(sd_cloud_controller()).takeRetainedValue()
+    }
+    func updateUIViewController(_ controller: UIViewController, context: Context) { }
+}
+
 struct PcLauncherMods: UIViewControllerRepresentable {
     var feedback = false
+    var sync = false
     func makeUIViewController(context: Context) -> UIViewController {
-        guard let pointer = starduo_launcher_mods(feedback ? 1 : 0) else { return UIViewController() }
+        guard let pointer = starduo_launcher_mods(sync ? 2 : (feedback ? 1 : 0)) else { return UIViewController() }
         return Unmanaged<UIViewController>.fromOpaque(pointer).takeUnretainedValue()
     }
     func updateUIViewController(_ controller: UIViewController, context: Context) { }

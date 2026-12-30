@@ -14,6 +14,14 @@ final class Offline: URLProtocol {
 
 @MainActor
 final class SteamHost {
+    static func prepareConnection() {
+        URLCache.shared = URLCache(memoryCapacity: 0, diskCapacity: 0, diskPath: nil)
+        SteamLANSetting.enabled = false
+        // Only PublicDirectory supplies cached hosts. It enforces TLS names and bounded lifetime.
+        UserDefaults.standard.removeObject(forKey:"swiftsteam_cm_servers_websocket")
+    }
+
+    #if !STARDUO_CLOUD_ONLY
     static let shared = SteamHost()
     var state: Int32 = 0
     var percent: Int32 = 0
@@ -81,13 +89,6 @@ final class SteamHost {
             self.state = Task.isCancelled ? -9 : outcome
             self.work = nil
         }
-    }
-
-    static func prepareConnection() {
-        URLCache.shared = URLCache(memoryCapacity: 0, diskCapacity: 0, diskPath: nil)
-        SteamLANSetting.enabled = false
-        // Only PublicDirectory supplies cached hosts. It enforces TLS names and bounded lifetime.
-        UserDefaults.standard.removeObject(forKey:"swiftsteam_cm_servers_websocket")
     }
 
     private func run(_ directory: String, _ testOnly: Bool, _ password: Bool) async throws -> Int32 {
@@ -209,8 +210,10 @@ final class SteamHost {
         else { return -8 }
         return 10
     }
+    #endif
 }
 
+#if !STARDUO_CLOUD_ONLY
 // The C ABI is called on UIKit's main thread. No token, URL or name crosses it.
 @_cdecl("sd_lab_begin")
 @MainActor public func begin(_ view: UnsafeMutableRawPointer?, _ directory: UnsafePointer<CChar>, _ probe: Int32) {
@@ -237,3 +240,4 @@ final class SteamHost {
 
 @_cdecl("sd_lab_detail")
 @MainActor public func detailCode() -> Int32 { SteamHost.shared.diagnostic }
+#endif

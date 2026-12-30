@@ -3,6 +3,11 @@ import UIKit
 
 @MainActor private final class CloudPanelModel: ObservableObject {
     weak var host: UIViewController?
+    var closeLauncherSheet: (() -> Void)?
+    private func finish() {
+        if let closeLauncherSheet { closeLauncherSheet() }
+        else { host?.dismiss(animated: true) }
+    }
     @Published var message = "先关闭电脑上的游戏，等 Steam 完成同步。"
     @Published var qr: UIImage?
     @Published var link: URL?
@@ -178,14 +183,14 @@ import UIKit
             guard ready.plan == .same, ready.writable, let farm = ready.local,
                   farm.digest == match.local?.digest else { throw CloudFailure.changed }
             CloudPlay.start(service, sync, farm)
-            host?.dismiss(animated: true)
+            finish()
         }
     }
 
     func leave() {
         run("正在退出…", canCancel: false) { [self] in
             await service?.close()
-            host?.dismiss(animated: true)
+            finish()
         }
     }
 }
@@ -241,7 +246,7 @@ private struct CloudPanel: View {
                             }.buttonStyle(.plain)
                         }
                     } else {
-                        Text("第三方客户端直连 Steam，登录仅本次有效。只同步选中农场的主存档和 SaveGameInfo。日间续玩、模组和历史备份留在本机。")
+                        Text("第三方客户端直连 Steam，登录仅本次有效。只同步选中农场的主存档和 SaveGameInfo。日间续玩和备份留在本机。模组请到启动设置里的「Mod 与配置同步」单独操作。")
                         Button("扫码登录") { model.login(password: false) }
                         Button("账号登录") { model.login(password: true) }
                     }
@@ -285,7 +290,7 @@ private struct CloudPanel: View {
                     if action == .same { model.play() } else { model.apply(action) }
                 }
             } message: { action in
-                Text(action == .same ? "仅在本次游玩时上传这个农场的新一天。请勿同时在电脑上游玩。两端都改动时会暂停。"
+                Text(action == .same ? "仅在本次游玩时上传这个农场的新一天。本次跳过 iCloud 存档同步。请勿同时在电脑上游玩。两端都改动时会暂停。"
                      : "\(match.slot.name)\n\(action == .send ? "本机 → Steam" : "Steam → 本机")\n已有进度会先在本机备份。")
             }
     }
@@ -294,9 +299,24 @@ private struct CloudPanel: View {
 @_cdecl("sd_cloud_panel")
 @MainActor public func presentCloudPanel(_ ptr: UnsafeMutableRawPointer) {
     let parent = Unmanaged<UIViewController>.fromOpaque(ptr).takeUnretainedValue()
+    parent.present(cloudController(), animated: true)
+}
+
+@MainActor private func cloudController() -> UIHostingController<CloudPanel> {
     let model = CloudPanelModel()
     let host = UIHostingController(rootView: CloudPanel(model: model))
     host.modalPresentationStyle = .fullScreen
     model.host = host
-    parent.present(host, animated: true)
+    return host
+}
+
+// The shared launcher presents a SwiftUI cover. Its owner dismisses the cover and
+// requests a normal title launch only when the user explicitly armed CloudPlay.
+@_cdecl("sd_cloud_controller")
+@MainActor public func embeddedCloudController() -> UnsafeMutableRawPointer {
+    let host = cloudController()
+    host.rootView.model.closeLauncherSheet = {
+        NotificationCenter.default.post(name: .init("StarDuoCloudClosed"), object: nil)
+    }
+    return Unmanaged.passRetained(host).toOpaque()
 }

@@ -375,7 +375,9 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
             ArmDirectStart();
         }
         if (!NativeLauncher.Show(Window!.RootViewController!, () => RequestGame(scene),
-            LauncherModManager, checkpoints, hasRunningGame))
+            LauncherModManager, checkpoints, hasRunningGame,
+            gameWindow == null && !startupFailed && testProfile == null &&
+            Environment.GetEnvironmentVariable("DM_SAVE") == Path.Combine(documentRoot, "Saves")))
             throw new InvalidDataException("安装包内的 Stardew 启动界面缺失或损坏。");
         launcherState = LauncherState.Settings;
         Save("launcher-ready");
@@ -405,6 +407,11 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
 
         launcherState = LauncherState.Loading;
         playRequested = Stopwatch.GetTimestamp();
+        if (!startupFailed && gameWindow is null && testProfile is null)
+        {
+            ulong farm = ActiveSteamFarm();
+            if (farm != 0) ObserveCloudSaves(farm);
+        }
         if (startupFailed)
         {
             ShowFailedHome(scene);
@@ -574,11 +581,13 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
         return (false,false);
 #endif
     }
-    private UIViewController LauncherModManager(bool feedback)
+    private UIViewController LauncherModManager(int page)
     {
         // Available even if the library has not been scanned or a Mod failed.
-        if (feedback) return StartupReportController.Feedback(diagnostics!, NativeLauncher.CloseMods);
+        if (page == 1) return StartupReportController.Feedback(diagnostics!, NativeLauncher.CloseMods);
         string bundleRoot = NSBundle.MainBundle.BundlePath;
+        if (page == 2 && gameWindow == null && !startupFailed && testProfile == null)
+            return new UINavigationController(new ModSyncController(() => ReadSharedMods(bundleRoot), NativeLauncher.CloseMods));
         return new UINavigationController(new ModLibraryController(() => ReadSharedMods(bundleRoot),
             NativeLauncher.CloseMods, gameRunning: true, diagnostics: diagnostics,
             allowUpdates: gameWindow is null));
