@@ -483,6 +483,8 @@ public static class PhoneDynamicShader
         if (native.GetMethod("WriteQuad") != null)
             BindBatchAccess(module, accessType, native);
         var rewriter = module.GetType(modNamespace + "PerspectiveBatchRewriter");
+        if (Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_TILE_INPUTS") != "1")
+            LightingKernelCompatibility.BindTileInputs(module, rewriter, native);
         foreach (var method in rewriter.Methods.Concat(depthRenderer.Methods).Where(method => method.HasBody))
         foreach (var instruction in method.Body.Instructions)
         {

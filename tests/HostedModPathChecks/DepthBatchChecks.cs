@@ -120,6 +120,7 @@ namespace Microsoft.Xna.Framework.Graphics
         VertexPositionColorTexture tr, VertexPositionColorTexture bl, VertexPositionColorTexture br)
     {
         public Texture2D Texture = texture;
+        public float SortKey;
         public VertexPositionColorTexture vertexTL = tl, vertexTR = tr, vertexBL = bl, vertexBR = br;
         public SpriteBatchItem Clone() => (SpriteBatchItem)MemberwiseClone();
         public bool Equals(SpriteBatchItem other) => vertexTL == other.vertexTL && vertexTR == other.vertexTR

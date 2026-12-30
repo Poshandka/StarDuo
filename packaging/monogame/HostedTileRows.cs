@@ -4,6 +4,30 @@ namespace Microsoft.Xna.Framework.Graphics
 {
     public static partial class HostedDynamicShader
     {
+        // Materialize the mod's six original values in one renderer call.
+        // Never hold a reference into the batch across EmitReplacement.
+        public static void ReadTileQuad(object source, out Texture2D texture, out float key,
+            out VertexPositionColorTexture tl, out VertexPositionColorTexture tr,
+            out VertexPositionColorTexture bl, out VertexPositionColorTexture br)
+        {
+            var item = (SpriteBatchItem)source;
+            texture = item.Texture;
+            key = item.SortKey;
+            tl = item.vertexTL;
+            tr = item.vertexTR;
+            bl = item.vertexBL;
+            br = item.vertexBR;
+        }
+
+        // Preserve round-to-even, the original tolerance and the two unordered
+        // comparisons. The caller still uses the unrounded X later.
+        public static bool TileCell(float x, float y, out float col, out float row)
+        {
+            col = MathF.Round(x / 64f);
+            row = MathF.Round(y / 64f);
+            return !(MathF.Abs(x - col * 64f) > .02f || MathF.Abs(y - row * 64f) > .02f);
+        }
+
         // Each edit replaces one original sprite with zero or more appended
         // sprites. Keep the displaced item in the reusable tail, exactly once.
         // The mod still emits replacements and owns the final copy and clear.

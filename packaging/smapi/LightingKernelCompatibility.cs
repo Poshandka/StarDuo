@@ -40,6 +40,84 @@ internal static class LightingKernelCompatibility
             BindWaveFront(module, front);
     }
 
+    // Invoked before delegate substitution and only for the verified assembly.
+    // Keep the copy struct, emission logic and finally block in the mod.
+    internal static void BindTileInputs(ModuleDefinition module, TypeDefinition owner, Type host)
+    {
+        if (host.GetMethod("ReadTileQuad") is { IsStatic: true } read &&
+            owner.Methods.FirstOrDefault(m => m.Name == "ApplyBatchEdits" && m.HasBody) is { } edits)
+            BindQuadSnapshot(edits, module.ImportReference(read));
+        if (host.GetMethod("TileCell") is { IsStatic: true } cell &&
+            owner.Methods.FirstOrDefault(m => m.Name == "TryClassifyTile" && m.HasBody) is { } classify)
+            BindTileCell(classify, module.ImportReference(cell));
+    }
+
+    private static void BindQuadSnapshot(MethodDefinition method, MethodReference read)
+    {
+        var code = method.Body.Instructions;
+        var init = code.FirstOrDefault(i => i.OpCode == OpCodes.Initobj && i.Operand is TypeReference { Name: "QuadCopy" });
+        if (init?.Previous?.Operand is not VariableDefinition copy || read.Parameters.Count != 7 ||
+            init.Next?.Next?.Next?.Operand is not VariableDefinition item || item.VariableType.MetadataType != MetadataType.Object)
+            return;
+        string[] fields = { "Texture", "SortKey", "TopLeft", "TopRight", "BottomLeft", "BottomRight" };
+        var stores = new FieldReference[fields.Length];
+        var cursor = init.Next;
+        for (int n = 0; n < fields.Length; n++)
+        {
+            if (cursor?.Operand != copy || cursor.Next?.OpCode != OpCodes.Ldsfld ||
+                cursor.Next.Operand is not FieldReference access ||
+                access.Name != (n < 2 ? "Get" + fields[n] : fields[n]) ||
+                cursor.Next.Next?.Operand != item || cursor.Next.Next.Next?.OpCode != OpCodes.Callvirt)
+                return;
+            var store = cursor.Next.Next.Next.Next;
+            if (n >= 2 && store?.OpCode == OpCodes.Ldobj) store = store.Next;
+            if (store?.OpCode != OpCodes.Stfld || store.Operand is not FieldReference dest ||
+                dest.Name != fields[n] || dest.DeclaringType.FullName != copy.VariableType.FullName ||
+                read.Parameters[n + 1].ParameterType.FullName != dest.FieldType.FullName + "&") return;
+            stores[n] = dest;
+            cursor = store.Next;
+        }
+        if (cursor?.Operand != copy) return;
+        var replace = code.Skip(code.IndexOf(init) + 1).TakeWhile(i => i != cursor).ToArray();
+        if (code.Any(i => i.Operand is Instruction target && replace.Contains(target))) return;
+        var il = method.Body.GetILProcessor();
+        il.InsertBefore(cursor, il.Create(OpCodes.Ldloc, item));
+        foreach (var field in stores)
+        {
+            il.InsertBefore(cursor, il.Create(OpCodes.Ldloca, copy));
+            il.InsertBefore(cursor, il.Create(OpCodes.Ldflda, field));
+        }
+        il.InsertBefore(cursor, il.Create(OpCodes.Call, read));
+        foreach (var i in replace) il.Remove(i);
+    }
+
+    private static void BindTileCell(MethodDefinition method, MethodReference cell)
+    {
+        var code = method.Body.Instructions;
+        var round = code.FirstOrDefault(i => i.Operand is MethodReference { Name: "Round", DeclaringType.Name: "MathF" });
+        var start = round?.Previous?.Previous?.Previous;
+        if (start?.OpCode != OpCodes.Ldloc_2 || cell.Parameters.Count != 4 ||
+            method.Body.Variables.Count < 6 ||
+            method.Body.Variables.Skip(2).Take(4).Any(v => v.VariableType.MetadataType != MetadataType.Single)) return;
+        var part = code.Skip(code.IndexOf(start)).Take(26).ToArray();
+        if (part.Length != 26 || part[5].OpCode != OpCodes.Ldloc_3 ||
+            part[4].Operand is not VariableDefinition { Index: 4 } col ||
+            part[9].Operand is not VariableDefinition { Index: 5 } row ||
+            part[17].Operand != part[25].Next || part[25].OpCode != OpCodes.Ble_Un_S ||
+            part[25].Operand is not Instruction success || success != part[25].Next?.Next?.Next ||
+            part.Count(i => i.Operand is float f && f == 64f) != 4 ||
+            part.Count(i => i.Operand is float f && f == .02f) != 2 ||
+            code.Any(i => i.Operand is Instruction target && part.Contains(target))) return;
+        var il = method.Body.GetILProcessor();
+        il.InsertBefore(start, il.Create(OpCodes.Ldloc_2));
+        il.InsertBefore(start, il.Create(OpCodes.Ldloc_3));
+        il.InsertBefore(start, il.Create(OpCodes.Ldloca, col));
+        il.InsertBefore(start, il.Create(OpCodes.Ldloca, row));
+        il.InsertBefore(start, il.Create(OpCodes.Call, cell));
+        il.InsertBefore(start, il.Create(OpCodes.Brtrue, success));
+        foreach (var op in part) il.Remove(op);
+    }
+
     private static void BindCharacterFilter(ModuleDefinition module, Type host)
     {
         if (module.Mvid != StarDuo.Compatibility.LightingModules.Dynamic ||
