@@ -163,7 +163,7 @@ def main():
     if args.with_local_inputs:
         uncovered[1] = 'Full Steam game, in-game Mod behavior, native codecs and prepared assemblies'
     else:
-        uncovered.append('Optional icon, portable backend and genuine Em’s 1.4 fixture tests')
+        uncovered.append('Optional icon, custom textures, portable backend and genuine Em’s 1.4 fixture tests')
     if args.suite == 'quick':
         uncovered.extend(PROJECTS)
     else:
