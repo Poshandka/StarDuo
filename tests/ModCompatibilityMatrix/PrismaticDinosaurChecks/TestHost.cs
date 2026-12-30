@@ -9,7 +9,8 @@ namespace StardewModdingAPI.Framework.ModLoading;
 internal static class OperatingSystem { internal static bool IsIOS() => true; }
 internal static class VirtualKeyboardCompatibility { internal static bool Prepare(string id, ModuleDefinition module) => false; }
 internal static class HostedMovePreview { internal static bool Prepare(string id, ModuleDefinition module) => false; }
-internal static class SpriteDrawCompatibility { internal static bool TryApply(string id, ModuleDefinition module) => false; }
+internal static class HostedPackCompatibility { internal static bool Prepare(string id, string? version, ModuleDefinition module) => false; }
+internal static class SpriteDrawCompatibility { internal static bool TryApply(string id, ModuleDefinition module, string? version = null) => false; }
 // Furniture uses the real game content manager. Its own suite tests those
 // hooks. Fail loudly if the dinosaur rewrite unexpectedly reaches either.
 internal static class HostedFurnitureAppearance
