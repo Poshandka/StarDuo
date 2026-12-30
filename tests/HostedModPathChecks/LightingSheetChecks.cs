@@ -195,6 +195,7 @@ internal static class LightingSheetChecks
             NativeLibrary.SetDllImportResolver(typeof(HostedDynamicShader).Assembly,
                 (name, _, _) => name == "__Internal" ? codec : IntPtr.Zero);
         }
+        ColdLevelChecks.Run(check, !string.IsNullOrEmpty(library));
         var output = new Color[2];
         void Read(Texture2D texture) => HostedDynamicShader.ReadLightingSheet(texture, output);
         ArtMatch(check);
