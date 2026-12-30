@@ -25,7 +25,7 @@ void starduo_native_keyboard(int visible);
 void starduo_native_notice(const char *message);
 void dm_launch_transition(void);
 typedef void (*StarDuoLauncherStart)(void);
-typedef void *(*StarDuoLauncherMods)(int feedback);
+typedef void *(*StarDuoLauncherMods)(int page);
 typedef NS_ENUM(NSInteger, StarDuoLaunchDestination) {
     StarDuoLaunchDestinationTitle = 0,
     StarDuoLaunchDestinationLatest = 1,
@@ -34,12 +34,15 @@ typedef NS_ENUM(NSInteger, StarDuoLaunchDestination) {
 void starduo_native_resume_failure(int loadingStarted, StarDuoLauncherStart retry);
 void starduo_launcher_callbacks(StarDuoLauncherStart start, StarDuoLauncherMods mods);
 void starduo_launcher_start(void);
+void *sd_cloud_controller(void);
+uint64_t sd_cloud_active(void);
 bool starduo_launcher_can_resume(void);
 bool starduo_launcher_can_restore_previous(void);
 bool starduo_launcher_has_running_game(void);
+bool starduo_launcher_can_sync(void);
 void starduo_launcher_play_pressed(StarDuoLaunchDestination destination);
 void starduo_launcher_play_cancelled(void);
-void *starduo_launcher_mods(int feedback);
+void *starduo_launcher_mods(int page);
 void starduo_watch_import_picker(UIDocumentPickerViewController *picker);
 NSDictionary *starduo_native_pad_geometry(UIView *pad,UIView *owner);
 void starduo_capture_remote_calendar(UIView *pad,UIView *owner);

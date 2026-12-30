@@ -183,9 +183,12 @@ Starting with build 206, open Stardew once, then go to **Files → On My iPad (o
 - **Saves** contains your actual overnight saves. Paste the entire unzipped `FarmerName_number` folder, then open **Load** on the game title screen. Existing farms and future overnight saves appear here too. If names conflict on the first upgrade, the farm already in use stays active and the incoming copy is kept in the sibling `存档冲突` folder.
 - **Mods** accepts ZIPs and unpacked mod folders. Return to Stardew or open the mod manager to import them. Results appear in `Mods/导入结果.txt`. After import, the original moves into `Mods/已导入` and can be removed. Enable or remove installed mods in the manager. Enabled mods load on the next game launch.
 
-### Steam Cloud in the standalone test build
+### Sync in local test build 2.6.0 (337)
 
-Local build 2.5.0 (335) adds **云存档** after game file verification. Back up both devices, close the game on your computer and wait for Steam to finish syncing. Sign in and select one farm to compare overnight saves. Confirm uploads or downloads manually, or enable overnight uploads for that farm for the current session. Avoid playing on both devices at once. See the [sync and recovery guide in Chinese](docs/STEAM-CLOUD.md). For public release 2.4.0, use the manual import steps below.
+- Open **Steam 云存档** in a newly packaged iOS app, or **云存档** after verifying the game files in the standalone app. Close the game on your computer and wait for Steam to finish syncing. Compare one farm, confirm a transfer or enable uploads after overnight saves for this session.
+- Open **Mod 与配置同步** in the launcher, under **设置与模组** in the standalone app. Both options start off. Send a snapshot to your own private Files folder, then compare and confirm on the receiving device. You can select packages and settings separately. Steam receives only the farm files.
+
+See the [sync and recovery guide in Chinese](docs/STEAM-CLOUD.md). Public build 2.4.0 supports manual import below.
 
 ### Import a Steam or App Store farm through the Save Center
 

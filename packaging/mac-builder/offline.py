@@ -115,8 +115,19 @@ def worker(args, work):
     if missing:
         raise ValueError(missing[0]['label'] + ' · ' + missing[0]['detail'])
     game, content = find_game(args.game)
+    if any(path.is_symlink() for path in (game, game.parent/'Resources', game.parent/'Resources/Content')):
+        raise ValueError('请使用本机实际的 Steam 游戏目录和 Content，不能是链接。')
     if inputs.sha256(game/'Stardew Valley.dll') != SUPPORTED_SHA256:
         raise ValueError('请使用受支持的原版 Steam 游戏。')
+    save_dir = None
+    if args.saves:
+        sys.path.insert(0, str(HERE))
+        import pc_saves
+        print('正在核对所选存档…', flush=True)
+        save_root, save_plan = args.saves
+        farms = json.loads(save_plan.read_bytes())
+        save_dir = work/'selected-farms'
+        pc_saves.stage(save_root, farms, save_dir)
     local = getattr(args, 'pc_mods', None)
     if local:
         sys.path.insert(0, str(HERE))
@@ -134,6 +145,8 @@ def worker(args, work):
                         '--frameworks', args.frameworks], check=True)
         if local:
             pc_mods.attach(work/'ready.ipa', 'ipa', work/'pc-selected', selected)
+        if save_dir:
+            pc_saves.attach(work/'ready.ipa', 'ipa', save_dir, farms)
     else:
         print('正在准备 Mac 桌面版…', flush=True)
         desktop = kit/'desktop'
@@ -141,7 +154,8 @@ def worker(args, work):
         from pack import package
         package('mac', game, content, desktop/'runtime', work,
                 json.loads((desktop/'steam.json').read_bytes()), json.loads((desktop/'content.json').read_bytes()),
-                icon=game.parent/'Resources/App.icns', frameworks=work/'frameworks' if keys or local else None)
+                icon=game.parent/'Resources/App.icns', frameworks=work/'frameworks' if keys or local else None,
+                saves=save_dir)
 
 
 def publish(archive, directory, version, target, cancelled):
@@ -178,7 +192,12 @@ def main():
     if sys.argv[1:2] == ['--scan-pc']:
         sys.path.insert(0, str(HERE))
         import pc_mods
-        print(json.dumps(pc_mods.scan(pc_root(Path(sys.argv[2])), sys.argv[3], sys.argv[4])))
+        mods = pc_mods.scan(pc_root(Path(sys.argv[2])), sys.argv[3], sys.argv[4])
+        if len(sys.argv) == 6:
+            import pc_saves
+            print(json.dumps(dict(mods=mods, saves=pc_saves.scan(Path(sys.argv[5])))))
+        else:
+            print(json.dumps(mods))
         return
     # Child workers run in an isolated session. The parent owns the scratch tree.
     child = sys.argv[1:2] == ['--worker']
@@ -195,6 +214,7 @@ def main():
     else:
         parser.add_argument('--frameworks', default='none')
         parser.add_argument('--pc-mods', type=Path)
+        parser.add_argument('--saves', type=Path, nargs=2, metavar=('SAVES', 'SELECTION'))
     args = parser.parse_args(argv[1:] if checking else argv)
     args.action = argv[0][2:] if checking else 'build'
     args.cache = args.cache.expanduser().resolve()
@@ -204,6 +224,8 @@ def main():
         game, folder = args.game.resolve(), args.output_dir.resolve()
         if not game.is_dir() or not folder.is_dir():
             parser.error('请检查 Steam 游戏目录和成品保存位置。')
+        if args.saves and any(p.is_relative_to(args.saves[0].resolve()) for p in (folder, args.cache)):
+            parser.error('请把保存位置和缓存设在存档目录之外。')
         if game.name == 'MacOS':
             game = game.parent
         if any(p.is_relative_to(game) for p in (folder, args.cache)):

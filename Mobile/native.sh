@@ -5,7 +5,7 @@ base=$PWD
 m=$2/app/Madeira/SwiftSteam
 sdk=${1:-iphonesimulator}
 target=arm64-apple-ios18.0
-case "$sdk" in iphoneos) ;; iphonesimulator) target+=-simulator;; *) exit 2;; esac
+case "$sdk" in iphoneos) ;; iphonesimulator) target="$(uname -m)-apple-ios18.0-simulator";; *) exit 2;; esac
 dest="$3/$sdk"
 mkdir -p "$dest"
 sdkr=$(xcrun --sdk "$sdk" --show-sdk-path)
@@ -28,7 +28,8 @@ done
 python3 -B adapt-steam.py "$m/../SteamCloud.swift" "$dest/CloudMessages.swift"
 files+=("$dest/CloudMessages.swift")
 opts=(-target "$target" -sdk "$sdkr" -module-name NativeSteam -swift-version 5 -import-objc-header "$m/lzma_shim.h" -module-cache-path "$3/SwiftCache")
-if [[ ${4:-} = check ]]; then
+if [[ ${4:-} = cloud* ]]; then opts+=(-D STARDUO_CLOUD_ONLY); fi
+if [[ ${4:-} = *check ]]; then
    exec xcrun --sdk "$sdk" swiftc "${opts[@]}" -typecheck "${files[@]}"
 fi
 cd "$dest"

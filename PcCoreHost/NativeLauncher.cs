@@ -6,21 +6,21 @@ using UIKit;
 internal static class NativeLauncher
 {
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void StartCallback();
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate IntPtr ModsCallback(int feedback);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate IntPtr ModsCallback(int page);
     private static readonly StartCallback OnStart = Start;
     private static readonly ModsCallback OnMods = CreateMods;
     private static Action? play;
-    private static Func<bool, UIViewController>? mods;
+    private static Func<int, UIViewController>? mods;
     private static UIViewController? modController;
     private static bool requested;
 
     public static void ConfigurePaths(string documents, string saves) => SetPaths(documents, Path.GetFullPath(saves));
     public static string Language => Marshal.PtrToStringUTF8(GetLanguage()) ?? "zh-Hans";
 
-    public static bool Show(UIViewController owner, Action start, Func<bool, UIViewController> factory, (bool Latest,bool Earlier) checkpoints, bool hasRunningGame)
+    public static bool Show(UIViewController owner, Action start, Func<int, UIViewController> factory, (bool Latest,bool Earlier) checkpoints, bool hasRunningGame, bool allowSync)
     {
         play = start; mods = factory; requested = false;
-        SetResumeAvailable(checkpoints.Latest?1:0,checkpoints.Earlier?1:0,hasRunningGame?1:0);
+        SetResumeAvailable(checkpoints.Latest?1:0,checkpoints.Earlier?1:0,hasRunningGame?1:0,allowSync?1:0);
         Register(OnStart, OnMods);
         return ShowNative(owner.Handle) != 0;
     }
@@ -36,9 +36,9 @@ internal static class NativeLauncher
         });
     }
     [MonoPInvokeCallback(typeof(ModsCallback))]
-    private static IntPtr CreateMods(int feedback)
+    private static IntPtr CreateMods(int page)
     {
-        modController = mods?.Invoke(feedback != 0);
+        modController = mods?.Invoke(page);
         return modController?.Handle ?? IntPtr.Zero;
     }
     [DllImport("__Internal", EntryPoint = "starduo_launcher_callbacks")]
@@ -46,7 +46,7 @@ internal static class NativeLauncher
     [DllImport("__Internal", EntryPoint = "starduo_launcher_show")]
     private static extern int ShowNative(IntPtr owner);
     [DllImport("__Internal", EntryPoint = "starduo_launcher_resume_available")]
-    private static extern void SetResumeAvailable(int latest,int earlier,int running);
+    private static extern void SetResumeAvailable(int latest,int earlier,int running,int allowSync);
     [DllImport("__Internal", EntryPoint = "starduo_launcher_resume_selection")]
     public static extern int ResumeSelection();
     [DllImport("__Internal", EntryPoint = "starduo_launcher_play_elapsed_ms")]

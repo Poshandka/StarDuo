@@ -46,7 +46,7 @@ def tree_hash(entries):
     return hashlib.sha256(''.join(name+'\0'+entries[name]+'\n' for name in sorted(entries)).encode()).hexdigest()
 
 
-def copy_checked(files, source, dest, expected):
+def copy_files(files, source, dest):
     facts={}
     for file in files:
         rel=file.relative_to(source)
@@ -55,8 +55,22 @@ def copy_checked(files, source, dest, expected):
         if target.exists():raise ValueError('Duplicate desktop file: '+rel.as_posix())
         shutil.copy2(safe_file(file),target)
         facts[rel.as_posix()]=digest(target)
-    if tree_hash(facts)!=expected:
-        raise ValueError('Steam file verification failed. Check the game version and verify its files in Steam.')
+    return facts
+
+
+def copy_content(content, dest, catalog, mac):
+    files = list(walk(content))
+    if len(files) != catalog['contentFiles']:
+        raise ValueError('Steam Content 文件数量不符。请检查缺失文件和多余的备份。')
+    facts = copy_files(files, content.parent, dest)
+    if tree_hash(facts) == catalog['contentSHA256']:
+        return
+    # Validate only the staged Content. The executable tree never gets this exception.
+    tools = HERE.parent/'tools'
+    checker = tools/'StarDuo.Builder' if mac else windows_builder(tools, windows_build())
+    subprocess.run([checker, '--check-custom-content', dest], check=True)
+    if any(digest(safe_file(content.parent/name)) != sha for name, sha in facts.items()):
+        raise ValueError('Steam Content changed during packaging. Please try again.')
 
 
 def copy_assets(source,dest):
@@ -68,17 +82,18 @@ def copy_assets(source,dest):
         shutil.copy2(file,target)
 
 
-def package(platform,game,content,assets,stage,stock,content_catalog,*,python=None,icon=None,frameworks=None):
+def package(platform,game,content,assets,stage,stock,content_catalog,*,python=None,icon=None,frameworks=None,saves=None):
     mac=platform=='mac'
     app=stage/('Stardew.app' if mac else 'Stardew')
     runtime=app/'Contents/MacOS' if mac else app
     resources=app/'Contents/Resources' if mac else app
     catalog=stock[platform]
-    copy_checked((game/name for name in catalog['files']),game,runtime,catalog['sha256'])
-    files=list(walk(content))
-    if len(files)!=content_catalog['contentFiles']:
-        raise ValueError('Unexpected number of game resources. Verify the original Steam Content folder.')
-    copy_checked(files,content.parent,resources,content_catalog['contentSHA256'])
+    game_files = copy_files((game/name for name in catalog['files']), game, runtime)
+    if tree_hash(game_files) != catalog['sha256']:
+        raise ValueError('Steam file verification failed. Check the game version and verify its files in Steam.')
+    copy_content(content, resources, content_catalog, mac)
+    if saves is not None:
+        copy_assets(saves, resources/'BundledSaves')
     copy_assets(assets,runtime)
     if frameworks is not None and frameworks.is_dir():
         copy_assets(frameworks,runtime/'FrameworkMods')
@@ -130,6 +145,10 @@ def windows_builder(tools, build):
     return tools/'StarDuo.Builder.exe'
 
 
+def windows_build():
+    return sys.getwindowsversion().platform_version[2] if sys.platform == 'win32' else 22000
+
+
 def windows_main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--desktop',action='store_true',required=True)
@@ -154,8 +173,7 @@ def windows_main():
         stage=Path(temp)
         print('Checking the Steam game and building Stardew for Windows...',flush=True)
         if args.frameworks != 'none' and (args.frameworks is not None or args.with_frameworks or (HERE.parent/'framework-cache').is_dir()):
-            build = sys.getwindowsversion().platform_version[2] if sys.platform == 'win32' else 22000
-            builder = windows_builder(HERE.parent/'tools', build)
+            builder = windows_builder(HERE.parent/'tools', windows_build())
             selection = ['--with-frameworks'] if args.with_frameworks else []
             if args.frameworks is not None:
                 selection = ['--frameworks', args.frameworks]

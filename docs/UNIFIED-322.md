@@ -32,7 +32,7 @@ python3 starduo.py "$game" --windows-kit --output "$out/windows-x64.zip"
 
 - 三条命令按需任选。独立版使用 bcl 档，可加 `--simulator-out "$out/Simulator.app"`。PC 完整包仍可选 `--aot-profile bcl`，原有 `--update-only` 与 `--desktop` 入口保留。不要混用多个目标参数。
 - 从 Windows 工具包完整解压后的目录运行 `.\starduo.cmd "D:\SteamLibrary\steamapps\common\Stardew Valley"`。操作细节见 [Windows 指南](WINDOWS.zh-CN.md)，开发版要用同版模板。
-- 首次构建独立版默认读取固定的 Madeira 提交 `6d79c0113d247582daff8f3a59ddba6c0a0f93d9`。已有本地 Git 副本时，可设置 `STARDUO_MADEIRA_SOURCE`。只读取固定提交所需文件与许可声明，无需外接旧实验版、宿主副本或私有补丁。
+- 首次构建独立版（从本地构建 337 起也包括电脑打包所用的 iOS 宿主）默认读取固定的 Madeira 提交 `6d79c0113d247582daff8f3a59ddba6c0a0f93d9`。已有本地 Git 副本时，可设置 `STARDUO_MADEIRA_SOURCE`。只读取固定提交所需文件与许可声明，无需外接旧实验版、宿主副本或私有补丁。
 - 开发输出仅在本机核对。勿上传游戏数据、凭据、个人文稿、构建缓存和私有验证报告。
 
 ## 维护位置

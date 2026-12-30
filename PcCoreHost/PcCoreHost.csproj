@@ -66,9 +66,16 @@
     <BundleResource Include="$(PcPrivateInputs)/RuntimeBundle/StarDuoFullPackage.json" LogicalName="StarDuoFullPackage.json" Condition="Exists('$(PcPrivateInputs)/RuntimeBundle/StarDuoFullPackage.json')" />
   </ItemGroup>
   <PropertyGroup Condition="'$(UseStarDuoNativeUI)' == 'true'">
+    <MobileSdk Condition="$(RuntimeIdentifier.StartsWith('iossimulator-'))">iphonesimulator</MobileSdk>
+    <MobileSdk Condition="'$(RuntimeIdentifier)'=='ios-arm64'">iphoneos</MobileSdk>
     <DefineConstants>$(DefineConstants);STARDUO_NATIVE_UI</DefineConstants>
   </PropertyGroup>
   <ItemGroup Condition="'$(UseStarDuoNativeUI)' == 'true'">
+    <NativeReference Include="$(PcPrivateInputs)/Mobile/$(MobileSdk)/libNativeSteam.a">
+      <Kind>Static</Kind><ForceLoad>true</ForceLoad><LinkWithSwiftSystemLibraries>true</LinkWithSwiftSystemLibraries>
+      <Frameworks>Foundation UIKit CoreImage Security Network BackgroundTasks</Frameworks>
+      <LinkerFlags>-lz -lcompression -llzma</LinkerFlags>
+    </NativeReference>
     <NativeReference Include="$(StarDuoNativeUIRoot)/iphonesimulator/libStarDuoNativeUI.a" Condition="$(RuntimeIdentifier.StartsWith('iossimulator-'))">
       <Kind>Static</Kind><ForceLoad>true</ForceLoad><LinkWithSwiftSystemLibraries>true</LinkWithSwiftSystemLibraries>
       <Frameworks>UIKit Foundation SwiftUI Combine GameController CoreHaptics AVFAudio CoreMotion QuartzCore CoreText Metal Network Security ImageIO</Frameworks>

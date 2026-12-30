@@ -13,7 +13,7 @@ internal static class LocalGameAssets
         return python;
     }
 
-    public static void Prepare(string kit, string game, string inputs, string content, string app, string work)
+    public static void Prepare(string kit, string inputs, string content, string app, string work, bool customTextures)
     {
         Console.WriteLine("Building the offline encyclopedia, app icons and save support from your Steam installation...");
         string local = Path.Combine(kit, "local");
@@ -21,7 +21,8 @@ internal static class LocalGameAssets
         string node = Path.Combine(local, mac ? "node" : "node.exe");
         string xnb = Path.Combine(local, "xnb");
         Run(node, Path.Combine(local, "build_stardew_wiki.mjs"), content, xnb, Path.Combine(app, "dm", "stardew-wiki.json"));
-        Run(Python(kit), "-I", "-B", Path.Combine(local, "game_icons.py"), node, xnb, content, app);
+        Run(Python(kit), ["-I", "-B", Path.Combine(local, "game_icons.py"), node, xnb, content, app,
+            .. customTextures ? new[] { "--custom-content" } : Array.Empty<string>()]);
         File.Copy(Path.Combine(app, "TextCopy.dll"), Path.Combine(inputs, "TextCopy.dll"));
         // End the reflection process before removing its private game assemblies on Windows.
         // The child must use the same compatible apphost even when the parent was started with dotnet.

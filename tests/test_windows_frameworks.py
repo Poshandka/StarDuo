@@ -60,6 +60,7 @@ class WindowsFrameworks(unittest.TestCase):
                 with mock.patch("builtins.print"):
                     pack.windows_main()
                 package.assert_called_once()
+                self.assertNotIn('custom_content', package.call_args.kwargs)
                 if 'none' in args:
                     run.assert_not_called()
                 else:

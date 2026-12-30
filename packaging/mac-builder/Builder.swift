@@ -56,6 +56,8 @@ final class Builder: ObservableObject {
     @Published var cache = URL(fileURLWithPath: prefs.string(forKey: "Cache")
         ?? files.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("StarDuoBuilder").path)
     @Published var product = Product.ipa
+    private var textureCount = 0
+    private var contentError: String?
     @Published var running = false
     @Published var cancelling = false
     @Published var message = ""
@@ -68,7 +70,18 @@ final class Builder: ObservableObject {
     private let kit = OfflineKit()
     private var toolRoot: URL?
     @Published var selected = Set(prefs.stringArray(forKey: "BundledModKeys") ?? [])
+    @Published var saveRoot: URL = {
+        let xdg = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"] ?? ""
+        let config = xdg.hasPrefix("/") ? URL(fileURLWithPath: xdg) :
+            files.homeDirectoryForCurrentUser.appendingPathComponent(".config")
+        return config.appendingPathComponent("StardewValley/Saves")
+    }()
+    @Published var saveRows: [PCMod] = []
+    @Published var saveSelected = ModSelection()
     @Published var pcRows: [PCMod] = []
+    private var allMods = true
+    private var allSaves = true
+    private struct Inventory: Decodable { let mods, saves: [PCMod] }
     @Published var pcSelected = ModSelection()
     @Published var pcProblem = ""
     private var gameDirectory: URL?
@@ -135,7 +148,7 @@ final class Builder: ObservableObject {
     private func inspectMods(_ directory: URL, _ token: Int) async throws {
         let tool = try await runtime()
         try Task.checkCancellation()
-        let (task, pipe) = try command(tool, ["--scan-pc", directory.path, product.rawValue, keys])
+        let (task, pipe) = try command(tool, ["--scan-pc", directory.path, product.rawValue, keys, saveRoot.path])
         probe = task
         let data = await Task.detached {
             let bytes = pipe.fileHandleForReading.readDataToEndOfFile()
@@ -143,15 +156,44 @@ final class Builder: ObservableObject {
             return task.terminationStatus == 0 ? bytes : Data()
         }.value
         guard token == revision, !Task.isCancelled else { return }
-        guard let rows = try? JSONDecoder().decode([PCMod].self, from: data) else {
-            pcProblem = "无法扫描 Mods，请检查读取权限后重新扫描。"
-            pcRows = []
+        guard let list = try? JSONDecoder().decode(Inventory.self, from: data) else {
+            pcProblem = "无法扫描存档或 Mod，请检查目录权限后重新扫描。"
+            message = pcProblem
             return
         }
-        pcRows = rows
+        pcRows = list.mods
+        saveRows = list.saves
         pcProblem = ""
-        let removed = pcSelected.refresh(rows)
-        if removed > 0 { message = "有 \(removed) 项变化，请复核 PC Mod。" }
+        let removed = pcSelected.refresh(pcRows) + saveSelected.refresh(saveRows)
+        if allMods { pcSelected.includeAll(pcRows) }
+        if allSaves { saveSelected.includeAll(saveRows) }
+        if removed > 0 && result == nil { message = "有 \(removed) 项变化，请复核存档和 PC Mod。" }
+    }
+
+    func apply(_ selection: ModSelection, saves: Bool) {
+        if saves {
+            saveSelected = selection
+            allSaves = false
+        } else {
+            pcSelected = selection
+            allMods = false
+        }
+        clear()
+    }
+
+    func chooseSaves() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.directoryURL = saveRoot
+        panel.message = "选择包含各角色文件夹的 Saves 目录"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        saveRoot = url
+        saveRows = []
+        saveSelected = ModSelection()
+        allSaves = true
+        clear()
+        refresh()
     }
 
     private func failure(_ error: Error) -> EnvironmentCheck {
@@ -268,6 +310,8 @@ final class Builder: ObservableObject {
 
     func clear() {
         failed = false
+        textureCount = 0
+        contentError = nil
         message = ""
         details = ""
         result = nil
@@ -280,6 +324,7 @@ final class Builder: ObservableObject {
         pcRows = []
         pcProblem = ""
         pcSelected = ModSelection()
+        allMods = true
         generation += 1
         let request = generation
         clear()
@@ -332,6 +377,13 @@ final class Builder: ObservableObject {
         if text.hasPrefix("正在检查电脑上的 Mod") { message = "正在核对 Mod 和前置…" }
         if text.hasPrefix("Verified the iOS template") { message = "正在适配本机 Steam 游戏…" }
         if text.hasPrefix("Copying and checking") { message = "正在校验并复制游戏资源…" }
+        if text.hasPrefix("Custom textures: "), let count = Int(text.dropFirst("Custom textures: ".count)) {
+            textureCount = count
+            message = "自动保留 \(count) 张自定义贴图…"
+        }
+        if text.contains("Steam Content") {
+            contentError = "素材检查未通过，请在构建记录中查看原因。"
+        }
         if text.hasPrefix("Building the offline") { message = "正在生成百科、图标和存档支持…" }
         if text.hasPrefix("Writing the iPhone") { message = "正在封装并验证完整 IPA…" }
         if text.hasPrefix("正在准备") { message = text }
@@ -347,7 +399,7 @@ final class Builder: ObservableObject {
     }
 
     func build() async {
-        guard !running, let game, valid else { return }
+        guard !running, !checking, let game, valid, pcProblem.isEmpty else { return }
         endProbe()
         clear()
         start = Date()
@@ -362,14 +414,15 @@ final class Builder: ObservableObject {
                 message = "已停止打包"; return
             }
             var args = [game.path, destination.path, cache.path, product.rawValue, "--frameworks", keys]
-            var plan: URL?
-            defer { if let plan { try? files.removeItem(at: plan) } }
-            if !pcSelected.keys.isEmpty {
-                guard pcProblem.isEmpty, let toolRoot else { throw BuilderPython.Failure("请先重新扫描 PC Mod。") }
-                let file = toolRoot.appendingPathComponent("mods-" + UUID().uuidString + ".json")
-                try JSONEncoder().encode(pcSelected.keys.sorted()).write(to: file, options: .withoutOverwriting)
-                plan = file
-                args += ["--pc-mods", file.path]
+            guard let toolRoot else { throw BuilderPython.Failure("请重新扫描存档和 PC Mod。") }
+            var plans: [URL] = []
+            defer { for file in plans { try? files.removeItem(at: file) } }
+            for (selection, options) in [(pcSelected, ["--pc-mods"]), (saveSelected, ["--saves", saveRoot.path])] {
+                guard !selection.keys.isEmpty else { continue }
+                let file = toolRoot.appendingPathComponent("selection-" + UUID().uuidString + ".json")
+                try JSONEncoder().encode(selection.keys.sorted()).write(to: file, options: .withoutOverwriting)
+                plans.append(file)
+                args += options + [file.path]
             }
             let (process, pipe) = try command(tool, args)
             current = process
@@ -382,12 +435,14 @@ final class Builder: ObservableObject {
             guard code == 0, let file = complete, files.fileExists(atPath: file.path) else {
                 failed = true
                 if details.contains("No space left") { message = "磁盘空间不足，请更换缓存或保存位置。" }
+                else if let contentError { message = contentError }
                 else if details.contains("error: ") { message = String((details.components(separatedBy: "error: ").last ?? "").prefix(85)) }
                 else { message = "打包未完成。请查看构建记录后重试。" }
                 return
             }
             result = file
-            message = "已生成 " + file.lastPathComponent
+            message = "已生成 · 存档 \(saveSelected.keys.count) 个 · PC Mod \(pcSelected.keys.count) 个"
+                + (textureCount > 0 ? " · 保留 \(textureCount) 张自定义贴图" : "")
             prefs.set(game.path, forKey: "Game")
             prefs.set(destination.path, forKey: "Destination")
             prefs.set(cache.path, forKey: "Cache")
@@ -527,6 +582,7 @@ private struct Panel: View {
     @State private var dragging = false
     @State private var stopping = false
     @State private var pickingMods = false
+    @State private var pickingSaves = false
     @State private var updateHovered = false
 
     private var title: some View {
@@ -739,7 +795,7 @@ private struct Panel: View {
                 } label: {
                     Text(model.result == nil ? "生成" + model.product.title : "再次生成")
                 }.buttonStyle(PixelButton(texture: "go", width: 200, height: 52))
-                    .keyboardShortcut(.defaultAction).disabled(!model.valid || model.checking || model.environment?.manual != nil || model.environment?.ready != true)
+                    .keyboardShortcut(.defaultAction).disabled(!model.valid || model.checking || !model.pcProblem.isEmpty || model.environment?.manual != nil || model.environment?.ready != true)
             }
         }
     }
@@ -756,8 +812,15 @@ private struct Panel: View {
                 Group {
                     choices
                     HStack {
-                        Text(model.product.note).foregroundStyle(Farm.caption)
+                        Text(model.valid ? "默认带入可用存档和 Mod，仅供自用" : model.product.note)
+                            .foregroundStyle(Farm.caption).lineLimit(1).minimumScaleFactor(0.88)
                         Spacer()
+                        Button(model.checking ? "正在扫描…" : model.pcProblem.isEmpty ?
+                               "存档  \(model.saveSelected.keys.count)/\(model.saveRows.count)" : "存档 · 检查") {
+                            pickingSaves = true
+                        }.buttonStyle(PixelButton(texture: "wood", width: 134, height: 32))
+                            .disabled(!model.valid || model.checking)
+                            .help("选择随包带入的农场。已有存档不会被覆盖。")
                         Button(model.checking ? "正在扫描…" : model.pcProblem.isEmpty ?
                                "PC Mod  \(model.pcSelected.keys.count)/\(model.pcRows.count)" : "PC Mod · 检查") {
                             pickingMods = true
@@ -797,7 +860,12 @@ private struct Panel: View {
         } message: { Text("已生成的安装包和游戏目录不会被删除。") }
         .sheet(isPresented: $pickingMods) {
             PCModPicker(rows: model.pcRows, problem: model.pcProblem, draft: model.pcSelected,
-                        apply: { model.pcSelected = $0; model.clear() }, scan: { model.refresh() })
+                        apply: { model.apply($0, saves: false) }, scan: { model.refresh() })
+        }
+        .sheet(isPresented: $pickingSaves) {
+            PCModPicker(rows: model.saveRows, problem: model.pcProblem, draft: model.saveSelected,
+                        apply: { model.apply($0, saves: true) }, scan: { model.refresh() },
+                        saveRoot: model.saveRoot, choose: { model.chooseSaves() })
         }
         .sheet(item: $sheet) { page in
             VStack(alignment: .leading, spacing: 16) {

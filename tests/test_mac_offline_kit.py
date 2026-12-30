@@ -142,6 +142,7 @@ class OfflineHostTests(unittest.TestCase):
         self.assertEqual(digest, kit.sha256(common/'ios-host.zip'))
         self.assertEqual((common/'local/build_stardew_wiki.mjs').read_bytes(), b'helper')
         self.assertEqual((common/'local/game_icons.py').read_bytes(), (ROOT/'scripts/game_icons.py').read_bytes())
+        self.assertEqual((common/'local/custom_content.mjs').read_bytes(), (ROOT/'scripts/custom_content.mjs').read_bytes())
         self.assertFalse((common/'tools').exists())
 
 
