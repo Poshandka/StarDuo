@@ -82,7 +82,7 @@ namespace Microsoft.Xna.Framework
         private static object scene;
         private static double deliveryMs, missedFraction, stableFullSeconds, comparedSeconds, missedPeriods;
         private static double probeSeconds, priorDelivery, priorMissed;
-        private static double lastCompletedAt;
+        private static double lastCompletedAt, traceCompletedAt;
         // Completion-to-completion wall time. A callback without a game frame has no sample.
         public static double DeliveredIntervalMs { get; private set; }
         public static int TargetHz { get; internal set; } = 60;
@@ -399,6 +399,7 @@ namespace Microsoft.Xna.Framework
 
         internal static void Reset()
         {
+            traceCompletedAt = 0;
             cadenceEpoch++;
             heldScene = -1;
             WantsQualityTrial = false;
@@ -421,6 +422,22 @@ namespace Microsoft.Xna.Framework
             int updates, double update, double draw, double dispatch, double present, double extraUpdate, double completedAt)
         {
             Sequence++;
+            // The display timestamp, completion-to-completion interval and
+            // active stages are different clocks. Keep stalls beyond the
+            // quality controller's 120 ms window, including missed draws.
+            if (HostedTimeline.Enabled)
+            {
+                double wall = traceCompletedAt > 0 && gap > 0 ? completedAt - traceCompletedAt : 0;
+                traceCompletedAt = completedAt;
+                if (gap >= .05 || wall >= .05 || update + draw + dispatch + present >= .05)
+                {
+                    HostedTimeline.Add(HostedTimeline.Kind.LateCallback, (long)(gap * 1e6),
+                        (long)(wall * 1e6), drew ? updates : -1L - updates);
+                    HostedTimeline.Add(HostedTimeline.Kind.CallbackWork, (long)(update * 1e6),
+                        (long)(draw * 1e6), (long)((dispatch + present) * 1e6));
+                }
+            }
+            else traceCompletedAt = 0;
             bool active = (HostedFramePacing.GameplayActive || HostedFramePacing.MenuCapActive) && gap > 0 && gap <= .12;
             if (active) activeSeconds += gap;
             bool changed = requested != next || (NextHz != 0 && requested != NextHz);

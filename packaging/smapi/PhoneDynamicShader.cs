@@ -84,7 +84,72 @@ public static class PhoneDynamicShader
         ApplyPerspectiveAcceleration(module, renderer);
         PrepareMapTileCandidates(module);
         OptimizeLargeWaterSurfaces(module);
+        if (Environment.GetEnvironmentVariable("STARDUO_TRACE_LIGHTING") == "1")
+            TraceLighting(module);
         return true;
+    }
+
+    // No probes in ordinary play. Batches 0..7 and samples 8..15 use the
+    // original layer rule, 16..23 the post-classification projection kind.
+    private static void TraceLighting(ModuleDefinition module)
+    {
+        var timeline = typeof(SpriteBatch).Assembly.GetType("Microsoft.Xna.Framework.HostedTimeline");
+        if (timeline?.GetMethod("BeginShaderSample") is not { } start ||
+            timeline.GetMethod("EndShaderSample") is not { } stop) return;
+        var begin = module.ImportReference(start);
+        var end = module.ImportReference(stop);
+        foreach (var t in module.GetTypes())
+        foreach (var method in t.Methods.Where(m => m.HasBody))
+        {
+            int id = (t.Name,method.Name) switch
+            {
+                ("PerspectiveBatchRewriter","RewriteItems") => 0,
+                ("PerspectiveBatchRewriter","ClassifyQuad") => 8,
+                ("PerspectiveBatchRewriter","ApplyProjection") => 16,
+                ("PerspectiveBatchRewriter","TryClassifyTile") => 24,
+                ("MapTileDrawPatches","Prefix") => 25,
+                ("PerspectiveBatchRewriter","PlaceUprightTile") => 26,
+                ("PerspectiveBatchRewriter","ClipAtUprightBelow") => 27,
+                ("TileGroundResolver","TryGetBaseRows") when method.Parameters.Count == 9 => 28,
+                ("PerspectiveBatchRewriter","ApplyBatchEdits") => 40,
+                ("DepthOfFieldRenderer","Draw") => 41,
+                ("PerspectiveRenderer","OnDrawBatch") => 42,
+                _ => -1
+            };
+            if (id < 0) continue;
+            var body = method.Body;
+            body.SimplifyMacros();
+            var il = body.GetILProcessor();
+            var first = body.Instructions[0];
+            var index = new VariableDefinition(module.TypeSystem.Int32);
+            var stamp = new VariableDefinition(module.TypeSystem.Int64);
+            body.Variables.Add(index);
+            body.Variables.Add(stamp);
+            void Put(Instruction step) => il.InsertBefore(first,step);
+            Put(il.Create(OpCodes.Ldc_I4, id));
+            if (id == 0 || id == 8 || id == 16)
+            {
+                var value = method.Parameters.Single(a => a.Name == (id == 16 ? "quad" : "rule"));
+                Put(il.Create(OpCodes.Ldarg,value));
+                if (id == 16)
+                    Put(il.Create(OpCodes.Ldfld,value.ParameterType.Resolve().Fields.Single(f=>f.Name=="Kind")));
+                Put(il.Create(OpCodes.Add));
+            }
+            Put(il.Create(OpCodes.Dup));
+            Put(il.Create(OpCodes.Stloc,index));
+            Put(il.Create(OpCodes.Call,begin));
+            Put(il.Create(OpCodes.Stloc,stamp));
+            foreach (var ret in body.Instructions.Where(i=>i.OpCode==OpCodes.Ret).ToArray())
+            {
+                // Preserve branches to the return and any value on its stack.
+                ret.OpCode = OpCodes.Ldloc;
+                ret.Operand = stamp;
+                il.InsertAfter(ret,il.Create(OpCodes.Ret));
+                il.InsertAfter(ret,il.Create(OpCodes.Call,end));
+                il.InsertAfter(ret,il.Create(OpCodes.Ldloc,index));
+            }
+            body.OptimizeMacros();
+        }
     }
 
     private static readonly System.Reflection.FieldInfo? OcclusionFlag = typeof(xTile.Tiles.Tile).GetField("__StarDuo_MayOcclude");

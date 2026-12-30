@@ -10,7 +10,7 @@ namespace Microsoft.Xna.Framework
     {
         public enum Kind { Update, FrameGap, Scene, AtlasDraw, AtlasRead, CompanionBuild, StatePublish, NativeSlots, StreamQueue,
             AudioRestart, AudioRefill, CueStart, CueSubmit, AssetRead, WaveRead, OggWait, WorldTargets, WorldBudget, AudioVoice, CueLock, CompanionImages, SyncReadback, DefaultDepth, ReadbackIssue, ReadbackReady, ImageCompletion, AudioPhase, EffectReplay, EffectBuffer,
-            LightingGround, LightingSheet, LightingCatalog, EffectDepth, LightingCorners, EffectEnd }
+            LightingGround, LightingSheet, LightingCatalog, EffectDepth, LightingCorners, EffectEnd, ShaderCalls, ShaderTime, LateCallback, CallbackWork }
 
         public readonly struct Entry
         {
@@ -69,6 +69,7 @@ namespace Microsoft.Xna.Framework
             lock (gate)
             {
                 enabled = false;
+                shaderSamples = null;
                 entries = new Entry[Capacity];
                 start = count = dropped = 0;
                 origin = Stopwatch.GetTimestamp();
@@ -98,10 +99,57 @@ namespace Microsoft.Xna.Framework
             Add(kind, a, b, us);
         }
 
+        // Diagnostic-only entry points are bound by the verified lighting adapter.
+        // Everything here runs on the game thread, including the window drain.
+        private struct Sample
+        {
+            public long Calls, Timed, Ticks;
+            public uint Random;
+        }
+        private static Sample[] shaderSamples;
+
+        public static long BeginShaderSample(int index)
+        {
+            if (!enabled || (uint)index >= 48) return 0;
+            if (shaderSamples == null) shaderSamples = new Sample[48];
+            ref var sample = ref shaderSamples[index];
+            sample.Calls++;
+            // Time every batch. Subsample individual sprites with a changing
+            // stride so repeats of one map row cannot dominate the samples.
+            if (index >= 8 && index < 40)
+            {
+                sample.Random = unchecked(1664525u * sample.Random + 1013904223u);
+                if (sample.Random >> 27 != 0) return 0;
+            }
+            return Stopwatch.GetTimestamp();
+        }
+
+        public static void EndShaderSample(long started, int index)
+        {
+            if (started == 0 || !enabled || shaderSamples == null || (uint)index >= 48) return;
+            ref var sample = ref shaderSamples[index];
+            sample.Ticks += Stopwatch.GetTimestamp() - started;
+            sample.Timed++;
+        }
+
+        private static void DrainShaderSamples()
+        {
+            if (shaderSamples == null) return;
+            for (int i = 0; i < shaderSamples.Length; i++)
+            {
+                ref var sample = ref shaderSamples[i];
+                if (sample.Calls == 0) continue;
+                Add(Kind.ShaderCalls, i, sample.Calls, sample.Timed);
+                Add(Kind.ShaderTime, i, sample.Timed, Microseconds(sample.Ticks));
+                sample.Calls = sample.Timed = sample.Ticks = 0;
+            }
+        }
+
         public static Entry[] Take(out int lost)
         {
             lock (gate)
             {
+                DrainShaderSamples();
                 var result = new Entry[count];
                 int first = Math.Min(count, Capacity - start);
                 if (first > 0) Array.Copy(entries, start, result, 0, first);
