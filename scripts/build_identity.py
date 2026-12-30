@@ -20,7 +20,7 @@ FOLDERS = ('AssemblyPreparation', 'GameApiInspect', 'ModManagement', 'NativeUI',
            'Mobile', 'PortableBuilder', 'StarDuo.ModLibrary', 'StarDuo.ModRuntime', 'TextCopy.Ios', 'Vendor',
            'desktop', 'packaging', 'patches', 'scripts')
 INPUTS = {'.py', '.cmd', '.cs', '.csproj', '.props', '.targets', '.swift', '.m', '.mm', '.h', '.c',
-          '.ttf', '.sh', '.xml', '.inc', '.json', '.plist', '.patch', '.txt', '.ico', '.png', '.html'}
+          '.ttf', '.sh', '.xml', '.inc', '.json', '.plist', '.patch', '.txt', '.ico', '.png', '.html', '.mjs'}
 
 
 def source_id(root=ROOT):

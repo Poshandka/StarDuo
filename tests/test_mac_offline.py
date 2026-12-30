@@ -62,14 +62,16 @@ test -f "$1/MacOS/Stardew Valley.dll"
 test "$2" = '--output'
 test "$4" = '--frameworks'
 echo "$5" > "$3"
+test "$#" -eq 5
 ls -1 "$STARDUO_OFFLINE_FRAMEWORKS" >> "$3"
 ''', True)
         write(self.kit/'desktop/pack.py', '''
-def package(platform,game,content,runtime,work,stock,catalog,*,icon,frameworks):
+def package(platform,game,content,runtime,work,stock,catalog,*,icon,frameworks,saves=None):
     assert platform == 'mac'
     assert game.parent == content.parent.parent
     assert icon == content.parent/'App.icns'
-    (work/'desktop.zip').write_text(' '.join(sorted(p.name for p in frameworks.iterdir())) if frameworks else 'none')
+    result = ' '.join(sorted(p.name for p in frameworks.iterdir())) if frameworks else 'none'
+    (work/'desktop.zip').write_text(result)
 ''')
         self.env = dict(os.environ, STARDUO_OFFLINE_KIT=str(self.kit))
 
@@ -131,6 +133,14 @@ def package(platform,game,content,runtime,work,stock,catalog,*,icon,frameworks):
         write(self.game/'MacOS/Stardew Valley.dll', 'modified')
         self.build('ipa', 'none', ok=False)
         self.assertFalse(list(self.root.glob('*.ipa')))
+
+    def test_automatic_textures_have_no_manual_override(self):
+        for target in ('ipa', 'mac'):
+            self.call(self.game, self.root, self.cache, target, '--custom-content', ok=False)
+        write(self.game/'MacOS/Stardew Valley.dll', 'modified')
+        for target in ('ipa', 'mac'):
+            error = self.call(self.game, self.root, self.cache, target, ok=False)
+            self.assertIn('原版 Steam', error)
 
     def test_cancel_worker(self):
         write(self.builder, '#!/bin/sh\necho running\nsleep 30\n', True)

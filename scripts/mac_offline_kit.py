@@ -19,7 +19,7 @@ import starduo
 from make_portable_template import USER_ASSEMBLIES, FIXTURES
 from scripts.desktop_build import compile_host
 from scripts.public_inputs import fetch, sha256, untar_tool, verified_download
-from scripts.windows_kit import verify_template, template_properties
+from scripts.windows_kit import verify_content_index, verify_template, template_properties
 from scripts.build_identity import STAMP
 
 ARCHES = [('arm64','arm64','node','python-macos-aarch64'),
@@ -121,8 +121,9 @@ def prepare_common(kit, common, game, work, dotnet, cache, env, host=None):
     (common/'local'/STAMP).write_text(json.dumps(identity, sort_keys=True)+'\n')
     for name in ['VERSION','APP_BUILD','desktop/steam.json','desktop/pack.py']:
         copy(ROOT/name,common/name)
-    copy(ROOT/'packaging/windows-steam.json',common/'desktop/content.json')
-    for script in ('xml_reader_names.py', 'game_icons.py'):
+    verify_content_index(ROOT/'packaging/windows-gui')
+    copy(ROOT/'packaging/mac-steam.json',common/'desktop/content.json')
+    for script in ('xml_reader_names.py', 'game_icons.py', 'custom_content.mjs'):
         copy(ROOT/'scripts'/script,common/'local'/script)
     runtime=compile_host('mac',game,work/'desktop',dotnet,env,cache,include_framework_archives=False)
     shutil.copytree(runtime,common/'desktop/runtime')

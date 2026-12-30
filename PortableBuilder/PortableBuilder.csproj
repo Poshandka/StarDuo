@@ -19,6 +19,8 @@
     <AssemblyMetadata Include="StarDuoPlistSHA256" Value="$(StarDuoPlistSHA256)" />
     <EmbeddedResource Include="../packaging/mac-steam.json" LogicalName="MacSteam.json" />
     <EmbeddedResource Include="../packaging/windows-steam.json" LogicalName="WindowsSteam.json" />
+    <Compile Include="../packaging/windows-gui/SteamContent.cs" Link="SteamContent.cs" />
+    <EmbeddedResource Include="../packaging/windows-gui/SteamContent.txt" LogicalName="StarDuo.SteamContent" />
     <EmbeddedResource Include="../packaging/dependencies.json" LogicalName="PublicDependencies.json" />
     <AssemblyMetadata Include="StarDuoHostSHA256" Value="$(StarDuoHostSHA256)" Condition="'$(StarDuoHostSHA256)' != ''" />
   </ItemGroup>

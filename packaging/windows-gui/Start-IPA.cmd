@@ -6,6 +6,7 @@ set "csc=%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 if not exist "%kit%tools\StarDuoGui.cs" goto missing
 if not exist "%kit%tools\PcMods.cs" goto missing
 if not exist "%kit%tools\pc_mods.py" goto missing
+if not exist "%kit%tools\pc_saves.py" goto missing
 if not exist "%kit%tools\SteamContent.cs" goto missing
 if not exist "%kit%tools\SteamContent.txt" goto missing
 if not exist "%kit%tools\KitRepair.cs" goto missing

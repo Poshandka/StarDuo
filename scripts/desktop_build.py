@@ -89,7 +89,7 @@ def extend_windows_kit(base,output,work,dotnet,game,cache,env,*,windows10_compat
     modules = ['core/xnb-core.module.js', 'readers/xnb-readers.module.js', 'plugins/stardewvalley/index.module.js']
     unzip(downloads['xnb'], local/'xnb', keep=['dist/'+name for name in modules] + ['LICENSE'])
     (local/'xnb/package.json').write_text('{"type":"module"}\n')
-    for name in ['game_icons.py', 'xml_reader_names.py']:
+    for name in ['game_icons.py', 'xml_reader_names.py', 'custom_content.mjs']:
         shutil.copyfile(ROOT/'scripts'/name, local/name)
     for name in ['LICENSE.txt', 'ThirdPartyNotices.txt']:
         source = dotnet.parent/name

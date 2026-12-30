@@ -38,6 +38,9 @@ struct PCModPicker: View {
     @State var draft: ModSelection
     let apply: (ModSelection) -> Void
     let scan: () -> Void
+    var saveRoot: URL?
+    var choose: (() -> Void)?
+    private var saves: Bool { saveRoot != nil }
     @State private var search = ""
     @Environment(\.dismiss) var dismiss
 
@@ -52,10 +55,17 @@ struct PCModPicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("电脑上的 Mod").font(.title3.bold())
+                Text(saves ? "随包带入存档" : "电脑上的 Mod").font(.title3.bold())
                 Spacer()
                 Text("已选 \(draft.keys.count) / \(rows.count)   ·   需处理 \(rows.filter(\.blocked).count) 项")
                     .foregroundStyle(Farm.caption)
+            }
+            if let saveRoot {
+                HStack {
+                    Text(saveRoot.path).lineLimit(1).truncationMode(.middle).help(saveRoot.path)
+                    Spacer()
+                    Button("更改目录") { dismiss(); DispatchQueue.main.async { choose?() } }
+                }
             }
             HStack(spacing: 16) {
                 TextField("搜索名称、标识或问题", text: $search).textFieldStyle(.roundedBorder)
@@ -67,6 +77,7 @@ struct PCModPicker: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if visible.isEmpty {
                         Text(!problem.isEmpty ? problem : rows.isEmpty ?
+                             saves ? "未找到过夜存档。请选择包含各角色文件夹的 Saves 目录。" :
                              "未找到已安装的 Mod。把 ZIP 或解压的 Mod 文件夹放进游戏的 Mods 目录，再点重新扫描。" : "没有匹配项。")
                             .padding().fixedSize(horizontal: false, vertical: true)
                     }
@@ -78,7 +89,7 @@ struct PCModPicker: View {
                                     Text(row.name).font(.system(size: 14, weight: .semibold))
                                     Text(row.version).foregroundStyle(Farm.caption)
                                     Spacer()
-                                    if row.config { Text("含配置").foregroundStyle(Farm.success) }
+                                    if row.config && !saves { Text("含配置").foregroundStyle(Farm.success) }
                                 }
                                 Text((row.blocked ? "需处理 · " : "") + row.note)
                                     .foregroundStyle(row.blocked ? Farm.error : Farm.caption)
@@ -92,7 +103,8 @@ struct PCModPicker: View {
                     }
                 }
             }.frame(height: 326).background(Farm.field)
-            Text("自动勾选必需前置。静态检查不能保证运行。配置随新 Mod 导入，已有同 ID 不覆盖。安装后在游戏「Mod 管理」中启用。成品可能含个人配置，请勿公开。")
+            Text(saves ? "默认带入全部完整的过夜存档。启动游戏时只导入本机没有的农场，已有进度不会被覆盖。成品含个人数据，请勿分发。"
+                 : "自动勾选必需前置。静态检查不能保证运行。配置随新 Mod 导入，已有同 ID 不覆盖。安装后在游戏「Mod 管理」中启用。成品可能含个人配置，请勿公开。")
                 .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
