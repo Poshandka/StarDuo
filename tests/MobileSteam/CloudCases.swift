@@ -1,0 +1,261 @@
+import Foundation
+
+// No credentials or external inputs. Exercise the actual Steam listing decoder, disk store,
+// decision engine and two-way transfers with a second, independently mutable endpoint.
+private let farm = FarmSlot("小梨_测试_12345")!
+private let other = FarmSlot("River_999")!
+private func pair(_ day: Int, _ gold: Int = 500, slot: FarmSlot = farm, id: Int = 456) throws -> CloudFarm {
+    let who = "<name>梨</name><UniqueMultiplayerID>\(id)</UniqueMultiplayerID><money>\(gold)</money><farmName>溪流</farmName>"
+    let version = "<gameVersion>1.6.15</gameVersion>"
+    let main = "<SaveGame><player>\(who)</player><uniqueIDForThisGame>\(slot.id)</uniqueIDForThisGame><currentSeason>fall</currentSeason><year>2</year><dayOfMonth>\(day)</dayOfMonth>\(version)</SaveGame>"
+    let info = "<Farmer>\(who)<yearForSaveGame>2</yearForSaveGame><seasonForSaveGame>2</seasonForSaveGame><dayOfMonthForSaveGame>\(day)</dayOfMonthForSaveGame>\(version)</Farmer>"
+    return try CloudFarm(slot, [Data(main.utf8), Data(info.utf8)])
+}
+
+private func paths(_ slot: FarmSlot) -> [String] {
+    slot.names.map { CloudCatalog.defaultRoot + slot.name + "/" + $0 }
+}
+
+private func wire(_ files: [String: Data], revision: UInt64 = 1, delta: Bool = false,
+                  deleted: String? = nil, badPrefix: Bool = false) -> Data {
+    var list = ProtobufEncoder()
+    list.writeUInt64(fieldNumber: 1, value: revision)
+    list.writeBool(fieldNumber: 3, value: delta)
+    for (name, data) in files {
+        var file = ProtobufEncoder()
+        file.writeString(fieldNumber: 1, value: name)
+        file.writeBytes(fieldNumber: 2, value: steamDigest(data))
+        file.writeUInt64(fieldNumber: 4, value: UInt64(data.count))
+        if name == deleted { file.writeUInt32(fieldNumber: 5, value: 1) }
+        if badPrefix { file.writeUInt32(fieldNumber: 7, value: 12) }
+        list.writeBytes(fieldNumber: 2, value: file.data)
+    }
+    return list.data
+}
+
+@MainActor private final class Server: FarmCloud {
+    var account: UInt64 = 7
+    var revision: UInt64 = 1
+    var files = [String: Data]()
+    var uploads = 0
+    var downloads = 0
+    var offline = false
+    var corrupt = false
+    var loseAck = false
+    var partial = false
+    var outside = false
+    var onDownload: (() -> Void)?
+    var onUpload: (() throws -> Void)?
+
+    func put(_ pair: CloudFarm) {
+        for (path, body) in zip(paths(pair.slot), pair.body) { files[path] = body }
+        revision += 1
+    }
+    func catalog() async throws -> CloudCatalog {
+        if offline { throw URLError(.notConnectedToInternet) }
+        return try CloudCatalog(wire: wire(files, revision: revision))
+    }
+    func download(_ file: SteamCloudFile) async throws -> Data {
+        downloads += 1
+        let data = files[file.path]!
+        onDownload?()
+        onDownload = nil
+        return corrupt ? data + Data([0]) : data
+    }
+    func upload(_ data: CloudFarm, paths names: [String], valid: () async throws -> Void) async throws {
+        precondition(names == paths(data.slot))
+        uploads += 1
+        try onUpload?()
+        onUpload = nil
+        try await valid()
+        if partial {
+            files[names[0]] = data.body[0]
+            revision += 1
+            throw URLError(.networkConnectionLost)
+        }
+        put(data)
+        if outside { files["other"] = Data("changed".utf8) }
+        if loseAck { throw URLError(.timedOut) }
+    }
+}
+
+@main @MainActor struct CloudCases {
+    private static var count = 0
+    private static func check(_ ok: Bool, line: UInt = #line) {
+        precondition(ok, "Cloud check failed at \(line)")
+        count += 1
+    }
+    private static func reject(_ expected: CloudFailure? = nil, line: UInt = #line,
+                               _ action: () async throws -> Void) async {
+        do { try await action(); fatalError("Unexpected success at \(line)") }
+        catch { check(expected == nil || error as? CloudFailure == expected, line: line) }
+    }
+
+    static func main() async throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent("sd-cloud-" + UUID().uuidString)
+        try manager.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: root) }
+        let store = CloudStore(documents: root, support: root)
+        let server = Server()
+        let sync = FarmSync(store: store, server: server)
+        let slot = root.appendingPathComponent("Saves/" + farm.name)
+        let a = try pair(1), b = try pair(2), c = try pair(3)
+        let names = paths(farm)
+        for bad in [".bad_1", "../River_1", "A\\B_1", "A_1/../B_2", "A_+1", "A_0", "A_1_", "a\u{202E}_1"] {
+            check(FarmSlot(bad) == nil)
+        }
+        await reject(.invalid) { _ = try CloudFarm(other, a.body) }
+        await reject(.invalid) { _ = try CloudFarm(farm, [a.body[0], b.body[1]]) }
+        await reject(.invalid) { _ = try CloudFarm(farm, [a.body[0], pair(1, id: 789).body[1]]) }
+        for invalid in ["<!DOCTYPE SaveGame>", "<broken>"] {
+            await reject(.invalid) { _ = try CloudFarm(farm, [Data(invalid.utf8) + a.body[0], a.body[1]]) }
+        }
+        let newer = String(decoding: a.body[0], as: UTF8.self).replacingOccurrences(of: "1.6.15", with: "1.6.16")
+        await reject(.invalid) { _ = try CloudFarm(farm, [Data(newer.utf8), a.body[1]]) }
+        await reject(.listing) { _ = try CloudCatalog(wire: Data()) }
+        await reject(.listing) { _ = try CloudCatalog(wire: wire([:], delta: true)) }
+        await reject { _ = try CloudCatalog(wire: wire(["a": Data()], badPrefix: true)) }
+        await reject(.listing) { _ = try CloudCatalog(wire: wire(["A": Data(), "a": Data()])) }
+        await reject(.partial) {
+            _ = try CloudCatalog(wire: wire([names[0]: a.body[0], names[1]: a.body[1]], deleted: names[1])).target(farm)
+        }
+        await reject(.ambiguous) {
+            _ = try CloudCatalog(wire: wire(["wrong/River_12345/River_12345": a.body[0]])).target(farm)
+        }
+        for bad in ["http://x.steamcontent.com", "https://steamcontent.com.bad.test", "https://user@x.steamcontent.com",
+                    "https://x.steamcontent.com:8000", "https://unrelated.storage.googleapis.com"] {
+            await reject(.transport) { _ = try CloudHTTP.request(URL(string: bad), []) }
+        }
+        let good = URL(string: "https://test.steamcontent.com/file")
+        await reject(.transport) { _ = try CloudHTTP.request(good, [("Host", "elsewhere")]) }
+        await reject(.transport) { _ = try CloudHTTP.request(good, [("x", "a\r\nb")]) }
+        var chunk = SteamCloudUploadBlock()
+        chunk.host = "test.steamcontent.com"
+        chunk.length = 4
+        try CloudHTTP.validate([chunk], count: 4)
+        await reject(.transport) { try CloudHTTP.validate([chunk, chunk], count: 8) }
+        await reject(.transport) { try CloudHTTP.validate([chunk], count: 3) }
+
+        // Only one complete farm is eligible. A partial second farm and history must be left alone.
+        server.put(a)
+        server.files[paths(other)[0]] = try pair(4, slot: other).body[0]
+        server.files[names[0] + "_old"] = Data("old".utf8)
+        let sentinel = server.files
+        await reject(.partial) { _ = try await sync.compare(other) }
+        server.corrupt = true
+        await reject(.integrity) { _ = try await sync.compare(farm) }
+        server.corrupt = false
+        let first = try await sync.compare(farm)
+        check(first.plan == .receive)
+        check(try store.local(farm) == nil)
+        try await sync.apply(.receive, to: first)
+        check(try store.local(farm)?.digest == a.digest)
+        check(try await sync.compare(farm).plan == .same && server.uploads == 0)
+        let extra = slot.appendingPathComponent("mod-data.json")
+        let old = slot.appendingPathComponent("SaveGameInfo_old")
+        for path in [extra, old] { try Data("keep".utf8).write(to: path) }
+        let checkpoint = root.appendingPathComponent("Checkpoints")
+        try manager.createDirectory(at: checkpoint, withIntermediateDirectories: false)
+        try a.body[0].write(to: checkpoint.appendingPathComponent("untouched"))
+
+        server.put(b)
+        let update = try await sync.compare(farm)
+        check(update.plan == .receive)
+        server.put(c)
+        await reject(.changed) { try await sync.apply(.receive, to: update) }
+        check(try store.local(farm)?.digest == a.digest)
+        try await sync.apply(.receive, to: sync.compare(farm))
+        check(try store.local(farm)?.digest == c.digest)
+        for path in [extra, old] { check(try Data(contentsOf: path) == Data("keep".utf8)) }
+        let backup = root.appendingPathComponent("Steam云存档备份")
+        let saved = try manager.contentsOfDirectory(at: backup, includingPropertiesForKeys: nil)
+        check(try saved.contains { try Data(contentsOf: $0.appendingPathComponent(farm.name + "/" + farm.name)) == a.body[0] })
+        try store.install(pair(4), replacing: c.digest)
+        server.offline = true
+        await reject { _ = try await sync.overnight(farm, player: 456, date: pair(4).progress.date) }
+        check(server.uploads == 0)
+        server.offline = false
+        let retry = FarmSync(store: store, server: server)
+        check(try await retry.compare(farm).plan == .send)
+        await reject(.conflict) { _ = try await retry.overnight(farm, player: 456, date: c.progress.date) }
+        await reject(.conflict) { _ = try await retry.overnight(farm, player: 123, date: pair(4).progress.date) }
+        let readCount = server.downloads
+        _ = try await retry.overnight(farm, player: 456, date: pair(4).progress.date)
+        check(server.uploads == 1 && server.downloads >= readCount + 4)
+        check(try server.files[names[0]] == pair(4).body[0])
+        check(server.files[names[0] + "_old"] == sentinel[names[0] + "_old"])
+        check(server.files[paths(other)[0]] == sentinel[paths(other)[0]])
+        check(try Data(contentsOf: checkpoint.appendingPathComponent("untouched")) == a.body[0])
+
+        try store.install(pair(5, 555), replacing: pair(4).digest)
+        server.put(try pair(5, 567))
+        let conflict = try await sync.compare(farm)
+        check(conflict.plan == .conflict)
+        await reject(.conflict) { _ = try await sync.overnight(farm, player: 456, date: pair(5).progress.date) }
+        check(try store.local(farm)?.progress.gold == 555 && server.uploads == 1)
+        check(try server.files[names[1]] == pair(5, 567).body[1])
+        server.account = 8
+        await reject(.account) { try await sync.apply(.send, to: conflict) }
+        check(try store.record(farm, 8).base == nil)
+        server.account = 7
+        try store.install(pair(6), replacing: pair(5, 555).digest)
+        await reject(.changed) { try await sync.apply(.receive, to: conflict) }
+        try await sync.apply(.receive, to: sync.compare(farm))
+        check(try store.local(farm)?.progress.gold == 567)
+        try store.install(pair(6), replacing: pair(5, 567).digest)
+        server.put(try pair(6, 512))
+        try await sync.apply(.send, to: sync.compare(farm))
+        check(try server.files[names[0]] == pair(6).body[0])
+
+        try store.install(pair(7), replacing: pair(6).digest)
+        server.loseAck = true
+        await reject(.uncertain) { try await sync.apply(.send, to: sync.compare(farm)) }
+        check(try store.record(farm, 7).attempted == pair(7).digest)
+        server.loseAck = false
+        let attempts = server.uploads
+        check(try await retry.compare(farm).plan == .same)
+        check(try store.record(farm, 7).attempted == nil && attempts == server.uploads)
+        try store.install(pair(8), replacing: pair(7).digest)
+        server.onDownload = { server.revision += 1 }
+        await reject(.changed) { _ = try await sync.compare(farm) }
+        server.onUpload = { try store.install(pair(9), replacing: pair(8).digest) }
+        await reject(.uncertain) { try await sync.apply(.send, to: sync.compare(farm)) }
+        check(try await retry.compare(farm).plan == .conflict)
+        server.outside = true
+        await reject(.uncertain) { try await sync.apply(.send, to: sync.compare(farm)) }
+        server.outside = false
+        check(try await sync.compare(farm).plan == .same)
+        try store.install(pair(10), replacing: pair(9).digest)
+        server.partial = true
+        await reject(.uncertain) { try await sync.apply(.send, to: sync.compare(farm)) }
+        await reject(.invalid) { _ = try await retry.compare(farm) }
+        check(try store.local(farm)?.digest == pair(10).digest)
+
+        let empty = Server()
+        let fresh = FarmSync(store: store, server: empty)
+        empty.account = 10
+        let create = try await fresh.compare(farm)
+        check(create.plan == .send)
+        try await fresh.apply(.send, to: create)
+        check(Set(empty.files.keys) == Set(names))
+        // Same day and gold can conceal a different map, item or event.
+        let standard = try pair(10)
+        let changed = String(decoding: standard.body[0], as: UTF8.self)
+            .replacingOccurrences(of: "</SaveGame>", with: "<event>1</event></SaveGame>")
+        let different = try CloudFarm(farm, [Data(changed.utf8), standard.body[1]])
+        empty.account = 11
+        empty.put(different)
+        let equalFields = try await fresh.compare(farm)
+        check(equalFields.plan == .conflict && equalFields.local?.progress == equalFields.cloud?.progress)
+        check(equalFields.local?.digest != equalFields.cloud?.digest)
+        check(try store.record(farm, 11).base == nil)
+        await reject(.conflict) { _ = try await fresh.overnight(farm, player: 456, date: standard.progress.date) }
+        check(empty.uploads == 1)
+        try manager.removeItem(at: slot.appendingPathComponent("SaveGameInfo"))
+        await reject(.partial) { _ = try await fresh.compare(farm) }
+        try manager.createSymbolicLink(at: slot.appendingPathComponent("SaveGameInfo"), withDestinationURL: old)
+        await reject(.unsafe) { _ = try await fresh.compare(farm) }
+        print("PASS: \(count) Steam Cloud checks, synthetic farms and in-memory transport")
+    }
+}

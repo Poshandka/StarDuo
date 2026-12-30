@@ -58,6 +58,7 @@ public sealed partial class CoreSceneDelegate
             page.StageHost = null;
             downloadPage = null;
             EnterGameHost(scene);
+            if (page.CloudFarmId != 0) ObserveCloudSaves(page.CloudFarmId);
             old.Hidden = true;
             old.RootViewController = null;
             old.Dispose();

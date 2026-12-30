@@ -1,0 +1,90 @@
+import Foundation
+
+// A snapshot always represents a complete manifest, including tombstones and unrelated files.
+// Paths are Steam identifiers. Only a validated slot component may become a local name.
+struct CloudCatalog: Equatable, Sendable {
+    static let defaultRoot = "%WinAppDataRoaming%StardewValley/Saves/"
+    private static let windows = [defaultRoot.lowercased(), "%winappdataroaming%/stardewvalley/saves/"]
+    private static let roots = windows + ["%macappsupport%stardewvalley/saves/", "%macappsupport%/stardewvalley/saves/",
+                                          "%linuxxdgconfighome%stardewvalley/saves/", "%linuxxdgconfighome%/stardewvalley/saves/",
+                                          "stardewvalley/saves/"]
+    let revision: UInt64
+    private var files = [String: SteamCloudFile]()
+    private var folders = [FarmSlot: Set<String>]()
+    private var collisions = Set<UInt64>()
+    private var windowsRoots = Set<String>()
+    var slots: Set<FarmSlot> { Set(folders.keys) }
+
+    private static func canonical(_ path: String) -> String {
+        path.replacingOccurrences(of: "\\", with: "/").precomposedStringWithCanonicalMapping.lowercased()
+    }
+
+    init(wire: Data) throws {
+        try cloudCheck(!wire.isEmpty && wire.count < 16 << 20, .listing)
+        var decoder = ProtobufDecoder(wire)
+        var version: UInt64?
+        while let field = try decoder.readTag() {
+            switch field.fieldNumber {
+            case 1:
+                try cloudCheck(version == nil && field.wireType == .varint, .listing)
+                version = try decoder.readVarint()
+            case 3: // is_only_delta
+                try cloudCheck(field.wireType == .varint, .listing)
+                try cloudCheck(try decoder.readVarint() == 0, .listing)
+            default: try decoder.skip(wireType: field.wireType)
+            }
+        }
+        let list = try SteamCloudListing.parse(wire)
+        try cloudCheck(version == list.changeNumber, .listing)
+        revision = list.changeNumber
+        var owner = [UInt64: FarmSlot]()
+        for file in list.files {
+            let path = file.path.replacingOccurrences(of: "\\", with: "/")
+            let key = Self.canonical(path)
+            try cloudCheck(!key.isEmpty && key.utf8.count < 2048 && files[key] == nil, .listing)
+            files[key] = file
+            let parts = path.components(separatedBy: "/")
+            guard parts.count >= 2, let slot = FarmSlot(parts[parts.count - 2]) else { continue }
+            let root = parts.dropLast(2).joined(separator: "/") + "/"
+            if let other = owner[slot.id], other != slot { collisions.insert(slot.id) }
+            owner[slot.id] = slot
+            guard Self.roots.contains(root.lowercased()) else { collisions.insert(slot.id); continue }
+            if Self.windows.contains(root.lowercased()) { windowsRoots.insert(root) }
+            folders[slot, default: []].insert(root)
+        }
+    }
+
+    struct Target: Sendable {
+        let paths: [String]
+        let entries: [SteamCloudFile]
+        let writable: Bool
+    }
+
+    func target(_ slot: FarmSlot) throws -> Target {
+        try cloudCheck(!collisions.contains(slot.id) && !slots.contains { $0.id == slot.id && $0 != slot }, .ambiguous)
+        guard let folder = folders[slot] else {
+            // Create only under the confirmed Windows Auto-Cloud rule. Never resurrect a deleted pair.
+            try cloudCheck(windowsRoots.count <= 1, .ambiguous)
+            let root = windowsRoots.first ?? Self.defaultRoot
+            return Target(paths: slot.names.map { root + slot.name + "/" + $0 }, entries: [], writable: true)
+        }
+        guard folder.count == 1, let root = folder.first else { throw CloudFailure.ambiguous }
+        let entries = try slot.names.map { leaf -> SteamCloudFile in
+            let path = root + slot.name + "/" + leaf
+            guard let file = files[Self.canonical(path)], file.persistState == 0 else { throw CloudFailure.partial }
+            try cloudCheck(file.path.replacingOccurrences(of: "\\", with: "/") == path, .ambiguous)
+            try cloudCheck(file.sha.count == 20 && file.size > 0 && file.size <= CloudFarm.limit, .unsafe)
+            return file
+        }
+        return Target(paths: entries.map(\.path), entries: entries, writable: Self.windows.contains(root.lowercased()))
+    }
+
+    func verifyUpdate(from old: CloudCatalog, sent: CloudFarm) throws {
+        let before = try old.target(sent.slot)
+        let after = try target(sent.slot)
+        let selected = Set(before.paths.map(Self.canonical))
+        try cloudCheck(revision > old.revision && after.paths.map(Self.canonical) == before.paths.map(Self.canonical) &&
+            after.entries.count == 2 && zip(after.entries, sent.body).allSatisfy { $0.size == $1.count && $0.sha == steamDigest($1) } &&
+            files.filter { !selected.contains($0.key) } == old.files.filter { !selected.contains($0.key) }, .uncertain)
+    }
+}

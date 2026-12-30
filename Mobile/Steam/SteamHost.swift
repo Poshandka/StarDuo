@@ -83,12 +83,16 @@ final class SteamHost {
         }
     }
 
-    private func run(_ directory: String, _ testOnly: Bool, _ password: Bool) async throws -> Int32 {
-        stage = 1
+    static func prepareConnection() {
         URLCache.shared = URLCache(memoryCapacity: 0, diskCapacity: 0, diskPath: nil)
         SteamLANSetting.enabled = false
         // Only PublicDirectory supplies cached hosts. It enforces TLS names and bounded lifetime.
         UserDefaults.standard.removeObject(forKey:"swiftsteam_cm_servers_websocket")
+    }
+
+    private func run(_ directory: String, _ testOnly: Bool, _ password: Bool) async throws -> Int32 {
+        stage = 1
+        Self.prepareConnection()
         // Steam QR auth uses HTTPS directly. Defer the directory until the authenticated
         // connection needs it. A successful check still needs a real handshake and Ping.
         if testOnly {
