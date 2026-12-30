@@ -19,6 +19,9 @@ foreach (string path in new[] { "Characters/Abigail.xnb", "LooseSprites/Cursors.
     HostedDynamicShader.ReadLightingSheet(current, colors);
     if (current.Reads != 0 || !MemoryMarshal.AsBytes(colors.AsSpan()).SequenceEqual(original.Bytes))
         throw new Exception($"Cached colors differ from original in {path}");
+    current.HostedWaiting = true;
+    if (current.HostedReadTicket(out _) != 0) throw new Exception("Uninitialized GL ticket");
+    current.HostedWaiting = false;
     if (current.HostedReadTicket(out var stamp) != 1 || !current.HostedReadValid(stamp))
         throw new Exception("Missing static texture ticket");
     current.SetData(0, null, original.Bytes, 0, original.Bytes.Length);

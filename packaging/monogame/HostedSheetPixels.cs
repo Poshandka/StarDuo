@@ -17,7 +17,7 @@ namespace Microsoft.Xna.Framework.Graphics
         {
             generation = null;
             if (GetType() != typeof(Texture2D) || IsDisposed || Format != SurfaceFormat.Color ||
-                LevelCount != 1 || glTexture <= 0) return 0;
+                LevelCount != 1 || glTexture <= 0 || HostedWaiting) return 0;
             generation = HostedSheetToken;
             if (generation == null) HostedSheetToken = generation = new object();
             return glTexture;
@@ -203,9 +203,9 @@ namespace Microsoft.Xna.Framework.Graphics
         // counts against the same 12 MiB, never against a second cache. Only
         // attempt a full block when at least 25% of storage can be saved.
         [DllImport("__Internal", EntryPoint = "Java_org_lwjgl_util_lz4_LZ4_nLZ4_1compress_1default")]
-        private static extern unsafe int Pack(IntPtr env, IntPtr type, void* src, void* dst, int bytes, int limit);
+        internal static extern unsafe int Pack(IntPtr env, IntPtr type, void* src, void* dst, int bytes, int limit);
         [DllImport("__Internal", EntryPoint = "Java_org_lwjgl_util_lz4_LZ4_nLZ4_1decompress_1safe")]
-        private static extern unsafe int Unpack(IntPtr env, IntPtr type, void* src, void* dst, int bytes, int limit);
+        internal static extern unsafe int Unpack(IntPtr env, IntPtr type, void* src, void* dst, int bytes, int limit);
 
         private static unsafe int TryPack(ReadOnlySpan<Color> pixels, bool tail = false)
         {

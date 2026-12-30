@@ -1,0 +1,57 @@
+diff --git a/MonoGame.Framework/Platform/Graphics/Texture2D.OpenGL.cs b/MonoGame.Framework/Platform/Graphics/Texture2D.OpenGL.cs
+--- a/MonoGame.Framework/Platform/Graphics/Texture2D.OpenGL.cs
++++ b/MonoGame.Framework/Platform/Graphics/Texture2D.OpenGL.cs
+@@ -37,4 +37,7 @@
+             {
+                 GenerateGLTextureIfRequired();
++#if IOS
++                if (HostedDelayStorage(width, height, mipmap, format, type, shared)) return;
++#endif
+                 int w = width;
+                 int h = height;
+@@ -87,4 +90,7 @@
+             where T : struct
+         {
++#if IOS
++            if (HostedWaiting && HostedStage(level, 0, new Rectangle(0, 0, ActualWidth, ActualHeight), data, startIndex, elementCount)) return;
++#endif
+             int w, h;
+             GetSizeForLevel(ActualWidth, ActualHeight, level, out w, out h);
+@@ -144,4 +150,7 @@
+             where T : struct
+         {
++#if IOS
++            if (HostedWaiting && HostedStage(level, arraySlice, rect, data, startIndex, elementCount)) return;
++#endif
+             var elementSizeInByte = ReflectionHelpers.SizeOf<T>.Get();
+             var dataHandle = GCHandle.Alloc(data, GCHandleType.Pinned);
+@@ -229,4 +238,7 @@
+         {
+             Threading.EnsureUIThread();
++#if IOS
++            if (HostedWaiting && HostedRead(level, arraySlice, rect, data, startIndex, elementCount)) return;
++#endif
+
+ #if GLES
+diff --git a/MonoGame.Framework/Platform/Graphics/TextureCollection.OpenGL.cs b/MonoGame.Framework/Platform/Graphics/TextureCollection.OpenGL.cs
+--- a/MonoGame.Framework/Platform/Graphics/TextureCollection.OpenGL.cs
++++ b/MonoGame.Framework/Platform/Graphics/TextureCollection.OpenGL.cs
+@@ -67,4 +67,7 @@
+                     GL.BindTexture(bindTarget.Value, bindTexture);
+                     GraphicsExtensions.CheckGLError();
++#if IOS
++                    if (tex is Texture2D image && image.HostedWaiting) image.HostedMaterializeBound();
++#endif
+                 }
+
+diff --git a/MonoGame.Framework/Platform/Graphics/Texture.OpenGL.cs b/MonoGame.Framework/Platform/Graphics/Texture.OpenGL.cs
+--- a/MonoGame.Framework/Platform/Graphics/Texture.OpenGL.cs
++++ b/MonoGame.Framework/Platform/Graphics/Texture.OpenGL.cs
+@@ -36,4 +36,7 @@
+         protected void DeleteGLTexture()
+         {
++#if IOS
++            if (this is Texture2D image && image.HostedWaiting) image.HostedDropPending();
++#endif
+             if (glTexture > 0)
+             {
