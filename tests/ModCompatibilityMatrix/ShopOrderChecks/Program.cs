@@ -1,0 +1,35 @@
+using System.Globalization;
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+using C = StardewModdingAPI.Framework.ModLoading.HostedPackCompatibility;
+
+if (args.Length != 1) throw new ArgumentException("Expected the unmodified JojaExpress.dll (1.1.0).");
+using var joja = ModuleDefinition.ReadModule(args[0]);
+const string id = "ofts.jojaExp", version = "1.1.0";
+var mvid = joja.Mvid;
+joja.Mvid = Guid.Empty;
+if (C.Prepare(id, version, joja)) throw new Exception("Wrong MVID");
+joja.Mvid = mvid;
+var method = joja.GetType("JojaExpress.LoadingManager/<>c").Methods.Single(m => m.Name == "<fillShops>b__9_0");
+var call = method.Body.Instructions.Single(i => i.Operand is MethodReference { Name: "Compare" });
+call.Previous.OpCode = OpCodes.Ldc_I4_0;
+if (C.Prepare(id, version, joja)) throw new Exception("Wrong options");
+call.Previous.OpCode = OpCodes.Ldc_I4_4;
+if (C.Prepare(id, "1.1.1", joja) || !C.Prepare(id, version, joja) || C.Prepare(id, version, joja)
+    || call.Operand is not MethodReference { Name: nameof(C.CompareShopNames), Parameters.Count: 4 })
+    throw new Exception("Unexpected shop rewrite");
+using var buffer = new MemoryStream();
+joja.Write(buffer);
+string?[] names = [null, "", "种子", " 种（子）", "☆种子①", "🌱树苗", "树苗", "Été", "Ete", "E-te", "魚　£", "魚"];
+foreach (var tag in new[] { "zh-CN", "fr-FR", "en-US" })
+{
+    var ci = CultureInfo.GetCultureInfo(tag);
+    foreach (var a in names)
+    foreach (var b in names)
+    {
+        int expected = string.Compare(a, b, ci, CompareOptions.IgnoreSymbols);
+        int got = string.Compare(C.ShopSort.WithoutSymbols(a), C.ShopSort.WithoutSymbols(b), ci, CompareOptions.None);
+        if (Math.Sign(got) != Math.Sign(expected)) throw new Exception($"Mismatch for {tag} {a} / {b}");
+    }
+}
+Console.WriteLine("PASS Joja Express comparator, identity, shape and 432 ICU comparisons");

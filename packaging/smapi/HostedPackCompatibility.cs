@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.IO;
+using System.Globalization;
+using System.Text;
 using HarmonyLib;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
@@ -26,6 +28,8 @@ public static class HostedPackCompatibility
                 return PrepareInteriors(m);
             case ("shekurika.EventLookup", "0.2.9") when m.Mvid == new Guid("8a0ed5db-ffa9-49f9-88ad-375626ec1ff6"):
                 return PrepareEventIndex(m);
+            case ("ofts.jojaExp", "1.1.0") when m.Mvid == new Guid("739b738f-dd44-4b66-820f-100bf8b5b93a"):
+                return PrepareShopSort(m);
             default:
                 return false;
         }
@@ -33,6 +37,57 @@ public static class HostedPackCompatibility
 
     private static MethodReference Helper(ModuleDefinition m, string name)
         => m.ImportReference(typeof(HostedPackCompatibility).GetMethod(name)!);
+
+    // On hybrid globalization, IgnoreSymbols throws inside Array.Sort. Only
+    // redirect this comparison of two display names, never the shop loader.
+    private static bool PrepareShopSort(ModuleDefinition module)
+    {
+        var comparator = module.GetType("JojaExpress.LoadingManager/<>c")?.Methods
+            .SingleOrDefault(m => m.Name == "<fillShops>b__9_0" && m.HasBody && m.Parameters.Count == 2);
+        var compare = comparator?.Body.Instructions.SingleOrDefault(i => i.OpCode == OpCodes.Call
+            && i.Operand is MethodReference { FullName: "System.Int32 System.String::Compare(System.String,System.String,System.Globalization.CultureInfo,System.Globalization.CompareOptions)" });
+        if (compare == null || compare.Previous?.OpCode != OpCodes.Ldc_I4_4 || compare.Next?.OpCode != OpCodes.Ret)
+            return false;
+        compare.Operand = Helper(module, nameof(CompareShopNames));
+        return true;
+    }
+
+    public static int CompareShopNames(string? first, string? second, CultureInfo locale, CompareOptions options)
+    {
+        if (options != CompareOptions.IgnoreSymbols || ShopSort.NativeSymbols)
+            return string.Compare(first, second, locale, options);
+        return string.Compare(ShopSort.WithoutSymbols(first), ShopSort.WithoutSymbols(second), locale, CompareOptions.None);
+    }
+
+    internal static class ShopSort
+    {
+        // Probe once. Do not throw per comparison or cache localized Mod strings across reloads.
+        internal static readonly bool NativeSymbols = SupportsSymbols();
+
+        private static bool SupportsSymbols()
+        {
+            try { return string.Compare("x-y", "xy", CultureInfo.CurrentCulture, CompareOptions.IgnoreSymbols) == 0; }
+            catch (PlatformNotSupportedException) { return false; }
+        }
+
+        internal static string? WithoutSymbols(string? value)
+        {
+            if (string.IsNullOrEmpty(value)) return value;
+            StringBuilder? result = null;
+            int start = 0, index = 0;
+            foreach (var rune in value.EnumerateRunes())
+            {
+                if (Rune.IsPunctuation(rune) || Rune.IsSymbol(rune) || Rune.IsSeparator(rune))
+                {
+                    result ??= new StringBuilder(value.Length);
+                    result.Append(value, start, index - start);
+                    start = index + rune.Utf16SequenceLength;
+                }
+                index += rune.Utf16SequenceLength;
+            }
+            return result == null ? value : result.Append(value, start, value.Length - start).ToString();
+        }
+    }
 
     private static bool PrepareMonster(ModuleDefinition m)
     {
