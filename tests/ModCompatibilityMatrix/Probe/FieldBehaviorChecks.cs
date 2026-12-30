@@ -44,10 +44,14 @@ public sealed partial class MatrixProbe
         check("mizzion.onesprinkleronescarecrow", "haxor-recipes", () =>
         {
             var recipes = Load<string>("Data/CraftingRecipes").Values;
-            return ItemRegistry.Exists("(O)Mizzion.HaxorSprinkler") &&
-                   ItemRegistry.Exists("(BC)Mizzion.HaxorScarecrow") &&
+            const string sprinkler = "(O)Mizzion.HaxorSprinkler", scarecrow = "(BC)Mizzion.HaxorScarecrow";
+            // A recipe can be registered before the game refreshes its item table.
+            // Exercise both factories without changing inventory or invalidating data.
+            return ItemRegistry.Exists(sprinkler) && ItemRegistry.Exists(scarecrow) &&
                    recipes.Any(s => s.Contains("/Mizzion.HaxorSprinkler/false/")) &&
-                   recipes.Any(s => s.Contains("/Mizzion.HaxorScarecrow/true/"));
+                   recipes.Any(s => s.Contains("/Mizzion.HaxorScarecrow/true/")) &&
+                   ItemRegistry.Create(sprinkler, allowNull: true)?.QualifiedItemId == sprinkler &&
+                   ItemRegistry.Create(scarecrow, allowNull: true)?.QualifiedItemId == scarecrow;
         });
         check("Goldenrevolver.EnchantedAdventurersGuildRewards", "helm-defense", () =>
         {
