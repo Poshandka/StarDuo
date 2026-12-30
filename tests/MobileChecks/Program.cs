@@ -11,6 +11,8 @@ try {
         using var module = Mono.Cecil.ModuleDefinition.ReadModule(file);
         var type = module.GetType("xTile.ObjectModel.Component");
         if (!type.Interfaces.Any(i => i.InterfaceType.FullName == typeof(StarDuo.ModRuntime.IPlainTile).FullName) ||
+            !type.Methods.Any(m => m.Name=="__StarDuo_Unopened" && m.IsPublic) ||
+            !type.Methods.Any(m => m.Name=="__StarDuo_CopyUnopened" && m.IsPublic) ||
             !type.Methods.Any(m => m.Name=="PrepareZeroTransforms" && m.IsVirtual && m.IsFinal)) return 44;
         var changed=File.ReadAllBytes(source);
         changed[^1] ^= 1;

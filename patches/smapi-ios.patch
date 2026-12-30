@@ -1181,6 +1181,15 @@ diff --git a/src/SMAPI/Framework/Content/AssetDataForMap.cs b/src/SMAPI/Framewor
 
                      // copy layer properties
                      targetLayer.Properties.CopyFrom(sourceLayer.Properties);
+@@ -145,7 +159,7 @@
+                     if (sourceTile != null)
+                     {
+                         newTile = this.CreateTile(sourceTile, targetLayer, tilesheetMap[sourceTile.TileSheet]);
+-                        newTile?.Properties.CopyFrom(sourceTile.Properties);
++                        HostedTileProperties.Copy(newTile, sourceTile);
+                     }
+
+                     // replace tile
 diff --git a/src/SMAPI/Framework/ModLoading/Rewriters/ReplaceReferencesRewriter.cs b/src/SMAPI/Framework/ModLoading/Rewriters/ReplaceReferencesRewriter.cs
 --- a/src/SMAPI/Framework/ModLoading/Rewriters/ReplaceReferencesRewriter.cs
 +++ b/src/SMAPI/Framework/ModLoading/Rewriters/ReplaceReferencesRewriter.cs

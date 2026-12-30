@@ -23,6 +23,37 @@ if (component.GetMethod("__StarDuo_CreateProperties", flags) is not null)
     if (check(tile) || !check(second) || second.Properties.Count != 0)
         throw new Exception("Independent empty tile properties were shared");
 }
+if (component.GetMethod("__StarDuo_CopyUnopened") is { } method)
+{
+    var copy = method.CreateDelegate<Func<Component, Component, bool>>();
+    var unopened = component.GetMethod("__StarDuo_Unopened")!.CreateDelegate<Func<Component, bool>>();
+    var mark = (component.GetMethod("PrepareZeroTransforms") ?? component.GetMethod("__StarDuo_PrepareTmxIdentity"))!
+        .CreateDelegate<Action<Component>>();
+    foreach (Type type in new[] { typeof(StaticTile), typeof(AnimatedTile) })
+    foreach (bool identity in new[] { false, true })
+    {
+        Component New() => (Component)RuntimeHelpers.GetUninitializedObject(type);
+        var src = New();
+        var dst = New();
+        if (identity) mark(src);
+        var changed = New();
+        changed.Properties["Water"] = "T";
+        if (copy(src, src) || copy(src, changed) || copy(changed, dst) || !copy(src, dst)
+            || !unopened(dst) || !unopened(src) || unopened(changed))
+            throw new Exception("Invalid lazy map patch state");
+        if (identity && copy(New(), dst)) throw new Exception("Replaced unmaterialized transforms");
+        var chained = New();
+        if (!copy(dst, chained)) throw new Exception("Second map patch lost the unopened state");
+        src.Properties["Water"] = "T";
+        if (dst.Properties.Count != (identity ? 2 : 0) || dst.Properties.ContainsKey("Water") ||
+            (identity && (!check(dst) || ReferenceEquals(src.Properties["@Flip"], dst.Properties["@Flip"]))))
+            throw new Exception("Non-independent patch copy");
+        dst.Properties.Clear();
+        if (unopened(dst) || copy(dst, New()) || !unopened(chained) || chained.Properties.Count != (identity ? 2 : 0))
+            throw new Exception("Clear invalidation failed");
+    }
+    Console.WriteLine("PASS lazy map copies, transforms, aliasing, live writes, Clear and chained patches.");
+}
 var bag = new PropertyCollection();
 slot.SetValue(tile, bag);
 int count = 0;

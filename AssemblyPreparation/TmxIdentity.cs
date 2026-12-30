@@ -74,6 +74,51 @@ internal static class TmxIdentity
         var pending = new FieldDefinition("__StarDuo_ZeroTransforms", FieldAttributes.Private,
             module.TypeSystem.Boolean);
         component.Fields.Add(pending);
+
+        // A published bag can change at any time, including after Clear. Only the
+        // null state guarantees the absence of user edits and custom keys.
+        var unopened = new MethodDefinition("__StarDuo_Unopened", MethodAttributes.Public | MethodAttributes.HideBySig,
+            module.TypeSystem.Boolean);
+        component.Methods.Add(unopened);
+        var read = unopened.Body.GetILProcessor();
+        read.Emit(OpCodes.Ldarg_0);
+        read.Emit(OpCodes.Volatile);
+        read.Emit(OpCodes.Ldfld, field);
+        read.Emit(OpCodes.Ldnull);
+        read.Emit(OpCodes.Ceq);
+        read.Emit(OpCodes.Ret);
+
+        // Only called by PatchMap on a fresh, unpublished target. Copy the
+        // identity bit, never a PropertyCollection or a PropertyValue reference.
+        var copy = new MethodDefinition("__StarDuo_CopyUnopened", MethodAttributes.Public | MethodAttributes.HideBySig,
+            module.TypeSystem.Boolean);
+        copy.Parameters.Add(new ParameterDefinition(component));
+        component.Methods.Add(copy);
+        var transfer = copy.Body.GetILProcessor();
+        var fallback = transfer.Create(OpCodes.Ldc_I4_0);
+        transfer.Emit(OpCodes.Ldarg_1);
+        transfer.Emit(OpCodes.Brfalse_S, fallback);
+        transfer.Emit(OpCodes.Ldarg_0);
+        transfer.Emit(OpCodes.Ldarg_1);
+        transfer.Emit(OpCodes.Beq_S, fallback);
+        transfer.Emit(OpCodes.Ldarg_0);
+        transfer.Emit(OpCodes.Call, unopened);
+        transfer.Emit(OpCodes.Brfalse_S, fallback);
+        transfer.Emit(OpCodes.Ldarg_1);
+        transfer.Emit(OpCodes.Call, unopened);
+        transfer.Emit(OpCodes.Brfalse_S, fallback);
+        transfer.Emit(OpCodes.Ldarg_1);
+        transfer.Emit(OpCodes.Ldfld, pending);
+        transfer.Emit(OpCodes.Brtrue_S, fallback);
+        transfer.Emit(OpCodes.Ldarg_1);
+        transfer.Emit(OpCodes.Ldarg_0);
+        transfer.Emit(OpCodes.Ldfld, pending);
+        transfer.Emit(OpCodes.Stfld, pending);
+        transfer.Emit(OpCodes.Ldc_I4_1);
+        transfer.Emit(OpCodes.Ret);
+        transfer.Append(fallback);
+        transfer.Emit(OpCodes.Ret);
+
         var dictionary = (GenericInstanceType)bag.BaseType;
         var setter = new MethodReference("set_Item", module.TypeSystem.Void, dictionary) { HasThis = true };
         foreach (var type in dictionary.ElementType.GenericParameters)
