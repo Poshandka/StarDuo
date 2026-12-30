@@ -112,7 +112,7 @@ iPhone 和 iPad 支持外接键盘，iPad 还可用鼠标和触控板。按 Esc 
 
 「游戏 → 提前优化脚本」默认选「自动」。启动 App 时，若已启用 Mod 并勾选 SDV-Radiance，就在首次执行时优化脚本，减少游玩中的集中停顿。首次进入游戏可能稍慢。可改为「总是开启」或「关闭」。更改选项或 Mod 后，请完全退出并重新打开 App。
 
-Mac 从源码构建的 iPhone 和 iPad 设备版默认启用 Mono 并发老年代回收，缩短大量 Mod 同时运行时的长停顿。需要对照旧策略时，在原打包命令前加 `EnableSGenConc=false`。此设置不影响已生成的 Mac 和 Windows 离线模板。
+Mac 从源码构建的 iPhone 和 iPad 设备版默认启用 Mono 并发老年代回收。从本地构建 329 起，独立版同样使用这一配置。内存压力下仍可能出现串行暂停，详见[实测记录](docs/GC-329.md)。需要对照旧策略时，在原打包命令前加 `EnableSGenConc=false`。此设置不影响已生成的 Mac 和 Windows 离线模板。
 
 ## 键盘鼠标
 
