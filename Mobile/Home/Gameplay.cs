@@ -49,13 +49,13 @@ public sealed partial class MobileHome
             {
                 Working("正在更新游戏核心","优先使用已校验的本机原件。",null,Sprite.Sprout,"本地游戏");
                 var repaired=await Repair(LocalRepair.Mode.Rebuild,token.Token);
-                if(repaired.Updated==null)
+                if(repaired.Updated==null && !LocalRepair.CanDeferUpgrade(receipt,Framework,repaired))
                 {
                     opening=false;
                     Sources($"旧版仍保留。缺少 {repaired.MissingOriginals} 个原件、{repaired.MissingContent} 个资源。");
                     return;
                 }
-                receipt=repaired.Updated;
+                receipt=repaired.Updated ?? receipt;
             }
             else if(!Directory.Exists(raw) || Directory.Exists(Path.Combine(Docs,"Stardew Valley")) &&
                      !File.Exists(Path.Combine(raw,Verifier.Main)))

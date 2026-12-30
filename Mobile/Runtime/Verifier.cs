@@ -48,7 +48,9 @@ public static class Verifier
         // 320 used this adapter without an explicit version field.
         public int Adapter { get; init; } = 1;
     }
-    public const int AdapterRevision = 1;
+    // Rebuild the prepared DLL from verified local originals on first launch
+    // after the portable core gained the audited debris and menu paths.
+    public const int AdapterRevision = 2;
     public static Receipt Prepare(string source,string store,string framework,bool steam,
         Action<string> tell,CancellationToken cancel,string? verifiedRuntime=null)
     {

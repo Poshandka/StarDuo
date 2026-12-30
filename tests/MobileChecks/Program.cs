@@ -10,6 +10,20 @@ try {
         }
         var result=LocalRepair.Run(Path.GetFullPath(args[1]),Path.GetFullPath(args[2]),
             Path.GetFullPath(args[3]),mode,Status,stop.Token);
+        if (result.MissingOriginals > 0 && mode == LocalRepair.Mode.Rebuild)
+        {
+            var store = Path.GetFullPath(args[1]);
+            var slot = Path.Combine(store, File.ReadAllText(Path.Combine(store, "current")));
+            var previous = System.Text.Json.JsonSerializer.Deserialize<Verifier.Receipt>(
+                File.ReadAllBytes(Path.Combine(slot, "verified.json")))!;
+            var old = previous with { FrameworkSha256 = Verifier.Hash(args[3]) };
+            foreach (int rev in new[] { 0, 1, 2, 47 })
+                if (LocalRepair.CanDeferUpgrade(old with { Adapter = rev }, args[3], result) != (rev < 2))
+                    return 41;
+            if (LocalRepair.CanDeferUpgrade(old with { Adapter = 1, FrameworkSha256 = "different" }, args[3], result)
+                || LocalRepair.CanDeferUpgrade(old with { Adapter = 1 }, args[3], result with { MissingContent = 1 }))
+                return 42;
+        }
         Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(result));
         return 0;
     }

@@ -18,6 +18,14 @@ public static class LocalRepair
         (receipt.Adapter==0 ? 1 : receipt.Adapter)!=Verifier.AdapterRevision ||
         receipt.FrameworkSha256!=Verifier.Hash(framework);
 
+    // The revision 2 optimization is optional for existing installs. A 320
+    // install can lack some original DLLs. Never relax a framework mismatch,
+    // invalid content, or a future/incompatible adapter revision.
+    public static bool CanDeferUpgrade(Verifier.Receipt previous, string framework, Result result) =>
+        Verifier.AdapterRevision == 2 && previous.Adapter is 0 or 1 &&
+        result.Updated == null && result.MissingOriginals > 0 && result.MissingContent == 0 &&
+        previous.FrameworkSha256 == Verifier.Hash(framework);
+
     static IEnumerable<(string Name,string Hash)> Assets(string expected,int count)
     {
         using var file=typeof(Verifier).Assembly.GetManifestResourceStream("Content.sha256")

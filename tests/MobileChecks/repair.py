@@ -49,6 +49,7 @@ def check(suite, steam, previous, work, frame):
         receipt.write_text(json.dumps({**json.loads(receipt.read_bytes()),"Adapter":0}))
         first=summary("Launch")
         assert 0<first["MissingOriginals"]<11 and not first["Updated"]
+        assert summary("Rebuild")["MissingOriginals"] == first["MissingOriginals"]
         assert summary("Check")["Installed"]==0 and marker.read_text()==slot.name
         source.mkdir()
         for name in pin["assemblies"]:
@@ -56,6 +57,16 @@ def check(suite, steam, previous, work, frame):
         assert summary("Launch")["Retained"]==first["MissingOriginals"]
         shutil.rmtree(source)
         assert not summary("Launch")["Retained"]
+        old=slot
+        old_hash=sha(receipt)
+        run("Rebuild",cancel="转换游戏方法")
+        assert marker.read_text()==old.name and sha(receipt)==old_hash
+        upgraded=summary("Check")["Updated"]
+        assert upgraded and upgraded["Adapter"]==2 and marker.read_text()!=old.name
+        assert sha(receipt)==old_hash
+        slot=store/marker.read_text()
+        runtime=slot/"GameRuntime"
+        assert summary("Check")["Installed"]>0
         assert not summary("Check")["Updated"] and marker.read_text()==slot.name
         before=sha(slot/"verified.json")
         files=sorted(p.relative_to(runtime) for p in (runtime/"Content").rglob("*.xnb") if p.stat().st_size>16)
@@ -94,7 +105,7 @@ def check(suite, steam, previous, work, frame):
         assert marker.read_text()!=slot.name and sha(slot/"verified.json")==before
         new=store/marker.read_text()
         assert all(sha(new/"Originals"/n)==h for n,h in pin["assemblies"].items())
-        assert d["Updated"]["Fingerprints"]==json.loads((previous/"verified.json").read_bytes())["Fingerprints"]
+        assert d["Updated"]["Fingerprints"]==upgraded["Fingerprints"]
         assert summary("Check")["Installed"]==0
         stale=new/"verified.json"
         stale.write_text(json.dumps({**json.loads(stale.read_bytes()),"Adapter":47}))
