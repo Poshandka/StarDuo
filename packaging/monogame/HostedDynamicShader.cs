@@ -259,6 +259,8 @@ namespace Microsoft.Xna.Framework.Graphics
         // No projected positions, texture membership or anchor decisions survive a batch.
         public readonly struct SortedUprights
         {
+            private static readonly bool OriginalPatches =
+                Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_FOREST_BATCHES") == "1";
             private readonly GroundCamera camera;
             private readonly HashSet<Texture2D> ground;
             private readonly Dictionary<object, float> anchors;
@@ -287,7 +289,7 @@ namespace Microsoft.Xna.Framework.Graphics
                      MathF.Abs(y - MathF.Round(y / 64f) * 64f) <= .02f);
             }
 
-            // Advance only over ordinary upright sprites. The first exceptional
+            // Advance over ordinary sprites and small ground patches. The first exceptional
             // item is untouched. In particular the original loop owns anchor
             // removal, tile classification, emission, roof ordering and edits.
             public int Project(object[] items, int index, int end)
@@ -305,16 +307,35 @@ namespace Microsoft.Xna.Framework.Graphics
                     if (!float.IsFinite(left) || !float.IsFinite(top) || !float.IsFinite(right) || !float.IsFinite(bottom) ||
                         (left <= .5f && top <= .5f) ||
                         (MathF.Abs(right - left - 64f) <= .02f && MathF.Abs(bottom - top - 64f) <= .02f &&
-                         MayBeTile(left, top)) ||
-                        ground.Contains(sprite.Texture)) break;
+                         MayBeTile(left, top))) break;
 
                     float row = bottom - camera.PadY;
-                    if (keySign != 0 && !float.IsNaN(sprite.SortKey))
+                    bool onGround = ground.Contains(sprite.Texture);
+                    if (!onGround && keySign != 0 && !float.IsNaN(sprite.SortKey))
                     {
                         float key = keySign > 0 ? sprite.SortKey : -sprite.SortKey;
                         float origin = key * 10000f - camera.ViewY;
-                        if (!(origin >= top - camera.PadY)) break; // ground projection
-                        if (origin <= row + 1024f) row = origin;
+                        if (!float.IsFinite(origin)) break;
+                        if (origin < top - camera.PadY) onGround = true;
+                        else if (origin <= row + 1024f) row = origin;
+                    }
+                    if (onGround)
+                    {
+                        // Only small off-grid sprites. Tile cells, roofs and
+                        // subdivided ground still go through the original loop.
+                        float width = right - left, height = bottom - top;
+                        if (OriginalPatches || width > 96f || height > 96f) break;
+                        int cx = -1, cy = -1;
+                        if (camera.Terrain.HasGullies && width <= 65f && height <= 65f)
+                        {
+                            cx = (int)MathF.Floor(((left + right) * .5f - camera.PadX + camera.ViewX) / 64f);
+                            cy = (int)MathF.Floor(((top + bottom) * .5f - camera.PadY + camera.ViewY) / 64f);
+                        }
+                        ProjectPoint(ref sprite.vertexTL.Position, cx, cy, in camera);
+                        ProjectPoint(ref sprite.vertexTR.Position, cx, cy, in camera);
+                        ProjectPoint(ref sprite.vertexBL.Position, cx, cy, in camera);
+                        ProjectPoint(ref sprite.vertexBR.Position, cx, cy, in camera);
+                        continue;
                     }
                     float x = (left + right) * .5f - camera.PadX, y = row - 1f;
                     if (!float.IsFinite(x) || !float.IsFinite(y)) break;
@@ -419,6 +440,12 @@ namespace Microsoft.Xna.Framework.Graphics
             entry.Y = point.Y;
             entry.CellX = cellX;
             entry.CellY = cellY;
+            ProjectPoint(ref point, cellX, cellY, in camera);
+            entry.Projected = point;
+        }
+
+        private static void ProjectPoint(ref Vector3 point, int cellX, int cellY, in GroundCamera camera)
+        {
             point.X -= camera.PadX;
             point.Y -= camera.PadY;
             ref readonly var terrain = ref camera.Terrain;
@@ -427,7 +454,6 @@ namespace Microsoft.Xna.Framework.Graphics
                     terrain.Width, terrain.Height, terrain.Corners, terrain.Floor, terrain.Bottom) - camera.Reference);
             ApplyProjection(ref point, point.Y + lift, camera.CenterX, camera.CenterY,
                 camera.Strength, camera.Magnify, camera.EncodeDepth);
-            entry.Projected = point;
         }
 
         public static float SampleTerrain(float worldX, float worldY, int hintX, int hintY,
