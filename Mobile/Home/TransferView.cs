@@ -18,7 +18,7 @@ public sealed partial class MobileHome {
     UIView? privacyCover;
     public void Inactive(){
         Qr.Hidden=true;
-        if(!network || View?.Window is not { } window || privacyCover!=null)return;
+        if((!network && !showingCloud) || (PresentedViewController?.View?.Window ?? View?.Window) is not { } window || privacyCover!=null)return;
         privacyCover=new UIView(window.Bounds){
             AutoresizingMask=UIViewAutoresizing.FlexibleWidth|UIViewAutoresizing.FlexibleHeight,
             BackgroundColor=Art.Color(0x23533e),UserInteractionEnabled=false};

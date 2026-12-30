@@ -22,6 +22,12 @@ if [ -n "${STARDUO_MADEIRA_SOURCE:-}" ]; then
     common=(Mobile/Steam/{Routes,Mainland,Directory,PublicDirectory}.swift "$out"/{SteamProtoMessages,SteamError}.swift)
     check RouteCases "${common[@]}"
     check TransferCases Mobile/Steam/{Transfer,Gate}.swift "${common[@]}"
+    for file in SteamCloud.swift SteamKeyValues.swift; do
+        git -C "$STARDUO_MADEIRA_SOURCE" show "$rev:app/Madeira/$file" > "$out/$file"
+    done
+    python3 -B Mobile/adapt-steam.py "$out/SteamCloud.swift" "$out/CloudMessages.swift"
+    check CloudCases Mobile/Steam/Cloud{Catalog,Farm,HTTP,Store,Sync}.swift \
+        "$out"/{CloudMessages,SteamProtoMessages,SteamError,SteamKeyValues}.swift
 else
-    echo "SKIP directory, routing and transfer tests (set STARDUO_MADEIRA_SOURCE)"
+    echo "SKIP directory, routing, transfer and cloud tests (set STARDUO_MADEIRA_SOURCE)"
 fi
