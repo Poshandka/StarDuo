@@ -175,8 +175,7 @@ namespace Microsoft.Xna.Framework.Graphics
             var previous = GraphicsExtensions.GetBoundTexture2D();
             try
             {
-                if (previous != glTexture) GL.BindTexture(TextureTarget.Texture2D, glTexture);
-                HostedMaterializeBound();
+                HostedBindAndMaterialize();
             }
             finally
             {
@@ -184,10 +183,17 @@ namespace Microsoft.Xna.Framework.Graphics
             }
         }
 
-        // Called on the GL thread with this texture bound, before sampling it.
-        // Preserve row order, sampler parameters and the original allocation size.
-        internal unsafe void HostedMaterializeBound()
+        // Keep glTexture negative until storage is required. Mods which probe
+        // the native handle (e.g. Gradual Seasons) then use normal SetData for
+        // their first patch instead of writing into a level with no storage.
+        // GenerateGLTextureIfRequired also binds it and sets the sampler defaults.
+        internal unsafe void HostedBindAndMaterialize()
         {
+            if (glTexture < 0)
+                GenerateGLTextureIfRequired();
+            else
+                GL.BindTexture(TextureTarget.Texture2D, glTexture);
+            GraphicsExtensions.CheckGLError();
             var source = cold;
             GL.TexImage2D(TextureTarget.Texture2D, 0, glInternalFormat, ActualWidth, ActualHeight,
                 0, glFormat, glType, IntPtr.Zero);

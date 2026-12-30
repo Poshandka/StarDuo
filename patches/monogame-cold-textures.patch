@@ -1,14 +1,14 @@
 diff --git a/MonoGame.Framework/Platform/Graphics/Texture2D.OpenGL.cs b/MonoGame.Framework/Platform/Graphics/Texture2D.OpenGL.cs
 --- a/MonoGame.Framework/Platform/Graphics/Texture2D.OpenGL.cs
 +++ b/MonoGame.Framework/Platform/Graphics/Texture2D.OpenGL.cs
-@@ -37,4 +37,7 @@
+@@ -36,4 +36,7 @@
+             Threading.BlockOnUIThread(() =>
              {
-                 GenerateGLTextureIfRequired();
 +#if IOS
 +                if (HostedDelayStorage(width, height, mipmap, format, type, shared)) return;
 +#endif
+                 GenerateGLTextureIfRequired();
                  int w = width;
-                 int h = height;
 @@ -87,4 +90,7 @@
              where T : struct
          {
@@ -33,15 +33,31 @@ diff --git a/MonoGame.Framework/Platform/Graphics/Texture2D.OpenGL.cs b/MonoGame
 +#endif
 
  #if GLES
+@@ -435,4 +447,7 @@
+         private void PlatformReload(Stream textureStream)
+         {
++#if IOS
++            if (HostedWaiting) HostedBindPending();
++#endif
+             var prev = GraphicsExtensions.GetBoundTexture2D();
+
 diff --git a/MonoGame.Framework/Platform/Graphics/TextureCollection.OpenGL.cs b/MonoGame.Framework/Platform/Graphics/TextureCollection.OpenGL.cs
 --- a/MonoGame.Framework/Platform/Graphics/TextureCollection.OpenGL.cs
 +++ b/MonoGame.Framework/Platform/Graphics/TextureCollection.OpenGL.cs
-@@ -67,4 +67,7 @@
-                     GL.BindTexture(bindTarget.Value, bindTexture);
+@@ -65,6 +65,13 @@
                      GraphicsExtensions.CheckGLError();
+
+-                    GL.BindTexture(bindTarget.Value, bindTexture);
+-                    GraphicsExtensions.CheckGLError();
 +#if IOS
-+                    if (tex is Texture2D image && image.HostedWaiting) image.HostedMaterializeBound();
++                    if (tex is Texture2D image && image.HostedWaiting)
++                        image.HostedBindAndMaterialize();
++                    else
 +#endif
++                    {
++                        GL.BindTexture(bindTarget.Value, bindTexture);
++                        GraphicsExtensions.CheckGLError();
++                    }
                  }
 
 diff --git a/MonoGame.Framework/Platform/Graphics/Texture.OpenGL.cs b/MonoGame.Framework/Platform/Graphics/Texture.OpenGL.cs

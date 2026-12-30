@@ -67,6 +67,14 @@ require_order((mg/'Graphics/Texture2D.cs').read_text(),
               'if (HostedSheetToken != null) previousSheet = null;', 'HostedSheetToken = null;',
               'ObserveSheetUpload(this, level, 0, checkedRect.Width, checkedRect.Height, data, startIndex, elementCount, previousSheet, checkedRect.X, checkedRect.Y)')
 gl = (mg/'Platform/Graphics/Texture2D.OpenGL.cs').read_text()
+# A raw uploader must never observe a positive name for an unallocated level.
+texture = (mg/'Platform/Graphics/Texture.OpenGL.cs').read_text()
+bindings = (mg/'Platform/Graphics/TextureCollection.OpenGL.cs').read_text()
+require_order(texture, 'int glTexture = -1;', 'void DeleteGLTexture()', 'image.HostedDropPending()')
+require_order(gl, 'void PlatformConstruct(', 'this.glTarget = TextureTarget.Texture2D;',
+              'if (HostedDelayStorage(', 'GenerateGLTextureIfRequired();')
+require_order(bindings, 'GL.ActiveTexture(', 'image.HostedWaiting', 'image.HostedBindAndMaterialize();',
+              'GL.BindTexture(bindTarget.Value, bindTexture);')
 require_order(gl, 'void PlatformSetDataBody<T>(int level, T[] data, int startIndex, int elementCount)',
               'GCHandle.Alloc(data, GCHandleType.Pinned)', 'startBytes = startIndex * elementSizeInByte',
               'dataHandle.AddrOfPinnedObject().ToInt64() + startBytes', 'GL.TexImage2D(',
