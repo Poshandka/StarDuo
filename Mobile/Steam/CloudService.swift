@@ -114,8 +114,9 @@ import Foundation
         try cloudCheck(try acknowledgement(result) == 1, .transport)
     }
 
-    func upload(_ farm: CloudFarm, paths: [String], valid: () async throws -> Void) async throws {
+    func upload(_ farm: CloudFarm, paths: [String], valid: (CloudUploadPhase) async throws -> Void) async throws {
         try cloudCheck(paths.count == 2, .rules)
+        let owner = account
         var start = ProtobufEncoder()
         start.writeUInt32(fieldNumber: 1, value: app)
         start.writeString(fieldNumber: 2, value: "StarDuo")
@@ -126,12 +127,19 @@ import Foundation
         let id = try acknowledgement(body)
         do {
             for (path, data) in zip(paths, farm.body) {
-                try await valid()
+                try await valid(.file)
                 try await send(data, path: path, batch: id)
             }
-            try await valid()
+            try await valid(.commit)
+            try Task.checkCancellation()
         } catch {
-            try? await complete(id, success: false)
+            // rpc checks cancellation before sending. Give only the abort its own task
+            // and never send it through a signed-out or replaced session.
+            await Task { @MainActor in
+                guard self.account == owner, self.link.steamID == owner,
+                      self.link.connectionState == .authenticated else { return }
+                try? await self.complete(id, success: false)
+            }.value
             throw error
         }
         try await complete(id, success: true)
