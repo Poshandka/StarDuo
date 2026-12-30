@@ -946,18 +946,7 @@ public static class PhoneDynamicShader
     private static void MovePerspectiveGeometry(ModuleDefinition module, Type native, TypeDefinition rewriter, TypeDefinition projection)
     {
         var bounds = rewriter.Methods.Single(method => method.Name == "ClassifyQuad");
-        var boundsIl = bounds.Body.GetILProcessor();
-        // The initial four locals are the extrema of the original positions.
-        // Leave the classification, texture, terrain, tint and ordering logic intact.
-        var anchor = bounds.Body.Instructions.First(instruction => instruction.OpCode == OpCodes.Stloc_3).Next;
-        var original = bounds.Body.Instructions.TakeWhile(instruction => instruction != anchor).ToArray();
-        foreach (var vertex in bounds.Parameters.Take(4))
-            boundsIl.InsertBefore(anchor, boundsIl.Create(OpCodes.Ldarg, vertex));
-        foreach (var local in bounds.Body.Variables.Take(4))
-            boundsIl.InsertBefore(anchor, boundsIl.Create(OpCodes.Ldloca_S, local));
-        boundsIl.InsertBefore(anchor, boundsIl.Create(OpCodes.Call, module.ImportReference(native.GetMethod("MeasureQuad")!)));
-        foreach (var old in original)
-            boundsIl.Remove(old);
+        LightingKernelCompatibility.MeasureBounds(bounds, native);
 
         var layer = rewriter.Fields.Single(field => field.Name == "Projection");
         var depth = projection.Fields.Single(field => field.Name == "EncodeDepth");

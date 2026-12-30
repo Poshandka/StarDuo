@@ -326,6 +326,8 @@ try
     TextureSliceChecks.Run(Check);
     TileRowChecks.Run(Check);
     TileEditChecks.Run(Check);
+    if (args is ["--shader", var shader, var gameDir])
+        TileEditChecks.CheckModule(shader, gameDir, Check);
 }
 finally { home.Delete(recursive: true); }
 Console.WriteLine($"Passed {checks} hosted Mod compatibility checks.");

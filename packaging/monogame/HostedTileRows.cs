@@ -4,6 +4,26 @@ namespace Microsoft.Xna.Framework.Graphics
 {
     public static partial class HostedDynamicShader
     {
+        public static void MeasureQuad(in VertexPositionColorTexture tl, in VertexPositionColorTexture tr,
+            in VertexPositionColorTexture bl, in VertexPositionColorTexture br,
+            out float left, out float right, out float top, out float bottom)
+        {
+            left = MathF.Min(MathF.Min(tl.Position.X, tr.Position.X), MathF.Min(bl.Position.X, br.Position.X));
+            right = MathF.Max(MathF.Max(tl.Position.X, tr.Position.X), MathF.Max(bl.Position.X, br.Position.X));
+            top = MathF.Min(MathF.Min(tl.Position.Y, tr.Position.Y), MathF.Min(bl.Position.Y, br.Position.Y));
+            bottom = MathF.Max(MathF.Max(tl.Position.Y, tr.Position.Y), MathF.Max(bl.Position.Y, br.Position.Y));
+        }
+
+        // The original bgt comparisons are ordered. An unordered extent
+        // must still reach the mod's classifier, even when its UVs are invalid.
+        public static bool MeasureTileQuad(in VertexPositionColorTexture tl, in VertexPositionColorTexture tr,
+            in VertexPositionColorTexture bl, in VertexPositionColorTexture br,
+            out float left, out float right, out float top, out float bottom)
+        {
+            MeasureQuad(in tl, in tr, in bl, in br, out left, out right, out top, out bottom);
+            return !(MathF.Abs(right - left - 64f) > .02f || MathF.Abs(bottom - top - 64f) > .02f);
+        }
+
         // Materialize the mod's six original values in one renderer call.
         // Never hold a reference into the batch across EmitReplacement.
         public static void ReadTileQuad(object source, out Texture2D texture, out float key,

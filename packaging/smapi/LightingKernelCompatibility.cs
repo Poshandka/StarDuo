@@ -143,6 +143,63 @@ internal static class LightingKernelCompatibility
 
     // Invoked before delegate substitution and only for the verified assembly.
     // Keep the copy struct, emission logic and finally block in the mod.
+    internal static void MeasureBounds(MethodDefinition bounds, Type native)
+    {
+        var module = bounds.Module;
+        var boundsIl = bounds.Body.GetILProcessor();
+        // The initial four locals are the extrema of the original positions.
+        // Leave the classification, texture, terrain, tint and ordering logic intact.
+        var anchor = bounds.Body.Instructions.First(instruction => instruction.OpCode == OpCodes.Stloc_3).Next;
+        var original = bounds.Body.Instructions.TakeWhile(instruction => instruction != anchor).ToArray();
+        foreach (var vertex in bounds.Parameters.Take(4))
+            boundsIl.InsertBefore(anchor, boundsIl.Create(OpCodes.Ldarg, vertex));
+        foreach (var local in bounds.Body.Variables.Take(4))
+            boundsIl.InsertBefore(anchor, boundsIl.Create(OpCodes.Ldloca_S, local));
+        var measure = boundsIl.Create(OpCodes.Call, module.ImportReference(native.GetMethod("MeasureQuad")!));
+        boundsIl.InsertBefore(anchor, measure);
+        foreach (var old in original)
+            boundsIl.Remove(old);
+
+        if (Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_QUAD_SIZE") == "1" ||
+            native.GetMethod("MeasureTileQuad") is not { IsStatic: true } combined || combined.ReturnType != typeof(bool))
+            return;
+
+        // Move only the two extent checks to the existing renderer call. A miss
+        // takes exactly the same branch as TryClassifyTile(false). Neither depth,
+        // emission, cell lookup nor any edit/replacement is computed up front.
+        var code = bounds.Body.Instructions;
+        var call = code.FirstOrDefault(i => i.Operand is MethodDefinition { Name: "TryClassifyTile" });
+        if (call?.Operand is not MethodDefinition { IsPrivate: true } classifier ||
+            call.Next.OpCode.Code is not (Code.Brfalse or Code.Brfalse_S) ||
+            call.Next.Operand is not Instruction reject || classifier.Parameters.Count != 12 ||
+            classifier.DeclaringType.Methods.Where(m => m.HasBody)
+                .Sum(m => m.Body.Instructions.Count(i => i.Operand == classifier)) != 1) return;
+        var begin = code[code.IndexOf(call) - 13];
+        if (begin.OpCode != OpCodes.Ldarg_0 || begin.Previous.OpCode.Code is not (Code.Beq or Code.Beq_S)
+            || code.Any(i => i.Operand == begin)) return;
+        var tests = classifier.Body.Instructions;
+        var abs = tests.FirstOrDefault(i => i.Operand is MethodReference { Name: "Abs", DeclaringType.Name: "MathF" });
+        if (abs == null || tests.IndexOf(abs) < 5) return;
+        var part = tests.Skip(tests.IndexOf(abs) - 5).Take(16).ToArray();
+        if (part.Length != 16 || part[7].OpCode.Code is not (Code.Bgt or Code.Bgt_S) ||
+            part[15].OpCode.Code is not (Code.Bgt or Code.Bgt_S) || part[7].Operand != part[15].Operand ||
+            part[13].Operand is not MethodReference { Name: "Abs", DeclaringType.Name: "MathF" } ||
+            !Equals(part[3].Operand,64f) || !Equals(part[11].Operand,64f) ||
+            !Equals(part[6].Operand,.02f) || !Equals(part[14].Operand,.02f) ||
+            tests.Any(i => i.Operand is Instruction dest && part.Contains(dest))) return;
+
+        var candidate = new VariableDefinition(module.TypeSystem.Boolean);
+        bounds.Body.Variables.Add(candidate);
+        measure.Operand = module.ImportReference(combined);
+        boundsIl.InsertAfter(measure, boundsIl.Create(OpCodes.Stloc, candidate));
+        boundsIl.InsertBefore(begin, boundsIl.Create(OpCodes.Ldloc, candidate));
+        boundsIl.InsertBefore(begin, boundsIl.Create(OpCodes.Brfalse, reject));
+        var il = classifier.Body.GetILProcessor();
+        foreach (var check in part) il.Remove(check);
+        bounds.Body.SimplifyMacros();
+        bounds.Body.OptimizeMacros();
+    }
+
     internal static void BindTileInputs(ModuleDefinition module, TypeDefinition owner, Type host)
     {
         if (host.GetMethod("ReadTileQuad") is { IsStatic: true } read &&

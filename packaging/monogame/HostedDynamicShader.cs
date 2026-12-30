@@ -492,16 +492,6 @@ namespace Microsoft.Xna.Framework.Graphics
 
         private static float Lerp(float a, float b, float amount) => a + (b - a) * amount;
 
-        public static void MeasureQuad(in VertexPositionColorTexture tl, in VertexPositionColorTexture tr,
-            in VertexPositionColorTexture bl, in VertexPositionColorTexture br,
-            out float left, out float right, out float top, out float bottom)
-        {
-            left = MathF.Min(MathF.Min(tl.Position.X, tr.Position.X), MathF.Min(bl.Position.X, br.Position.X));
-            right = MathF.Max(MathF.Max(tl.Position.X, tr.Position.X), MathF.Max(bl.Position.X, br.Position.X));
-            top = MathF.Min(MathF.Min(tl.Position.Y, tr.Position.Y), MathF.Min(bl.Position.Y, br.Position.Y));
-            bottom = MathF.Max(MathF.Max(tl.Position.Y, tr.Position.Y), MathF.Max(bl.Position.Y, br.Position.Y));
-        }
-
         public static bool ProjectTerrainTile(ref Vector3 tl, ref Vector3 tr, ref Vector3 bl, ref Vector3 br,
             int originX, int originY, int firstColumn, int firstRow, int columns, int rows,
             Vector3[] corners, bool[] readyRows, Action<int> prepareRow, bool encodeDepth)

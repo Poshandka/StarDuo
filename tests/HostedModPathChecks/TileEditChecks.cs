@@ -1,9 +1,43 @@
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+using StardewModdingAPI.Framework.ModLoading;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Host = Microsoft.Xna.Framework.Graphics.HostedDynamicShader;
 
 internal static class TileEditChecks
 {
+    public static void CheckModule(string path, string gameDir, Action<bool,string> check)
+    {
+        using var file = File.OpenRead(path);
+        check(StarDuo.Compatibility.LightingModules.MatchesImage("Nook.DynamicShader", file), "DS image");
+        using var resolver = new DefaultAssemblyResolver();
+        resolver.AddSearchDirectory(gameDir);
+        resolver.AddSearchDirectory(Path.GetDirectoryName(path));
+        resolver.AddSearchDirectory(Path.GetDirectoryName(typeof(object).Assembly.Location));
+        using var input = ModuleDefinition.ReadModule(path, new ReaderParameters { AssemblyResolver = resolver });
+        const string name = "DynamicShader.Core.Rendering.Perspective.PerspectiveBatchRewriter";
+        var owner = input.GetType(name);
+        LightingKernelCompatibility.BindTileInputs(input, owner, typeof(Host));
+        var bounds = owner.Methods.Single(m => m.Name == "ClassifyQuad");
+        LightingKernelCompatibility.MeasureBounds(bounds, typeof(Host));
+        using var stream = new MemoryStream();
+        input.Write(stream);
+        stream.Position = 0;
+        using var output = ModuleDefinition.ReadModule(stream);
+        var rewritten = output.GetType(name);
+        var code = rewritten.Methods.Single(m => m.Name == "ClassifyQuad").Body.Instructions;
+        check(code.Count(i => i.Operand is MethodReference { Name: "MeasureTileQuad" }) == 1, "measure extent bound");
+        var call = code.Single(i => i.Operand is MethodReference { Name: "TryClassifyTile" });
+        check(call.Next.Operand is Instruction &&
+            code.Count(i => i.Operand == call.Next.Operand && i.OpCode.Code is Code.Brfalse or Code.Brfalse_S) == 2,
+            "misses return to the original fallback");
+        var tile = rewritten.Methods.Single(m => m.Name == "TryClassifyTile").Body.Instructions;
+        check(tile.Count(i => i.Operand is MethodReference { Name: "TileCell" }) == 1, "cell rule still bound");
+        check(!tile.TakeWhile(i => i.Operand is not MethodReference { Name: "TryGetValue" })
+            .Any(i => i.Operand is MethodReference { Name: "Abs" }), "extent tested only once");
+    }
+
     public static void Run(Action<bool, string> check)
     {
         var tl = new VertexPositionColorTexture(new Vector3(3, 1, 7), 1, 0);
@@ -22,6 +56,17 @@ internal static class TileEditChecks
             if (MathF.Abs(y - cy * 64) > .02f) ok = false;
             check(Host.TileCell(x, y, out float u, out float v) == ok && u.Equals(cx) && v.Equals(cy),
                 "tile grid preserves tolerance, signs and midpoint rounding");
+        }
+
+        foreach (float width in new[] { 0f, 63.979f, 63.98f, 64f, 64.02f, 64.021f, 128f, float.NaN })
+        foreach (float height in new[] { 3f, 63.98f, 64f, 64.02f, float.PositiveInfinity })
+        {
+            VertexPositionColorTexture Point(float x, float y) => new(new Vector3(x,y,0),1,0);
+            bool possible = Host.MeasureTileQuad(Point(width,0),Point(0,height),Point(0,0),Point(width,height),
+                out float minX, out float maxX, out float minY, out float maxY);
+            check(possible == !(MathF.Abs(width-64f) > .02f || MathF.Abs(height-64f) > .02f)
+                && maxX.Equals(width) && maxY.Equals(height) && minX.Equals(MathF.Min(width,0)) && minY == 0,
+                "tile footprint preserves reversed vertices, tolerance and unordered comparisons");
         }
 
         // Reference order: unchanged originals interleaved with their replacements,
