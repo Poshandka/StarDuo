@@ -269,6 +269,12 @@ def main():
             run('compile-' + rid, command)
             target_framework = 'net10.0-ios' + host.ios
             app = build_root / 'bin/PcCoreHost/Release' / target_framework / rid / 'PcCoreHost.app'
+            # Both hosts ship the same pinned protocol implementation.
+            notices = app/'SteamNotices'
+            notices.mkdir(exist_ok=True)
+            for name in ('LICENSE', 'LICENSE-BCD.md', 'LICENSE-EXCEPTION.md', 'THIRD-PARTY-NOTICES.md'):
+                shutil.copy2(source/name, notices/name)
+            shutil.copytree(source/'LICENSES', notices/'LICENSES', dirs_exist_ok=True)
             aot_arch = 'x86_64' if rid == 'iossimulator-x64' else 'arm64'
             if args.standalone:
                 mobile.strip_build_inputs(app, work, framework, prepared_framework)

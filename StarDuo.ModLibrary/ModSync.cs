@@ -38,7 +38,7 @@ public sealed partial class ModLibrary
     }
 
     private static bool IsConfig(string name) => IdComparer.Equals(name, "config.json");
-    private static bool Included(string name) => !name.StartsWith('.') &&
+    private static bool Included(string name) => !name.StartsWith('.') && !name.EndsWith(Extension, StringComparison.OrdinalIgnoreCase) &&
         !IdComparer.Equals(name, "Saves") && !IdComparer.Equals(name, "save-backups") &&
         !IdComparer.Equals(name, "ErrorLogs") && !IdComparer.Equals(name, "Logs") &&
         !IdComparer.Equals(name, "__MACOSX") && !name.EndsWith(".log", StringComparison.OrdinalIgnoreCase) &&
@@ -143,10 +143,12 @@ public sealed partial class ModLibrary
         CheckScope(scope);
         token.ThrowIfCancellationRequested();
         RequireSync(selected.Length is > 0 and <= 4096, "没有可同步的模组或数量超过上限。");
-        var output = Directory.CreateDirectory(directory);
-        CheckOrdinary(output);
+        var output = new DirectoryInfo(directory);
         RequireSync(!IsWithin(output.FullName, root) && !IsWithin(output.FullName, activeRoot) &&
-            (filesRoot == null || !IsWithin(output.FullName, filesRoot)), "请在模组目录以外选择同步文件夹。");
+            !IsWithin(output.FullName, Path.Combine(Path.GetDirectoryName(root)!, "Saves")) &&
+            (filesRoot == null || !IsWithin(output.FullName, filesRoot)), "请在模组和存档目录以外选择同步文件夹。");
+        output.Create();
+        CheckOrdinary(output);
         string temporary = Path.Combine(output.FullName, "." + Guid.NewGuid().ToString("N") + ".partial");
         try
         {
@@ -182,7 +184,8 @@ public sealed partial class ModLibrary
             string hash;
             using (var input = File.OpenRead(temporary)) hash = CopyAndHash(input, null, input.Length, token);
             token.ThrowIfCancellationRequested();
-            string target = Path.Combine(output.FullName, $"StarDuo-{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}-{(int)scope}-{hash}{Extension}");
+            string stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff", System.Globalization.CultureInfo.InvariantCulture);
+            string target = Path.Combine(output.FullName, $"StarDuo-{stamp}-{(int)scope}-{hash}{Extension}");
             File.Move(temporary, target);
             return target;
         }
@@ -217,7 +220,11 @@ public sealed partial class ModLibrary
         if (info == null || info.Length > 2 << 20) throw new InvalidDataException("未找到同步清单。");
         SyncIndex index;
         using (var input = info.Open())
-            index = JsonSerializer.Deserialize<SyncIndex>(input) ?? throw new InvalidDataException("同步清单为空。");
+        using (var metadata = new MemoryStream())
+        {
+            CopyAndHash(input, metadata, info.Length, token);
+            index = JsonSerializer.Deserialize<SyncIndex>(metadata.ToArray()) ?? throw new InvalidDataException("同步清单为空。");
+        }
         CheckScope(index.Scope);
         RequireSync(index.Format == 1 && index.Mods is {Length: > 0 and <= 4096} && index.Scope.HasFlag(scope),
             "这份快照没有包含所选项目，请调整开关后重试。");
@@ -254,6 +261,7 @@ public sealed partial class ModLibrary
                 skipped.Add(item.Id + (local?.PendingDelete == true ? " · 待删除" : local == null ? " · 未安装" : " · 版本不符"));
                 continue;
             }
+            if (mods) RequireSync(groups[n].Any(part => IdComparer.Equals(part.Path, "manifest.json")), "同步包缺少模组清单。");
             var remote = groups[n].Where(p => IsConfig(p.Path) ? settings : mods).ToArray();
             SyncPart[] here = local == null ? Array.Empty<SyncPart>() :
                 LocalParts(CheckedFolder(local), mods ? ModSyncScope.Both : scope, token).ToArray();
@@ -329,6 +337,7 @@ public sealed partial class ModLibrary
                             File.Delete(path);
                         if (update.Parts.SingleOrDefault(p => IsConfig(p.Path)) is { } config)
                         {
+                            RequireSync(config.Size <= 16L << 20, "模组配置文件过大。");
                             string path = Path.Combine(folder, "config.json");
                             using (var input = config.Open())
                             using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write))

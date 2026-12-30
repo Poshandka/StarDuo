@@ -130,7 +130,7 @@ public sealed class ModSyncController : UITableViewController
         {
             snapshots = items;
             preview = null;
-            message = items.Length == 0 ? "文件夹里还没有快照。可从有 Mod 的设备发送一份。" : "请选择一份来自可信设备的快照，比较后再确认。";
+            message = items.Length == 0 ? "没有找到快照。可从另一端发送，或在「文件」中下载后刷新。" : "请选择一份来自可信设备的快照，比较后再确认。";
         };
     });
 
@@ -235,7 +235,7 @@ public sealed class ModSyncController : UITableViewController
         var parts = name.Split('-');
         return parts.Length == 6 && DateTime.TryParseExact(string.Join("-", parts[1..4]), "yyyyMMdd-HHmmss-fff",
             CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date) &&
-            int.TryParse(parts[4], out int scope) ? $"{date:G} · {Caption((ModSyncScope)scope)}" : "无法识别的快照";
+            int.TryParse(parts[4], out int scope) ? $"{date:yyyy-MM-dd HH:mm:ss} · {Caption((ModSyncScope)scope)}" : "无法识别的快照";
     }
 
     public override nint NumberOfSections(UITableView tableView) => 3;

@@ -171,7 +171,7 @@ import UIKit
             let verified = try await sync.compare(match.slot)
             try cloudCheck(verified.plan == .same, .changed)
             comparison = verified
-            message = "同步完成，两端文件已核对。"
+            message = "同步完成，两端文件已核对。若另有 iCloud 进度，请勿用旧快照覆盖本机。"
         }
     }
 
