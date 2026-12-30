@@ -95,6 +95,25 @@ namespace Microsoft.Xna.Framework.Graphics
             return new Point(Math.Max(1, (int)Math.Round(width * ratio)), Math.Max(1, (int)Math.Round(height * ratio)));
         }
 
+        // Only the two padded, single-surface RGBA shadow masks on a
+        // verified fixed world are eligible. Preserve a 25% sampling margin
+        // over the actual world, plus all asymmetric padding. Never resize
+        // an unrelated surface or infer a size from the device model.
+        internal static Point FitShadow(string pass, int width, int height)
+        {
+            var original = new Point(width, height);
+            if ((pass != "Shadow" && pass != "BelowBuildingsShadow") ||
+                (Selection != "1080" && Selection != "hd") ||
+                LogicalWidth <= 0 || LogicalHeight <= 0 || PixelWidth <= 0 || PixelHeight <= 0 ||
+                width - LogicalWidth != 256 || height - LogicalHeight != 320 ||
+                Fit(LogicalWidth, LogicalHeight, 2) != new Point(PixelWidth, PixelHeight))
+                return original;
+
+            double scale = 1.25 * Math.Max((double)PixelWidth / LogicalWidth, (double)PixelHeight / LogicalHeight);
+            if (scale >= 1) return original;
+            return new Point((int)Math.Ceiling(width * scale), (int)Math.Ceiling(height * scale));
+        }
+
         public static int LogicalWidth { get; internal set; }
         public static int LogicalHeight { get; internal set; }
         public static int PixelWidth { get; internal set; }

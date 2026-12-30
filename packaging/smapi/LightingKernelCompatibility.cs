@@ -40,6 +40,41 @@ internal static class LightingKernelCompatibility
             BindWaveFront(module, front);
     }
 
+    // The pool knows the feature name, while its generic allocator receives
+    // null for the resource name. Keep this inside the original try block.
+    internal static void BindShadowSurface(ModuleDefinition module, MethodReference create)
+    {
+        var pool = module.GetType(Rendering + "RenderTargetPool");
+        var method = pool?.Methods.FirstOrDefault(m => m.Name == "TryCreate" && m.HasBody && m.Parameters.Count == 4);
+        if (method == null || method.ReturnType.FullName != create.ReturnType.FullName || create.Parameters.Count != 6)
+            return;
+        var code = method.Body.Instructions;
+        if (code.Count < 11 || code[0].OpCode != OpCodes.Ldarg_0 ||
+            code[1].Operand is not FieldReference { Name: "_graphicsDevice" } device ||
+            code[2].OpCode != OpCodes.Ldarg_2 || code[3].OpCode != OpCodes.Ldarg_3 ||
+            code[5].Operand is not MethodReference { Name: "get_MaxTextureSize" } max ||
+            code[7].OpCode != OpCodes.Ldnull ||
+            code[8].Operand is not MethodReference { Name: "CreateColorTarget" } ||
+            code[9].OpCode != OpCodes.Stloc_0 || !method.Body.ExceptionHandlers.Any(h => h.TryStart == code[0])) return;
+
+        var next = code[2];
+        var store = code[9];
+        var il = method.Body.GetILProcessor();
+        void Add(Instruction op) => il.InsertBefore(next, op);
+        Add(il.Create(OpCodes.Ldarg_1));
+        Add(il.Create(OpCodes.Ldarg_2));
+        Add(il.Create(OpCodes.Ldarg_3));
+        Add(il.Create(OpCodes.Ldarg_0));
+        Add(il.Create(OpCodes.Call, max));
+        Add(il.Create(OpCodes.Ldarg, method.Parameters[3]));
+        Add(il.Create(OpCodes.Call, create));
+        Add(il.Create(OpCodes.Dup));
+        Add(il.Create(OpCodes.Brtrue, store));
+        Add(il.Create(OpCodes.Pop));
+        Add(il.Create(OpCodes.Ldarg_0));
+        Add(il.Create(OpCodes.Ldfld, device));
+    }
+
     // Invoked before delegate substitution and only for the verified assembly.
     // Keep the copy struct, emission logic and finally block in the mod.
     internal static void BindTileInputs(ModuleDefinition module, TypeDefinition owner, Type host)

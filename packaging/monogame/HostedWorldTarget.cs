@@ -4,8 +4,28 @@ using System.Runtime.InteropServices;
 
 namespace Microsoft.Xna.Framework.Graphics
 {
-    // Only the game's world target opts in. View, SpriteBatch coordinates and
-    // stock input stay logical; unrelated render targets keep their own viewport.
+    public static partial class HostedDynamicShader
+    {
+        // Return null to let the mod allocate and validate the stock target.
+        // Its existing try/catch still owns failed allocations and disposal.
+        public static RenderTarget2D TryShadowSurface(GraphicsDevice device, string pass, int width,
+            int height, int limit, RenderTargetUsage usage)
+        {
+            if (device == null || width <= 0 || height <= 0 || width > limit || height > limit ||
+                usage != RenderTargetUsage.PreserveContents) return null;
+            var size = HostedWorldBudget.FitShadow(pass, width, height);
+            if (size.X == width && size.Y == height) return null;
+            var target = new RenderTarget2D(device, size.X, size.Y, false, SurfaceFormat.Color,
+                DepthFormat.None, 0, usage);
+            target.SetHostedWorldSize(width, height);
+            HostedTimeline.Add(HostedTimeline.Kind.ShadowAllocation, target.ActualWidth,
+                target.ActualHeight, (long)width * height);
+            return target;
+        }
+    }
+
+    // World and matching shadow targets opt in. The logical viewport remains
+    // the same, including the margins used by shadow clipping and composition.
     public partial class Texture2D
     {
         internal bool HostedScaled { get; private set; }

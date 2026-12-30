@@ -18,6 +18,28 @@ internal static class Program
     {
         Point view=new(2420,1668), small=new(1467,1011), hd=new(1567,1080);
         HostedWorldBudget.Configure("1080");
+        foreach (var canvas in new[] { view, new Point(3227,2224), new Point(2224,3227), new Point(2862,1320) })
+        {
+            var pixels = HostedWorldBudget.Fit(canvas.X,canvas.Y,2);
+            var shadow = new Point(canvas.X+256,canvas.Y+320);
+            HostedWorldBudget.SetGeometry(canvas.X,canvas.Y,pixels.X,pixels.Y);
+            var mask = HostedWorldBudget.FitShadow("Shadow",shadow.X,shadow.Y);
+            Check(mask.X < shadow.X && mask.Y < shadow.Y &&
+                (long)mask.X*canvas.X >= (long)shadow.X*pixels.X &&
+                (long)mask.Y*canvas.Y >= (long)shadow.Y*pixels.Y,"shadow covers all world pixels");
+            Check(HostedWorldBudget.FitShadow("BelowBuildingsShadow",shadow.X,shadow.Y)==mask &&
+                HostedWorldBudget.FitShadow("StackedMask",shadow.X,shadow.Y)==shadow,"only paired RGBA shadows");
+            Check(HostedWorldBudget.FitShadow("Shadow",shadow.X+1,shadow.Y).X==shadow.X+1,"mismatched logical size");
+            HostedWorldBudget.SetGeometry(canvas.X,canvas.Y,pixels.X-1,pixels.Y);
+            Check(HostedWorldBudget.FitShadow("Shadow",shadow.X,shadow.Y)==shadow,"unconfirmed pixel geometry");
+        }
+        HostedWorldBudget.SetGeometry(view.X,view.Y,hd.X,hd.Y);
+        foreach (var mode in new[] { "original", "auto", "720", "900" })
+        {
+            HostedWorldBudget.Configure(mode);
+            Check(HostedWorldBudget.FitShadow("Shadow",2676,1988)==new Point(2676,1988),"other policies unchanged");
+        }
+        HostedWorldBudget.Configure("1080");
         HostedWorldBudget.SetGeometry(small.X,small.Y,small.X,small.Y);
         Check(WorldTargetPlan.CanFitZoom(view,view,small,small,2420,1668,1,hd),"small world to 100%");
         HostedWorldBudget.SetGeometry(2420,1668,hd.X,hd.Y);

@@ -474,6 +474,9 @@ public static class PhoneDynamicShader
             return;
 
         LightingMapReuse.BindSheetReads(module, native);
+        if (Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_SHADOW_SURFACES") != "1" &&
+            native.GetMethod("TryShadowSurface") is { IsStatic: true } surface)
+            LightingKernelCompatibility.BindShadowSurface(module, module.ImportReference(surface));
         LightingKernelCompatibility.Apply(module,
             native.Assembly.GetType("Microsoft.Xna.Framework.Graphics.HostedLightingKernels"));
 
