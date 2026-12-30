@@ -80,9 +80,9 @@ internal static class PcMods
     }
 
     internal static string Build(string kit, string game, string folder, Action<string> status, bool desktop,
-        string keys, string[] choices, bool customContent = false)
+        string keys, string[] choices)
     {
-        if (choices.Length == 0) return PackageJob.Build(kit, game, folder, status, desktop, keys, customContent);
+        if (choices.Length == 0) return PackageJob.Build(kit, game, folder, status, desktop, keys);
         var root = PackageJob.Folder(game);
         if (String.IsNullOrWhiteSpace(folder)) throw new IOException("请选择保存位置。");
         var target = Path.GetFullPath(folder.Trim().Trim('"'));
@@ -96,7 +96,7 @@ internal static class PcMods
         {
             status("正在核验所选 Mod 与前置…");
             Call(kit, "stage", Path.Combine(root, "Mods"), desktop, keys, mods, choices);
-            var temp = PackageJob.Build(kit, game, stage, status, desktop, keys, customContent);
+            var temp = PackageJob.Build(kit, game, stage, status, desktop, keys);
             status("正在写入并核对 " + choices.Length + " 个 Mod…");
             Call(kit, "attach", temp, desktop, keys, mods, choices);
             var dest = PackageJob.NextOutput(target, File.ReadAllText(Path.Combine(kit, "VERSION")).Trim(), desktop);

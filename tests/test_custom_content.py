@@ -28,22 +28,20 @@ class CustomContent(unittest.TestCase):
         name = self.art.relative_to(self.game).as_posix()
         self.catalog = dict(contentFiles=1, contentSHA256=pack.tree_hash({name: pack.digest(self.art)}))
 
-    def test_strict_default_and_custom_desktop_staging(self):
+    def test_desktop_automatically_checks_only_changed_content(self):
         with mock.patch.object(pack.subprocess, 'run') as run:
-            pack.copy_content(self.content, self.root/'stock', self.catalog, False, True)
+            pack.copy_content(self.content, self.root/'stock', self.catalog, False)
             self.art.write_bytes(b'replaced')
-            with self.assertRaisesRegex(ValueError, 'Steam Content'):
-                pack.copy_content(self.content, self.root/'strict', self.catalog, False, False)
             run.assert_not_called()
             for mac, name in ((False, 'StarDuo.Builder.exe'), (True, 'StarDuo.Builder')):
                 dest = self.root/name
-                pack.copy_content(self.content, dest, self.catalog, mac, True)
+                pack.copy_content(self.content, dest, self.catalog, mac)
                 run.assert_called_once_with([ROOT/'tools'/name, '--check-custom-content', dest], check=True)
                 run.reset_mock()
                 self.assertEqual((dest/self.art.relative_to(self.game)).read_bytes(), b'replaced')
             run.side_effect = subprocess.CalledProcessError(1, 'texture check')
             with self.assertRaises(subprocess.CalledProcessError):
-                pack.copy_content(self.content, self.root/'bad', self.catalog, False, True)
+                pack.copy_content(self.content, self.root/'bad', self.catalog, False)
         self.assertEqual(self.art.read_bytes(), b'replaced')
 
     def test_change_during_desktop_validation_aborts(self):
@@ -51,7 +49,7 @@ class CustomContent(unittest.TestCase):
         dest = self.root/'staging'
         with mock.patch.object(pack.subprocess, 'run', side_effect=lambda *a, **kw: self.art.write_bytes(b'second')):
             with self.assertRaisesRegex(ValueError, 'changed during packaging'):
-                pack.copy_content(self.content, dest, self.catalog, True, True)
+                pack.copy_content(self.content, dest, self.catalog, True)
         self.assertEqual((dest/self.art.relative_to(self.game)).read_bytes(), b'first')
         self.assertEqual(self.art.read_bytes(), b'second')
 
@@ -62,19 +60,19 @@ class CustomContent(unittest.TestCase):
         with mock.patch.object(pack.subprocess, 'run') as run:
             with self.assertRaisesRegex(ValueError, 'Steam file verification'):
                 pack.package('windows', self.game, self.content, self.root/'runtime',
-                             self.root/'stage', stock, self.catalog, custom_content=True)
+                             self.root/'stage', stock, self.catalog)
             extra = self.content/'backup.xnb'
             extra.write_bytes(b'backup')
             with self.assertRaisesRegex(ValueError, 'Steam Content'):
-                pack.copy_content(self.content, self.root/'extra', self.catalog, False, True)
+                pack.copy_content(self.content, self.root/'extra', self.catalog, False)
             extra.unlink()
             self.art.unlink()
             with self.assertRaisesRegex(ValueError, 'Steam Content'):
-                pack.copy_content(self.content, self.root/'missing', self.catalog, True, True)
+                pack.copy_content(self.content, self.root/'missing', self.catalog, True)
             if os.name != 'nt':
                 self.art.symlink_to(program)
                 with self.assertRaisesRegex(ValueError, 'linked'):
-                    pack.copy_content(self.content, self.root/'link', self.catalog, True, True)
+                    pack.copy_content(self.content, self.root/'link', self.catalog, True)
             run.assert_not_called()
         self.assertEqual(program.read_bytes(), b'unsupported')
         self.assertFalse((self.root/'stage/desktop.zip').exists())

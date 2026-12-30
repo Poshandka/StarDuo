@@ -58,15 +58,13 @@ def copy_files(files, source, dest):
     return facts
 
 
-def copy_content(content, dest, catalog, mac, custom_content):
+def copy_content(content, dest, catalog, mac):
     files = list(walk(content))
     if len(files) != catalog['contentFiles']:
         raise ValueError('Steam Content 文件数量不符。请检查缺失文件和多余的备份。')
     facts = copy_files(files, content.parent, dest)
     if tree_hash(facts) == catalog['contentSHA256']:
         return
-    if not custom_content:
-        raise ValueError('Steam Content 与原版不符。若替换过 XNB 贴图，可开启自定义素材兼容模式。')
     # Validate only the staged Content. The executable tree never gets this exception.
     tools = HERE.parent/'tools'
     checker = tools/'StarDuo.Builder' if mac else windows_builder(tools, windows_build())
@@ -84,8 +82,7 @@ def copy_assets(source,dest):
         shutil.copy2(file,target)
 
 
-def package(platform,game,content,assets,stage,stock,content_catalog,*,python=None,icon=None,frameworks=None,
-            custom_content=False):
+def package(platform,game,content,assets,stage,stock,content_catalog,*,python=None,icon=None,frameworks=None):
     mac=platform=='mac'
     app=stage/('Stardew.app' if mac else 'Stardew')
     runtime=app/'Contents/MacOS' if mac else app
@@ -94,7 +91,7 @@ def package(platform,game,content,assets,stage,stock,content_catalog,*,python=No
     game_files = copy_files((game/name for name in catalog['files']), game, runtime)
     if tree_hash(game_files) != catalog['sha256']:
         raise ValueError('Steam file verification failed. Check the game version and verify its files in Steam.')
-    copy_content(content, resources, content_catalog, mac, custom_content)
+    copy_content(content, resources, content_catalog, mac)
     copy_assets(assets,runtime)
     if frameworks is not None and frameworks.is_dir():
         copy_assets(frameworks,runtime/'FrameworkMods')
@@ -155,7 +152,6 @@ def windows_main():
     parser.add_argument('--desktop',action='store_true',required=True)
     parser.add_argument('game',type=Path)
     parser.add_argument('-o','--output',type=Path)
-    parser.add_argument('--custom-content',action='store_true',help='Keep validated replacement XNB textures.')
     options=parser.add_mutually_exclusive_group()
     options.add_argument('--with-frameworks',action='store_true',help='Download the pinned optional frameworks for this and subsequent offline builds.')
     options.add_argument('--frameworks',help='Include only these frameworks: none or a comma-separated subset of cp,spacecore,gmcm.')
@@ -182,7 +178,7 @@ def windows_main():
             subprocess.run([builder,'--local-frameworks',stage,*selection],check=True)
         archive=package('windows',game,game/'Content',HERE/'runtime',stage,
                         json.loads((HERE/'steam.json').read_text()),json.loads((HERE/'content.json').read_text()),
-                        python=HERE/'python',frameworks=stage/'FrameworkMods',custom_content=args.custom_content)
+                        python=HERE/'python',frameworks=stage/'FrameworkMods')
         # On Windows rename never replaces an existing destination.
         archive.rename(output)
     print(str(output))

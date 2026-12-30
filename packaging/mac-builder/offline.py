@@ -133,7 +133,7 @@ def worker(args, work):
         os.environ.update(STARDUO_OFFLINE_PYTHON=sys.executable,
                           STARDUO_OFFLINE_FRAMEWORKS=str(work/'frameworks'))
         subprocess.run([kit/'tools/StarDuo.Builder', game.parent, '--output', work/'ready.ipa',
-                        '--frameworks', args.frameworks, *(['--custom-content'] if args.custom_content else [])], check=True)
+                        '--frameworks', args.frameworks], check=True)
         if local:
             pc_mods.attach(work/'ready.ipa', 'ipa', work/'pc-selected', selected)
     else:
@@ -143,8 +143,7 @@ def worker(args, work):
         from pack import package
         package('mac', game, content, desktop/'runtime', work,
                 json.loads((desktop/'steam.json').read_bytes()), json.loads((desktop/'content.json').read_bytes()),
-                icon=game.parent/'Resources/App.icns', frameworks=work/'frameworks' if keys or local else None,
-                custom_content=args.custom_content)
+                icon=game.parent/'Resources/App.icns', frameworks=work/'frameworks' if keys or local else None)
 
 
 def publish(archive, directory, version, target, cancelled):
@@ -198,7 +197,6 @@ def main():
     else:
         parser.add_argument('--frameworks', default='none')
         parser.add_argument('--pc-mods', type=Path)
-        parser.add_argument('--custom-content', action='store_true')
     args = parser.parse_args(argv[1:] if checking else argv)
     args.action = argv[0][2:] if checking else 'build'
     args.cache = args.cache.expanduser().resolve()

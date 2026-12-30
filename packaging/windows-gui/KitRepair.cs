@@ -21,7 +21,7 @@ internal static class KitRepair
 
     // Only shipped runtime components may be restored. The user's game, output,
     // cached Mods and settings never occur in the recovery set.
-    private static List<Entry> FilesFor(string kit, bool desktop, bool customContent)
+    private static List<Entry> FilesFor(string kit, bool desktop)
     {
         string index = Path.Combine(kit, Manifest);
         if (!File.Exists(index) || new FileInfo(index).Length > 1048576)
@@ -45,8 +45,8 @@ internal static class KitRepair
                     throw new InvalidDataException(Incomplete);
             bool desktopOnly = name.StartsWith("desktop/", StringComparison.Ordinal)
                 && !name.StartsWith("desktop/python/", StringComparison.Ordinal);
-            bool textureReader = customContent && (name == "local/node.exe" || name == "local/custom_content.mjs"
-                || name.StartsWith("local/xnb/", StringComparison.Ordinal));
+            bool textureReader = name == "local/node.exe" || name == "local/custom_content.mjs"
+                || name.StartsWith("local/xnb/", StringComparison.Ordinal);
             if (desktop ? name == "ios-host.zip" || name.StartsWith("local/", StringComparison.Ordinal) && !textureReader : desktopOnly)
                 continue;
             result.Add(new Entry { Name = name, Length = size, Hash = parts[0] });
@@ -84,17 +84,17 @@ internal static class KitRepair
                 .Equals(entry.Hash, StringComparison.OrdinalIgnoreCase);
     }
 
-    internal static string[] Damaged(string kit, bool desktop, bool customContent = false)
+    internal static string[] Damaged(string kit, bool desktop)
     {
         var bad = new List<string>();
-        foreach (Entry entry in FilesFor(kit, desktop, customContent))
+        foreach (Entry entry in FilesFor(kit, desktop))
             if (!Valid(Local(kit, entry.Name), entry)) bad.Add(entry.Name);
         return bad.ToArray();
     }
 
-    internal static void Restore(string kit, string sourceZip, bool desktop, bool customContent = false)
+    internal static void Restore(string kit, string sourceZip, bool desktop)
     {
-        var entries = FilesFor(kit, desktop, customContent);
+        var entries = FilesFor(kit, desktop);
         string stage = Path.Combine(kit, ".repair-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(stage);
         try

@@ -79,14 +79,14 @@ internal sealed class SteamContent
         {
             // Report structural errors first. Never send mismatched paths to Node.
             scan.changed.Clear();
-            if (scan.Count > 0) scan.Report(true);
+            if (scan.Count > 0) scan.Report();
             return 0;
         }
         if (full || scan.Count > 0) scan.VerifyFiles(status);
         int accepted = 0;
         if (customKit != null && scan.changed.Count > 0)
             accepted = scan.CheckTextures(customKit, status);
-        if (scan.Count > 0) scan.Report(customKit != null);
+        if (scan.Count > 0) scan.Report();
         return accepted;
     }
 
@@ -217,7 +217,7 @@ internal sealed class SteamContent
         text.AppendLine();
     }
 
-    private void Report(bool custom)
+    private void Report()
     {
         var text = new StringBuilder();
         const string verify = "备份后到 Steam → 属性 → 已安装文件 → 验证完整性。";
@@ -226,9 +226,7 @@ internal sealed class SteamContent
         Group(text, "多余", extra, "请将确认是备份或自定义的文件移到游戏目录外。");
         Group(text, "路径大小写不同", casing, "先改为临时名称，再改成箭头右侧的名称。");
         Group(text, "缺失", missing, verify);
-        Group(text, "大小或内容不符", changed, custom
-            ? "仅支持原路径上的有效 XNB 贴图。请先备份，再检查文件类型和可读性。"
-            : "若替换过美化贴图，可勾选「自定义素材兼容模式」。其他情况请" + verify);
+        Group(text, "大小或内容不符", changed, "仅支持原路径上的有效 XNB 贴图。请先备份，再检查文件类型和可读性。");
         throw new SteamContentError(root, "发现 " + Count + " 项素材问题", text.ToString().TrimEnd());
     }
 }

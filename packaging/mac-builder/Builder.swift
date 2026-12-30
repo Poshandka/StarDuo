@@ -56,7 +56,6 @@ final class Builder: ObservableObject {
     @Published var cache = URL(fileURLWithPath: prefs.string(forKey: "Cache")
         ?? files.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("StarDuoBuilder").path)
     @Published var product = Product.ipa
-    @Published var customContent = false
     private var textureCount = 0
     private var contentError: String?
     @Published var running = false
@@ -282,7 +281,6 @@ final class Builder: ObservableObject {
         guard !running else { return }
         endProbe()
         gameDirectory = nil
-        customContent = false
         pcRows = []
         pcProblem = ""
         pcSelected = ModSelection()
@@ -340,11 +338,10 @@ final class Builder: ObservableObject {
         if text.hasPrefix("Copying and checking") { message = "正在校验并复制游戏资源…" }
         if text.hasPrefix("Custom textures: "), let count = Int(text.dropFirst("Custom textures: ".count)) {
             textureCount = count
-            message = "已核对 \(count) 张自定义贴图…"
+            message = "自动保留 \(count) 张自定义贴图…"
         }
         if text.contains("Steam Content") {
-            contentError = customContent ? "素材检查未通过，请在构建记录中查看原因。"
-                : "请检查游戏文件。若替换过 XNB 贴图，可开启自定义素材兼容模式。"
+            contentError = "素材检查未通过，请在构建记录中查看原因。"
         }
         if text.hasPrefix("Building the offline") { message = "正在生成百科、图标和存档支持…" }
         if text.hasPrefix("Writing the iPhone") { message = "正在封装并验证完整 IPA…" }
@@ -376,7 +373,6 @@ final class Builder: ObservableObject {
                 message = "已停止打包"; return
             }
             var args = [game.path, destination.path, cache.path, product.rawValue, "--frameworks", keys]
-            if customContent { args.append("--custom-content") }
             var plan: URL?
             defer { if let plan { try? files.removeItem(at: plan) } }
             if !pcSelected.keys.isEmpty {
@@ -403,7 +399,7 @@ final class Builder: ObservableObject {
                 return
             }
             result = file
-            message = "已生成 " + file.lastPathComponent + (customContent ? " · 保留 \(textureCount) 张自定义贴图" : "")
+            message = "已生成 " + file.lastPathComponent + (textureCount > 0 ? " · 保留 \(textureCount) 张自定义贴图" : "")
             prefs.set(game.path, forKey: "Game")
             prefs.set(destination.path, forKey: "Destination")
             prefs.set(cache.path, forKey: "Cache")
@@ -772,13 +768,9 @@ private struct Panel: View {
                 Group {
                     choices
                     HStack {
-                        Text(model.customContent ? "保留替换的 XNB 贴图，原文件不变" : model.product.note)
+                        Text(model.product.note)
                             .foregroundStyle(Farm.caption).lineLimit(1).minimumScaleFactor(0.88)
                         Spacer()
-                        Toggle("自定义素材兼容模式", isOn: $model.customContent)
-                            .toggleStyle(.checkbox).fixedSize()
-                            .help("保留 Content 原路径上替换的 XNB 贴图。游戏程序和其余资源仍须通过校验。")
-                            .onChange(of: model.customContent) { model.clear() }
                         Button(model.checking ? "正在扫描…" : model.pcProblem.isEmpty ?
                                "PC Mod  \(model.pcSelected.keys.count)/\(model.pcRows.count)" : "PC Mod · 检查") {
                             pickingMods = true

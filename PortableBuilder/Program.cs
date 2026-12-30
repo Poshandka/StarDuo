@@ -38,22 +38,17 @@ static int Run(string[] arguments)
                 arguments.Length == 4 ? LocalFrameworks.ParseSelection(arguments[3]) : null);
             return 0;
         }
-        string usage = "Usage: " + (OperatingSystem.IsMacOS() ? "StarDuo.Builder" : "starduo.cmd") + " \"<Steam Stardew Valley folder>\" [--output \"<new .ipa file>\"] [--custom-content] [--with-frameworks | --frameworks <none or subset of cp,spacecore,gmcm>]";
+        string usage = "Usage: " + (OperatingSystem.IsMacOS() ? "StarDuo.Builder" : "starduo.cmd") + " \"<Steam Stardew Valley folder>\" [--output \"<new .ipa file>\"] [--with-frameworks | --frameworks <none or subset of cp,spacecore,gmcm>]";
         if (arguments is ["--help"] or ["-h"]) { Console.WriteLine(usage); return 0; }
         if (arguments.Length == 0) throw new ArgumentException(usage);
         bool fromKit = !arguments[0].StartsWith("-", StringComparison.Ordinal);
         var options = new Dictionary<string, string>(StringComparer.Ordinal);
         if (fromKit) options.Add("--game", arguments[0]);
-        bool withFrameworks = false, customContent = false;
+        bool withFrameworks = false;
         string[]? frameworks = null;
         for (int i = fromKit ? 1 : 0; i < arguments.Length; i++)
         {
             string option = arguments[i];
-            if (option == "--custom-content" && !customContent)
-            {
-                customContent = true;
-                continue;
-            }
             if (fromKit && option is "--with-frameworks" or "--frameworks")
             {
                 if (withFrameworks || frameworks != null) throw new ArgumentException(usage);
@@ -110,7 +105,7 @@ static int Run(string[] arguments)
         using var catalog = JsonDocument.Parse(catalogFile);
         var knownAssemblies = catalog.RootElement.GetProperty("assemblies");
         bool recognized = knownAssemblies.GetProperty("Stardew Valley.dll").GetString() == originalHash;
-        if ((fromKit || customContent) && !recognized)
+        if (fromKit && !recognized)
             throw new InvalidDataException($"Use the unmodified {(macKit ? "Mac" : "Windows")} Steam release 1.6.15.24356. Verify the game files in Steam.");
         if (!root.GetProperty("supportedOriginalSHA256").EnumerateArray().Any(x => x.GetString() == originalHash))
             throw new InvalidDataException("This game build has not been validated for this host. No output was created.");
@@ -152,7 +147,7 @@ static int Run(string[] arguments)
         foreach (string name in dependencies.Append("Stardew Valley.dll").Append("MonoGame.Framework.dll"))
         {
             string path = Path.Combine(game, name), copy = Path.Combine(input, name);
-            if ((macKit || customContent) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
                 throw new InvalidDataException("Linked Steam assemblies are not supported: " + name);
             File.Copy(path, copy);
             string checksum = Hash(copy);
@@ -210,8 +205,6 @@ static int Run(string[] arguments)
             if (hashes.Count != catalog.RootElement.GetProperty("contentFiles").GetInt32()
                 || Convert.ToHexStringLower(treeHash.GetHashAndReset()) != catalog.RootElement.GetProperty("contentSHA256").GetString())
             {
-                if (!customContent)
-                    throw new InvalidDataException("Steam Content 与原版不符。已替换美化贴图可勾选「自定义素材兼容模式」。其他情况请先备份再检查游戏完整性。");
                 customTextures = CheckCustomContent(kit, runtime);
             }
         }

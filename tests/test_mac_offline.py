@@ -62,16 +62,16 @@ test -f "$1/MacOS/Stardew Valley.dll"
 test "$2" = '--output'
 test "$4" = '--frameworks'
 echo "$5" > "$3"
-if [ "$#" -gt 5 ]; then test "$6" = '--custom-content'; echo "$6" >> "$3"; fi
+test "$#" -eq 5
 ls -1 "$STARDUO_OFFLINE_FRAMEWORKS" >> "$3"
 ''', True)
         write(self.kit/'desktop/pack.py', '''
-def package(platform,game,content,runtime,work,stock,catalog,*,icon,frameworks,custom_content):
+def package(platform,game,content,runtime,work,stock,catalog,*,icon,frameworks):
     assert platform == 'mac'
     assert game.parent == content.parent.parent
     assert icon == content.parent/'App.icns'
     result = ' '.join(sorted(p.name for p in frameworks.iterdir())) if frameworks else 'none'
-    (work/'desktop.zip').write_text(result + (' --custom-content' if custom_content else ''))
+    (work/'desktop.zip').write_text(result)
 ''')
         self.env = dict(os.environ, STARDUO_OFFLINE_KIT=str(self.kit))
 
@@ -134,18 +134,12 @@ def package(platform,game,content,runtime,work,stock,catalog,*,icon,frameworks,c
         self.build('ipa', 'none', ok=False)
         self.assertFalse(list(self.root.glob('*.ipa')))
 
-    def test_custom_content_is_per_build_and_cannot_replace_the_game_program(self):
-        self.prepare_cache()
+    def test_automatic_textures_have_no_manual_override(self):
         for target in ('ipa', 'mac'):
-            result = self.call(self.game, self.root, self.cache, target, '--custom-content', '--frameworks', 'cp')
-            output = Path(result['complete']).read_text()
-            self.assertIn('--custom-content', output)
-            self.assertIn(NAMES['cp']+'.zip', output)
-            self.assertNotIn('--custom-content', self.build(target, 'none').read_text())
-            self.call(self.game, self.game, self.cache, target, '--custom-content', ok=False)
+            self.call(self.game, self.root, self.cache, target, '--custom-content', ok=False)
         write(self.game/'MacOS/Stardew Valley.dll', 'modified')
         for target in ('ipa', 'mac'):
-            error = self.call(self.game, self.root, self.cache, target, '--custom-content', ok=False)
+            error = self.call(self.game, self.root, self.cache, target, ok=False)
             self.assertIn('原版 Steam', error)
 
     def test_cancel_worker(self):
