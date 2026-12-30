@@ -4,6 +4,27 @@ namespace Microsoft.Xna.Framework.Graphics
 {
     public static partial class HostedDynamicShader
     {
+        // Each edit replaces one original sprite with zero or more appended
+        // sprites. Keep the displaced item in the reusable tail, exactly once.
+        // The mod still emits replacements and owns the final copy and clear.
+        public static void MergeTileEdit(object[] items, object[] order, int index, int outputEnd,
+            ref int source, ref int replacement, ref int write, ref int recycled)
+        {
+            CopyTileRun(items, source, order, ref write, index - source);
+            CopyTileRun(items, replacement, order, ref write, outputEnd - replacement);
+            order[recycled++] = items[index];
+            source = index + 1;
+            replacement = outputEnd;
+        }
+
+        private static void CopyTileRun(object[] items, int from, object[] order, ref int write, int count)
+        {
+            if (count == 0) return;
+            if (count == 1) order[write] = items[from];
+            else Array.Copy(items, from, order, write, count);
+            write += count;
+        }
+
         // One bounded table per rendering thread. A sorted layer and a front
         // layer can repeatedly evict each other from a direct-mapped table.
         // Keep four adjacent entries per bucket, with a FIFO eviction on a

@@ -324,6 +324,7 @@ try
     LightingSheetChecks.Run(Check);
     TextureSliceChecks.Run(Check);
     TileRowChecks.Run(Check);
+    TileEditChecks.Run(Check);
 }
 finally { home.Delete(recursive: true); }
 Console.WriteLine($"Passed {checks} hosted Mod compatibility checks.");

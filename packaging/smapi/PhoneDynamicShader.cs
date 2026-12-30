@@ -110,7 +110,7 @@ public static class PhoneDynamicShader
                 ("MapTileDrawPatches","Prefix") => 25,
                 ("PerspectiveBatchRewriter","PlaceUprightTile") => 26,
                 ("PerspectiveBatchRewriter","ClipAtUprightBelow") => 27,
-                ("TileGroundResolver","TryGetBaseRows") when method.Parameters.Count == 9 => 28,
+                ("TileGroundResolver","TryGetBaseRows") when method.Parameters.Count == 8 => 28,
                 ("PerspectiveBatchRewriter","ApplyBatchEdits") => 40,
                 ("DepthOfFieldRenderer","Draw") => 41,
                 ("PerspectiveRenderer","OnDrawBatch") => 42,
@@ -498,6 +498,10 @@ public static class PhoneDynamicShader
             instruction.Operand = module.ImportReference(native.GetMethod(access.Name)!);
         }
 
+        if (Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_FOREST_BATCHES") != "1" &&
+            native.GetMethod("MergeTileEdit") is { } merge)
+            MoveTileEditCopies(module, rewriter, merge);
+
         if (native.GetMethod("GetAtlasTile") is { } atlas)
             MoveAtlasLookup(module, rewriter, atlas);
 
@@ -554,6 +558,51 @@ public static class PhoneDynamicShader
             il.Emit(OpCodes.Ret);
             BatchBackgroundTiles(module, rewriter, projection, terrain, projectTiles);
         }
+    }
+
+    // The supported rewriter walks the edit span twice. Leave the entire
+    // emission loop (including its finally), span lifetime and index ordering
+    // intact. Replace only the two copy runs and tail store in the second loop.
+    private static void MoveTileEditCopies(ModuleDefinition module, TypeDefinition rewriter, System.Reflection.MethodInfo merge)
+    {
+        var method = rewriter.Methods.Single(m => m.Name == "ApplyBatchEdits");
+        var body = method.Body;
+        var copies = body.Instructions.Where(i => i.Operand is MethodReference
+            { Name: "Copy", DeclaringType.FullName: "System.Array" }).ToArray();
+        if (copies.Length != 4) return;
+        var code = body.Instructions;
+        var start = code.IndexOf(copies[0]) - 11;
+        if (start < 0 || start + 52 >= code.Count) return;
+        var loop = code.Skip(start).Take(52).ToArray();
+        if (loop[1].Operand is not FieldReference { Name: "Index" } index ||
+            loop[17].Operand is not FieldReference { Name: "OutputEnd" } outputEnd ||
+            loop[8].Operand is not FieldReference { Name: "_batchOrder" } order ||
+            loop[27] != copies[1] || loop[43].OpCode != OpCodes.Stelem_Ref ||
+            code.Any(i => i.Operand is Instruction target && loop.Contains(target))) return;
+
+        body.SimplifyMacros();
+        // Resolve slots from the verified reads, including the managed ref
+        // into the span. No extra edit list, temporary array or pinned object.
+        if (loop[0].Operand is not VariableDefinition edit ||
+            loop[5].Operand is not VariableDefinition items ||
+            loop[2].Operand is not VariableDefinition source ||
+            loop[18].Operand is not VariableDefinition replacement ||
+            loop[9].Operand is not VariableDefinition write ||
+            loop[34].Operand is not VariableDefinition recycled) return;
+        var il = body.GetILProcessor();
+        void Add(Instruction item) => il.InsertBefore(loop[0], item);
+        Add(il.Create(OpCodes.Ldloc, items));
+        Add(il.Create(OpCodes.Ldarg_0));
+        Add(il.Create(OpCodes.Ldfld, order));
+        Add(il.Create(OpCodes.Ldloc, edit));
+        Add(il.Create(OpCodes.Ldfld, index));
+        Add(il.Create(OpCodes.Ldloc, edit));
+        Add(il.Create(OpCodes.Ldfld, outputEnd));
+        foreach (var cursor in new[] { source, replacement, write, recycled })
+            Add(il.Create(OpCodes.Ldloca, cursor));
+        Add(il.Create(OpCodes.Call, module.ImportReference(merge)));
+        foreach (var item in loop) il.Remove(item);
+        body.OptimizeMacros();
     }
 
     private static void MoveAtlasLookup(ModuleDefinition module, TypeDefinition rewriter, System.Reflection.MethodInfo atlas)
