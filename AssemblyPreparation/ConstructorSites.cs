@@ -63,6 +63,7 @@ internal static class ConstructorSites
     internal static void Prepare(ModuleDefinition module)
     {
         PrepareMapLookup(module);
+        PrepareDialogueKey(module.GetType("StardewValley.Dialogue"));
         PrepareJunimoExit(module.GetType("StardewValley.Characters.Junimo").Methods
             .Single(m => m.FullName == JunimoConstructor));
 
@@ -142,6 +143,33 @@ internal static class ConstructorSites
             exits[i].Operand = exits[^1];
         }
         body.OptimizeMacros();
+    }
+
+    // Only the key is replaceable. Do not expose the uninitialized instance,
+    // or allow arbitrary Harmony prefixes on constructors.
+    private static void PrepareDialogueKey(TypeDefinition type)
+    {
+        var ctor = type.Methods.Single(v => v.IsConstructor && v.Parameters.Count == 3
+            && v.Parameters[0].ParameterType.FullName == "StardewValley.NPC"
+            && v.Parameters[1].Name == "translationKey" && v.Parameters[2].Name == "dialogueText");
+        var store = ctor.Body.Instructions.Single(i => i.OpCode == OpCodes.Stfld
+            && i.Operand is FieldReference { Name: "TranslationKey" });
+        if (store.Previous.OpCode != OpCodes.Ldarg_2 || store.Previous.Previous.OpCode != OpCodes.Ldarg_0)
+            throw new InvalidOperationException("Unexpected Dialogue key initialization.");
+        var select = new MethodDefinition("StarDuoDialogueKey", MethodAttributes.Private | MethodAttributes.Static,
+            type.Module.TypeSystem.String);
+        type.Methods.Add(select);
+        CopyParameters(ctor, select);
+        var il = select.Body.GetILProcessor();
+        il.Emit(OpCodes.Ldarg_1);
+        il.Emit(OpCodes.Ret);
+        il = ctor.Body.GetILProcessor();
+        var where = store.Previous.Previous;
+        il.InsertBefore(where, il.Create(OpCodes.Ldarg_1));
+        il.InsertBefore(where, il.Create(OpCodes.Ldarg_2));
+        il.InsertBefore(where, il.Create(OpCodes.Ldarg_3));
+        il.InsertBefore(where, il.Create(OpCodes.Call, select));
+        il.InsertBefore(where, il.Create(OpCodes.Starg, ctor.Parameters[1]));
     }
 
     private static void CopyParameters(MethodDefinition from, MethodDefinition to)
