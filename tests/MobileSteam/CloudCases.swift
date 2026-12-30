@@ -239,6 +239,19 @@ private func wire(_ files: [String: Data], revision: UInt64 = 1, delta: Bool = f
         check(create.plan == .send)
         try await fresh.apply(.send, to: create)
         check(Set(empty.files.keys) == Set(names))
+        // Same day and gold can conceal a different map, item or event.
+        let standard = try pair(10)
+        let changed = String(decoding: standard.body[0], as: UTF8.self)
+            .replacingOccurrences(of: "</SaveGame>", with: "<event>1</event></SaveGame>")
+        let different = try CloudFarm(farm, [Data(changed.utf8), standard.body[1]])
+        empty.account = 11
+        empty.put(different)
+        let equalFields = try await fresh.compare(farm)
+        check(equalFields.plan == .conflict && equalFields.local?.progress == equalFields.cloud?.progress)
+        check(equalFields.local?.digest != equalFields.cloud?.digest)
+        check(try store.record(farm, 11).base == nil)
+        await reject(.conflict) { _ = try await fresh.overnight(farm, player: 456, date: standard.progress.date) }
+        check(empty.uploads == 1)
         try manager.removeItem(at: slot.appendingPathComponent("SaveGameInfo"))
         await reject(.partial) { _ = try await fresh.compare(farm) }
         try manager.createSymbolicLink(at: slot.appendingPathComponent("SaveGameInfo"), withDestinationURL: old)
