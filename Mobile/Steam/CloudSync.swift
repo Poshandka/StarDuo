@@ -1,10 +1,12 @@
 import Foundation
 
+enum CloudUploadPhase { case file, commit }
+
 @MainActor protocol FarmCloud: AnyObject {
     var account: UInt64 { get }
     func catalog() async throws -> CloudCatalog
     func download(_ entry: SteamCloudFile) async throws -> Data
-    func upload(_ farm: CloudFarm, paths: [String], valid: () async throws -> Void) async throws
+    func upload(_ farm: CloudFarm, paths: [String], valid: (CloudUploadPhase) async throws -> Void) async throws
 }
 
 enum CloudPlan: Equatable {
@@ -57,6 +59,7 @@ struct CloudComparison: Sendable {
         try cloudCheck(server.account == comparison.account, .account)
         let slot = comparison.slot
         let current = try await Task.detached(priority: .utility) { [store] in try store.localDigest(slot) }.value
+        try cloudCheck(server.account == comparison.account, .account)
         try cloudCheck(current == comparison.local?.digest, .changed)
         try Task.checkCancellation()
     }
@@ -74,6 +77,7 @@ struct CloudComparison: Sendable {
         if let local, let cloud { try cloudCheck(local.progress.player == cloud.progress.player, .ambiguous) }
         try cloudCheck(try await server.catalog() == snapshot && server.account == account, .changed)
         let latest = try await Task.detached(priority: .utility) { [store] in try store.localDigest(slot) }.value
+        try cloudCheck(server.account == account, .account)
         try cloudCheck(latest == local?.digest, .changed)
         try Task.checkCancellation()
         var record = try store.record(slot, account)
@@ -110,6 +114,7 @@ struct CloudComparison: Sendable {
         try cloudCheck(try store.record(slot, account) == comparison.record, .changed)
         if direction == .receive, let cloud = comparison.cloud {
             try cloudCheck(try await server.catalog() == snapshot && server.account == account, .changed)
+            try cloudCheck(try store.record(slot, account) == comparison.record, .changed)
             try Task.checkCancellation()
             try await Task.detached(priority: .userInitiated) { [store] in
                 try store.install(cloud, replacing: comparison.local?.digest)
@@ -120,19 +125,27 @@ struct CloudComparison: Sendable {
             if let old = comparison.cloud {
                 try await Task.detached(priority: .utility) { [store] in try store.archive(old) }.value
             }
-            try await checkLocal(comparison)
             try cloudCheck(try await server.catalog() == snapshot && server.account == account, .changed)
-            try Task.checkCancellation()
-            var pending = comparison.record
-            pending.attempted = local.digest
+            try await checkLocal(comparison)
+            try cloudCheck(try store.record(slot, account) == comparison.record, .changed)
+            let pending = CloudRecord(base: comparison.record.base, attempted: local.digest)
             try store.setRecord(pending, slot, account)
             do {
-                try await server.upload(local, paths: target.paths) { try await self.checkLocal(comparison) }
+                try await server.upload(local, paths: target.paths) { phase in
+                    // A PC can save while the two files are staged. Reading our own bytes
+                    // after committing would no longer reveal the overwritten version.
+                    if phase == .commit {
+                        try cloudCheck(try await self.server.catalog() == snapshot, .changed)
+                    }
+                    try await self.checkLocal(comparison)
+                    try cloudCheck(try self.store.record(slot, account) == pending, .changed)
+                }
                 let after = try await server.catalog()
                 try after.verifyUpdate(from: snapshot, sent: local)
                 let echoed = try await fetch(slot, after)
                 try cloudCheck(echoed?.digest == local.digest, .integrity)
                 try cloudCheck(try await server.catalog() == after && server.account == account, .changed)
+                try cloudCheck(try store.record(slot, account) == pending, .changed)
                 try store.setRecord(CloudRecord(base: local.digest), slot, account)
             } catch {
                 // A failed response does not prove a failed commit. Never resubmit this batch blindly.

@@ -62,12 +62,13 @@ private func wire(_ files: [String: Data], revision: UInt64 = 1, delta: Bool = f
         onDownload = nil
         return corrupt ? data + Data([0]) : data
     }
-    func upload(_ data: CloudFarm, paths names: [String], valid: () async throws -> Void) async throws {
+    func upload(_ data: CloudFarm, paths names: [String], valid: (CloudUploadPhase) async throws -> Void) async throws {
         precondition(names == paths(data.slot))
         uploads += 1
+        for _ in names { try await valid(.file) }
         try onUpload?()
         onUpload = nil
-        try await valid()
+        try await valid(.commit)
         if partial {
             files[names[0]] = data.body[0]
             revision += 1
@@ -252,6 +253,31 @@ private func wire(_ files: [String: Data], revision: UInt64 = 1, delta: Bool = f
         check(try store.record(farm, 11).base == nil)
         await reject(.conflict) { _ = try await fresh.overnight(farm, player: 456, date: standard.progress.date) }
         check(empty.uploads == 1)
+
+        // A stale confirmation must not erase newer sync history, even when
+        // neither endpoint has changed its pair of files.
+        let shared = Server()
+        shared.account = 12
+        shared.put(try pair(9))
+        let second = FarmSync(store: store, server: shared)
+        let prior = try await second.compare(farm)
+        let newerRecord = CloudRecord(base: different.digest)
+        shared.onUpload = { try store.setRecord(newerRecord, farm, shared.account) }
+        await reject(.uncertain) { try await second.apply(.send, to: prior) }
+        check(try store.record(farm, shared.account) == newerRecord)
+        check(try shared.files[names[0]] == pair(9).body[0])
+        check(try store.local(farm)?.digest == standard.digest)
+        await reject(.changed) { try await second.apply(.receive, to: prior) }
+
+        // A same-revision rewrite on the other device must change the manifest.
+        let beforeRewrite = try await second.compare(farm)
+        shared.onUpload = {
+            for (name, bytes) in zip(names, different.body) { shared.files[name] = bytes }
+        }
+        await reject(.uncertain) { try await second.apply(.send, to: beforeRewrite) }
+        check(names.compactMap { shared.files[$0] } == different.body)
+        check(try await second.compare(farm).plan == .conflict)
+        check(try store.local(farm)?.digest == standard.digest)
         try manager.removeItem(at: slot.appendingPathComponent("SaveGameInfo"))
         await reject(.partial) { _ = try await fresh.compare(farm) }
         try manager.createSymbolicLink(at: slot.appendingPathComponent("SaveGameInfo"), withDestinationURL: old)

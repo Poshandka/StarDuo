@@ -22,6 +22,7 @@ typealias LabAuth = (refreshToken: String, accessToken: String, accountName: Str
     var duplicate = false
     var encrypted = false
     var deny = false
+    var afterStaging: (() -> Void)?
     init() { Self.active = self }
     func connectAndLogin() async throws { connectionState = .authenticated }
     func ensureConnected() async throws {}
@@ -69,6 +70,10 @@ typealias LabAuth = (refreshToken: String, accessToken: String, accountName: Str
         case .cloudClientCommitFileUpload:
             precondition(bytes[4] == [Data(path.utf8)] && fields[1] == 1)
             precondition(bytes[3] == [steamDigest(batch[path]!)])
+            if pending.isEmpty {
+                afterStaging?()
+                afterStaging = nil
+            }
             result.writeUInt32(fieldNumber: 1, value: 1)
         case .cloudCompleteAppUploadBatch:
             precondition(fields[2] == 101)
@@ -150,18 +155,47 @@ typealias LabAuth = (refreshToken: String, accessToken: String, accountName: Str
         precondition(session.data.count == 2)
         let targets = try await service.catalog().target(slot)
         session.duplicate = true
-        try await service.upload(farm, paths: targets.paths) {}
+        try await service.upload(farm, paths: targets.paths) { _ in }
         precondition(session.calls.filter { $0 == .cloudClientCommitFileUpload }.count == 2)
         session.duplicate = false
         session.encrypted = true
-        await reject(.transport) { try await service.upload(farm, paths: targets.paths) {} }
+        await reject(.transport) { try await service.upload(farm, paths: targets.paths) { _ in } }
         precondition(session.aborts == 1)
+        session.encrypted = false
+
+        // Both files have been staged, but the app upload batch is still private.
+        func edited(_ cash: String) throws -> CloudFarm {
+            try CloudFarm(slot, [main, info].map { Data($0.replacingOccurrences(of: "900", with: cash).utf8) })
+        }
+        let phone = try edited("901"), pc = try edited("902")
+        try store.install(phone, replacing: farm.digest)
+        let approved = try await sync.compare(slot)
+        precondition(approved.plan == .send)
+        session.afterStaging = {
+            for (name, bytes) in zip(targets.paths, pc.body) { session.data[name] = bytes }
+            session.revision += 1
+        }
+        await reject(.uncertain) { try await sync.apply(.send, to: approved) }
+        precondition(session.aborts == 2 && session.batch.isEmpty)
+        precondition(targets.paths.compactMap { session.data[$0] } == pc.body)
+        let reopened = FarmSync(store: store, server: service)
+        let conflict = try await reopened.compare(slot)
+        precondition(conflict.plan == .conflict && conflict.local?.body == phone.body && conflict.cloud?.body == pc.body)
+
+        // A cancelled parent must still abort its staged pair on the same session.
+        session.afterStaging = { withUnsafeCurrentTask { $0?.cancel() } }
+        let task = Task { @MainActor in try await reopened.apply(.send, to: conflict) }
+        await reject(.uncertain) { try await task.value }
+        precondition(session.aborts == 3 && session.batch.isEmpty)
+        precondition(targets.paths.compactMap { session.data[$0] } == pc.body)
+        let final = try await sync.compare(slot)
+        precondition(final.plan == .conflict && final.local?.body == phone.body)
         session.deny = true
         await reject(.transport) { _ = try await service.catalog() }
         session.steamID += 1
         await reject(.account) { _ = try await service.catalog() }
         await service.close()
         precondition(service.account == 0 && SteamSignIn.transient == nil)
-        print("PASS: cloud permissions, ownership, batch fields, commits, readback, duplicates, abort, refusal and account change")
+        print("PASS: cloud permissions, ownership, batch fields, commits, readback, duplicates, abort, competing save, cancellation, refusal and account change")
     }
 }
