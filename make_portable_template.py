@@ -25,6 +25,14 @@ FIXTURES = ('StarDuo.Validation', 'StarDuo.SettingsFixture', 'StarDuo.Compatibil
 MAGIC = {bytes.fromhex(x) for x in ['cffaedfe', 'feedfacf', 'cafebabe', 'bebafeca']}
 
 
+def validate_portable_tiles(app):
+    # The CLR can load this assembly without resolving LoadLayers. Catch an
+    # accidental source-host MemberRef even when the manifest hashes match.
+    tmx = app/'GameRuntime/smapi-internal/TMXTile.dll'
+    if not tmx.is_file() or b'__StarDuo_PrepareTmxIdentity\x00' in tmx.read_bytes():
+        raise ValueError('Missing or incompatible portable TMXTile loader')
+
+
 def player_generated(name):
     lower = Path(name).name.casefold()
     return (lower in {'assets.car', 'stardew-wiki.json', 'starduo.gamexmlserializers.dll'}
@@ -67,6 +75,7 @@ def main():
             if key.endswith('~ipad'):
                 primary['CFBundleIconFiles'] = ['AppIcon60x60', 'AppIcon76x76', 'AppIcon83.5x83.5']
         plist.write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_BINARY))
+        validate_portable_tiles(app)
         removed = []
         # Every file is classified before exporting, including duplicate root
         # copies produced by managed references. The full user seed is private.

@@ -159,9 +159,10 @@ def main():
         # Both host references and the installed runtime use this private staging copy.
         run('prepare-garden-pot-rules', [dotnet, preparation, 'data-hooks', game / 'StardewValley.GameData.dll',
                                           inputs / 'StardewValley.GameData.dll'])
-        # Portable kits can receive a different xTile from the user's PC.
-        # Never link their TMX loader against a source-only helper.
-        pair_tiles = (not args.windows_kit and os.environ.get('STARDUO_STOCK_TMX') != '1'
+        # Both the on-device verifier and the offline assistants run
+        # portable-tile-hooks on the owner's xTile. Neither installs the private
+        # identity helper. Keep static GID lookup, using the public setters.
+        pair_tiles = (not (args.windows_kit or args.standalone) and os.environ.get('STARDUO_STOCK_TMX') != '1'
                       and os.environ.get('STARDUO_EAGER_TMX') != '1')
         tile_mode = 'tmx-tile-hooks' if pair_tiles else 'render-hooks'
         run('prepare-tile-rendering', [dotnet, preparation, tile_mode, game / 'xTile.dll', inputs / 'xTile.dll'])

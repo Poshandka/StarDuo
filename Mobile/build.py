@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 
-from make_portable_template import USER_ASSEMBLIES
+from make_portable_template import USER_ASSEMBLIES, validate_portable_tiles
 from package_full_ipa import digest
 from .prepare import prepare
 
@@ -93,6 +93,7 @@ def validate(app):
                 'StarDuo.ModRuntime.dll','MonoGame.Framework.dll','dm/launcher.json','GameRuntime/StardewModdingAPI.dll'}
     if not all((app/name).is_file() for name in required):
         raise ValueError('Incomplete mobile host')
+    validate_portable_tiles(app)
     loader = (app/'GameRuntime/StardewModdingAPI.dll').read_bytes()
     if not all(x in loader for x in (b'ReadSlice', b'PlainOperand')):
         raise ValueError('Missing SMAPI hooks')

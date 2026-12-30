@@ -36,9 +36,28 @@ class StandaloneTests(unittest.TestCase):
         self.loader.parent.mkdir()
         data = b'ReadSlice PlainOperand'
         self.loader.write_bytes(data)
-        entry = dict(path=self.loader.name, bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
-        (self.app/'GameRuntimeManifest.json').write_text(json.dumps(dict(files=[entry])))
+        self.tmx = self.loader.parent/'smapi-internal/TMXTile.dll'
+        self.tmx.parent.mkdir()
+        self.tmx.write_bytes(b'ResolveStaticGid\x00SetRotationValue\x00SetFlip\x00')
+        self.index_runtime()
         build.validate(self.app)
+
+    def index_runtime(self):
+        entries = [dict(path=p.relative_to(self.loader.parent).as_posix(), bytes=p.stat().st_size,
+                        sha256=hashlib.sha256(p.read_bytes()).hexdigest())
+                   for p in (self.loader, self.tmx) if p.is_file()]
+        (self.app/'GameRuntimeManifest.json').write_text(json.dumps(dict(files=entries)))
+
+    def test_reject_unpaired_tmx_even_with_valid_manifest(self):
+        for content in (b'ResolveStaticGid\x00__StarDuo_PrepareTmxIdentity\x00', None):
+            with self.subTest(content=content):
+                if content is None:
+                    self.tmx.unlink()
+                else:
+                    self.tmx.write_bytes(content)
+                self.index_runtime()
+                with self.assertRaisesRegex(ValueError, 'portable TMXTile'):
+                    build.validate(self.app)
 
     def test_preserve_321_container_and_background_identifier(self):
         self.assertEqual(build.BUNDLE, 'org.nxnative.labs.steam413150')
