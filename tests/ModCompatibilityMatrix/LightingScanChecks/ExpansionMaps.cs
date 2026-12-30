@@ -38,7 +38,7 @@ internal static class ExpansionMaps
             }
         }
         bool checkedIdentity = false;
-        var pending = typeof(xTile.ObjectModel.PropertyCollection).GetField(
+        var pending = typeof(xTile.ObjectModel.Component).GetField(
             "__StarDuo_ZeroTransforms", BindingFlags.Instance | BindingFlags.NonPublic);
         var field = typeof(xTile.ObjectModel.Component).GetField(
             "m_propertyCollection", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -60,7 +60,7 @@ internal static class ExpansionMaps
                     ++cells;
                     var tile=r.Tiles[x,y];
                     if (!checkedIdentity && tile != null && probe.Count < 2 &&
-                        pending?.GetValue(field!.GetValue(tile)) is true)
+                        pending?.GetValue(tile) is true && field!.GetValue(tile) is null)
                     {
                         probe.Add(tile);
                         if (probe.Count == 1)

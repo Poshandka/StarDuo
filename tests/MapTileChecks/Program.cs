@@ -10,6 +10,19 @@ var component = typeof(Component);
 var check = component.GetMethod("__StarDuo_PlainProperties", flags)!.CreateDelegate<Func<Component, bool>>();
 var slot = component.GetField("m_propertyCollection", flags)!;
 var tile = (StaticTile)RuntimeHelpers.GetUninitializedObject(typeof(StaticTile));
+if (component.GetMethod("__StarDuo_CreateProperties", flags) is not null)
+{
+    if (!check(tile) || slot.GetValue(tile) is not null)
+        throw new Exception("Plain drawing allocated an empty collection");
+    var parallel = new IPropertyCollection[16];
+    Parallel.For(0, parallel.Length, i => parallel[i] = tile.Properties);
+    if (parallel.Any(p => !ReferenceEquals(p, parallel[0])) || parallel[0].Count != 0)
+        throw new Exception("First empty collection was not uniquely published");
+    var second = (StaticTile)RuntimeHelpers.GetUninitializedObject(typeof(StaticTile));
+    parallel[0]["Action"] = "Mailbox";
+    if (check(tile) || !check(second) || second.Properties.Count != 0)
+        throw new Exception("Independent empty tile properties were shared");
+}
 var bag = new PropertyCollection();
 slot.SetValue(tile, bag);
 int count = 0;
