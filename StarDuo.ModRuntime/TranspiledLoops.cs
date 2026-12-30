@@ -19,7 +19,8 @@ public static class TranspiledLoops
         // crash Mono's optimizer before SMAPI reaches the title.
         bool tileAction = PatchOf(name, "StardewValley.GameLocation.checkAction_Patch");
         bool grab = PatchOf(name, "StardewValley.Utility.canGrabSomethingFromHere_Patch");
-        if (!bundles && !tileProperty && !tileAction && !grab && !PatchOf(name, "StardewValley.FarmAnimal.behaviors_Patch")
+        bool gift = PatchOf(name, "StardewValley.NPC.tryToReceiveActiveObject_Patch");
+        if (!gift && !bundles && !tileProperty && !tileAction && !grab && !PatchOf(name, "StardewValley.FarmAnimal.behaviors_Patch")
             && !PatchOf(name, "StardewValley.NPC.checkForNewCurrentDialogue_Patch")
             && !PatchOf(name, "StardewValley.GameLocation.isCollidingPosition_Patch"))
             return;
@@ -28,7 +29,13 @@ public static class TranspiledLoops
         // different Cecil assembly or keep any generated methods alive.
         var body = Get(Get(definition, "Definition"), "Body");
         var handlers = (IList)Get(body, "ExceptionHandlers");
-        if (handlers.Count == 0 && !tileAction && !grab)
+        // BETAS 3.5.2 clones the friendship before checking whether the
+        // NPC can accept gifts. Mono can stall compiling the resulting
+        // method. Retain both relationship triggers and the original test.
+        if (gift && !HasCall(body, "FriendlyCloner",
+            "StardewValley.Friendship BETAS.Triggers.RelationshipChanged::FriendlyCloner(StardewValley.Friendship)"))
+            return;
+        if (handlers.Count == 0 && !tileAction && !grab && !gift)
             return; // a plain prefix/postfix only forwards to the AOT original
         // MMAP's optional furniture lookup introduces an early return before
         // the map fallback. Keep the transpiler and all other Mod hooks intact.

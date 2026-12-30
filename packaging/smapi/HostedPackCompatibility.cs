@@ -91,10 +91,16 @@ public static class HostedPackCompatibility
     {
         if (data is not IDictionary<string, StardewValley.GameData.AudioCueData> cues
             || !Path.IsPathFullyQualified(root)) return;
-        foreach (var id in new[] { "blood_drip", "ColorMeBlue", "clothes", "fruitbat" })
+        // Cue IDs are namespaced by Content Patcher and do not always
+        // match the filename. Never normalize arbitrary paths or other packs.
+        foreach (var (id, file) in new[]
+        {
+            ("blood_drip", "blood_drip"), ("Juppa.VampireSebby_ColorMeBlue", "ColorMeBlue"),
+            ("Juppa.VampireSebby_cloth", "clothes"), ("Juppa.VampireSebby_fruitbat", "fruitbat")
+        })
         {
             if (!cues.TryGetValue(id, out var cue) || cue.Id != id || cue.FilePaths is not [string path]
-                || !string.Equals(Path.Combine(root, "assets", "Sound", id + ".wav"), path, StringComparison.Ordinal)
+                || !string.Equals(Path.Combine(root, "assets", "Sound", file + ".wav"), path, StringComparison.Ordinal)
                 || File.Exists(path)) continue;
             var actual = Path.ChangeExtension(path, "WAV");
             if (File.Exists(actual)) cue.FilePaths[0] = actual;
