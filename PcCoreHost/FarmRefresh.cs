@@ -3,7 +3,7 @@ using Foundation;
 using Microsoft.Xna.Framework.Graphics;
 using StarDuo.ModLibrary;
 
-// Only entered around SMAPI creation and overnight callbacks. No frame loop, global
+// Only entered around SMAPI creation, load and overnight callbacks. No frame loop, global
 // collections, forced GC or changes to the order of first-day events.
 internal sealed class FarmRefresh : IDisposable
 {

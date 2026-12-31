@@ -28,7 +28,7 @@ public sealed partial class CoreSceneDelegate
     internal static bool RelievePressure(bool warning) =>
         CheckPressure(Environment.TickCount64, warning, false);
 
-    private static bool CheckPressure(long now, bool warning, bool warp, bool saved = false)
+    private static bool CheckPressure(long now, bool warning, bool warp, bool saved = false, bool refreshed = false)
     {
         long? left = null;
         if (!warning)
@@ -46,12 +46,13 @@ public sealed partial class CoreSceneDelegate
                 Microsoft.Xna.Framework.Graphics.HostedDynamicShader.ReleaseLightingSheets();
             }
         }
-        if (!warning && !warp && !saved && !MapMemoryPressure.Low(left)) return false;
+        if (!warning && !warp && !saved && !refreshed && !MapMemoryPressure.Low(left)) return false;
 
         // Request a non-blocking major cycle. No finalizer wait, compacting
         // collection, content invalidation or work on a save worker.
         if (!pressure.ShouldCollect(now, GC.GetTotalMemory(false), left, warning,
-            warp, GC.CollectionCount(GC.MaxGeneration), saved)) return false;
+            warp, GC.CollectionCount(GC.MaxGeneration), saved,
+            refreshAllocated: refreshed ? GC.GetTotalAllocatedBytes(false) : null)) return false;
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false, compacting: false);
         return true;
     }

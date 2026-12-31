@@ -150,6 +150,12 @@ python3 -B "$T/suite.py" --imports "$WORK/imports" --profiles "$WORK/profiles" \
 
 检查结果写入该独立会话的 feature 记录。只在重新读档时运行的断言不计入需要两次命中的 checked 字段。入口和注册检查不能证明所有游戏效果或操作正确。适配件的适用范围见 [可选内容包适配](../../packaging/compat/README.md)。
 
+### 读档和过夜的内存对照
+
+在 `travelday` 和 `traveldoor` 中，`BeforeLoad` 是调用游戏读档前的时间点，`FirstHouse` 是进入可测状态后的第 60 个更新，`cache Farm` 是农场绘制后的检查点。分别对齐进程的物理占用采样，逐日比较 `edge steady` 前半秒的中位数。另记全程峰值。托管堆、累计分配、RSS 与物理占用各自统计，不能相加。
+
+探针在 `SaveLoaded` 和每次过夜前以弱引用记录已加载地图。活动集合包括建筑内部和临时地点，只读取已加载的字段。`stillbound` 是曾记录、当前不再活动且仍被显示字典引用的地图数。`outside` 还包括未记录的其他地图，可能供 Mod 自行绘制，不能据此直接释放。两版使用相同的探针、Mod、配置和原始测试农场，新进程回读检验农场、日期、人物和物品。
+
 ### SpaceCore 存档的专项检查
 
 用相同的独立测试农场分别跑 `serialsolo`（SpaceCore）、`serialpair`（SpaceCore 与 PyTK Lite）和 `savetogether`（完整组合）。每次使用新的测试目录。测试探针在两个进程都通过 SpaceCore 的公开 API 注册同一个自定义物品。先运行 `write` 加组名，等待过夜写盘，退出后再运行 `reload` 加组名。

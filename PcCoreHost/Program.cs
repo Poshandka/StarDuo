@@ -1099,6 +1099,21 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
         catch { return null; } // Diagnostics must never prevent launch.
     }
 
+#if PRECOMPILED_PC_CORE
+    private static readonly bool OriginalLoadMemory =
+        Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_LOAD_MEMORY") == "1";
+
+    private bool TrackRefresh()
+    {
+        if (OriginalLoadMemory || StardewValley.Game1.IsMultiplayer ||
+            diagnostics?.Current is not { ModsReady: true, SafeMode: false, Mods.Length: > 0 })
+            return false;
+        pressure.Refreshing(GC.GetTotalMemory(false), GC.CollectionCount(GC.MaxGeneration),
+            GC.GetTotalAllocatedBytes(false));
+        return true;
+    }
+#endif
+
     // SMAPI loads many assemblies in one UIKit callback and raises GameLaunched
     // in a second one. Drain native temporaries between mods, on the same thread.
     // Never pump a nested event loop or change the dispatch order.
@@ -1113,7 +1128,16 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
         }
         if (stage == "farm-ready")
         {
-            // Ordinary loads, cancelled creation and completed first draws never opt in.
+#if PRECOMPILED_PC_CORE
+            // Ordinary solo loads can also run a large batch of synchronous
+            // edits. Keep the creation diagnostics and its windows separate.
+            if (diagnostics?.CreatingFarm == false && TrackRefresh())
+            {
+                RememberOvernightMaps(loading: true);
+                if (nightMaps != null) nightDraws = 8;
+                return FarmRefresh.Open(null);
+            }
+#endif
             return diagnostics?.AwaitingFarmReady == true && Volatile.Read(ref farmPhase) == 4
                 ? FarmRefresh.Open(diagnostics) : null;
         }
@@ -1127,6 +1151,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
         }
         if (stage == "night-refresh")
         {
+            TrackRefresh();
             CheckPressure(Environment.TickCount64, false, false, saved: true);
             if (nightMaps != null) nightDraws = 8;
             return FarmRefresh.Open(null);
@@ -1327,8 +1352,20 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
 #if PRECOMPILED_PC_CORE
             if (draws is 10 or 30) FinishStartup();
             if (owner.nightDraws > 0) owner.RetireOvernightMaps();
+            if (pressure.RefreshPending && owner.nightDraws == 0)
+            {
+                // The callbacks have unwound and the display has had a
+                // chance to retire replaced maps, even on the first day.
+                if (StardewValley.Game1.gameMode != 3 || StardewValley.Game1.IsMultiplayer ||
+                    StardewValley.SaveGame.IsProcessing || StardewValley.Game1.currentLoader != null)
+                    pressure.CancelRefresh();
+                else if (CheckPressure(Environment.TickCount64, false, false, refreshed: true))
+                    owner.NoteTravel("gc");
+            }
             bool warp = owner.ObserveTravel(out bool arrived);
             if (warp) ReleaseMapCaches();
+            if (arrived && !OriginalLoadMemory && owner.nightDraws == 0 && owner.nightMaps != null)
+                owner.RetireOvernightMaps(arrival: true);
             bool entering = pressure.Entering(StardewValley.Game1.locationRequest != null ||
                 StardewValley.Game1.fadeToBlack ||
                 (owner.diagnostics?.CreatingFarm == true && Volatile.Read(ref owner.farmPhase) >= 4));

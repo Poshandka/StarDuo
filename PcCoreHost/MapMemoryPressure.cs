@@ -38,18 +38,45 @@ internal sealed class MapMemoryPressure
 
     private long beforeSave;
     private int saveGeneration;
+    private long beforeRefresh;
+    private int refreshGeneration;
+    private long allocatedAtRefresh;
+
+    internal bool RefreshPending => beforeRefresh != 0;
+
+    internal void Refreshing(long heapBytes, int collections, long allocatedBytes)
+    {
+        beforeRefresh = heapBytes;
+        refreshGeneration = collections;
+        allocatedAtRefresh = allocatedBytes;
+    }
+
+    internal void CancelRefresh() => beforeRefresh = 0;
 
     internal void Saving(long heapBytes, int collections)
     {
+        CancelRefresh();
         beforeSave = heapBytes;
         saveGeneration = collections;
     }
 
     internal bool ShouldCollect(long now, long heapBytes, long? availableBytes, bool warning,
-        bool warp = false, int collections = 0, bool saved = false)
+        bool warp = false, int collections = 0, bool saved = false, long? refreshAllocated = null)
     {
         bool growing = false;
-        if (saved)
+        if (refreshAllocated is long allocated)
+        {
+            // A major collection in the middle of a large edit cannot free
+            // objects still held by the editor or by the old map bindings.
+            // Only revisit that case after substantial *net* growth as well.
+            long growth = heapBytes - beforeRefresh;
+            bool burst = collections - refreshGeneration == 1 &&
+                allocated - allocatedAtRefresh >= 512 * MiB && growth >= 128 * MiB;
+            growing = RefreshPending && heapBytes >= 768 * MiB && !(availableBytes > 1024 * MiB) &&
+                (burst || (collections == refreshGeneration && growth >= 96 * MiB));
+            CancelRefresh();
+        }
+        else if (saved)
         {
             // One opportunity after the save worker has finished, before Mods
             // rebuild assets. A collection during serialization cancels it.
@@ -81,6 +108,7 @@ internal sealed class MapMemoryPressure
         if (now < nextRequest || heapBytes < 256 * MiB ||
             (!warning && !Low(availableBytes) && !growing)) return false;
         heapFloor = 0;
+        CancelRefresh();
         nextRequest = now + 30_000;
         return true;
     }

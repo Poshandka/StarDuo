@@ -63,6 +63,45 @@ internal static class ColdLevelChecks
         check(!Saved(900, left: 1025*m), "room to refresh without collecting");
         night.Saving(740*m, 1);
         check(Saved(804) && !night.ShouldCollect(30_000, 810*m, 64*m, true), "overnight and warp share cooldown");
+        var refresh = new MapMemoryPressure();
+        bool Ready(long size, int gen = 1, long? left = null, long now = 1)
+            => refresh.ShouldCollect(now, size * m, left, false, collections: gen, refreshAllocated: 0);
+        refresh.Refreshing(671*m, 1, 0);
+        check(refresh.RefreshPending && !Ready(767) && !refresh.RefreshPending && !Ready(810),
+            "small loads skip and consume the refresh sample");
+        refresh.Refreshing(710*m, 1, 0);
+        check(!Ready(805), "less than 96 MiB growth during refresh");
+        refresh.Refreshing(700*m, 1, 0);
+        check(!Ready(896, gen: 2), "runtime already collected during DayStarted");
+        refresh.Refreshing(700*m, 1, 0);
+        check(!Ready(896, left: 1025*m), "ample available memory after refresh");
+        refresh.Refreshing(700*m, 1, 0);
+        refresh.Saving(740*m, 1);
+        check(!refresh.RefreshPending && !Ready(896), "save cancels a pending load sample");
+        refresh.Refreshing(700*m, 1, 0);
+        refresh.CancelRefresh();
+        check(!Ready(896), "abandoned refresh leaves no decision for the next world");
+        refresh.Refreshing(672*m, 1, 0);
+        check(Ready(768, left: 1024*m) && !refresh.ShouldCollect(30_000, 800*m, null, true),
+            "substantial load uses the same cooldown as pressure warnings");
+        night.Refreshing(710*m, 2, 0);
+        check(!night.ShouldCollect(5, 900*m, 0, false, collections: 2, refreshAllocated: 0) && !night.RefreshPending,
+            "no second request immediately after a save collection");
+        var burst = new MapMemoryPressure();
+        bool FinishBurst(long size, long allocated, int gen = 2)
+        {
+            burst.Refreshing(672*m, 1, 1000*m);
+            return burst.ShouldCollect(1, size*m, 0, false, collections: gen, refreshAllocated: (1000+allocated)*m);
+        }
+        check(!FinishBurst(800, 511) && !FinishBurst(799, 512) && !FinishBurst(800, 512, 3),
+            "after a runtime cycle both large allocations and sustained growth are necessary");
+        check(FinishBurst(800, 512) && !burst.RefreshPending && !FinishBurst(910, 800),
+            "one request after a large edit still respects the shared cooldown");
+        var early = new MapMemoryPressure();
+        early.Saving(750*m, 4);
+        early.Refreshing(850*m, 4, 0);
+        check(early.ShouldCollect(1, 850*m, null, false, collections: 4, saved: true) && !early.RefreshPending,
+            "keep early pressure relief and cancel the deferred sample");
         var snapshot = new OvernightMaps<object, object>();
         object a = new(), b = new(), c = new(), oldMap = new(), shared = new();
         snapshot.Remember(a, oldMap);
@@ -76,6 +115,22 @@ internal static class ColdLevelChecks
         check(old.SetEquals(new[] { oldMap }), "skip shared, removed, unloaded and never-loaded maps");
         check(snapshot.Replaced(live, x => x == a ? oldMap : x == b ? shared : null).Count == 0,
             "keep unchanged map identities");
+        var currentMap = oldMap;
+        object? ReadMap(object location) => location == a ? currentMap : location == b ? shared : null;
+        check(!snapshot.Changed(ReadMap), "unchanged locations skip the arrival walk");
+        currentMap = new();
+        check(snapshot.Changed(ReadMap) && snapshot.Replaced(live, ReadMap).SetEquals(new[] { oldMap }),
+            "detect a delayed replacement on the first day");
+        snapshot.Advance(live, ReadMap);
+        check(!snapshot.Changed(ReadMap), "the next arrival skips retired maps");
+        var secondMap = currentMap;
+        currentMap = new();
+        check(snapshot.Replaced(live, ReadMap).SetEquals(new[] { secondMap }),
+            "a second replacement at the same location retires the intermediate map");
+        live.Remove(a);
+        check(snapshot.Replaced(live, ReadMap).Count == 0, "a removed location still owns its own map");
+        snapshot.Advance(live, ReadMap);
+        check(!snapshot.Changed(ReadMap), "a removed location cannot trigger another world walk");
         const int width = 257, height = 527, stride = width * 4;
         check(!HostedColdLevel.Eligible(127, 128) && HostedColdLevel.Eligible(128, 128) &&
             !HostedColdLevel.Eligible(4096, 4097), "reject tiny and oversized sheets");
