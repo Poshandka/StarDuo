@@ -3,6 +3,9 @@ import SwiftUI
 /// Each key is rendered once, using the same LauncherModel as the original rows.
 struct PcSettingGroups: View {
     @ObservedObject var model: LauncherModel
+    @Binding var showSecondScreen: Bool
+    @Binding var showSecondScreenHost: Bool
+    @Binding var showFeedback: Bool
     enum Page: String, Identifiable {
         case display = "画面与帧率", performance = "性能优化", rumble = "手柄震动"
         var id: String { rawValue }
@@ -69,12 +72,30 @@ struct PcSettingGroups: View {
                 row("DM_LANG", "globe")
                 link(.display)
                 link(.performance)
-                row("DM_KITCHEN_STYLE", "house")
             }
             Section("操作") {
                 row("DM_TOUCH_HAPTICS", "hand.tap")
                 if setting("DM_KBM") != nil { PcKeyboardOptions(model: model) }
                 if setting("DM_RUMBLE") != nil { link(.rumble) }
+                if isStardewCompanion() {
+                    if UIDevice.current.userInterfaceIdiom == .phone {
+                        Button { showSecondScreen = true } label: {
+                            Label(settingsText("Use iPhone as second screen"), systemImage: "rectangle.connected.to.line.below")
+                        }.accessibilityIdentifier("launcher.secondScreen")
+                    } else {
+                        Button { showSecondScreenHost = true } label: {
+                            Label(settingsText("iPhone second screen"), systemImage: "iphone")
+                        }.accessibilityIdentifier("launcher.secondScreen")
+                    }
+                }
+            }
+            Section("其他") {
+                Button { showFeedback = true } label: {
+                    Label("日志与反馈", systemImage: "doc.text.magnifyingglass")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("launcher.feedback")
             }
             // Future settings that aren't grouped yet stay reachable.
             ForEach(model.sections, id: \.self) { section in

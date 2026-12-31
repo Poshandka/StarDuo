@@ -37,6 +37,7 @@ void starduo_launcher_start(void);
 void *sd_cloud_controller(void);
 uint64_t sd_cloud_active(void);
 bool starduo_launcher_can_resume(void);
+int64_t starduo_launcher_saved_at(void);
 bool starduo_launcher_can_restore_previous(void);
 bool starduo_launcher_has_running_game(void);
 bool starduo_launcher_can_sync(void);

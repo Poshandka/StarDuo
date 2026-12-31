@@ -21,6 +21,7 @@ static void starduo_interpreter_policy(void) {
 static StarDuoLauncherStart startCallback;
 static StarDuoLauncherMods modsCallback;
 static bool canResume;
+static int64_t savedAt;
 static bool canRestorePrevious;
 static bool hasRunningGame;
 static bool canSync;
@@ -46,14 +47,16 @@ void starduo_launcher_callbacks(StarDuoLauncherStart start, StarDuoLauncherMods 
     modsCallback = mods;
 }
 void starduo_launcher_start(void) { if (startCallback) startCallback(); }
-void starduo_launcher_resume_available(int latest, int previous, int running, int allowSync) {
+void starduo_launcher_resume_available(int latest, int previous, int running, int allowSync, int64_t timestamp) {
     canSync = allowSync != 0;
     canResume=latest!=0;
+    savedAt = canResume ? timestamp : 0;
     canRestorePrevious=previous!=0;
     hasRunningGame=running!=0;
     starduo_launcher_play_cancelled();
 }
 bool starduo_launcher_can_resume(void) { return canResume; }
+int64_t starduo_launcher_saved_at(void) { return savedAt; }
 bool starduo_launcher_can_restore_previous(void) { return canRestorePrevious; }
 bool starduo_launcher_can_sync(void) { return canSync; }
 bool starduo_launcher_has_running_game(void) { return hasRunningGame; }

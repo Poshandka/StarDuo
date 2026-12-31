@@ -17,10 +17,14 @@ internal static class NativeLauncher
     public static void ConfigurePaths(string documents, string saves) => SetPaths(documents, Path.GetFullPath(saves));
     public static string Language => Marshal.PtrToStringUTF8(GetLanguage()) ?? "zh-Hans";
 
-    public static bool Show(UIViewController owner, Action start, Func<bool, UIViewController> factory, (bool Latest,bool Earlier) checkpoints, bool hasRunningGame, bool allowSync)
+    public static bool Show(UIViewController owner, Action start, Func<bool, UIViewController> factory,
+        (DateTime? LatestUtc, bool Earlier) checkpoints, bool hasRunningGame, bool allowSync)
     {
         play = start; mods = factory; requested = false;
-        SetResumeAvailable(checkpoints.Latest?1:0,checkpoints.Earlier?1:0,hasRunningGame?1:0,allowSync?1:0);
+        long savedAt = checkpoints.LatestUtc is { Kind: DateTimeKind.Utc } stamp
+            ? new DateTimeOffset(stamp).ToUnixTimeSeconds() : 0;
+        SetResumeAvailable(checkpoints.LatestUtc.HasValue ? 1 : 0, checkpoints.Earlier ? 1 : 0,
+            hasRunningGame ? 1 : 0, allowSync ? 1 : 0, savedAt);
         Register(OnStart, OnMods);
         return ShowNative(owner.Handle) != 0;
     }
@@ -46,7 +50,7 @@ internal static class NativeLauncher
     [DllImport("__Internal", EntryPoint = "starduo_launcher_show")]
     private static extern int ShowNative(IntPtr owner);
     [DllImport("__Internal", EntryPoint = "starduo_launcher_resume_available")]
-    private static extern void SetResumeAvailable(int latest,int earlier,int running,int allowSync);
+    private static extern void SetResumeAvailable(int latest, int earlier, int running, int allowSync, long savedAt);
     [DllImport("__Internal", EntryPoint = "starduo_launcher_resume_selection")]
     public static extern int ResumeSelection();
     [DllImport("__Internal", EntryPoint = "starduo_launcher_play_elapsed_ms")]

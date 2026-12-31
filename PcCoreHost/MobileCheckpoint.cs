@@ -238,12 +238,14 @@ internal sealed class MobileCheckpoint(MobileWorld world, Func<bool>? coveredSta
         foreach(var candidate in older)
             if(candidate.Record.SaveKey==key)yield return candidate;
     }
-    internal static (bool Latest,bool Earlier) LaunchOptions(string documents)
+    internal static (DateTime? LatestUtc, bool Earlier) LaunchOptions(string documents)
     {
         var root=Path.Combine(documents,"Checkpoints");
         var pointer=ReadPointer(root);
         var latest=Latest(root,pointer);
-        return (latest!=null,Earlier(root,pointer,latest).Any());
+        // Only a missing candidate is null. A legacy record without a timestamp
+        // still offers resume, with no date shown by the launcher.
+        return (latest?.Record.SavedUtc, Earlier(root,pointer,latest).Any());
     }
     private static bool Verify(Candidate candidate)
     {

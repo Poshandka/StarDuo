@@ -213,34 +213,12 @@ launcher = launcher.replace(model_init, '''let rows = UIDevice.current.userInter
     if startLocalTitle(parent, model: model, done: done) { return true }''')
 changes = {
     '"Set by an env file"': '"由配置文件指定"',
-    '?? "Game")': '?? "Stardew")',
-    'Text("Version ': 'Text("版本 ',
     'Button("Reset to tested defaults")': 'Button("恢复默认设置")',
     'Text("Brings back all settings this game was tested with.")': 'Text("恢复游戏语言、帧率显示和操作选项的默认值。")',
     'Text("Memory available")': 'Text("可用内存")',
     '                    }\n                }\n                .listStyle(.insetGrouped)':
         '                        PcBuildDetails()\n                    }\n                }\n                .listStyle(.insetGrouped)',
     'let h = GameHostingController(rootView: view)': 'let h = GameHostingController(rootView: view.environment(\\.locale, stardewSettingsLocale))',
-    '''GeometryReader { geometry in
-            HStack(spacing: 0) {
-                ScrollView {
-                VStack(spacing: 16) {''':
-        '''PcLauncherLayout(settingsDisabled: startRequested) { compact in
-                VStack(spacing: compact ? 8 : 16) {''',
-    'Image(uiImage: icon).resizable().frame(width: 96, height: 96)':
-        'Image(uiImage: icon).resizable().frame(width: compact ? 64 : 96, height: compact ? 64 : 96)',
-    '''                .padding(16)
-                .frame(maxWidth: .infinity, minHeight: geometry.size.height)
-                }
-                .frame(width: geometry.size.width / 3, height: geometry.size.height)
-                List {''': '            } rows: {',
-    '''                }
-                .listStyle(.insetGrouped)
-                .contentMargins(.horizontal, 12, for: .scrollContent)
-                .frame(width: geometry.size.width * 2 / 3)
-                .disabled(startRequested)
-            }
-        }''': '            }',
     '.fullScreenCover(isPresented:$showSecondScreen){StardewRemoteClient { showSecondScreen=false }}':
         '''.onChange(of: showSecondScreen, initial: true) { _, shown in
             if shown { PcRemoteDisplay.setCompanion(true) }
@@ -259,7 +237,7 @@ changes = {
                 HStack(spacing: 10) {
                     Image(systemName: launcherIcon).foregroundStyle(.tint)
                         .frame(width: 28).accessibilityHidden(true)
-                    Text(s.env == "DM_KITCHEN_STYLE" ? "厨房外观" : s.label)
+                    Text(s.label)
                 }
             } else { Text(s.label) }
             if !note.isEmpty && (launcherIcon == nil || locked)''',
@@ -271,47 +249,16 @@ changes = {
                         }.accessibilityIdentifier("launcher.inputSettings")''',
     '.sheet(isPresented:$showTouchControls){TouchControlsEditor()}':
         '.sheet(isPresented: $showTouchControls) { PcInputSettings() }',
-    '.font(.title.weight(.bold)).multilineTextAlignment(.center)':
-        '.font(.title.weight(.bold)).multilineTextAlignment(.center).lineLimit(1).minimumScaleFactor(0.6)',
-    '.font(.callout).foregroundStyle(.secondary)\n                    playButton':
-        '.font(.callout).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.6)\n                    playButton',
     '@State private var showResidents = false': '@State private var showResidents = false\n    @State private var showModLibrary = false\n    @State private var showFeedback = false',
     '    @State private var showCloudSaves = false': '''    @State private var showCloudSaves = false
     @State private var settingPage: PcSettingGroups.Page?
     @State private var startFromSteam = false''',
-    '                        if isStardewCompanion() {': '''                        PcModRow { showModLibrary = true }
-                        Button { showFeedback = true } label: {
-                            Label("日志与反馈", systemImage: "doc.text.magnifyingglass")
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                        }
-                        .accessibilityIdentifier("launcher.feedback")
-                        if isStardewCompanion() {''',
-    '                    playButton\n                    startupStatus': '''                    playButton
-                    if starduo_launcher_can_resume() {
-                        Button("继续上次进度") { requestPlay(.latest) }
-                            .buttonStyle(.bordered).disabled(startRequested)
-                            .accessibilityIdentifier("launcher.resume.latest")
-                    }
-                    if starduo_launcher_can_restore_previous() {
-                        Button("恢复上一份可用进度") { requestPlay(.previous) }
-                            .buttonStyle(.bordered).disabled(startRequested)
-                            .accessibilityIdentifier("launcher.resume.previous")
-                    }
-                    startupStatus''',
     '''    @ViewBuilder var playButton: some View {
         let button = Button(action: {
             guard !startRequested else { return }''': '''    private func requestPlay(_ destination: StarDuoLaunchDestination) {
             guard !startRequested else { return }
             starduo_launcher_play_pressed(destination)
             if sd_cloud_active() != 0 { cloud.playLocal(play); return }''',
-    '''        }) { Text(dm_save_sync_text("Start now")).font(.title3.weight(.semibold)).frame(maxWidth: 220) }''': '''    }
-
-    @ViewBuilder var playButton: some View {
-        let button = Button(action: { requestPlay(.title) }) {
-            Text(starduo_launcher_has_running_game() ? "返回游戏" : dm_save_sync_text("Start now"))
-                .font(.title3.weight(.semibold)).frame(maxWidth: 220)
-        }''',
     '        cloud.cancelPlay();startupChoice=nil;startRequested=false':
         '        starduo_launcher_play_cancelled()\n        cloud.cancelPlay();startupChoice=nil;startRequested=false',
     '''    var host: UIViewController?
@@ -335,14 +282,36 @@ changes = {
         }
         .sheet(item: $settingPage) { PcSettingGroups.Details(page: $0, model: m) }''',
     '.sheet(isPresented:$showSecondScreenHost){StardewRemoteHost()}':
-        '.sheet(isPresented:$showSecondScreenHost){StardewRemoteHost()}\n        .sheet(isPresented: $showModLibrary) { PcLauncherMods() }\n        .sheet(isPresented: $showFeedback) { PcLauncherMods(feedback: true) }\n        .onReceive(NotificationCenter.default.publisher(for: .init("StarDuoLauncherCloseMods"))) { _ in showModLibrary = false; showFeedback = false }',
+        '.sheet(isPresented:$showSecondScreenHost){StardewRemoteHost()}\n        .sheet(isPresented: $showModLibrary) { PcModLibrary(model: m) }\n        .sheet(isPresented: $showFeedback) { PcLauncherMods(feedback: true) }\n        .onReceive(NotificationCenter.default.publisher(for: .init("StarDuoLauncherCloseMods"))) { _ in showModLibrary = false; showFeedback = false }',
 }
 for before, after in changes.items():
     assert launcher.count(before) == 1, before
     launcher = launcher.replace(before, after)
-begin = launcher.index('                    ForEach(m.sections,')
+# Keep the upstream save center, launch transaction, diagnostics and reset actions.
+# The same home and settings groups are compiled into both kinds of host.
+begin = launcher.index('        GeometryReader { geometry in', launcher.index('private struct LauncherView: View'))
+end = launcher.index('                        Button { cloud.refreshStatus(); showCloudSaves = true }', begin)
+launcher = launcher[:begin] + '''        PcLauncherHome(icon: appIcon(), name: info("CFBundleDisplayName") as? String ?? "Stardew",
+                       version: info("CFBundleShortVersionString") as? String ?? "",
+                       startRequested: startRequested, play: requestPlay) {
+            startupStatus
+        } rows: {
+                    Section("常用功能") {
+''' + launcher[end:]
+begin = launcher.index('                        Button{showPerformance=true}')
 end = launcher.index('                    Section {\n                        Button("恢复默认设置")', begin)
-launcher = launcher[:begin] + '                    PcSettingGroups(model: m, page: $settingPage)\n' + launcher[end:]
+launcher = launcher[:begin] + '''                        PcModRow { showModLibrary = true }
+                    }
+                    PcSettingGroups(model: m, showSecondScreen: $showSecondScreen,
+                                    showSecondScreenHost: $showSecondScreenHost,
+                                    showFeedback: $showFeedback, page: $settingPage)
+''' + launcher[end:]
+begin = launcher.index('                }\n                .listStyle(.insetGrouped)', launcher.index('PcBuildDetails()'))
+end = launcher.index('        .preferredColorScheme(.dark)', begin)
+launcher = launcher[:begin] + '        }\n' + launcher[end:]
+begin = launcher.index('        }) { Text(dm_save_sync_text("Start now"))')
+end = launcher.index('    private func cancelStartup()', begin)
+launcher = launcher[:begin] + '    }\n\n' + launcher[end:]
 begin = launcher.index('        .sheet(isPresented: $showResidents) {')
 end = launcher.index('        .sheet(isPresented: $showCloudSaves,', begin)
 launcher = launcher[:begin] + launcher[end:]
@@ -351,7 +320,6 @@ launcher = replace_once(launcher, '    @State private var showControllerTest = f
 # standalone performance sheet from the StarDuo launcher.
 for line in (
     '    @State private var showPerformance=false',
-    '                        Button{showPerformance=true}label:{Label(dm_save_sync_text("Performance settings"),systemImage:"waveform.path.ecg")}',
     '        .sheet(isPresented:$showPerformance){PerformanceSettings()}',
 ):
     launcher = replace_once(launcher, line + "\n", "")
@@ -411,7 +379,7 @@ save_center_copy = out/'CloudSaves.swift'
 save_center_copy.write_text(save_text)
 swift = [save_center_copy if source == save_center else source for source in swift]
 swift += [launcher_copy, ROOT/'NativeUI/LauncherSupport.swift', ROOT/'NativeUI/FarmImport.swift', ROOT/'NativeUI/RemoteDisplay.swift',
-          ROOT/'NativeUI/LauncherGroups.swift', ROOT/'NativeUI/InputSettings.swift', ROOT/'NativeUI/TouchLayoutForm.swift',
+          ROOT/'NativeUI/LauncherHome.swift', ROOT/'NativeUI/LauncherGroups.swift', ROOT/'NativeUI/InputSettings.swift', ROOT/'NativeUI/TouchLayoutForm.swift',
           ROOT/'NativeUI/ControllerMapping.swift', ROOT/'NativeUI/KeyboardMapping.swift']
 remote_source=SOURCE/'dm/ios/Sources/StardewRemoteScreen.swift'
 remote_text=adapt_remote_ui.remote_controller(remote_source.read_text())

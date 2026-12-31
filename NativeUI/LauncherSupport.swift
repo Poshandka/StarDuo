@@ -41,42 +41,6 @@ struct PcBuildDetails: View {
     }
 }
 
-struct PcLauncherLayout<Header: View, Rows: View>: View {
-    let settingsDisabled: Bool
-    @ViewBuilder let header: (Bool) -> Header
-    @ViewBuilder let rows: () -> Rows
-
-    var body: some View {
-        GeometryReader { geometry in
-            if geometry.size.height > geometry.size.width && geometry.size.width < 700 {
-                List {
-                    Section {
-                        header(true)
-                            .frame(maxWidth: .infinity)
-                            .listRowBackground(Color.clear)
-                            .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 4, trailing: 12))
-                    }
-                    Group { rows() }.disabled(settingsDisabled)
-                }
-                .listStyle(.insetGrouped)
-                .contentMargins(.horizontal, 12, for: .scrollContent)
-            } else {
-                HStack(spacing: 0) {
-                    ScrollView {
-                        header(false).padding(16)
-                            .frame(maxWidth: .infinity, minHeight: geometry.size.height)
-                    }
-                    .frame(width: geometry.size.width / 3)
-                    List { rows() }
-                        .listStyle(.insetGrouped)
-                        .contentMargins(.horizontal, 12, for: .scrollContent)
-                        .disabled(settingsDisabled)
-                }
-            }
-        }
-    }
-}
-
 struct PcModRow: View {
     @AppStorage("StarDuo.LoadMods") private var enabled = false
     let manage: () -> Void
@@ -133,6 +97,31 @@ struct PcLauncherMods: UIViewControllerRepresentable {
         return Unmanaged<UIViewController>.fromOpaque(pointer).takeUnretainedValue()
     }
     func updateUIViewController(_ controller: UIViewController, context: Context) { }
+}
+
+// Keep the same draft and environment locks as the launcher's other settings.
+// The library owns its navigation bar, search, filters and import actions.
+struct PcModLibrary: View {
+    @ObservedObject var model: LauncherModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            PcLauncherMods()
+            if let kitchen = model.settings.first(where: { $0.env == "DM_KITCHEN_STYLE" }) {
+                Divider()
+                HStack {
+                    Label("厨房外观", systemImage: "house")
+                    Spacer(minLength: 6)
+                    SettingRow(s: kitchen, m: model)
+                        .labelsHidden()
+                        .accessibilityIdentifier("launcher.kitchen")
+                }
+                .padding(.horizontal, 18)
+                .frame(minHeight: 52)
+                .background(Color(uiColor: .secondarySystemGroupedBackground))
+            }
+        }
+    }
 }
 
 enum FarmImportStatus {
