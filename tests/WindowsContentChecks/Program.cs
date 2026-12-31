@@ -43,14 +43,21 @@ try
     Expect(false, "大小或内容不符", "Two Words.xnb");
     // A changed size can go to the staged decoder, but structural errors cannot.
     if (SteamContent.Check(game, false, _ => { }, game) != 0) throw new Exception("Fast pass approved a replacement");
-    Put("Maps/extra.xnb", "not a replacement");
+    Directory.CreateDirectory(Folder("Portraits"));
+    Put("Portraits/Dobson.xnb", "pending decoder");
+    Expect(false, "多余", "Portraits/Dobson.xnb");
+    if (SteamContent.Check(game, false, _ => { }, game) != 0)
+        throw new Exception("The fast check must defer the new portrait to the staged decoder");
+    Put("Maps/extra.xnb.bak", "backup");
     try
     {
         SteamContent.Check(game, false, _ => { }, game);
-        throw new Exception("Custom mode accepted an extra path");
+        throw new Exception("Fast check accepted a backup");
     }
-    catch (SteamContentError error) when (error.Details.Contains("Maps/extra.xnb")) { }
-    File.Delete(Folder("Maps/extra.xnb"));
+    catch (SteamContentError error) when (error.Details.Contains("Maps/extra.xnb.bak")
+        && !error.Details.Contains("Dobson")) { }
+    File.Delete(Folder("Maps/extra.xnb.bak"));
+    File.Delete(Folder("Portraits/Dobson.xnb"));
     Put("Two Words.xnb", "data");
     using (File.Open(Folder("Maps/Farm.xnb"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         Expect(true, "无法读取", "Maps/Farm.xnb");

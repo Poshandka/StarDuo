@@ -30,6 +30,8 @@ internal sealed class SteamContent
 
     private readonly Dictionary<string, Entry> expected =
         new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    private readonly List<string> added = new List<string>();
     private readonly List<Entry> candidates = new List<Entry>();
     private readonly List<string> missing = new List<string>(), extra = new List<string>(),
         changed = new List<string>(), casing = new List<string>(), unreadable = new List<string>(),
@@ -73,8 +75,13 @@ internal sealed class SteamContent
             if (!scan.unknown.Exists(prefix => entry.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
                 scan.missing.Add(entry.Name);
         }
-        // The GUI fast pass checks structure. Only a full scan can approve
-        // replacements, including those with the same size as the originals.
+        // Only the full check of the staged copy approves additions and replacements.
+        // Keep missing originals, ambiguous paths and non-XNB extras as structural errors.
+        if (customKit != null)
+        {
+            scan.added.AddRange(scan.extra.FindAll(IsTextureCandidate));
+            scan.extra.RemoveAll(IsTextureCandidate);
+        }
         if (customKit != null && (!full || scan.Count > scan.changed.Count))
         {
             // Report structural errors first. Never send mismatched paths to Node.
@@ -84,10 +91,19 @@ internal sealed class SteamContent
         }
         if (full || scan.Count > 0) scan.VerifyFiles(status);
         int accepted = 0;
-        if (customKit != null && scan.changed.Count > 0)
+        if (customKit != null && scan.changed.Count + scan.added.Count > 0)
             accepted = scan.CheckTextures(customKit, status);
         if (scan.Count > 0) scan.Report();
         return accepted;
+    }
+
+    private static bool IsTextureCandidate(string name)
+    {
+        // Only pass portable relative names to the line-based decoder protocol.
+        if (!name.EndsWith(".xnb", StringComparison.Ordinal) || name.IndexOf('/') <= 0) return false;
+        foreach (char c in name)
+            if (char.IsControl(c) || "\\:*?\"<>|".IndexOf(c) >= 0) return false;
+        return true;
     }
 
     private int Count
@@ -125,6 +141,9 @@ internal sealed class SteamContent
             try
             {
                 if ((item.Attributes & FileAttributes.ReparsePoint) != 0) { links.Add(name); continue; }
+                // Once an original has been matched it is removed from expected.
+                // Never treat a case or Unicode alias of it as an additional asset.
+                if (!seen.Add(name.Normalize())) { casing.Add(name + "（路径重名）"); continue; }
                 if (!known) { extra.Add(name); continue; }
                 if (entry.Name != name) casing.Add(name + "  →  " + entry.Name);
                 if (((FileInfo)item).Length != entry.Size) { changed.Add(name); continue; }
@@ -138,7 +157,7 @@ internal sealed class SteamContent
 
     private int CheckTextures(string kit, Action<string> status)
     {
-        status("正在检查 " + changed.Count + " 项自定义素材…");
+        status("正在检查 " + (changed.Count + added.Count) + " 项自定义素材…");
         string local = Path.Combine(kit, "local");
         string node = Environment.OSVersion.Platform == PlatformID.Win32NT ? "node.exe" : "node";
         var start = new ProcessStartInfo(Path.Combine(local, node), "custom_content.mjs") {
@@ -155,7 +174,10 @@ internal sealed class SteamContent
             var error = process.StandardError.ReadToEndAsync();
             using (var input = process.StandardInput.BaseStream)
             {
-                byte[] names = Encoding.UTF8.GetBytes(String.Join("\n", changed));
+                // Only names absent from the Steam index receive the addition marker.
+                var requests = new List<string>(changed);
+                foreach (string name in added) requests.Add("+" + name);
+                byte[] names = Encoding.UTF8.GetBytes(String.Join("\n", requests));
                 input.Write(names, 0, names.Length);
             }
             if (!process.WaitForExit(120000))
@@ -167,7 +189,9 @@ internal sealed class SteamContent
                 throw new IOException("自定义贴图读取器未完成检查，请核对助手组件。\n" + error.Result);
             var accepted = new HashSet<string>(output.Result.Split(new[] { '\r', '\n' },
                 StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal);
-            return changed.RemoveAll(accepted.Contains);
+            int count = changed.RemoveAll(accepted.Contains) + added.RemoveAll(accepted.Contains);
+            extra.AddRange(added);
+            return count;
         }
     }
 
@@ -223,10 +247,10 @@ internal sealed class SteamContent
         const string verify = "备份后到 Steam → 属性 → 已安装文件 → 验证完整性。";
         Group(text, "无法读取", unreadable, "关闭占用程序，确认本地文件和读取权限后重试。");
         Group(text, "不支持的链接", links, "请改用本机实际文件或目录。未读取链接内容。");
-        Group(text, "多余", extra, "请将确认是备份或自定义的文件移到游戏目录外。");
+        Group(text, "多余", extra, "未识别为支持的新增 XNB 贴图。请检查文件类型和目录，备份可移到游戏目录外。");
         Group(text, "路径大小写不同", casing, "先改为临时名称，再改成箭头右侧的名称。");
         Group(text, "缺失", missing, verify);
-        Group(text, "大小或内容不符", changed, "仅支持原路径上的有效 XNB 贴图。请先备份，再检查文件类型和可读性。");
+        Group(text, "大小或内容不符", changed, "仅有效的 XNB 贴图可以替换。请检查文件类型和可读性。");
         throw new SteamContentError(root, "发现 " + Count + " 项素材问题", text.ToString().TrimEnd());
     }
 }

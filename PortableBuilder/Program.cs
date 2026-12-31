@@ -187,7 +187,7 @@ static int Run(string[] arguments)
         Console.WriteLine("Copying and checking the game resources...");
         foreach (string file in LocalFiles(content).Order(StringComparer.Ordinal))
         {
-            string relative = Path.GetRelativePath(content, file).Replace('\\', '/');
+            string relative = Path.GetRelativePath(content, file).Replace(Path.DirectorySeparatorChar, '/');
             SafeEntry(relative);
             string target = Path.Combine(runtime, "Content", relative.Replace('/', Path.DirectorySeparatorChar));
             Directory.CreateDirectory(Path.GetDirectoryName(target)!); File.Copy(file, target);

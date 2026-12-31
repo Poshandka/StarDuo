@@ -53,6 +53,18 @@ class CustomContent(unittest.TestCase):
         self.assertEqual((dest/self.art.relative_to(self.game)).read_bytes(), b'first')
         self.assertEqual(self.art.read_bytes(), b'second')
 
+    def test_desktop_validates_additions_in_the_staged_copy_on_both_platforms(self):
+        new = self.content/'Portraits/Dobson.xnb'
+        new.write_bytes(b'new portrait')
+        before = new.stat().st_mtime_ns
+        for mac, name in ((False, 'StarDuo.Builder.exe'), (True, 'StarDuo.Builder')):
+            dest = self.root/name
+            with mock.patch.object(pack.subprocess, 'run') as run:
+                pack.copy_content(self.content, dest, self.catalog, mac)
+                run.assert_called_once_with([ROOT/'tools'/name, '--check-custom-content', dest], check=True)
+            self.assertEqual((dest/'Content/Portraits/Dobson.xnb').read_bytes(), b'new portrait')
+        self.assertEqual((new.read_bytes(), new.stat().st_mtime_ns), (b'new portrait', before))
+
     def test_custom_desktop_keeps_program_and_structure_checks(self):
         program = self.game/'Stardew Valley.dll'
         program.write_bytes(b'unsupported')
@@ -63,8 +75,11 @@ class CustomContent(unittest.TestCase):
                              self.root/'stage', stock, self.catalog)
             extra = self.content/'backup.xnb'
             extra.write_bytes(b'backup')
-            with self.assertRaisesRegex(ValueError, 'Steam Content'):
+            run.side_effect = subprocess.CalledProcessError(1, 'texture check')
+            with self.assertRaises(subprocess.CalledProcessError):
                 pack.copy_content(self.content, self.root/'extra', self.catalog, False)
+            run.assert_called_once()
+            run.reset_mock()
             extra.unlink()
             self.art.unlink()
             with self.assertRaisesRegex(ValueError, 'Steam Content'):
@@ -111,6 +126,13 @@ class CustomContent(unittest.TestCase):
             self.assertEqual(result.stdout.strip(), f'Custom textures: {count}'.encode())
 
         check(0)
+        additional = {'Portraits/Dobson.xnb': 'Portraits/Haley.xnb',
+                      'Characters/自定义 角色.xnb': 'Characters/Emily_Winter.xnb',
+                      'Maps/CustomTiles.xnb': 'Maps/townInterior.xnb'}
+        for name, source in additional.items():
+            self.assertFalse((self.content/name).exists())
+            shutil.copyfile(stock/source, self.content/name)
+        check(len(additional))
         changed = {'Characters/Abigail_Winter.xnb': 'Characters/Emily_Winter.xnb',
                    'Portraits/Abigail.xnb': 'Portraits/Haley.xnb',
                    'Maps/townInterior.xnb': 'Maps/townInterior.zh-CN.xnb'}
@@ -119,7 +141,24 @@ class CustomContent(unittest.TestCase):
             shutil.copyfile(stock/source, self.content/name)
         same = next(iter(changed))
         self.assertEqual((self.content/same).stat().st_size, (stock/same).stat().st_size)
-        check(3)
+        check(3 + len(additional))
+        # A new portrait must never compensate for a missing stock asset.
+        displaced = self.content/'Portraits/Abigail.xnb'
+        displaced.rename(self.root/'hold')
+        error = check()
+        self.assertIn(b'Portraits/Abigail.xnb', error)
+        self.assertNotIn(b'Dobson.xnb', error)
+        (self.root/'hold').rename(displaced)
+        if os.name != 'nt':
+            alias = self.content/'Portraits/dobson.xnb'
+            if not alias.exists():
+                shutil.copyfile(stock/'Portraits/Haley.xnb', alias)
+                self.assertIn(b'dobson.xnb', check().lower())
+                alias.unlink()
+            link = self.content/'Portraits/linked.xnb'
+            link.symlink_to(stock/'Portraits/Haley.xnb')
+            self.assertIn(b'Portraits/linked.xnb', check())
+            link.unlink()
 
         # Synthetic, uncompressed RGBA XNB, wider and taller than the standard logo.
         reader = b'Microsoft.Xna.Framework.Content.Texture2DReader'
@@ -133,19 +172,23 @@ class CustomContent(unittest.TestCase):
         original = game_icons.title_icon(node, local/'xnb', self.content)
         expanded = logo(240, 120)
         title.write_bytes(expanded)
-        check(4)
+        check(4 + len(additional))
         self.assertEqual(original, game_icons.title_icon(node, local/'xnb', self.content, custom_content=True))
         self.assertEqual(title.read_bytes(), expanded)
         bad = {'Maps/Farm.xnb': expanded, 'ContentHashes.json': b'{}',
                'Animals/Pig.xnb': (stock/'Maps/Farm.xnb').read_bytes(),
-               'Characters/Abigail.xnb': expanded[:-1], 'Data/Objects.xnb': expanded}
+               'Characters/Abigail.xnb': expanded[:-1], 'Data/Objects.xnb': expanded,
+               'Portraits/Fake.xnb': (stock/'Maps/Farm.xnb').read_bytes(),
+               'Portraits/Truncated.xnb': expanded[:-1], 'Data/Added.xnb': expanded,
+               'Characters/Dialogue/Added.xnb': expanded, 'Portraits/Dobson.bak.xnb': expanded,
+               'Maps/Added.xnb': (stock/'Maps/Farm.xnb').read_bytes(),
+               'Maps/Farm.custom.xnb': expanded, 'Portraits/Invalid.xnb': b'BAD' + expanded[3:]}
         for name, payload in bad.items():
-            self.assertTrue((self.content/name).is_file())
             (self.content/name).write_bytes(payload)
         error = check()
         for name, payload in bad.items():
             self.assertIn(name.encode(), error)
             self.assertEqual((self.content/name).read_bytes(), payload)
-        for name, source in changed.items():
+        for name, source in {**changed, **additional}.items():
             self.assertNotIn(name.encode(), error)
             self.assertEqual(pack.digest(self.content/name), pack.digest(stock/source))
