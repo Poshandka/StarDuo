@@ -41,21 +41,10 @@ if src.name=='DepotDownloader.swift':
     swap('plan.health.recordSuccess(host)' ,'''plan.health.recordSuccess(host)
             LabRoutes.shared.success(host,bytes:payloadBytes,elapsed:networkTime,switched:tried.count>1)''')
     swap('func download(_ urlString: String)', 'func download(_ urlString: String, timeout: Double = 12)')
-    swap('let (data, response) = try await http.data(from: url)', '''#if LAB_LOOPBACK_TEST
-        guard url.scheme=="http",url.host=="127.0.0.1" else {throw DirectoryFailure(code:620)}
-        #else
-        guard LabRoutes.shared.approved(url) else {throw DirectoryFailure(code:620)}
-        #endif
-        let (initial,reply)=try await StrictContentTransport.session.data(for: URLRequest(url:url, timeoutInterval:timeout))
-        guard reply.url==url else {throw DirectoryFailure(code:620)}
-        let data:Data,response:URLResponse
-        if let http=reply as? HTTPURLResponse,[301,302,303,307,308].contains(http.statusCode) {
-            guard let location=http.value(forHTTPHeaderField:"Location"),
-                  let next=Mainland.delivery(location,from:url) else {throw DirectoryFailure(code:622)}
-            LabRoutes.shared.redirected()
-            (data,response)=try await StrictContentTransport.session.data(for:URLRequest(url:next,timeoutInterval:timeout))
-            guard response.url==next else{throw DirectoryFailure(code:622)}
-        }else{data=initial;response=reply}''')
+    swap(r'let fragment = token.isEmpty ? "" : (token.hasPrefix("?") || token.hasPrefix("&") ? token : "?auth=\(token)")',
+         'let fragment = Mainland.cdnQuery(token)')
+    swap('let (data, response) = try await http.data(from: url)',
+         'let (data, response) = try await LabRoutes.shared.fetch(url,timeout:timeout)')
     swap('config.httpMaximumConnectionsPerHost = 8','''config.httpMaximumConnectionsPerHost = 6
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil''')

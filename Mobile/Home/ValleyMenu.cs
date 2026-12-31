@@ -230,8 +230,16 @@ public sealed partial class MobileHome {
         Show(Panel.Information,Sprite.Warning,"校验未完成",step=="准备"?"检查游戏文件":step,message,
             steam?"下载说明":"重新校验",steam?Choice.Consent:Choice.Check,"返回",Choice.Back);
     }
-    string DownloadStatus()=>Meter(10)>0?"可尝试登录并下载已购买的游戏。":
-        "暂时无法确认下载服务是否可用。登录后会再检查一次。";
+    string DownloadStatus()=>Meter(10)>0?$"已连通 {Meter(10)} 个下载节点。\n登录后可尝试下载已购买的游戏。":
+        "暂未找到可用的下载节点。登录后会再检查一次。";
+    static (string,string) DownloadIssue(int code,long ready,long tested,long tlsFailures){
+        if(code==621)return ("暂时无法获取下载列表","请稍后重试，或先检测网络。");
+        if(code==622 || ready==0 && tested>0 && tlsFailures==tested)
+            return ("未能建立安全连接","请检查系统时间，或换用其他网络后重试。");
+        if(ready>0)return ("下载地址未通过校验","已停止连接，请稍后重试。");
+        if(tested==0)return ("没有可用的下载节点","请稍后重试，或用「本地校验」导入游戏。");
+        return ("未能连接下载节点",$"已测试 {tested} 个节点，均未连通。请换用其他网络后重试。");
+    }
     void NetworkError(int n,bool steam,int code){
         string advice=n switch{
             -2 or -3=>"请在官方 Steam 应用内确认本人的登录请求后重试。",
@@ -258,8 +266,9 @@ public sealed partial class MobileHome {
         };
         if(steam && Resuming)advice+="\n已保留进度，重新登录即可续传。";
         if(code is 620 or 621 or 622){
-            Show(Panel.Information,Sprite.Planet,"从 Steam 下载",code==620?"下载服务暂不可用":code==622?"未能建立安全连接":"暂时无法获取下载列表",
-                (Resuming?"已保留下载进度。\n":"")+"请稍后重试，或先检测网络。","重试",Choice.Consent,"返回",Choice.Back);
+            var (headline,hint)=DownloadIssue(code,Meter(10),Meter(21),Meter(22));
+            Show(Panel.Information,Sprite.Planet,"从 Steam 下载",headline,
+                hint+(Resuming?"\n已保留下载进度。":"")+$"\n错误码 {code}","重试",Choice.Consent,"返回",Choice.Back);
             return;
         }
         if(code!=0)advice+=$"\n错误码 {code}";

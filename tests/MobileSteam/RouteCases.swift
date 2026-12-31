@@ -9,11 +9,11 @@ import Foundation
         let web=try Mainland.json(JSONSerialization.data(withJSONObject:rows))
         var list=Mainland.List(web)
         precondition(list.selected.isEmpty && list.candidates==[first,second,third])
-        try await list.test { $0==first ? .tls : .ok($0==third ? 0.02:0.13) }
+        try await list.test(using:{ $0==first ? .tls : .ok($0==third ? 0.02:0.13) })
         precondition(list.selected==[third,second] && list.tlsFailures==1)
-        try await list.test {_ in .unreachable}
+        try await list.test(using:{_ in .unreachable})
         precondition(list.selected.isEmpty && list.unreachable==3)
-        try await list.test { $0==third ? .unreachable : .ok($0==second ? 0.04:0.08) }
+        try await list.test(using:{ $0==third ? .unreachable : .ok($0==second ? 0.04:0.08) })
         precondition(list.selected==[second,first])
         func row(_ host:String)->Mainland.Server { var a=Mainland.Server();a.host=host;a.https="optional";a.location=47;return a }
         precondition(Mainland.List([]).candidates.isEmpty)
@@ -66,14 +66,13 @@ import Foundation
         r.reset();precondition(!r.approved(URL(string:first+path)!))
         print("PASS filtered web+CM, TLS gates, redirects, timeout, failover, cooldown, 100 transfers with \(count) on faster route")
         if CommandLine.arguments.contains("--live"){
-            let found=await Mainland.directories()
-            var live=Mainland.List(found ?? [])
-            try await live.test()
-            print("Live directory: rows \(live.count) tested \(live.candidates.count) ready \(live.selected.count)")
+            guard let found=await Mainland.directories() else {throw DirectoryFailure(code:621)}
+            let live=try await LabRoutes().select(found)
+            print("Live directory: rows \(live.count) preferred \(live.candidates.count) other candidates \(live.alternates.count) tested \(live.probed) ready \(live.selected.count)")
             // Public HEAD connectivity checks, not authorization to use these hosts.
             var publicTest=Mainland.List(Mainland.partnerHosts.map{row($0)})
             try await publicTest.test()
-            print("Public TLS isolation: tested \(publicTest.candidates.count) validated \(publicTest.selected.count) rejected \(publicTest.tlsFailures)")
+            print("Public TLS isolation: tested \(publicTest.probed) validated \(publicTest.selected.count) rejected \(publicTest.tlsFailures)")
         }
     }
 }

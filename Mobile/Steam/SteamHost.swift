@@ -98,7 +98,7 @@ final class SteamHost {
         // connection needs it. A successful check still needs a real handshake and Ping.
         if testOnly {
             // Report the public directory independently. A working CM connection
-            // does not constitute a successful Shanghai server selection.
+            // does not constitute a successful content server selection.
             _ = try? await LabRoutes.probe()
             try Task.checkCancellation()
             try await CMServerList().refreshServerList()

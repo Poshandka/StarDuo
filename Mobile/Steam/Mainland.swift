@@ -4,28 +4,44 @@ import Foundation
 // No URL from config or user input is a source of content servers.
 enum Mainland {
     static let cells:[UInt32] = [47,46,48]
+    static let alternateCell:UInt32 = 33
     static let partnerHosts:Set<String> = [
         "st.dl.eccdnx.com", "dl.steam.clngaa.com", "xz.pphimalayanrt.com"
     ]
-    static func namedCache(_ host:String) -> Bool {
-        if partnerHosts.contains(host) {return true}
+    private static let cities:Set<String> = [
+        "sha","pvg","pek","pkx","ctu","tfu","can","szx","hgh","nkg","wuh","tsn","xiy","cgo","ckg","tao","xmn"
+    ]
+    // A single cache<digits>-<three ASCII letters><digits> label. A matching
+    // name alone never authorizes a transfer: LabRoutes also checks this run's probes.
+    private static func cacheCity(_ host:String) -> String? {
         let suffix=".steamcontent.com"
-        guard host.hasSuffix(suffix), host.utf8.count<80 else {return false}
+        guard host.hasSuffix(suffix), host.utf8.count<80 else {return nil}
         let parts=host.dropLast(suffix.count).split(separator:"-",omittingEmptySubsequences:false)
-        guard parts.count==2,parts[0].hasPrefix("cache"),
-              ["sha","pvg","pek","pkx","ctu","tfu","can","szx","hgh","nkg","wuh","tsn","xiy","cgo","ckg","tao","xmn"].contains(String(parts[1].prefix(3))) else {return false}
-        return [parts[0].dropFirst(5),parts[1].dropFirst(3)].allSatisfy {
-            !$0.isEmpty && $0.utf8.count<=6 && $0.utf8.allSatisfy{(48...57).contains($0)}
+        guard parts.count==2,parts[0].hasPrefix("cache") else {return nil}
+        let city=parts[1].prefix(3)
+        guard city.utf8.count==3,city.utf8.allSatisfy({(97...122).contains($0)}) else {return nil}
+        for digits in [parts[0].dropFirst(5),parts[1].dropFirst(3)] {
+            guard (1...6).contains(digits.utf8.count),digits.utf8.allSatisfy({(48...57).contains($0)}) else {return nil}
         }
+        return String(city)
+    }
+    static func namedCache(_ host:String) -> Bool {
+        partnerHosts.contains(host) || cities.contains(cacheCity(host) ?? "")
+    }
+    private static func contentHost(_ host:String) -> Bool {
+        partnerHosts.contains(host) || cacheCity(host) != nil
     }
     struct Server {
-        var host="", vhost="", https="", location:UInt32?
+        var host="", vhost="", https="", kind="", location:UInt32?
         var proxy=false, domesticClientOnly=false
         var allowed=[UInt32]()
         var declaredTLS:Bool {["mandatory","optional"].contains(https.lowercased())}
+        private var permitsGame:Bool {
+            !proxy && !domesticClientOnly && (allowed.isEmpty || allowed.contains(413150))
+        }
         var candidate:String? {
             let target=vhost.isEmpty ? host : vhost
-            guard !proxy,!domesticClientOnly,allowed.isEmpty || allowed.contains(413150),
+            guard permitsGame,
                   location.map({$0==0 || Mainland.cells.contains($0)}) ?? true,
                   Mainland.namedCache(target),host.isEmpty || Mainland.namedCache(host) else {return nil}
             // A regional CDN can omit TLS from its directory record. It must
@@ -33,44 +49,95 @@ enum Mainland {
             guard declaredTLS || Mainland.partnerHosts.contains(target) else {return nil}
             return "https://"+target
         }
+        var alternate:(city:String,endpoint:String)? {
+            guard permitsGame,declaredTLS,kind.lowercased()=="steamcache",
+                  vhost.isEmpty || vhost==host,let city=Mainland.cacheCity(host),
+                  !Mainland.cities.contains(city) else {return nil}
+            return (city,"https://"+host)
+        }
     }
     struct List {
+        private static let batchSize=8
         var count=0,unclassified=0,other=0,noTLS=0
-        var candidates=[String](),selected=[String]()
+        var candidates=[String](),alternates=[String](),selected=[String]()
         var tlsFailures=0, unreachable=0
         var initial=[String:Double]()
+        var probed:Int {tlsFailures+unreachable+selected.count}
         init(_ entries:[Server]) {
             count=entries.count
+            var seen=Set<String>(),cities=[String](),groups=[String:[String]]()
             for s in entries {
                 if !s.declaredTLS {noTLS+=1}
                 if let endpoint=s.candidate {
-                    if !candidates.contains(endpoint) {candidates.append(endpoint)}
+                    if seen.insert(endpoint).inserted {candidates.append(endpoint)}
+                } else if let (city,endpoint)=s.alternate {
+                    if !seen.insert(endpoint).inserted {continue}
+                    if groups[city]==nil {cities.append(city)}
+                    groups[city,default:[]].append(endpoint)
                 } else if let id=s.location, id != 0 && !cells.contains(id) {other+=1}
                 else {unclassified+=1}
             }
-            candidates=Array(candidates.prefix(8))
-        }
-        mutating func test(using probe:@escaping @Sendable (String) async -> Probe = { await Mainland.probe($0) }) async throws {
-            let pool=candidates
-            var delays=[String:Double](),invalid=0,failed=0
-            await withTaskGroup(of:(String,Probe).self){ group in
-                for endpoint in pool {group.addTask { (endpoint,await probe(endpoint)) }}
-                for await (url,result) in group {
-                    switch result {
-                    case .ok(let delay):delays[url]=delay
-                    case .tls:invalid+=1
-                    case .unreachable:failed+=1
-                    }
+            // Steam often returns a dozen caches in one city before the next.
+            // Spread the bounded second round across cities in directory order.
+            for index in 0..<Self.batchSize {
+                for city in cities {
+                    guard let group=groups[city],index<group.count else {continue}
+                    alternates.append(group[index])
+                    if alternates.count==Self.batchSize {return}
                 }
             }
-            try Task.checkCancellation()
+        }
+        mutating func test(avoiding:Set<String> = [],
+                           supplement:(() async -> [Server]?)? = nil,
+                           using probe:@escaping @Sendable (String) async -> Probe = { await Mainland.probe($0) }) async throws {
+            var delays=[String:Double](),invalid=0,failed=0
+            func measure(_ pool:[String]) async throws {
+                try Task.checkCancellation()
+                // Don't skip a working ninth mainland cache if the first eight fail.
+                var remaining=pool[...]
+                while !remaining.isEmpty && delays.isEmpty {
+                    let batch=remaining.prefix(Self.batchSize)
+                    remaining=remaining.dropFirst(batch.count)
+                    await withTaskGroup(of:(String,Probe).self){ group in
+                        for endpoint in batch {group.addTask { (endpoint,await probe(endpoint)) }}
+                        for await (url,result) in group {
+                            switch result {
+                            case .ok(let delay):delays[url]=delay
+                            case .tls:invalid+=1
+                            case .unreachable:failed+=1
+                            }
+                        }
+                    }
+                    try Task.checkCancellation()
+                }
+            }
+            // During the one transfer retry, try fresh routes before returning
+            // to a cache that passed HEAD but failed to deliver actual data.
+            try await measure(candidates.filter{!avoiding.contains($0)})
+            if delays.isEmpty {
+                // Some directories contain only mainland partners. Ask Steam
+                // once for another list only when it hasn't supplied a fallback.
+                if alternates.isEmpty,let supplement,let rows=await supplement() {
+                    let more=List(rows)
+                    count+=more.count;noTLS+=more.noTLS;other+=more.other;unclassified+=more.unclassified
+                    let fresh=more.candidates.filter{!candidates.contains($0)}
+                    candidates+=fresh
+                    try await measure(fresh.filter{!avoiding.contains($0)})
+                    alternates=more.alternates
+                }
+                if delays.isEmpty {try await measure(alternates.filter{!avoiding.contains($0)})}
+            }
+            if delays.isEmpty && !avoiding.isEmpty {
+                try await measure(candidates.filter{avoiding.contains($0)})
+                if delays.isEmpty {try await measure(alternates.filter{avoiding.contains($0)})}
+            }
             initial=delays;tlsFailures=invalid;unreachable=failed
-            selected=pool.filter{delays[$0] != nil}.sorted{delays[$0]! < delays[$1]!}
+            selected=(candidates+alternates).filter{delays[$0] != nil}.sorted{delays[$0]! < delays[$1]!}
         }
     }
     enum Probe:Sendable {case ok(Double),tls,unreachable}
     static func probe(_ endpoint:String) async -> Probe {
-        guard let url=URL(string:endpoint+"/"),let host=url.host,namedCache(host),
+        guard let url=URL(string:endpoint+"/"),let host=url.host,contentHost(host),
               endpoint=="https://"+host,!Task.isCancelled else {return .unreachable}
         var request=URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:4)
         request.httpMethod="HEAD"
@@ -83,9 +150,16 @@ enum Mainland {
         }catch let error as URLError where (-1206 ... -1200).contains(error.code.rawValue) {return .tls}
         catch{return .unreachable}
     }
+    // Manifest and chunk paths have no existing query. Preserve the supplied
+    // fields but never append an initial '&' as part of the depot path.
+    static func cdnQuery(_ token:String) -> String {
+        if token.isEmpty || token.hasPrefix("?") {return token}
+        if token.hasPrefix("&") {return "?"+token.dropFirst()}
+        return "?auth="+token
+    }
     static func validTransfer(_ url:URL) -> Bool {
         guard url.scheme=="https",url.port==nil,url.user==nil,url.password==nil,
-              url.fragment==nil,namedCache(url.host ?? "") else{return false}
+              url.fragment==nil,contentHost(url.host ?? "") else{return false}
         let parts=url.pathComponents
         guard parts.count>=5,parts[1]=="depot",UInt32(parts[2]) != nil,
               URLComponents(url:url,resolvingAgainstBaseURL:false)?.percentEncodedPath==parts.dropFirst().map({"/"+$0}).joined() else{return false}
@@ -117,6 +191,8 @@ enum Mainland {
         }
         return records.prefix(160).compactMap{ row in
             var s=Server()
+            for key in ["host","vhost"] where row[key] != nil && !(row[key] is String) {return nil}
+            s.kind=row["type"] as? String ?? ""
             s.host=(row["host"] as? String)?.lowercased() ?? ""
             s.vhost=(row["vhost"] as? String)?.lowercased() ?? ""
             s.https=(row["https_support"] as? String) ?? ""
@@ -150,6 +226,7 @@ enum Mainland {
             var row=ProtobufDecoder(try decoder.readBytes()),s=Server()
             while let t=try row.readTag(){
                 switch (t.fieldNumber,t.wireType){
+                case (1,.lengthDelimited):s.kind=try row.readString()
                 case (3,.varint):s.location=UInt32(clamping:try row.readVarint())
                 case (7,.varint):s.domesticClientOnly=try row.readVarint() != 0
                 case (8,.lengthDelimited):s.host=try row.readString().lowercased()
@@ -160,7 +237,7 @@ enum Mainland {
                 case (13,.lengthDelimited):
                     var ids=ProtobufDecoder(try row.readBytes())
                     while !ids.isAtEnd {s.allowed.append(UInt32(clamping:try ids.readVarint()))}
-                case (3, _),(7, _),(8, _),(9, _),(10, _),(12, _),(13,_):throw DirectoryFailure(code:621)
+                case (1, _),(3, _),(7, _),(8, _),(9, _),(10, _),(12, _),(13,_):throw DirectoryFailure(code:621)
                 default:try row.skip(wireType:t.wireType)
                 }
             }
@@ -181,7 +258,7 @@ enum Mainland {
         }
     }
     static func web(_ transport:URLSession,cell:UInt32) async throws -> [Server] {
-        guard cells.contains(cell) else {throw DirectoryFailure(code:621)}
+        guard cells.contains(cell) || cell==alternateCell else {throw DirectoryFailure(code:621)}
         let url=URL(string:"https://api.steampowered.com/IContentServerDirectoryService/GetServersForSteamPipe/v1/?cell_id=\(cell)&max_servers=80")!
         let request=URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:9)
         let (data,reply)=try await transport.data(for:request)

@@ -17,6 +17,7 @@ final class LabRoutes: @unchecked Sendable {
     private var stats=Counters()
     private var ranks=[String:Host]()
     private var visited=Set<String>()
+    private var unavailable=Set<String>()
     private var sequence=0
     private var leader:String?
     private var started:Double?
@@ -25,14 +26,14 @@ final class LabRoutes: @unchecked Sendable {
     static func now() -> Double {ProcessInfo.processInfo.systemUptime}
     func reset(){
         lock.lock();defer{lock.unlock()}
-        stats=Counters();ranks=[:];visited=[];leader=nil;sequence=0;window=[];started=nil;lastSuccess=nil
+        stats=Counters();ranks=[:];visited=[];unavailable=[];leader=nil;sequence=0;window=[];started=nil;lastSuccess=nil
     }
     func configured(_ list:Mainland.List) {
         lock.lock();defer{lock.unlock()}
         stats.candidates=list.selected.count
         stats.offered=list.count;stats.noTLS=list.noTLS;stats.other=list.other;stats.unclassified=list.unclassified
-        stats.probes=list.candidates.count;stats.tlsFailures=list.tlsFailures
-        ranks=[:];leader=nil;sequence=0
+        stats.probes=list.probed;stats.tlsFailures=list.tlsFailures;stats.firstMs=0
+        ranks=[:];unavailable=[];leader=nil;sequence=0
         for host in list.selected {ranks[host]=Host(cost:list.initial[host] ?? 1)}
         if let best=list.selected.first,let delay=list.initial[best]{stats.firstMs=Int(1000*delay)}
     }
@@ -41,8 +42,55 @@ final class LabRoutes: @unchecked Sendable {
         lock.lock();defer{lock.unlock()}
         return ranks["https://"+name] != nil
     }
-    func redirected() {
+    private func redirected() {
         lock.lock();defer{lock.unlock()};stats.redirects+=1
+    }
+    private func contentResult(_ host:String,code:Int32) {
+        lock.lock();defer{lock.unlock()}
+        if LabNetwork.retryable(code) {unavailable.insert(host)}
+        else if (200...299).contains(code) {unavailable.remove(host)}
+    }
+    private func failedEndpoints() -> Set<String> {
+        lock.lock();defer{lock.unlock()};return unavailable
+    }
+
+    // Manifest and chunk requests share the same validation. Only transient
+    // content failures influence the existing retry, never a sign-in failure.
+    func fetch(_ url:URL,timeout:Double,
+               send:(URLRequest) async throws -> (Data,URLResponse) = {try await StrictContentTransport.session.data(for:$0)}) async throws -> (Data,URLResponse) {
+        #if LAB_LOOPBACK_TEST
+        guard url.scheme=="http",url.host=="127.0.0.1" else {throw DirectoryFailure(code:620)}
+        #else
+        guard approved(url) else {throw DirectoryFailure(code:620)}
+        #endif
+        let endpoint="https://"+(url.host ?? "")
+        do {
+            var (data,reply)=try await send(URLRequest(url:url,timeoutInterval:timeout))
+            guard reply.url==url else {throw DirectoryFailure(code:620)}
+            if let http=reply as? HTTPURLResponse,[301,302,303,307,308].contains(http.statusCode) {
+                guard let location=http.value(forHTTPHeaderField:"Location"),
+                      let next=Mainland.delivery(location,from:url) else {throw DirectoryFailure(code:622)}
+                redirected()
+                (data,reply)=try await send(URLRequest(url:next,timeoutInterval:timeout))
+                guard reply.url==next else {throw DirectoryFailure(code:622)}
+            }
+            contentResult(endpoint,code:Int32(clamping:(reply as? HTTPURLResponse)?.statusCode ?? 0))
+            return (data,reply)
+        }catch {
+            contentResult(endpoint,code:LabNetwork.diagnostic(error))
+            throw error
+        }
+    }
+
+    func select(_ rows:[Mainland.Server],
+                supplement:@escaping () async -> [Mainland.Server]? = {
+                    try? await Mainland.web(StrictContentTransport.session,cell:Mainland.alternateCell)
+                },
+                using probe:@escaping @Sendable (String) async -> Mainland.Probe = {await Mainland.probe($0)}) async throws -> Mainland.List {
+        var result=Mainland.List(rows)
+        try await result.test(avoiding:failedEndpoints(),supplement:supplement,using:probe)
+        configured(result)
+        return result
     }
     func snapshot(track:Bool=true)->(Counters,Double){
         lock.lock();defer{lock.unlock()}
@@ -74,7 +122,7 @@ final class LabRoutes: @unchecked Sendable {
             }
             best=active.min{cost($0)<cost($1)}!
         }
-        ranks[best,default:Host(cost:0.5)].busy+=1
+        ranks[best]?.busy+=1
         return best
     }
     func release(_ host:String){
@@ -83,7 +131,7 @@ final class LabRoutes: @unchecked Sendable {
     }
     func success(_ host:String,bytes:Int,elapsed:Double,switched:Bool=false,now:Double=LabRoutes.now()){
         lock.lock();defer{lock.unlock()}
-        var rank=ranks[host] ?? Host()
+        guard var rank=ranks[host] else {return}
         // Model the per-request overhead as well as bytes. A small compressed
         // chunk should not automatically win over a large, fast transfer.
         let sample=max(0.001,elapsed)/(1+Double(bytes)/131072)
@@ -103,7 +151,7 @@ final class LabRoutes: @unchecked Sendable {
     }
     func failure(_ host:String, timeout:Bool, code:Int=0, now:Double=LabRoutes.now()) {
         lock.lock();defer{lock.unlock()}
-        var rank=ranks[host] ?? Host()
+        guard var rank=ranks[host] else {return}
         rank.strikes=min(5,rank.strikes+1)
         rank.until=now+Double(rank.strikes)*(timeout ? 12:5);rank.samples=0
         ranks[host]=rank;stats.failed+=1;stats.lastError=code
@@ -115,25 +163,27 @@ final class LabRoutes: @unchecked Sendable {
 extension LabRoutes {
     static func probe() async throws -> Mainland.List {
         guard let rows=await Mainland.directories() else{throw DirectoryFailure(code:621)}
-        var result=Mainland.List(rows)
-        try await result.test()
-        shared.configured(result)
-        return result
+        return try await shared.select(rows)
+    }
+    @MainActor private static func directory(_ steam:SteamCMSession,cell:UInt32) async -> [Mainland.Server]? {
+        async let web = cell==Mainland.alternateCell
+            ? try? await Mainland.web(StrictContentTransport.session,cell:cell)
+            : await Mainland.directories()
+        var sessionEntries:[Mainland.Server]?
+        if let reply=try? await steam.callServiceMethodWithResult(method:.mainlandDirectory,body:Mainland.request(cell),timeout:8),
+           reply.eresult==1 {sessionEntries=try? Mainland.fromSession(reply.body)}
+        let publicEntries=await web
+        guard sessionEntries != nil || publicEntries != nil else {return nil}
+        return (sessionEntries ?? [])+(publicEntries ?? [])
     }
     @MainActor static func discover(_ steam:SteamCMSession,_ app:UInt32) async throws -> [String] {
         guard app==413150 else {throw DirectoryFailure(code:620)}
-        async let web=Mainland.directories()
-        var sessionEntries:[Mainland.Server]?
-        do {
-            let reply=try await steam.callServiceMethodWithResult(method:.mainlandDirectory,body:Mainland.request(Mainland.cells[0]),timeout:8)
-            if reply.eresult==1 {sessionEntries=try Mainland.fromSession(reply.body)}
-        }catch {try Task.checkCancellation()}
-        let publicEntries=await web
+        let rows=await directory(steam,cell:Mainland.cells[0])
         try Task.checkCancellation()
-        guard publicEntries != nil || sessionEntries != nil else {throw DirectoryFailure(code:621)}
-        var result=Mainland.List((sessionEntries ?? [])+(publicEntries ?? []))
-        try await result.test()
-        shared.configured(result)
+        guard let rows else {throw DirectoryFailure(code:621)}
+        let result=try await shared.select(rows,supplement:{
+            await directory(steam,cell:Mainland.alternateCell)
+        })
         guard !result.selected.isEmpty else{throw DirectoryFailure(code:620)}
         return result.selected
     }
