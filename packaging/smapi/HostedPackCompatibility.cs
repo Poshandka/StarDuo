@@ -189,7 +189,20 @@ public static class HostedPackCompatibility
                 changed = true;
             }
         }
-        Redirect("BETAS.BETAS", "StardewModdingAPI.Framework.ModRegistry StardewModdingAPI.Framework.SCore::ModRegistry", nameof(ReadRegistry));
+        // SCore.Instance itself is internal. Replace the complete two-instruction
+        // read, without exposing SCore or widening any SMAPI field.
+        var entry = m.GetType("BETAS.BETAS").Methods.FirstOrDefault(v => v.Name == "Entry" && v.HasBody);
+        var registry = entry?.Body.Instructions.FirstOrDefault(i => i.OpCode == OpCodes.Ldfld &&
+            i.Operand is FieldReference { FullName: "StardewModdingAPI.Framework.ModRegistry StardewModdingAPI.Framework.SCore::ModRegistry" }
+            && i.Previous?.OpCode == OpCodes.Call && i.Previous.Operand is MethodReference
+                { FullName: "StardewModdingAPI.Framework.SCore StardewModdingAPI.Framework.SCore::get_Instance()" });
+        if (registry != null)
+        {
+            registry.Previous.Operand = Helper(m, nameof(ReadRegistry));
+            registry.OpCode = OpCodes.Castclass;
+            registry.Operand = ((FieldReference)registry.Operand).FieldType;
+            changed = true;
+        }
         Redirect("BETAS.AdvancedPermissions.GlobalModData", "StardewModdingAPI.Toolkit.Serialization.JsonHelper StardewModdingAPI.Framework.ModHelpers.DataHelper::JsonHelper", nameof(ReadJsonHelper));
         Redirect("BETAS.TriggerActions.PatchUpdate", "ContentPatcher.Framework.Commands.CommandHandler ContentPatcher.ModEntry::CommandHandler", nameof(ReadCommands));
         return changed;
@@ -198,7 +211,13 @@ public static class HostedPackCompatibility
     private static object? Field(object instance, string name) => instance.GetType().GetField(name,
         System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public |
         System.Reflection.BindingFlags.Instance)!.GetValue(instance);
-    public static object? ReadRegistry(object core) => Field(core, "ModRegistry");
+    public static object? ReadRegistry()
+    {
+        var core = typeof(Mod).Assembly.GetType("StardewModdingAPI.Framework.SCore", throwOnError: true)!;
+        var instance = core.GetProperty("Instance", System.Reflection.BindingFlags.Static |
+            System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)!.GetValue(null);
+        return Field(instance!, "ModRegistry");
+    }
     public static object? ReadJsonHelper(object data) => Field(data, "JsonHelper");
     public static object? ReadCommands(object patcher) => Field(patcher, "CommandHandler");
 

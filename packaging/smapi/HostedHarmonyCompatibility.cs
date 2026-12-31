@@ -25,7 +25,9 @@ internal static class HostedHarmonyCompatibility
             && modId == "Annosz.UiInfoSuite2" && version == "2.3.7";
         bool automate = modId == "Pathoschild.Automate" && version == "2.6.1"
             && module.Mvid == new Guid("0b9efb57-e7cf-4217-a7e6-70c6e8aa88fd");
-        if (!local && known == null && !external && !automate)
+        bool tractor = modId == "Pathoschild.TractorMod" && version == "4.24.4"
+            && module.Mvid == new Guid("3158874e-1920-4654-85d5-82d2807c0ae9");
+        if (!local && known == null && !external && !automate && !tractor)
             return 0;
 
         var targets = new HashSet<MethodDefinition>();
@@ -64,9 +66,31 @@ internal static class HostedHarmonyCompatibility
             Include("GenericModConfigMenu.Framework.ModConfigMenu", "gameWindowSizeChanged", "draw", "update", "receiveLeftClick", "receiveScrollWheelAction", "performHoverAction");
             Include("GenericModConfigMenu.Framework.SpecificModConfigMenu", "draw");
         }
-        // Extra Machine Config patches this target during Entry, after Automate loads.
+        // Extra Machine Config and Item Extensions register these patches
+        // from a different DLL. Match the exact signature even on known builds.
+        void Instance(string type, string signature)
+        {
+            var method = module.GetType(type)?.Methods.SingleOrDefault(m => !m.IsStatic &&
+                m.HasBody && m.FullName == signature);
+            if (method != null) targets.Add(method);
+        }
         if (automate)
-            Include("Pathoschild.Stardew.Automate.Framework.Machines.DataBasedObjectMachine", "GetOutput");
+        {
+            const string ns = "Pathoschild.Stardew.Automate.";
+            const string machine = ns + "Framework.Machines.DataBasedObjectMachine";
+            const string pot = ns + "Framework.Machines.Objects.CrabPotMachine";
+            const string result = ns + "ITrackedStack ";
+            Instance(machine, result + machine + "::GetOutput()");
+            Instance(pot, result + pot + "::GetOutput()");
+            Instance(ns + "TrackedItem", "StardewValley.Item " + ns + "TrackedItem::Take(System.Int32)");
+        }
+        if (tractor)
+        {
+            const string ns = "Pathoschild.Stardew.TractorMod.Framework.";
+            const string seed = ns + "Attachments.SeedAttachment";
+            Instance(ns + "TractorManager", "System.Void " + ns + "TractorManager::UpdateAttachmentEffects()");
+            Instance(seed, "System.Boolean " + seed + "::Apply(Microsoft.Xna.Framework.Vector2,StardewValley.Object,StardewValley.TerrainFeatures.TerrainFeature,StardewValley.Farmer,StardewValley.Tool,StardewValley.Item,StardewValley.GameLocation)");
+        }
         if (external)
         {
             Include("UIInfoSuite2.UIElements.LocationOfTownsfolk", "GetMapCoordinatesForNPC", "DrawNPC");
@@ -186,6 +210,12 @@ internal static class HostedHarmonyCompatibility
                 && getter.ReturnType.MetadataType == MetadataType.String)
                 return getter;
         }
+
+        // Only the string overload is patched by Item Extensions.
+        if (modId == "Esca.FarmTypeManager" && version == "1.26.1"
+            && module.Mvid == new Guid("0e524ade-dda9-4512-8a9b-f938767bc775"))
+            return module.GetType("FarmTypeManager.ModEntry/Utility")?.Methods.SingleOrDefault(m =>
+                m.IsStatic && m.HasBody && m.FullName == "System.Boolean FarmTypeManager.ModEntry/Utility::SpawnForage(System.String,StardewValley.GameLocation,Microsoft.Xna.Framework.Vector2,System.Boolean)");
 
         // World Atlas 1.2.1 finds this method in NPC Map Locations by name
         // after its own UI Info Suite patches. Prepare only the verified overload.

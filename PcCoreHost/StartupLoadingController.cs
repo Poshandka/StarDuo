@@ -117,6 +117,13 @@ internal sealed class StartupLoadingController : UIViewController
     public void Show(string text, double? fraction = null, string? detail = null)
     {
         _ = View;
+        // Resource-copy callbacks can arrive in bursts on the main queue.
+        // The bar changes, but the phase and elapsed clock are identical.
+        if (fraction.HasValue && detail == null && message.Text == text && !progress.Hidden)
+        {
+            progress.Progress = (float)Math.Clamp(fraction.Value, 0, 1);
+            return;
+        }
         message.Text = text;
         phase.Text = detail ?? "";
         progress.Hidden = fraction is null;

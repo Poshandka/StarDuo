@@ -250,6 +250,8 @@ if (args[0] is "instrument" or "data-hooks" or "render-hooks" or "xml-hooks" or 
             // Item Extensions' big-craftable postfix and Bigger Backpack's
             // two extra inventory layouts. No other overloads are admitted.
             "System.Void StardewValley.Object::.ctor(Microsoft.Xna.Framework.Vector2,System.String,System.Boolean)",
+            // Custom Backpack Framework inspects the finished slots only.
+            "System.Void StardewValley.Menus.InventoryMenu::.ctor(System.Int32,System.Int32,System.Boolean,System.Collections.Generic.IList`1<StardewValley.Item>,StardewValley.Menus.InventoryMenu/highlightThisItem,System.Int32,System.Int32,System.Int32,System.Int32,System.Boolean)",
             PreparedEntry.CraftingConstructor,
             PreparedEntry.BagConstructor,
             "System.Void StardewValley.Menus.InventoryPage::.ctor(System.Int32,System.Int32,System.Int32,System.Int32)",

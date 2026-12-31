@@ -21,10 +21,29 @@ internal static class StartupReportChecks
         var interrupted = Export(new ModDiagnostics(Path.Combine(root, "Activity")));
         check(interrupted.Contains("首帧前回调") && interrupted.Contains("330 ms") &&
             interrupted.Contains("800 MiB") && !interrupted.Contains("secret"), "bounded callback checkpoint and privacy");
-        trace.NoteStartupWork(second, 1230, 960);
+        string runId = trace.Current!.RunID;
+        ulong[] frames = [0, ulong.MaxValue, (3ul << 32) + 123, (1ul << 32) + 456];
+        trace.NoteStall(runId, second, 29999, frames);
+        trace.NoteStall(runId, first, 30000, frames);
+        trace.NoteStall("old-run", second, 30000, frames);
+        trace.SetLaunchSuspended(true);
+        trace.NoteStall(runId, second, 30000, frames);
+        check(trace.Current.Stall == null, "ignore short, stale and background work");
+        trace.SetLaunchSuspended(false);
+        trace.NoteStall(runId, second, 31000, frames);
+        var pendingSlow = new ModDiagnostics(Path.Combine(root, "Activity"));
+        string stallText = Export(pendingSlow);
+        check(pendingSlow.PreviousIncomplete && pendingSlow.Previous?.Stall is { Frames.Length: 2, Recovered: false }
+            && stallText.Contains("已等待 31 秒") && stallText.Contains("kernel+7b ← PcCoreHost+1c8")
+            && !stallText.Contains("secret") && !stallText.Contains(runId), "same pending report, numeric frames only");
+        trace.NoteStall(runId, second, 60000, Enumerable.Repeat(2ul << 32, 60).ToArray());
+        trace.NoteStartupWork(second, 61100, 960);
+        trace.NoteStall(runId, second, 90000, frames);
+        check(trace.Current.Stall is { Frames.Length: 16, Recovered: true, Work.DurationMs: 60000 }
+            && Export(trace).Contains("之后已推进"), "bounded snapshot retained after recovery");
         trace.MarkHealthy();
         trace.NoteStartupWork(first, null, 0);
-        check(trace.Current is { ActiveWork: null, SlowestWork.DurationMs: 1230, MinimumHeadroomMiB: 800 },
+        check(trace.Current is { ActiveWork: null, SlowestWork.DurationMs: 61100, MinimumHeadroomMiB: 800 },
             "freeze completed startup metrics after first healthy frame");
 
         var folder = Path.Combine(root, "Report");

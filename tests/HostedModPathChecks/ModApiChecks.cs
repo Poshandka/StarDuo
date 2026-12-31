@@ -7,6 +7,29 @@ internal static class ModApiChecks
 {
     private static void CheckKnownTargets(Action<bool, string> check)
     {
+        // Automate has no local declaration for these external postfixes.
+        const string ns = "Pathoschild.Stardew.Automate";
+        foreach (string machineName in new[] { "Framework.Machines.DataBasedObjectMachine", "Framework.Machines.Objects.CrabPotMachine", "TrackedItem" })
+        {
+            using var automate = AssemblyDefinition.CreateAssembly(new("Automate", new Version(2, 6, 1)), "Automate.dll", ModuleKind.Dll);
+            var input = automate.MainModule;
+            input.Mvid = new Guid("0b9efb57-e7cf-4217-a7e6-70c6e8aa88fd");
+            string name = ns + "." + machineName;
+            int dot = name.LastIndexOf('.');
+            var machineOwner = new TypeDefinition(name[..dot], name[(dot + 1)..], TypeAttributes.Public, input.TypeSystem.Object);
+            input.Types.Add(machineOwner);
+            bool take = machineName == "TrackedItem";
+            var returns = new TypeDefinition(take ? "StardewValley" : ns, take ? "Item" : "ITrackedStack",
+                TypeAttributes.Public, input.TypeSystem.Object);
+            input.Types.Add(returns);
+            var method = new MethodDefinition(take ? "Take" : "GetOutput", MethodAttributes.Public, returns);
+            machineOwner.Methods.Add(method);
+            if (take) method.Parameters.Add(new ParameterDefinition(input.TypeSystem.Int32));
+            method.Body.GetILProcessor().Emit(OpCodes.Ldnull);
+            method.Body.GetILProcessor().Emit(OpCodes.Ret);
+            Verify(input, "Pathoschild.Automate", "2.6.1", method);
+        }
+
         // GMCM itself doesn't reference Harmony. The name translation Mod
         // finds its getter only after both assemblies have been loaded.
         using var gmcm = AssemblyDefinition.CreateAssembly(new("GenericModConfigMenu", new Version(1, 16, 0, 0)),
