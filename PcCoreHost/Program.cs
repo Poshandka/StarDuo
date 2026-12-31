@@ -99,6 +99,13 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
 #endif
     }
     private StartupLoadingController? loading;
+    private StartupWatch? launchWatch;
+
+    private void EndLaunchWatch()
+    {
+        launchWatch?.Dispose();
+        launchWatch = null;
+    }
     private bool startupAttempted, startupFailed, failedHomeVisible, preparing;
     private readonly Stopwatch startupClock = Stopwatch.StartNew();
     private long gameStarted;
@@ -392,6 +399,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
 
     private void InterruptLaunch()
     {
+        EndLaunchWatch();
         launcherState = LauncherState.Returning;
         launchGeneration++;
         queuedPlay = false;
@@ -428,6 +436,8 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
         {
             // MonoGame and SMAPI already own this game instance.
             diagnostics?.SetLaunchSuspended(false);
+            if (!Maintenance && diagnostics?.Current is { Healthy: false, Phase: not "failed" })
+                launchWatch = new StartupWatch(diagnostics);
 #if PRECOMPILED_PC_CORE
             PcCompanion.Resume();
 #endif
@@ -466,6 +476,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
     private void HideLoadingWindow()
     {
         if (launcherWindow is null) return;
+        loading?.Stop();
         launcherWindow.Hidden = true;
         launcherWindow.WindowLevel = UIWindowLevel.Normal;
     }
@@ -722,6 +733,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
             if (!Maintenance)
             {
                 diagnostics!.Begin(selected, safeMode, LaunchInfo());
+                launchWatch = new StartupWatch(diagnostics);
                 SampleLaunch("before-activation");
             }
             LaunchSettings.SelectRecovery(safeMode);
@@ -883,7 +895,11 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
                 }));
                 if (!Maintenance)
                 {
-                    core.GetProperty("HostModDiagnostic")!.SetValue(smapiCore, new Action<string,string,string,string>(diagnostics!.Notify));
+                    core.GetProperty("HostModDiagnostic")!.SetValue(smapiCore, new Action<string,string,string,string>((id, state, reason, details) =>
+                    {
+                        if (state == "found" && NSThread.IsMain) loading?.Remember(id, details);
+                        diagnostics!.Notify(id, state, reason, details);
+                    }));
                     core.GetProperty("HostModLog")!.SetValue(smapiCore, new Action<string,string,string>((id, level, message) =>
                     {
                         diagnostics!.LogError(id, level, message);
@@ -896,6 +912,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
                 Save("smapi-constructed");
                 loading?.Show(safeMode ? "正在恢复启动，本次不加载用户模组…" :
                     selected.Length > 0 ? $"正在加载勾选的 {selected.Length} 个模组和内容包…\n请保持游戏在前台" : "正在启动游戏…");
+                launchWatch?.Advance(null);
                 loadClock.Restart();
                 core.GetMethod("RunInteractively")!.Invoke(smapiCore, null);
                 Step("smapiRunAndFirstAssets");
@@ -909,6 +926,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
                 }
                 if (diagnostics?.Current?.ModsReady == true)
                 {
+                    launchWatch?.Advance(null);
                     SampleLaunch("mods-ready");
                     loading?.Show("正在准备游戏画面…");
                 }
@@ -990,6 +1008,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
     // and SMAPI may already exist, so a retry needs a new process.
     private void ShowFailedHome(UIWindowScene scene, string? error = null)
     {
+        EndLaunchWatch();
         if (diagnostics?.CreatingFarm == true) ObserveFarm("failed");
         HideFarmOverlay();
         startupFailed = true;
@@ -1097,7 +1116,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
         }
 #endif
         if (stage == "farm-event") return FarmRefresh.Handler(id);
-        return new StartupWorkScope(Maintenance ? null : diagnostics,
+        return new StartupWorkScope(this, Maintenance ? null : diagnostics,
             new LaunchWork(stage, id, startupClock.ElapsedMilliseconds), report);
     }
 
@@ -1107,18 +1126,25 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
         private readonly long start = Stopwatch.GetTimestamp();
         private readonly ModDiagnostics? diagnostics;
         private readonly LaunchWork work;
+        private readonly CoreSceneDelegate owner;
 
         private readonly StartSlices? slices;
         private readonly Dictionary<string, object?> report;
 
-        internal StartupWorkScope(ModDiagnostics? diagnostics, LaunchWork work, Dictionary<string, object?> report)
+        internal StartupWorkScope(CoreSceneDelegate owner, ModDiagnostics? diagnostics, LaunchWork work, Dictionary<string, object?> report)
         {
             this.report = report;
             if (work is { Stage: "launched", Id: "PeacefulEnd.AlternativeTextures" })
                 slices = StartSlices.Begin();
             this.diagnostics = diagnostics;
             this.work = work;
+            this.owner = owner;
             Record(null);
+            if (owner.launchWatch != null && diagnostics?.Current is { } record)
+            {
+                owner.launchWatch.Advance(work);
+                owner.loading?.BeginItem(work, record);
+            }
         }
 
         [DllImport("__Internal", EntryPoint = "os_proc_available_memory")]
@@ -1148,6 +1174,12 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
                 report["atLaunchMs"] = ms;
             }
             Record(ms);
+            if (owner.launchWatch != null)
+            {
+                owner.launchWatch.Advance(null);
+                // Never leave a completed callback named as the current operation.
+                owner.loading?.Show(work.Stage == "launched" ? "正在准备游戏画面…" : "正在准备模组…");
+            }
         }
     }
 
@@ -1261,7 +1293,11 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
 #endif
             if (owner.diagnostics?.CreatingFarm == true || owner.farmOverlay != null)
                 owner.ObserveFarmDraw();
-            if (draws == 1) owner.SampleLaunch("first-draw");
+            if (draws == 1)
+            {
+                owner.EndLaunchWatch();
+                owner.SampleLaunch("first-draw");
+            }
             if (draws == 1 && owner.launcherState == LauncherState.Other)
                 owner.HideLoadingWindow();
             if (draws == 2 && HostedTimeline.Enabled) RuntimeProfile.StartProbe();

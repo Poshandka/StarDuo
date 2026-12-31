@@ -184,7 +184,7 @@ rumble = replace_once(rumble, 'return [h createEngineWithLocality:GCHapticsLocal
         return nil;''')
 rumble_copy = out/'ControllerHaptics.m'
 rumble_copy.write_text(rumble)
-for source in [pad_copy, rumble_copy, ROOT/'NativeUI/ControllerRumble.m', ROOT/'NativeUI/DeviceInput.m', ROOT / 'NativeUI/Bridge.m', ROOT/'NativeUI/ModPreview.m', ROOT/'NativeUI/RemoteCapture.m', ROOT/'NativeUI/LanTransport.m', ROOT/'NativeUI/PairingStore.m', ROOT / 'NativeUI/WorldTouch.m', ROOT / 'NativeUI/Angle.m', ROOT / 'NativeUI/FrameReadback.m', ROOT/'NativeUI/LauncherSupport.m', ROOT/'NativeUI/ImportPicker.m', save_copy]:
+for source in [pad_copy, rumble_copy, ROOT/'NativeUI/ControllerRumble.m', ROOT/'NativeUI/DeviceInput.m', ROOT / 'NativeUI/Bridge.m', ROOT/'NativeUI/ModPreview.m', ROOT/'NativeUI/RemoteCapture.m', ROOT/'NativeUI/LanTransport.m', ROOT/'NativeUI/PairingStore.m', ROOT / 'NativeUI/WorldTouch.m', ROOT / 'NativeUI/Angle.m', ROOT / 'NativeUI/FrameReadback.m', ROOT/'NativeUI/LauncherSupport.m', ROOT/'NativeUI/StartupTrace.m', ROOT/'NativeUI/ImportPicker.m', save_copy]:
     obj = out / (source.stem + '.o')
     subprocess.run([*clang, '-c', str(source), '-o', str(obj)], check=True)
     objects.append(obj)

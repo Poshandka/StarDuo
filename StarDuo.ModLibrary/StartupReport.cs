@@ -17,8 +17,45 @@ public sealed record LaunchSample(string Step, long HostMilliseconds, long? Resi
 
 public sealed record LaunchWork(string Stage, string Id, long StartedMs, long DurationMs = 0);
 
+public sealed record LaunchStall(LaunchWork Work, ulong[] Frames, bool Recovered);
+
 public sealed partial class ModDiagnostics
 {
+    public const int StartupWaitSeconds = 30;
+
+    // Called from a worker. A late sample must not be attributed to the next
+    // Mod or another launch. One bounded snapshot survives recovery or a kill.
+    public void NoteStall(string run, LaunchWork? expected, long elapsedMs, ulong[] frames)
+    {
+        if (elapsedMs < StartupWaitSeconds * 1000) return;
+        lock (ioGate)
+        {
+            if (launchSuspended) return;
+            lock (gate)
+            {
+                if (current is not { Healthy: false, Phase: not "failed" } record || record.RunID != run ||
+                    !ReferenceEquals(record.ActiveWork, expected)) return;
+                var work = expected ?? new LaunchWork(record.ModsReady ? "display" : "startup", "", 0);
+                var stall = new LaunchStall(work with { DurationMs = elapsedMs },
+                    frames.Where(f => (f >> 32) is >= 1 and <= 7).Take(16).ToArray(), false);
+                Volatile.Write(ref current, record with { Stall = stall });
+            }
+            Persist();
+        }
+    }
+
+    private static LaunchStall? Resumed(LaunchStall? stall) =>
+        stall is { Recovered: false } ? stall with { Recovered = true } : stall;
+
+    private static string? DescribeFrame(ulong frame)
+    {
+        string? image = (frame >> 32) switch {
+            1 => "PcCoreHost", 2 => "Mono", 3 => "kernel", 4 => "pthread",
+            5 => "dispatch", 6 => "CoreFoundation", 7 => "UIKitCore", _ => null
+        };
+        return image == null ? null : $"{image}+{(uint)frame:x}";
+    }
+
     // Only at SMAPI startup boundaries. Never retain a mod instance, its
     // delegate, or an unbounded series of samples. Pending writes coalesce.
     public void NoteStartupWork(LaunchWork work, long? elapsedMs, long? headroomMiB)
@@ -33,7 +70,7 @@ public sealed partial class ModDiagnostics
             long? low = record.MinimumHeadroomMiB;
             if (headroomMiB is >= 0 && (low == null || headroomMiB < low)) low = headroomMiB;
             Volatile.Write(ref current, record with {
-                ActiveWork = elapsedMs.HasValue ? null : work,
+                ActiveWork = elapsedMs.HasValue ? null : work, Stall = Resumed(record.Stall),
                 SlowestWork = slow, MinimumHeadroomMiB = low
             });
         }
@@ -131,10 +168,19 @@ public sealed partial class ModDiagnostics
             Line(record.StartupMemoryWarning ? "收到系统内存警告，不能单独据此判定原因。" : "未记录系统内存警告。");
             string Stage(string name) => name switch
             {
-                "assembly" => "加载组件", "entry" => "初始化", "launched" => "首帧前回调", _ => "未知阶段"
+                "assembly" => "加载组件", "entry" => "初始化", "launched" => "首帧前回调",
+                "startup" => "准备游戏", "display" => "等待游戏画面", _ => "未知阶段"
             };
             if (record.ActiveWork is { } active)
                 Line($"最近记录的启动步骤  {Stage(active.Stage)} · {Id(active.Id)}（不能据此认定原因）");
+            if (record.Stall is { Work: { } slowStep } stall)
+            {
+                string item = string.IsNullOrEmpty(slowStep.Id) ? "" : " · " + Id(slowStep.Id);
+                string recovery = stall.Recovered || record.Healthy ? "之后已推进" : "未记录后续进展";
+                Line($"启动等待采样  {Stage(slowStep.Stage)}{item} · 已等待 {slowStep.DurationMs / 1000} 秒 · {recovery}（不能据此判定原因）");
+                var frames = (stall.Frames ?? Array.Empty<ulong>()).Take(16).Select(DescribeFrame).Where(f => f != null).ToArray();
+                if (frames.Length > 0) Line("主线程原生调用栈（模块内偏移）  " + string.Join(" ← ", frames));
+            }
             if (record.SlowestWork is { } slow)
                 Line($"已完成步骤中耗时最长  {Stage(slow.Stage)} · {Id(slow.Id)} · {slow.DurationMs} ms");
             if (record.MinimumHeadroomMiB is >= 0)
