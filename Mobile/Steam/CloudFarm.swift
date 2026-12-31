@@ -8,6 +8,7 @@ enum CloudFailure: String, Error {
     case listing = "云端清单不完整，请稍后重新获取。"
     case ambiguous = "农场编号或目录有冲突，请先核对同名存档和备份。"
     case cloudMain = "Steam 清单中没有可用的主存档。请在原设备检查存档并确认同步完成。"
+    case repairUnverified = "未能核实修复结果。请刷新清单后再比较，暂勿重复上传。"
     case cloudInfo = "Steam 清单中没有可用的 SaveGameInfo。请在原设备检查存档并确认同步完成。"
     case cloudPair = "Steam 清单中的主存档和 SaveGameInfo 都不可用。请在原设备检查存档和备份。"
     case partial = "缺少主存档或 SaveGameInfo，已保留原件。请在原设备完整保存后重试。"

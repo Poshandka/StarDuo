@@ -144,7 +144,7 @@ import Foundation
         let (status, bytes) = try await rpc(.cloudClientBeginFileUpload, part, duplicateOK: true)
         let reply = try SteamCloudUploadBlock.parse(bytes)
         try cloudCheck(!reply.encrypt, .transport)
-        // Deduplication is tentative until both files have been downloaded again.
+        // Deduplication is tentative until readback of the complete pair.
         if SteamCloudUploadBlock.alreadyStored(result: status, blocks: reply.blocks.count) { return }
         try cloudCheck(status != 29, .transport)
         var failed: Error?
@@ -161,6 +161,16 @@ import Foundation
 
     func upload(_ farm: CloudFarm, paths: [String], valid: (CloudUploadPhase) async throws -> Void) async throws {
         try cloudCheck(paths.count == 2, .rules)
+        try await stage(Array(zip(paths, farm.body)), valid: valid)
+    }
+
+    func uploadInfo(_ data: Data, to target: CloudCatalog.MissingInfo,
+                    valid: (CloudUploadPhase) async throws -> Void) async throws {
+        try cloudCheck(!data.isEmpty && data.count <= CloudFarm.limit && target.path.hasSuffix("/SaveGameInfo"), .rules)
+        try await stage([(target.path, data)], valid: valid)
+    }
+
+    private func stage(_ files: [(String, Data)], valid: (CloudUploadPhase) async throws -> Void) async throws {
         // This includes the manifest read between staging and final submission.
         try cloudCheck(!staging, .changed)
         staging = true
@@ -169,13 +179,13 @@ import Foundation
         var start = ProtobufEncoder()
         start.writeUInt32(fieldNumber: 1, value: app)
         start.writeString(fieldNumber: 2, value: "StarDuo")
-        for path in paths { start.writeString(fieldNumber: 3, value: path) }
+        for (path, _) in files { start.writeString(fieldNumber: 3, value: path) }
         start.writeUInt64(fieldNumber: 5, value: machine)
         start.writeUInt64(fieldNumber: 6, value: UInt64(EntitlementGate.build))
         let (_, body) = try await rpc(.cloudBeginAppUploadBatch, start)
         let id = try acknowledgement(body)
         do {
-            for (path, data) in zip(paths, farm.body) {
+            for (path, data) in files {
                 try await valid(.file)
                 try await send(data, path: path, batch: id)
             }

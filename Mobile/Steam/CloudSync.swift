@@ -6,6 +6,8 @@ enum CloudUploadPhase { case file, commit }
     var account: UInt64 { get }
     func catalog() async throws -> CloudCatalog
     func download(_ entry: SteamCloudFile) async throws -> Data
+    func uploadInfo(_ data: Data, to target: CloudCatalog.MissingInfo,
+                    valid: (CloudUploadPhase) async throws -> Void) async throws
     func upload(_ farm: CloudFarm, paths: [String], valid: (CloudUploadPhase) async throws -> Void) async throws
 }
 
@@ -31,10 +33,23 @@ struct CloudComparison: Sendable {
     let writable: Bool
 }
 
+// One confirmation authorizes exactly one missing file on the displayed snapshot.
+// A local farm is never replaced by this operation.
+struct CloudRepair: Sendable {
+    fileprivate let id = UUID()
+    fileprivate let account: UInt64
+    fileprivate let snapshot: CloudCatalog
+    fileprivate let record: CloudRecord
+    fileprivate let localDigest: String?
+    let farm: CloudFarm
+    var downloadsCopy: Bool { localDigest == nil }
+}
+
 @MainActor final class FarmSync {
     let store: CloudStore
     let server: FarmCloud
     private var busy = false
+    private var pendingRepair: UUID?
 
     init(store: CloudStore, server: FarmCloud) {
         self.store = store
@@ -64,8 +79,85 @@ struct CloudComparison: Sendable {
         try Task.checkCancellation()
     }
 
+    func previewRepair(_ slot: FarmSlot, from list: CloudCatalog) async throws -> CloudRepair {
+        try cloudCheck(!busy, .changed)
+        busy = true
+        pendingRepair = nil
+        defer { busy = false }
+        let owner = server.account
+        guard owner != 0, let source = list.repairSource(slot) else { throw CloudFailure.rules }
+        try Task.checkCancellation()
+        try cloudCheck(try await server.catalog() == list && server.account == owner, .changed)
+        let bytes = try await server.download(source.main)
+        try cloudCheck(bytes.count == source.main.size && steamDigest(bytes) == source.main.sha, .integrity)
+        try Task.checkCancellation()
+        let reconstruction = Task.detached(priority: .utility) {
+            try RebuildInfo.pair(bytes, slot: slot, timestamp: source.main.timestamp)
+        }
+        let pair = try await withTaskCancellationHandler {
+            try await reconstruction.value
+        } onCancel: { reconstruction.cancel() }
+        let local = try await Task.detached(priority: .utility) { [store] in try store.local(slot) }.value
+        if let local { try cloudCheck(local.progress.player == pair.progress.player, .ambiguous) }
+        try cloudCheck(try await server.catalog() == list && server.account == owner, .changed)
+        try Task.checkCancellation()
+        let preview = CloudRepair(account: owner, snapshot: list, record: try store.record(slot, owner),
+                                  localDigest: local?.digest, farm: pair)
+        pendingRepair = preview.id
+        return preview
+    }
+
+    private func checkRepair(_ item: CloudRepair, against list: CloudCatalog) async throws {
+        let slot = item.farm.slot
+        try Task.checkCancellation()
+        try cloudCheck(item.account == server.account, .account)
+        let digest = try await Task.detached(priority: .utility) { [store] in try store.localDigest(slot) }.value
+        try cloudCheck(digest == item.localDigest, .changed)
+        try cloudCheck(try await server.catalog() == list, .changed)
+        try cloudCheck(item.account == server.account, .account)
+        try cloudCheck(try store.record(slot, item.account) == item.record, .changed)
+        try Task.checkCancellation()
+    }
+
+    func confirmRepair(_ item: CloudRepair) async throws -> CloudCatalog {
+        guard !busy, pendingRepair == item.id, let source = item.snapshot.repairSource(item.farm.slot)
+        else { throw CloudFailure.changed }
+        pendingRepair = nil
+        busy = true
+        defer { busy = false }
+        let pair = item.farm
+        try await checkRepair(item, against: item.snapshot)
+        try await Task.detached(priority: .utility) { [store] in try store.archive(pair) }.value
+        try await checkRepair(item, against: item.snapshot)
+        let after: CloudCatalog
+        let verified: CloudFarm
+        do {
+            try await server.uploadInfo(pair.body[1], to: source) { _ in
+                try await self.checkRepair(item, against: item.snapshot)
+            }
+            after = try await server.catalog()
+            try cloudCheck(server.account == item.account, .account)
+            try after.verifyRepair(from: item.snapshot, farm: pair)
+            guard let echoed = try await fetch(pair.slot, after), echoed.digest == pair.digest
+            else { throw CloudFailure.integrity }
+            verified = echoed
+            try await checkRepair(item, against: after)
+        } catch {
+            // Never replay a write if the acknowledgement or final read was lost.
+            throw CloudFailure.repairUnverified
+        }
+        if item.downloadsCopy {
+            try await Task.detached(priority: .userInitiated) { [store] in
+                try store.install(verified, replacing: nil)
+            }.value
+            try store.setRecord(CloudRecord(base: verified.digest), pair.slot, item.account)
+        }
+        return after
+    }
+
     func compare(_ slot: FarmSlot) async throws -> CloudComparison {
         try cloudCheck(!busy, .changed)
+        pendingRepair = nil
         busy = true
         defer { busy = false }
         let account = server.account

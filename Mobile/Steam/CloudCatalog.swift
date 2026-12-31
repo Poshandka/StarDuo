@@ -60,10 +60,45 @@ struct CloudCatalog: Equatable, Sendable {
         let writable: Bool
     }
 
+    struct MissingInfo: Sendable {
+        let main: SteamCloudFile
+        let path: String
+        fileprivate init(main: SteamCloudFile, path: String) {
+            self.main = main
+            self.path = path
+        }
+    }
+
+    // target() must have validated the main file, slot, root and spelling. Absence
+    // and a tombstone are different: never resurrect a deleted or inactive entry.
+    func repairSource(_ slot: FarmSlot) -> MissingInfo? {
+        do { _ = try target(slot); return nil }
+        catch CloudFailure.cloudInfo {
+            guard let root = folders[slot]?.first, Self.windows.contains(root.lowercased()) else { return nil }
+            let folder = root + slot.name + "/"
+            let info = folder + "SaveGameInfo"
+            guard files[Self.canonical(info)] == nil,
+                  let main = files[Self.canonical(folder + slot.name)] else { return nil }
+            return MissingInfo(main: main, path: info)
+        } catch { return nil }
+    }
+
+    func verifyRepair(from old: CloudCatalog, farm: CloudFarm) throws {
+        guard let missing = old.repairSource(farm.slot) else { throw CloudFailure.changed }
+        let after = try target(farm.slot)
+        let key = Self.canonical(missing.path)
+        try cloudCheck(revision > old.revision && after.writable && after.entries.count == 2 &&
+                       after.paths[1] == missing.path &&
+                       after.entries[1].sha == steamDigest(farm.body[1]) && after.entries[1].size == farm.body[1].count &&
+                       files.filter { $0.key != key } == old.files, .uncertain)
+    }
+
     func issue(for slot: FarmSlot) -> String? {
         do { _ = try target(slot) }
         catch CloudFailure.cloudMain { return "云端缺少可用的主存档" }
-        catch CloudFailure.cloudInfo { return "云端缺少可用的 SaveGameInfo" }
+        catch CloudFailure.cloudInfo {
+            return repairSource(slot) == nil ? "云端缺少可用的 SaveGameInfo" : "缺少 SaveGameInfo · 可修复"
+        }
         catch CloudFailure.cloudPair { return "云端两份存档文件均不可用" }
         catch CloudFailure.ambiguous { return "农场编号或目录冲突" }
         catch { return "云端文件信息异常" }
