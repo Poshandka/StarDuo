@@ -4,6 +4,27 @@ namespace StarDuo.ModLibrary;
 
 public sealed partial class ModLibrary
 {
+    private const string FishSheet = "assets/.VFStatue.png";
+    private static bool IsVisibleFish(ModPackage package) =>
+        package is { UniqueID: "shekurika.WaterFish", Version: "0.4.2", EntryDll: "showFishInWater.dll", ContentPackFor: null };
+
+    // Only accept the original PNG for the matching map. Never copy donor code
+    // or replace an existing file, including a local recolor.
+    private static bool CanAddFishSheet(string original, string donor)
+    {
+        const string map = "31F8BD93DFEEEAB1E33D2282C39A05A12C34D94B92295F34E89CDE750B0A6D0F";
+        const string image = "7C0DC04620FB353FC24DD1B834D176519BE4A7D608D2D33BFE7A8DFCA2778F91";
+        static bool Matches(string root, string relative, int length, string hash)
+        {
+            var file = new FileInfo(Path.Combine(root, relative));
+            return file.Exists && file.LinkTarget == null && file.Length == length &&
+                Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(file.FullName))) == hash;
+        }
+        return OrdinaryDirectory(Path.Combine(original, "assets")) && !LocalFile(original, FishSheet)
+            && Matches(original, "assets/statue.tmx", 1730, map) && Matches(donor, "assets/statue.tmx", 1730, map)
+            && Matches(donor, FishSheet, 681, image);
+    }
+
     // Manual import only. Build a new package from the *installed* tree so an
     // equal/older archive cannot downgrade the DLL, content edits or settings.
     private (string Folder, string Summary)? StageSupplement(ModPackage current, ModPackage source, string donor, string staging)
@@ -19,7 +40,8 @@ public sealed partial class ModLibrary
             "Rafseazz.RSVCC" => current.ContentPackFor == "PeacefulEnd.CustomCompanions",
             _ => false
         };
-        if (!supported) return null;
+        bool fish = IsVisibleFish(current) && IsVisibleFish(source);
+        if (!supported && !fish) return null;
         bool same = current.Version == source.Version;
         bool music = current.UniqueID == rsv && current.ContentPackFor == "Pathoschild.ContentPatcher"
             && current.Version is "2.5.17" or "2.5.18" && (same || source.Version == "2.5.17");
@@ -41,7 +63,8 @@ public sealed partial class ModLibrary
         int tracks = extra.Count;
         // Only pair a new translation with the same author's exact base strings.
         // Existing translations (including regional variants) always win.
-        if (same && CanAddChinese(original, donor)) extra.Add(Path.Combine("i18n", "zh.json"));
+        if (fish && CanAddFishSheet(original, donor)) extra.Add(FishSheet);
+        if (supported && same && CanAddChinese(original, donor)) extra.Add(Path.Combine("i18n", "zh.json"));
         if (extra.Count == 0) return null;
 
         string next = Path.Combine(staging, ".repair-" + Guid.NewGuid().ToString("N"));
@@ -54,7 +77,7 @@ public sealed partial class ModLibrary
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             CopyFile(new FileInfo(Path.Combine(donor, relative)), target);
         }
-        string summary = tracks == 0 ? "补入简体中文" : $"补入 {tracks} 个音乐文件" + (extra.Count > tracks ? "和简体中文" : "");
+        string summary = fish ? "补入雕像贴图" : tracks == 0 ? "补入简体中文" : $"补入 {tracks} 个音乐文件" + (extra.Count > tracks ? "和简体中文" : "");
         return (next, summary);
 
         void CopyTree(string from, string to, int depth)

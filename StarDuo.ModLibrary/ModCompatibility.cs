@@ -191,6 +191,8 @@ public sealed partial class ModLibrary
                 if (p.Enabled && Is("PeacefulEnd.AlternativeTextures") &&
                     !enabled.Values.Any(x => string.Equals(x.ContentPackFor, p.UniqueID, StringComparison.OrdinalIgnoreCase)))
                     warnings.Add("未启用 Alternative Textures 贴图包。要更换外观，请添加并启用含目标物品的贴图包。");
+                if (IsVisibleFish(p) && !LocalFile(folder, FishSheet))
+                    warnings.Add("缺少水中鱼群的雕像贴图。请在「导入/更新」选择 Visible Fish 0.4.2 的完整原版 ZIP 补齐。");
                 if (Is("ofts.jojaExp") && p.Version == "1.1.0")
                 {
                     foreach (string name in new[] { "objects.png", "JPad.png", "menu.png" })

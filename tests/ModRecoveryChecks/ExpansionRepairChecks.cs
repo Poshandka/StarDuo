@@ -64,9 +64,67 @@ internal static class ExpansionRepairChecks
         }
     }
 
+    private static void FishSheetRepair(string work, Action<bool, string> check)
+    {
+        const string id = "shekurika.WaterFish", sheet = "assets/.VFStatue.png", map = "assets/statue.tmx";
+        string? source = Environment.GetEnvironmentVariable("STARDUO_TEST_FISH_PACKAGE");
+        string root = Path.Combine(work, "fish-repair");
+        var store = new ModLibrary(root, root + "-active");
+        var skipped = new List<ModImportDuplicate>();
+        var changed = new List<ModImportDuplicate>();
+        string PathOf(ModPackage p, string file) => Path.Combine(root, "Packages", p.Key, file);
+        byte[] Asset(string relative) => source == null ? new byte[] { 1 } : File.ReadAllBytes(Path.Combine(source, relative));
+        MemoryStream Pack(bool donor, bool corrupt = false)
+        {
+            var bytes = new MemoryStream();
+            using (var zip = new ZipArchive(bytes, ZipArchiveMode.Create, true))
+            {
+                void Put(string name, byte[] value)
+                {
+                    using var file = zip.CreateEntry("Fixture/" + name).Open();
+                    file.Write(value);
+                }
+                Put("manifest.json", JsonSerializer.SerializeToUtf8Bytes(new { UniqueID = id, Version = "0.4.2",
+                    Name = "Visible Fish", EntryDll = "showFishInWater.dll" }));
+                Put("showFishInWater.dll", new byte[] { donor ? (byte)2 : (byte)1 });
+                Put("config.json", JsonSerializer.SerializeToUtf8Bytes(new { donor }));
+                Put(map, Asset(map));
+                if (donor)
+                {
+                    var data = Asset(sheet);
+                    if (corrupt) data[0] ^= 1;
+                    Put(sheet, data);
+                }
+            }
+            bytes.Position = 0;
+            return bytes;
+        }
+        bool Warning() => store.GetManagementStates().Single().PackageWarning.Contains("雕像贴图");
+        var old = store.ImportZip(Pack(false)).Single();
+        store.SetEnabled(id, false);
+        check(Warning() && store.ImportMissingWithDetails(Pack(true), skipped).Count == 0 &&
+            store.ImportOrUpdate(Pack(true, true), skipped, changed).Count == 0 && changed.Count == 0,
+            "missing fish sheet needs a verified manual supplement");
+        if (source == null) return;
+        var current = store.ImportOrUpdate(Pack(true), skipped, changed).Single();
+        check(!current.Enabled && !Warning() && changed.Single().UpdateLabel.Contains("补入雕像贴图")
+            && !File.Exists(PathOf(old, sheet)) && File.ReadAllBytes(PathOf(current, sheet)).SequenceEqual(Asset(sheet))
+            && new[] { "config.json", map, "showFishInWater.dll" }.All(file =>
+                File.ReadAllBytes(PathOf(current, file)).SequenceEqual(File.ReadAllBytes(PathOf(old, file)))),
+            "only add the matching sheet and preserve the selected version, settings and code");
+        File.WriteAllBytes(PathOf(current, sheet), new byte[] { 42 });
+        check(store.ImportOrUpdate(Pack(true), skipped, changed).Count == 0 && File.ReadAllBytes(PathOf(current, sheet))[0] == 42,
+            "keep the local fish sheet");
+        File.Delete(PathOf(current, sheet));
+        File.AppendAllText(PathOf(current, map), " ");
+        check(store.ImportOrUpdate(Pack(true), skipped, changed).Count == 0 && changed.Count == 1,
+            "do not patch an altered map");
+    }
+
     internal static void Run(string work, Action<bool, string> check)
     {
         CheckComponentTranslations(work, check);
+        FishSheetRepair(work, check);
         // Windows packs can include uppercase filenames which Fashion Sense
         // opens directly instead of using SMAPI's case-resolving content API.
         foreach (bool known in new[] { true, false })
