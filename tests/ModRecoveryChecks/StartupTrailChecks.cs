@@ -9,6 +9,23 @@ internal static class StartupTrailChecks
             string theme = pond ? "Pond" : "Sky";
             var trail = new StartupTrail(pond);
             int last = pond ? 12 : 16;
+            var motion = new LoadingMotion(pond);
+            check(motion.Count == last && motion.At(90).Percent == 0, theme + " no motion before progress");
+            motion.Advance(1, 100);
+            var peak = motion.At((motion.Left(0) + motion.Landed(1)) / 2);
+            double ground = (motion.At(99).Y + motion.At(101).Y) / 2;
+            check(Math.Abs(ground - peak.Y - (pond ? 4.15 : 3.15)) < .001 &&
+                Math.Abs(peak.Step - .5) < .001 && peak.Pose == 5, theme + " one small arc");
+            double mid = (motion.Left(0) + motion.Landed(1)) / 2;
+            motion.Advance(last - 1, mid);
+            check(peak == motion.At(mid) && !motion.Advance(2, mid), theme + " burst preserves current arc");
+            for (int i = 1; i < last; i++)
+                check(motion.At(motion.Landed(i)).Step == i &&
+                    motion.At(motion.Landed(i)).Pose == 7, theme + " lands on marker " + i);
+            check(motion.At(150).Step == last - 1 && motion.At(150).Percent < 100 &&
+                motion.At(150) == motion.At(450), theme + " waiting never advances the route");
+            motion.Advance(last, 451);
+            check(motion.At(motion.End).Percent == 100, theme + " final frame reaches 100 percent");
             trail.Files(double.NaN);
             trail.Files(-1);
             check(trail.Position == 0, theme + " starts at first marker");

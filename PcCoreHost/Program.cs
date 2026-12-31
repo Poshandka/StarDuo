@@ -453,8 +453,9 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
             return;
         }
 
-        loading?.Show("正在准备游戏资源…");
         Window!.RootViewController = loading;
+        loading?.BeginLaunch();
+        loading?.Show("正在准备游戏资源…");
         // Let the earlier resource copy finish before starting a new preparation.
         if (preparing) queuedPlay = true;
         else Prepare(scene, startGame: true);

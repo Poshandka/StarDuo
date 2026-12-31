@@ -3,36 +3,50 @@ using CoreGraphics;
 using Foundation;
 using UIKit;
 
-// One 640×360 painting and one 320×128 atlas. Core Animation can keep moving
-// these layers while a synchronous mod owns the main thread. No frame timer.
-internal sealed class LoadingScene : IDisposable
+// One painting for the current orientation and one shared sprite atlas.
+// All coordinates are in the 640 × 360 preview, with overscan above and below.
+internal sealed partial class LoadingScene : IDisposable
 {
     private readonly bool pond;
     private readonly bool motion = !UIAccessibility.IsReduceMotionEnabled;
-    private readonly CALayer backdrop, rail, actor, ripple;
+    private readonly string prefix;
+    private readonly LoadingMotion route;
     private readonly List<CALayer> layers = [];
-    private int step;
-    private double landing;
+    private readonly CALayer stage, backdrop, actor, caption, number, emotion;
+    private readonly CALayer[] dots = new CALayer[3];
+    private readonly CALayer[] pads;
+    private readonly CALayer[] sparks = new CALayer[2];
+    private readonly CALayer? rail, reflection, splash, leftLeaves, rightLeaves;
+    private bool portrait;
+
+    internal double CaptionBottom { get; private set; }
 
     internal static LoadingScene? Open(CALayer parent, bool pond)
     {
         string prefix = Path.Combine(NSBundle.MainBundle.BundlePath, "Loading", pond ? "Pond" : "Sky");
-        using var background = UIImage.FromFile(prefix + ".png");
+        bool tall = IsTall(parent.Bounds);
+        using var background = Painting(prefix, tall);
         using var atlas = UIImage.FromFile(prefix + "Atlas.png");
         using var image = background?.CGImage;
         using var sprites = atlas?.CGImage;
-        if (image is not { Width: 640, Height: 360 } ||
-            sprites is not { Width: 320, Height: 128 }) return null;
-        return new LoadingScene(parent, pond, image, sprites);
+        if (image == null || sprites is not { Width: 384, Height: 272 }) return null;
+        return new LoadingScene(parent, prefix, pond, tall, image, sprites);
     }
 
-    private static CGRect Region(int x, int y, int w, int h) => new(x / 320d, y / 128d, w / 320d, h / 128d);
-    private static CGRect Pose(int frame) => Region(40 * frame, 0, 40, 40);
+    private static bool IsTall(CGRect bounds) => bounds.Width < bounds.Height * 1.09;
+    private static UIImage? Painting(string prefix, bool tall) =>
+        UIImage.FromFile(prefix + (tall ? "Portrait.png" : ".png"));
 
-    private CALayer Add(CALayer parent, CGImage image, CGRect bounds, CGRect source)
+    private static CGRect Region(int x, int y, int w, int h) => new(x / 384d, y / 272d, w / 384d, h / 272d);
+    private static CGRect Pose(int frame) => Region(40 * frame, 0, 40, 40);
+    private static CGRect Percent(int n) => Region(n % 13 * 28, 144 + n / 13 * 16, 28, 16);
+    private static CGRect Pad(int index, int state) => Region((2 * state + index % 2) * 16, 96, 16, 14);
+    private static CGRect Star => Region(320, 32, 9, 9);
+
+    private CALayer Add(CALayer parent, CGRect frame, CGImage? image = null, CGRect? source = null)
     {
         var layer = new CALayer {
-            Frame = bounds, Contents = image, ContentsRect = source,
+            Frame = frame, Contents = image, ContentsRect = source ?? new CGRect(0, 0, 1, 1),
             MagnificationFilter = CALayer.FilterNearest, MinificationFilter = CALayer.FilterNearest
         };
         layers.Add(layer);
@@ -40,169 +54,141 @@ internal sealed class LoadingScene : IDisposable
         return layer;
     }
 
-    private LoadingScene(CALayer parent, bool pond, CGImage image, CGImage sprites)
+    private LoadingScene(CALayer parent, string prefix, bool pond, bool tall, CGImage image, CGImage sprites)
     {
+        this.prefix = prefix;
         this.pond = pond;
-        backdrop = Add(parent, image, new CGRect(0, 0, 640, 360), new CGRect(0, 0, 1, 1));
-        backdrop.ZPosition = -1;
-        CALayer Sprite(CGRect source, double x, double y, double w, double h) =>
-            Add(backdrop, sprites, new CGRect(x, y, w, h), source);
+        portrait = tall;
+        route = new(pond);
+        stage = Add(parent, new CGRect(0, 0, 640, 360));
+        stage.ZPosition = -1;
+        backdrop = Add(stage, Aperture(tall), image);
+        CALayer Tile(CGRect source, double x, double y, double w, double h) =>
+            Add(stage, new CGRect(x, y, w, h), sprites, source);
 
-        // Extend only the central crop in portrait. These small gradient tiles
-        // occupy unused atlas space and have a one-pixel filtering gutter.
-        Sprite(Region(161, 97, 78, 30), 159, -208, 322, 208).MagnificationFilter = CALayer.FilterLinear;
-        Sprite(Region(241, 97, 78, 30), 159, 360, 322, 208).MagnificationFilter = CALayer.FilterLinear;
-        rail = Sprite(Region(0, 48, 216, 32), 212, 178, 216, 32);
-        Reveal(0);
+        pads = pond ? new CALayer[route.Count + 1] : [];
         if (pond)
         {
-            var blades = Sprite(Region(220, 48, 44, 44), 97, 80, 44, 44);
-            Loop(blades, "transform.rotation", 0, Math.Tau, 14, reverse: false);
-            var duck = Sprite(Region(268, 48, 32, 32), 426, 172, 32, 32);
-            Loop(duck, "transform.translation.y", -1, 1, 1.1);
-            var fish = Sprite(Region(0, 84, 80, 40), 413, 257, 80, 40);
-            fish.Opacity = .25f;
-            Loop(fish, "transform.translation.x", 4, -46, 9);
-            var koi = Sprite(Region(84, 84, 76, 40), 181, 270, 76, 40);
+            leftLeaves = Tile(Region(218, 48, 80, 92), 0, 0, 80, 92);
+            rightLeaves = Tile(Region(300, 48, 80, 92), 560, 0, 80, 92);
+            var blades = Tile(Region(0, 48, 44, 44), 97, 80, 44, 44);
+            Loop(blades, "transform.rotation", 14, 0, Math.Tau);
+            var birds = Tile(Region(138, 96, 64, 24), 120, 39, 64, 24);
+            Loop(birds, "transform.translation.x", 21, -22, 120, -22);
+            Loop(birds, "transform.translation.y", 4, 0, -3, 0, 2, 0);
+            var fish = Tile(Region(80, 48, 66, 40), 416, 257, 66, 40);
+            fish.Opacity = .30f;
+            Loop(fish, "transform.translation.x", 20, 0, -70, 0);
+            var koi = Tile(Region(148, 48, 62, 40), 190, 270, 62, 40);
             koi.Opacity = .65f;
-            Loop(koi, "transform.translation.x", -12, 48, 10);
+            Loop(koi, "transform.translation.x", 22, 0, 82, 0);
+            Loop(koi, "transform.translation.y", 5, 0, -4, 0, 4, 0);
+            var duck = Tile(Region(46, 48, 32, 32), 426, 172, 32, 32);
+            Loop(duck, "transform.translation.y", 2.5, 0, -1, 0, 1, 0);
+            Loop(duck, "transform.translation.x", 5, 0, 1.6, 0, -1.6, 0);
+            for (int i = 0; i < pads.Length; ++i)
+            {
+                var leaf = pads[i] = Tile(Pad(i, i == 0 ? 1 : 0), 216 + i * 16, 188, 16, 14);
+                Loop(leaf, "transform.translation.y", 3.33, Wave(i), Wave(i + 2), Wave(i + 4), Wave(i + 6), Wave(i));
+            }
+            splash = Tile(Region(100, 96, 32, 12), 0, 0, 32, 12);
+            splash.Opacity = 0;
+            reflection = Tile(Region(104, 114, 15, 10), 217, 200, 15, 10);
+            Loop(reflection, "opacity", 1.6, .12, .35, .12);
         }
         else
         {
-            var star = Sprite(Region(220, 48, 16, 16), 422, 159, 16, 16);
-            Loop(star, "transform.translation.y", -2, 1, 1.3);
-            var comet = Sprite(Region(240, 48, 32, 20), 467, 13, 32, 20);
+            rail = Tile(Region(0, 48, 200, 32), 220, 178, 200, 32);
+            rail.AnchorPoint = new CGPoint(0, .5);
+            rail.Position = new CGPoint(220, 194);
+            LightTrail(232);
+            var left = Tile(Region(0, 85, 50, 26), 182, 175, 50, 26);
+            var right = Tile(Region(52, 85, 50, 26), 409, 175, 50, 26);
+            Loop(left, "transform.translation.y", 3.33, 0, 1.4, 0, -1.4, 0);
+            Loop(right, "transform.translation.y", 3.33, 1.1, 0, -1.1, 0, 1.1);
+            var star = Tile(Region(202, 48, 16, 16), 422, 159, 16, 16);
+            Loop(star, "transform.translation.y", 3.33, 1.6, 0, -1.6, 0, 1.6);
+            var comet = Tile(Region(220, 48, 32, 20), 468, 8, 32, 20);
             comet.Opacity = 0;
-            Loop(comet, "transform.translation.x", 0, -112, 1.2, reverse: false, period: 6);
-            Loop(comet, "transform.translation.y", 0, 56, 1.2, reverse: false, period: 6);
-            ForFrames(comet, "opacity", 6, true, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+            Loop(comet, "transform.translation.x", 5.5, 0, -121);
+            Loop(comet, "transform.translation.y", 5.5, 0, 60);
+            Loop(comet, "opacity", 5.5, 0, 0, 0, 0, 0, 0, .85, 0, 0, 0, 0);
+            var shine = Tile(Region(0, 116, 112, 22), 264, 104, 112, 22);
+            shine.Opacity = 0;
+            Loop(shine, "opacity", 5, 0, 0, 0, 0, 0, .23, 0, 0, 0, 0, 0);
         }
+
         if (motion)
         {
             (int x, int y)[] points = pond
                 ? [(470,163), (518,228), (139,231), (242,278), (383,301), (86,208), (400,383), (238,456)]
-                : [(178,146), (206,70), (457,149), (419,48), (217,253), (452,225), (380,-23), (245,-100)];
+                : [(178,146), (206,70), (457,149), (419,48), (217,253), (452,225), (380,-23), (245,-100), (203,166), (209,170)];
             foreach (var (x,y) in points)
             {
-                var light = Sprite(Region(164, 87, 9, 9), x - 4, y - 4, 9, 9);
-                Loop(light, "opacity", .04, .96, .73 + (x % 7) * .16);
+                var light = Tile(Star, x - 4, y - 4, 9, 9);
+                Loop(light, "opacity", 1.6 + (x % 7) * .23, .04, .96, .04);
             }
         }
-        ripple = Sprite(pond ? Region(178, 87, 25, 9) : Region(164, 87, 9, 9), 0, 0, pond ? 25 : 9, 9);
-        ripple.Opacity = 0;
-        actor = Sprite(Pose(0), 0, 0, 20, 20);
-        actor.Position = At(0);
-        if (motion)
+
+        for (int i = 0; i < sparks.Length; ++i)
         {
-            using var idle = CAKeyFrameAnimation.FromKeyPath("contentsRect");
-            idle.Values = [NSValue.FromCGRect(Pose(0)), NSValue.FromCGRect(Pose(1)),
-                NSValue.FromCGRect(Pose(2)), NSValue.FromCGRect(Pose(0))];
-            idle.KeyTimes = [0, .72f, .75f, .87f];
-            idle.CalculationMode = CAAnimation.AnimationDiscrete;
-            idle.Duration = 3.2;
-            idle.RepeatCount = float.PositiveInfinity;
-            actor.AddAnimation(idle, "idle");
+            sparks[i] = Tile(pond ? Region(350, 32, 5, 5) : Star, 0, 0, 5, 5);
+            sparks[i].Opacity = 0;
         }
+        actor = Tile(Pose(0), 0, 0, 20, 20);
+        actor.Position = Position(route.At(0));
+        emotion = Tile(pond ? Region(330, 32, 9, 9) : Star, 0, 0, 9, 9);
+        emotion.Opacity = 0;
+        int yText = pond ? 235 : 228;
+        caption = Tile(Region(320, 0, 56, 16), 270, yText - 8, 56, 16);
+        number = Tile(Percent(0), 341, yText - 8, 28, 16);
+        for (int i = 0; i < dots.Length; ++i)
+        {
+            var dot = dots[i] = Tile(Region(376, 0, 2, 2), 328 + 5 * i, yText + 3, 2, 2);
+            Loop(dot, "transform.translation.y", 1, Wave(-i), Wave(2 - i), Wave(4 - i), Wave(6 - i), Wave(-i));
+        }
+        if (motion) Rest(CAAnimation.CurrentMediaTime());
     }
 
-    private void Loop(CALayer layer, string key, double from, double to, double duration, bool reverse = true, double period = 0)
-    {
-        if (!motion) return;
-        using var animation = CABasicAnimation.FromKeyPath(key);
-        animation.From = NSNumber.FromDouble(from);
-        animation.To = NSNumber.FromDouble(to);
-        animation.AutoReverses = reverse;
-        animation.Duration = duration;
-        if (period == 0)
-        {
-            animation.RepeatCount = float.PositiveInfinity;
-            layer.AddAnimation(animation, key);
-        }
-        else
-        {
-            using var cycle = new CAAnimationGroup { Animations = [animation], Duration = period, RepeatCount = float.PositiveInfinity };
-            layer.AddAnimation(cycle, key);
-        }
-    }
-
-    private static void ForFrames(CALayer layer, string key, double duration, bool repeat, params int[] values)
-    {
-        using var frames = CAKeyFrameAnimation.FromKeyPath(key);
-        frames.Values = values.Select(v => (NSObject)NSNumber.FromInt32(v)).ToArray();
-        frames.Duration = duration;
-        if (repeat) frames.RepeatCount = float.PositiveInfinity;
-        layer.AddAnimation(frames, key);
-    }
+    private static double Wave(int i) => Math.Sin(i * Math.PI / 4);
+    private static CGRect Aperture(bool tall) =>
+        tall ? new CGRect(80, -340, 480, 1040) : new CGRect(0, -60, 640, 480);
 
     internal void Layout(CGRect bounds)
     {
-        // Crop the banks on iPad, not the path. Keep both endpoints in portrait.
-        double scale = Math.Min(Math.Max(bounds.Width / 640d, bounds.Height / 360d), bounds.Width / 320d);
+        if (bounds.Width <= 0 || bounds.Height <= 0) return;
         CATransaction.Begin();
         CATransaction.DisableActions = true;
-        backdrop.Position = new CGPoint(bounds.GetMidX(), bounds.GetMidY());
-        backdrop.AffineTransform = CGAffineTransform.MakeScale((float)scale, (float)scale);
-        CATransaction.Commit();
-    }
-
-    private CGPoint At(int index) => pond ? new CGPoint(224 + 16 * index, 184)
-        : new CGPoint(232 + 11 * index, 180 + Math.Round(10 * Math.Sin(Math.PI * index / 16)));
-
-    private void Reveal(int index)
-    {
-        int width = (int)At(index).X - 212 + (pond ? 8 : 5);
-        rail.Frame = new CGRect(212, 178, width, 32);
-        rail.ContentsRect = Region(0, 48, width, 32);
-    }
-
-    internal void Advance(int next, bool animated = true)
-    {
-        if (step == next) return;
-        var target = At(next);
-        double now = CAAnimation.CurrentMediaTime();
-        var start = now < landing ? actor.PresentationLayer?.Position ?? At(step) : At(step);
-        step = next;
-        CATransaction.Begin();
-        CATransaction.DisableActions = true;
-        try
+        bool tall = IsTall(bounds);
+        if (tall != portrait)
         {
-            actor.Position = target;
-            Reveal(step);
-            if (!animated || !motion || UIAccessibility.IsReduceMotionEnabled)
+            using var background = Painting(prefix, tall);
+            using var image = background?.CGImage;
+            if (image != null)
             {
-                actor.RemoveAnimation("hop");
-                actor.RemoveAnimation("feet");
-                return;
+                backdrop.Contents = image;
+                backdrop.Frame = Aperture(tall);
+                portrait = tall;
             }
-            // Retarget an in-flight hop from its visible position. Bursts do not
-            // queue animations or keep the loading window open after first draw.
-            double duration = pond ? .36 : .30;
-            landing = now + duration;
-            using var jump = CAKeyFrameAnimation.FromKeyPath("position");
-            using var poses = CAKeyFrameAnimation.FromKeyPath("contentsRect");
-            NSObject[] path = new NSObject[9];
-            for (int i = 0; i < path.Length; i++)
-            {
-                double t = Math.Clamp((i - 1) / 6d, 0, 1);
-                double y = start.Y + t * (target.Y - start.Y) - (pond ? 4 : 3) * 4 * t * (1 - t);
-                path[i] = NSValue.FromCGPoint(new CGPoint(start.X + (target.X - start.X) * t, y));
-            }
-            jump.Values = path;
-            poses.Values = new[] { 3, 4, 4, 5, 5, 6, 6, 7, 0 }.Select(i => (NSObject)NSValue.FromCGRect(Pose(i))).ToArray();
-            poses.CalculationMode = CAAnimation.AnimationDiscrete;
-            jump.Duration = poses.Duration = duration;
-            actor.AddAnimation(jump, "hop");
-            actor.AddAnimation(poses, "feet");
-            ripple.Position = new CGPoint(target.X, target.Y + (pond ? 11 : 8));
-            ForFrames(ripple, "opacity", duration + .32, false, 0, 0, 0, 0, 1, 0, 0);
         }
-        finally { CATransaction.Commit(); }
+        // Fit the full stage across iPads. Only the painted margins are
+        // cropped on narrow phones. The subject and its route stay square.
+        double scale = Math.Max(bounds.Width / backdrop.Frame.Width, bounds.Height / backdrop.Frame.Height);
+        stage.Position = new CGPoint(bounds.GetMidX(), bounds.GetMidY());
+        stage.AffineTransform = CGAffineTransform.MakeScale((float)scale, (float)scale);
+        if (leftLeaves != null && rightLeaves != null)
+        {
+            double half = bounds.Width / (2 * scale);
+            double top = 180 - bounds.Height / (2 * scale);
+            leftLeaves.Position = new CGPoint(360 - half, top + 46);
+            rightLeaves.Position = new CGPoint(280 + half, top + 46);
+        }
+        CaptionBottom = bounds.GetMidY() + ((pond ? 235 : 228) + 9 - 180) * scale;
+        CATransaction.Commit();
     }
 
     public void Dispose()
     {
-        // The launcher window survives in the game. Drop the actual CGImage
-        // references here, even if UIKit retains the controller for a resume.
         CATransaction.Begin();
         CATransaction.DisableActions = true;
         foreach (var layer in layers)

@@ -25,7 +25,7 @@ internal sealed class StartupLoadingController : UIViewController
     {
         base.ViewDidLayoutSubviews();
         scene?.Layout(View!.Bounds);
-        controls?.Layout(View!);
+        controls?.Layout(View!, scene?.CaptionBottom);
     }
 
     // The same controller may back the native launcher before "play".
@@ -34,14 +34,17 @@ internal sealed class StartupLoadingController : UIViewController
     {
         if (trail != null) return;
         trail = new StartupTrail(pond);
-        scene = LoadingScene.Open(View!.Layer, pond);
-        scene?.Layout(View.Bounds);
+        var view = View!;
+        scene = LoadingScene.Open(view.Layer, pond);
+        scene?.Layout(view.Bounds);
+        controls?.Layout(view, scene?.CaptionBottom);
     }
 
     public override void DidReceiveMemoryWarning()
     {
         base.DidReceiveMemoryWarning();
         ReleaseArtwork();
+        controls?.Layout(View!, null);
     }
 
     private void ReleaseArtwork()
@@ -102,7 +105,7 @@ internal sealed class StartupLoadingController : UIViewController
         if (fraction.HasValue && detail == null) trail?.Files(fraction.Value);
         Move();
         var view = View!;
-        controls ??= new LoadingControls(view, pond);
+        controls ??= new LoadingControls(view, pond, scene?.CaptionBottom);
         controls.Show(view, text, fraction, detail);
     }
 
@@ -133,22 +136,27 @@ internal sealed class StartupLoadingController : UIViewController
 // Only the visible loading page needs the label hierarchy and clock animations.
 internal sealed class LoadingControls : IDisposable
 {
-    private readonly UILabel message = Label(18, UIFontWeight.Bold);
-    private readonly UILabel phase = Label(15, UIFontWeight.Medium);
+    private readonly UIView details = new();
+    private readonly UILabel message = Label(15, UIFontWeight.Semibold);
+    private readonly UILabel phase = Label(13, UIFontWeight.Medium);
     private readonly UILabel hint = Label(14, UIFontWeight.Regular);
     private readonly UIProgressView progress = new(UIProgressViewStyle.Default);
     private readonly UIView clock = new();
     private readonly List<(UIView strip, CAKeyFrameAnimation animation)> digits = [];
-    private bool copying;
+    private bool copying, illustrated;
+    private double started;
 
     private static UILabel Label(int size, UIFontWeight weight) => new() {
         TextAlignment = UITextAlignment.Center,
         Font = UIFont.SystemFontOfSize(size, weight) ?? UIFont.PreferredBody!, AdjustsFontSizeToFitWidth = true, MinimumScaleFactor = .7f
     };
 
-    internal LoadingControls(UIView view, bool pond)
+    internal LoadingControls(UIView view, bool pond, double? captionBottom)
     {
         using var ink = pond ? UIColor.FromRGB(16, 60, 80) : UIColor.FromRGB(237, 236, 255);
+        details.AccessibilityIdentifier = "StarDuoLoadingDetails";
+        details.BackgroundColor = pond ? UIColor.FromRGBA(232, 255, 247, 225) : UIColor.FromRGBA(20, 20, 54, 214);
+        details.Layer.CornerRadius = 10;
         message.AccessibilityIdentifier = "StarDuoLoadingMessage";
         message.TextColor = pond ? ink : UIColor.FromRGB(255, 241, 203);
         phase.TextColor = ink;
@@ -162,10 +170,11 @@ internal sealed class LoadingControls : IDisposable
         hint.Lines = 2;
         hint.Text = $"这一步已等待 {ModDiagnostics.StartupWaitSeconds} 秒，可以继续等候。\n若一直无进展，重开后在「日志与反馈」导出报告。";
         hint.Alpha = 0;
-        progress.ProgressTintColor = UIColor.FromRGB(142, 229, 167);
-        progress.TrackTintColor = UIColor.FromRGB(55, 95, 111);
+        progress.ProgressTintColor = pond ? UIColor.FromRGB(35, 127, 123) : UIColor.FromRGB(255, 217, 136);
+        progress.TrackTintColor = pond ? UIColor.FromRGB(168, 217, 212) : UIColor.FromRGB(80, 76, 120);
         progress.Hidden = true;
-        view.AddSubviews(message, phase, progress, clock, hint);
+        details.AddSubviews(message, phase, progress, clock);
+        view.AddSubviews(details, hint);
         clock.ClipsToBounds = true;
         clock.AccessibilityElementsHidden = true;
         using var separator = Label(15, UIFontWeight.Semibold);
@@ -177,7 +186,7 @@ internal sealed class LoadingControls : IDisposable
         AddDigit(ink, 12, 10, 60);
         AddDigit(ink, 32, 6, 10);
         AddDigit(ink, 44, 10, 1);
-        Layout(view);
+        Layout(view, captionBottom);
     }
 
     private void AddDigit(UIColor ink, int x, int count, int seconds)
@@ -200,18 +209,25 @@ internal sealed class LoadingControls : IDisposable
         digits.Add((strip, animation));
     }
 
-    internal void Layout(UIView view)
+    internal void Layout(UIView view, double? captionBottom)
     {
         var area = view.SafeAreaLayoutGuide.LayoutFrame;
-        double width = Math.Max(0, Math.Min(480, area.Width - 24d));
-        double center = area.GetMidX();
-        double x = center - width / 2;
-        double gap = Math.Clamp(Math.Min(area.Height * .09, area.Width * .11), 24, 86);
-        double y = Math.Min(area.GetMaxY() - 126d, view.Bounds.GetMidY() + gap);
-        message.Frame = new CGRect(x, y, width, 44);
+        double width = Math.Max(0, Math.Min(352, area.Width - 24d));
+        double x = area.GetMidX() - width / 2;
+        double bottom = area.GetMaxY() - 4d;
+        double y = captionBottom + 10 ?? area.GetMidY() - 34d;
+        double height = Math.Clamp(bottom - y, 52, 68);
+        y = Math.Min(y, bottom - height);
+        details.Frame = new CGRect(x, y, width, height);
+        message.Frame = new CGRect(10, 3, Math.Max(0, width - 20), height - 32);
         LayoutPhase();
-        progress.Frame = new CGRect(x + width * .15, y + 71, width * .7, 3);
-        hint.Frame = new CGRect(x, y + 80, width, 44);
+        progress.Frame = new CGRect(width * .15, height - 7, width * .7, 3);
+        // Short landscape phones have room for the warning above the logo.
+        double warningY = y + height + 50 <= bottom ? y + height + 6 : area.GetMinY() + 4d;
+        hint.Frame = new CGRect(x, warningY, width, 44);
+        if (illustrated == captionBottom.HasValue) return;
+        illustrated = captionBottom.HasValue;
+        ScheduleDetails();
     }
 
     private void LayoutPhase()
@@ -250,20 +266,39 @@ internal sealed class LoadingControls : IDisposable
 
     internal void RestartClock()
     {
-        double start = CAAnimation.CurrentMediaTime();
+        started = CAAnimation.CurrentMediaTime();
+        ScheduleDetails();
         foreach (var (strip, animation) in digits)
         {
-            animation.BeginTime = start;
+            animation.BeginTime = started;
             strip.Layer.AddAnimation(animation, "elapsed");
         }
         using var warn = CABasicAnimation.FromKeyPath("opacity");
-        warn.BeginTime = start + ModDiagnostics.StartupWaitSeconds;
+        warn.BeginTime = started + ModDiagnostics.StartupWaitSeconds;
         warn.Duration = .2;
         warn.From = NSNumber.FromInt32(0);
         warn.To = NSNumber.FromInt32(1);
         warn.FillMode = CAFillMode.Forwards;
         warn.RemovedOnCompletion = false;
         hint.Layer.AddAnimation(warn, "slow");
+    }
+
+    // Keep the model visible for accessibility. The presentation alone waits,
+    // even if the current mod blocks the main thread. A new step replaces it.
+    private void ScheduleDetails()
+    {
+        if (!illustrated || UIAccessibility.IsVoiceOverRunning)
+        {
+            details.Layer.RemoveAnimation("delay");
+            return;
+        }
+        using var fade = CABasicAnimation.FromKeyPath("opacity");
+        fade.BeginTime = (started == 0 ? CAAnimation.CurrentMediaTime() : started) + 1.8;
+        fade.Duration = .2;
+        fade.From = NSNumber.FromInt32(0);
+        fade.To = NSNumber.FromInt32(1);
+        fade.FillMode = CAFillMode.Backwards;
+        details.Layer.AddAnimation(fade, "delay");
     }
 
     public void Dispose()
@@ -275,11 +310,13 @@ internal sealed class LoadingControls : IDisposable
             strip.Dispose();
         }
         hint.Layer.RemoveAnimation("slow");
+        details.Layer.RemoveAnimation("delay");
         Remove(message);
         Remove(phase);
         Remove(hint);
         Remove(progress);
         Remove(clock);
+        Remove(details);
 
         static void Remove(UIView view)
         {
