@@ -6,6 +6,9 @@ using StardewValley;
 // across loads, or rescan it on warps, menu changes and the overnight save.
 internal sealed class MapCompatibility(Game game, Func<bool> ready) : GameComponent(game)
 {
+    // The phone HUD can inset this multiline notice without moving pickups or other mods' messages.
+    internal sealed class Warning(string text) : HUDMessage(text, 12000f, false) { }
+
     private bool checkedLoad;
     private string? notice;
 
@@ -37,7 +40,7 @@ internal sealed class MapCompatibility(Game game, Func<bool> ready) : GameCompon
             }
             if (notice != null && Game1.displayHUD && Game1.activeClickableMenu == null && !Game1.dialogueUp)
             {
-                Game1.addHUDMessage(new HUDMessage(notice, 12000f, false) { noIcon = true });
+                Game1.addHUDMessage(new Warning(notice) { noIcon = true });
                 notice = null;
             }
         }
@@ -90,7 +93,8 @@ internal sealed class MapCompatibility(Game game, Func<bool> ready) : GameCompon
             lines.Add($"{label}{more}{subject} ({example.X},{example.Y}) · {map} {example.Width}×{example.Height}");
         }
         Add(zh ? "农舍" : "Farmhouse", result.Farmhouses, result.House);
-        Add(zh ? "人物" : "Character", result.Characters, result.Person);
+        Add(zh ? "人物" : "Character", result.Characters, result.Person is { Subject: null } player
+            ? player with { Subject = zh ? "玩家" : "Player" } : result.Person);
         Add(zh ? "建筑" : "Building", result.Buildings, result.Structure);
         return string.Join("\n", lines);
 

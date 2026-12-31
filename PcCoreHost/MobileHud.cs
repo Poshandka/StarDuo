@@ -334,9 +334,10 @@ internal static class MobileHud
     private static Matrix? clockMatrix;
     private static bool clockTransformApplied;
 
-    private static void ScaleCorner(SpriteBatch batch, Vector2 anchor, Matrix? original, float lift=0)
+    private static void ScaleCorner(SpriteBatch batch, Vector2 anchor, Matrix? original, float lift=0, float inset=0)
     {
         Vector2 offset=anchor*(1-CornerScale);
+        offset.X+=inset;
         offset.Y-=lift;
         batch.HostedHudTransform=Matrix.CreateScale(CornerScale,CornerScale,1)
             *Matrix.CreateTranslation(offset.X,offset.Y,0)*(original??Matrix.Identity);
@@ -376,7 +377,11 @@ internal static class MobileHud
         // would cause the next pickup in the stack to paint over it.
         if(heightUsed==0)noticeLift=NoticeLift(__instance,anchor,safe.Top);
         __state=b.HostedHudTransform;
-        ScaleCorner(b,anchor,__state,noticeLift);
+        // A multiline map warning lifted above the stick can cross the camera cutout.
+        float inset=__instance is MapCompatibility.Warning && PhoneLandscape()!=0
+            ? Math.Max(0,SafeBounds(Game1.uiViewport.Width,Game1.uiViewport.Height).Left-safe.Left)
+            : 0;
+        ScaleCorner(b,anchor,__state,noticeLift,inset);
     }
     private static float NoticeLift(HUDMessage current,Vector2 anchor,int safeTop)
     {

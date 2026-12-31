@@ -107,7 +107,7 @@ internal static class Checks
         Expect((combined.Farmhouses, combined.Characters, combined.Buildings, combined.Skipped) == (1, 1, 5, 0),
             "Locations and player findings must accumulate within one load");
         string warning = MapCompatibility.Format(combined, true);
-        Expect(warning.Contains("农舍 (20,3)") && warning.Contains("人物 (1,12)") &&
+        Expect(warning.Contains("农舍 (20,3)") && warning.Contains("人物 玩家 (1,12)") &&
             warning.Contains("建筑 ×5") && warning.Contains("20×12") && !warning.Contains(player.Name),
             "Chinese summary needs all three categories, counts and a sample per category");
         Expect(MapCompatibility.Format(combined, false).Contains("Building ×5 Barn (20,0)"),
@@ -156,7 +156,9 @@ internal static class Checks
         Expect(Game1.hudMessages.Count == 0, "Interrupted another dialogue");
         Game1.dialogueUp = false;
         Tick();
-        var message = Game1.hudMessages.Single().message;
+        var notice = Game1.hudMessages.Single();
+        Expect(notice is MapCompatibility.Warning { noIcon: true, timeLeft: 12000f }, "Wrong map warning style");
+        var message = notice.message;
         Expect(message.Contains("20×12") && message.Contains("(20,3)") && message.Contains("(1,12)") &&
             message.Contains("Barn") && !message.Contains(player.Name), "Missing, duplicated or private HUD details");
         Game1.hudMessages.Clear();
