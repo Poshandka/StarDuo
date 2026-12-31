@@ -37,6 +37,47 @@ python3 tools/regress.py --with-local-inputs --out "$out/full"
 
 [图像专项](../tests/ImageOverlayChecks/README.md)用真实程序集和内存像素对照，GPU 仍需真机验证。[Mod 矩阵](../tests/ModCompatibilityMatrix/README.md)另跑。上表的 core 不会启动游戏、自动安装、修改设备或发布。
 
+## SD-175 内嵌示例分级处理
+
+以 `96e5350` 复测 [SD-174 的作者原包及示例](#sd-174-双端示例识别)。9 个发布原包全部通过。完整嵌套测试使用从对应版本源码复原的副本。15792 单独用 [SD-171 的本地测试副本](#sd-171-pc-mod-一键处理)。检查 Mod 清单和文件，不运行第三方代码。
+
+| 核对对象 | 预期与实测 |
+| --- | --- |
+| 逐个放回 23 个子包 | 17 个已核对的教程示例自动排除。Alternative Textures 的两种迷你方尖碑与 Snowcrows、Dynamic Reflections 的两个 Fashionable Mirrors 包和 Fashion Sense Buffs 的 PDW Outfit Buffs 共 6 个需确认。 |
+| 9 个主包放回完整示例目录 | 6 个主包直接可选，另 3 个需按主包核对列出的目录。8 项混合组依次从 5 项选到 8 项。Advanced Melee Framework 单独一组，两个原样示例均自动排除。 |
+| Bush Bloom Mod 1.3.1 | 保留主包和配置，排除 3 个原样示例。改动示例后拦截。 |
+| 修改翻译、加文件、改成一般内容包、加入配置或 DLL | 提示核对，不能直接确认跳过。主包以外的普通资源和配置保留。独立放置的示例可单独选择。 |
+| 其他 Mod 必需某一子包 | 提示拆分保留，不再误报需另行下载。若只需等待主包确认，确认后恢复依赖项。 |
+| BusLocations Continued 2.0 和 2.1.0、Archery 1.0.0 | 嵌套站点包和重复主程序仍被拦截。BusLocations 2.1.0 在副本中拆开后两项均可用。 |
+
+每端用 54 组输入分别测试文件夹、ZIP 和桌面、IPA 两种目标。比较 216 种组合及 44 次确认后的状态、提示类型、暂存文件及其摘要。Windows 11 x64 虚拟机使用助手随附的解释器和 WinForms 窗口，Apple Silicon Mac 使用离线入口、原生选择逻辑和 SwiftUI 视图。另用测试容器校验 Mod 写入。Mac 还做了 8 组混装测试，将修改翻译、添加文件、依赖自定义翻译或修改 15792 的副本分别与 Advanced Melee Framework 放在一起。仅后者可用并写入，输入文件保持原样。未做完整应用交付、设备安装或游戏内兼容验证。
+
+自动排除需逐项匹配主包 ID、版本、目录和子包全部文件的摘要。JSON 允许 UTF-8 BOM 和换行差异。确认只适用于这次选择的主包、路径和内容，暂存时重新检查。其他作者的示例可能需要确认或人工检查。未知包无法推断历史编辑，清单也无法反映所有运行时引用。不能用这组结果推算所有 Mod 的误判率。回退可在隔离分支撤销 `96e5350`，同时恢复 SD-174 记录的旧限制。
+
+## SD-174 双端示例识别
+
+针对 SD-171 的通用规则复测，扫描代码为 `e924072`。本次只测试扫描、选项与 Mod 暂存，不执行第三方 Mod。验证目录和第三方文件留在仓库外。
+
+1. 核对作者发布的 ZIP、版本标签和源文件。检查过 61 个不同的发布 ZIP 的清单路径，未找到其他在 `example` 或 `examples` 下直接附带子清单的发行包。请将原包与以下复原测试分开记录。
+2. 选取下表的 9 个主包。先测原包，再将同版本作者源码中的整个示例目录放回主包，最后每次仅放入一份完整子包。保留原目录、清单、内容和资源。安装包自带的扫描程序分别读取文件夹、ZIP，并按 IPA 和桌面目标暂存。核对输入和输出的文件摘要。
+3. Windows 11 x64 虚拟机和 Apple Silicon Mac 分别测了 49 组输入的 196 种组合，两端结果一致。9 个发布原包均可选。9 个复原完整示例目录的主包均需检查。23 个子包逐个放入时，12 个没有通用规则要求的 `content.json`，另有 9 个的名称或 ID 不符合，1 个使用其他框架，只有 `Example.LanguageSource` 被自动排除。不能据此推算发行包的误判率，示例目录也可能存放有实际用途的内容包。
+
+| 作者项目 | 测试版本 | 示例目录中的子清单数 |
+| --- | --- | --- |
+| [Fashion Sense](https://github.com/Floogen/FashionSense/tree/v7.6.0/FashionSense/Examples) | 7.6.0 | 2 |
+| [Alternative Textures](https://github.com/Floogen/AlternativeTextures/tree/v8.1.1/AlternativeTextures/Examples) | 8.1.1 | 7 |
+| [Custom Companions](https://github.com/Floogen/CustomCompanions/tree/v4.0.0-alpha.1/CustomCompanions/Examples) | 4.0.0-alpha.1 | 2 |
+| [Archery](https://github.com/Floogen/Archery/tree/v3.0.2/Archery/Examples) | 3.0.2 | 1 |
+| [Dynamic Reflections](https://github.com/Floogen/DynamicReflections/tree/v4.0.1/DynamicReflections/Examples) | 4.0.1 | 3 |
+| [Solid Foundations](https://github.com/Floogen/SolidFoundations/tree/v3.0.0/SolidFoundations/Examples) | 3.0.0 | 3 |
+| [Fashion Sense Buffs](https://github.com/hierocles/FashionSenseBuffs/tree/v0.2.0/examples) | 0.2.0 | 1 |
+| [Untranslated Stardew](https://github.com/bl205vn/UntranslatedStardew/tree/v1.3.2/examples) | 1.3.2 | 2 |
+| [Advanced Melee Framework](https://github.com/aedenthorn/StardewValleyMods/tree/c473de7d70499f8436d855b400dffa04f01ec716/AdvancedMeleeFramework/examples) | [0.8.2](https://www.curseforge.com/stardewvalley/mods/advanced-melee-framework/files/6415149) | 2 |
+
+**误排除复现**　单独放入 Untranslated Stardew 的 `examples/LanguageSourcePack`，仅修改 `content.json` 的翻译，不改示例 ID 和名称。助手仍显示「已排除示例」，暂存包只有 4 个主文件。再放入自定义 JSON 也会被排除。将目录改成单层 `example` 结果相同。模拟另一独立 Mod 必需此子包时，助手仍排除它并报告该依赖缺失。作为对照，放入配置、DLL、由主清单声明依赖或改成正常名称和 ID，都会保留嵌套提醒。独立放置子包可以同时选中两项。这组结果不涉及 15792 的专用文件核对。
+
+**真实发布包对照**　[BusLocations Continued 2.1.0](https://github.com/comradesean/BusLocations/releases/tag/v2.1.0) 和 2.0 将 `[BL] Desert` 放在主包下，清单称其为示例，并声明添加沙漠站点。助手拦截嵌套。在 2.1.0 的测试副本里将两个目录并列放置，两个包均通过。[Archery 1.0.0](https://github.com/Floogen/Archery/releases/tag/v1.0.0) 虽有 Examples 目录，但嵌套的是另一份主程序，助手也正确拦截。
+
 ## SD-171 PC Mod 一键处理
 
 功能提交 `e924072`。在隔离目录使用 [Bush Bloom Mod 作者源码](https://github.com/ncarigon/StardewValleyMods/tree/618be3d685c8793d3f0939fcdfa9f3687ebd6b31) 编译 1.3.1（Nexus 15792），保留原始目录结构和三个示例。测试用包根据源码还原，未核对 Nexus 原始压缩包。游戏、Mod、配置与验证记录均留在仓库外。
