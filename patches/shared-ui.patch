@@ -1886,12 +1886,15 @@ diff --git a/dm/ios/Sources/TouchControls.swift b/dm/ios/Sources/TouchControls.s
 -    }
 -}
  struct TouchControlsEditor:View {
-@@ -64,4 +47,2 @@
-     @State private var landscapeProfile=TouchControlProfile.load(false)
+@@ -62,6 +45,3 @@
+     @State private var portrait: Bool
+-    @State private var portraitProfile=TouchControlProfile.load(true)
+-    @State private var landscapeProfile=TouchControlProfile.load(false)
 -    @State private var handles:[TouchControlHandle]=[]
 -    @State private var dragOrigins:[String:TouchControlOffset]=[:]
++    @State private var draft = TouchDraft()
      private let onClose: (() -> Void)?
-@@ -71,47 +52,5 @@
+@@ -71,47 +51,5 @@
      }
 -    private var profile:Binding<TouchControlProfile> {portrait ? $portraitProfile:$landscapeProfile}
 -    private var walkRadius: Binding<Double> {
@@ -1938,12 +1941,17 @@ diff --git a/dm/ios/Sources/TouchControls.swift b/dm/ios/Sources/TouchControls.s
 -                    Button(companionText("Reset this layout")){profile.wrappedValue=TouchControlProfile();dragOrigins=[:]}
 -                }.padding()
 -            }
-+            TouchLayoutForm(portrait: $portrait, portraitProfile: $portraitProfile, landscapeProfile: $landscapeProfile)
++            TouchLayoutForm(portrait: $portrait, portraitProfile: $draft.portrait, landscapeProfile: $draft.landscape)
              .navigationTitle(companionText("Touch controls"))
-@@ -121,3 +60,2 @@
+@@ -119,6 +57,6 @@
+                 ToolbarItem(placement:.cancellationAction){Button(companionText("Cancel"), action: close)}
+-                ToolbarItem(placement:.confirmationAction){Button(companionText("Save")){portraitProfile.save(true);landscapeProfile.save(false);close()}.accessibilityIdentifier("controls.save")}
++                ToolbarItem(placement:.confirmationAction){Button(companionText("Save")){draft.save();close()}.accessibilityIdentifier("controls.save")}
              }
 -            .onChange(of:portrait){_ in handles=[];dragOrigins=[:]}
          }.presentationDetents([.large])
++        .modifier(LayoutDismissGuard(changed: draft.changed, onDiscard: close))
+     }
 @@ -126,11 +64,2 @@
          if let onClose { onClose() } else { dismiss() }
 -    }

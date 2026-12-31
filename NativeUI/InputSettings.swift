@@ -1,7 +1,7 @@
 import SwiftUI
 
 // The draft belongs to the sheet. Replacing the preview must never write either orientation.
-private struct TouchDraft {
+struct TouchDraft {
     let originalPortrait = TouchControlProfile.load(true)
     let originalLandscape = TouchControlProfile.load(false)
     var portrait: TouchControlProfile
@@ -28,49 +28,11 @@ struct PcInputSettings: View {
     @State private var draft = TouchDraft()
     @State private var path = [Int]()
     @State private var confirmExit = false
-    @State private var exitFrame = CGRect.zero
-    private let confirmationWidth: CGFloat = 210
 
     private func finish(save: Bool) {
         if save { draft.save() }
         confirmExit = false
         dismiss()
-    }
-
-    private var exitButton: some View {
-        Button(tab == .touch ? "取消" : "完成") {
-            if draft.changed { confirmExit = true }
-            else { dismiss() }
-        }
-        .accessibilityIdentifier(tab == .touch ? "controls.cancel" : "controller.mapping.done")
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { exitFrame = $0 }
-    }
-
-    private var exitConfirmation: some View {
-        VStack(spacing: 0) {
-            Text("保存触控布局的更改？")
-                .font(.subheadline.weight(.semibold))
-                .padding(.vertical, 14)
-            if tab == .controller {
-                Text("手柄映射已自动保存。")
-                    .font(.footnote).foregroundStyle(.secondary).padding(.bottom, 10)
-            }
-            Divider()
-            Button { finish(save: true) } label: {
-                Text("保存布局").fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 46).contentShape(Rectangle())
-            }
-            Divider()
-            Button(role: .destructive) { finish(save: false) } label: {
-                Text("放弃布局更改").foregroundStyle(.red).frame(maxWidth: .infinity, minHeight: 46).contentShape(Rectangle())
-            }
-            Divider()
-            Button { confirmExit = false } label: {
-                Text("继续编辑").frame(maxWidth: .infinity, minHeight: 46).contentShape(Rectangle())
-            }
-        }
-        .frame(width: confirmationWidth)
-        .multilineTextAlignment(.center)
-        .presentationCompactAdaptation(.popover)
     }
 
     var body: some View {
@@ -98,35 +60,94 @@ struct PcInputSettings: View {
                 }
                 if tab == .touch {
                     ToolbarItem(placement: .cancellationAction) {
-                        exitButton
+                        Button("取消") { finish(save: false) }
+                            .accessibilityIdentifier("controls.cancel")
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("保存") { finish(save: true) }.accessibilityIdentifier("controls.save")
                     }
                 } else {
                     ToolbarItem(placement: .confirmationAction) {
-                        exitButton
+                        Button("完成") {
+                            if draft.changed { confirmExit = true }
+                            else { dismiss() }
+                        }
+                        .accessibilityIdentifier("controller.mapping.done")
+                        .confirmationDialog("保存触控布局的更改？", isPresented: $confirmExit, titleVisibility: .visible) {
+                            Button("保存布局") { finish(save: true) }
+                            Button("放弃布局更改", role: .destructive) { finish(save: false) }
+                            Button("继续编辑", role: .cancel) { }
+                        } message: {
+                            Text("手柄映射已自动保存。")
+                        }
                     }
                 }
             }
         }
-        // A popover on a toolbar item can cover the button itself. Anchor it
-        // to the same rectangle in the sheet so the system can use its left edge.
-        .overlay {
-            GeometryReader { sheet in
-                let origin = sheet.frame(in: .global).origin
-                let fitsLeft = tab == .touch && exitFrame.minX >= confirmationWidth + 32
-                Color.clear
-                    .frame(width: exitFrame.width, height: exitFrame.height)
-                    .popover(isPresented: $confirmExit, arrowEdge: fitsLeft ? .trailing : .top) {
-                        exitConfirmation
-                    }
-                    .position(x: exitFrame.midX - origin.x, y: exitFrame.midY - origin.y)
-            }
-            .allowsHitTesting(false)
-        }
         .modifier(ControllerMappingSession(active: tab == .controller))
         .presentationDetents([.large])
-        .interactiveDismissDisabled(draft.changed)
+        .modifier(LayoutDismissGuard(changed: draft.changed) { finish(save: false) })
+    }
+}
+
+// The launcher sheet and the in-game editor have different ways of closing.
+struct LayoutDismissGuard: ViewModifier {
+    let changed: Bool
+    let onDiscard: () -> Void
+    @State private var confirmDiscard = false
+
+    func body(content: Content) -> some View {
+        content
+            .interactiveDismissDisabled(changed)
+            .background {
+                if changed && !confirmDiscard {
+                    OutsideLayoutTap { confirmDiscard = true }
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                }
+            }
+            .alert("放弃布局更改？", isPresented: $confirmDiscard) {
+                Button("继续编辑", role: .cancel) { }
+                Button("放弃布局更改", role: .destructive, action: onDiscard)
+            } message: {
+                Text("未保存的触控布局将恢复到本次打开前的状态。")
+            }
+    }
+}
+
+// Some iPad sheets reject a backdrop tap without sending a dismissal attempt.
+// Observe taps in this sheet's own window only while a draft needs protection.
+private struct OutsideLayoutTap: UIViewRepresentable {
+    let action: () -> Void
+
+    func makeUIView(context: Context) -> Observer { Observer() }
+
+    func updateUIView(_ view: Observer, context: Context) {
+        view.action = action
+    }
+
+    final class Observer: UIView, UIGestureRecognizerDelegate {
+        var action: (() -> Void)?
+        private lazy var tap: UITapGestureRecognizer = {
+            let tap = UITapGestureRecognizer(target: self, action: #selector(didTap))
+            tap.cancelsTouchesInView = false
+            tap.delegate = self
+            return tap
+        }()
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            tap.view?.removeGestureRecognizer(tap)
+            window?.addGestureRecognizer(tap)
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            !bounds.isEmpty && !bounds.contains(touch.location(in: self))
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+
+        @objc private func didTap() { action?() }
     }
 }

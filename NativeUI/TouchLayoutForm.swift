@@ -23,21 +23,22 @@ struct TouchLayoutForm: View {
                              max(128, space.size.height - (wide ? 99 : 228)))
             let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 16))
                               : AnyLayout(VStackLayout(spacing: 0))
-            layout {
-                VStack(spacing: 10) {
-                    if DMCompanion.shared().supported {
-                        Picker(settingsText("Layout"), selection: $portrait) {
-                            Text(settingsText("Landscape")).tag(false)
-                            Text(settingsText("Portrait controls")).tag(true)
+            // A single pan surface spans the preview, its margins and the settings.
+            ScrollView {
+                layout {
+                    VStack(spacing: 10) {
+                        if DMCompanion.shared().supported {
+                            Picker(settingsText("Layout"), selection: $portrait) {
+                                Text(settingsText("Landscape")).tag(false)
+                                Text(settingsText("Portrait controls")).tag(true)
+                            }
+                            .pickerStyle(.segmented)
+                            .accessibilityIdentifier("controls.orientation")
                         }
-                        .pickerStyle(.segmented)
-                        .accessibilityIdentifier("controls.orientation")
+                        TouchCanvas(portrait: portrait, profile: profile, height: height)
+                            .id(portrait)
                     }
-                    TouchCanvas(portrait: portrait, profile: profile, height: height)
-                        .id(portrait)
-                }
-                .frame(width: canvasWidth)
-                ScrollView {
+                    .frame(width: canvasWidth)
                     VStack(spacing: 16) {
                         metrics("按键外观", icon: "circle.grid.2x2") {
                             slider("Button size", profile.scale, 0.65...1.35)
@@ -55,10 +56,14 @@ struct TouchLayoutForm: View {
                             .frame(minHeight: 44)
                     }
                     .padding(.bottom, 16)
+                    .frame(maxWidth: .infinity)
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .frame(minHeight: space.size.height, alignment: .top)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
+            .accessibilityIdentifier("controls.scroll")
         }
     }
 
@@ -153,7 +158,7 @@ private struct TouchCanvas: View {
             .opacity(active ? 1 : 0)
             .frame(minWidth: 40, minHeight: 40)
             .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named(canvas))
+            .highPriorityGesture(DragGesture(minimumDistance: 0, coordinateSpace: .named(canvas))
                 .onChanged { gesture in
                     if origin == nil {
                         selected = group.id
