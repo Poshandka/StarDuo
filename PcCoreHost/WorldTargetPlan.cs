@@ -3,6 +3,12 @@ using Microsoft.Xna.Framework.Graphics;
 
 internal static class WorldTargetPlan
 {
+    // A pinch can reverse before the 3 s spare expires. During automatic
+    // tier changes the logical view is unchanged and the 4 s hold precludes
+    // reuse of that old resolution. Do not keep it through the next warp.
+    internal static bool KeepZoomSpare(int oldWidth, int oldHeight, int width, int height, bool pinching) =>
+        pinching && (oldWidth != width || oldHeight != height);
+
     // Game1.SetWindowSize calculates logical dimensions with a float reciprocal.
     // Only bypass the intermediate 1:1 target on a pure zoom of a known view.
     internal static bool CanFitZoom(Point previousView, Point view, Point oldLogical, Point oldPixels,

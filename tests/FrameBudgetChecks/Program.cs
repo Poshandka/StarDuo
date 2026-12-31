@@ -16,6 +16,10 @@ internal static class Program
     }
     static void CheckZoomAllocation()
     {
+        Check(!WorldTargetPlan.KeepZoomSpare(2868,1320,2868,1320,false), "no extra target on indoor budget changes");
+        Check(!WorldTargetPlan.KeepZoomSpare(2868,1320,2868,1320,true), "same logical size during zoom");
+        Check(!WorldTargetPlan.KeepZoomSpare(2868,1320,1320,2868,false), "no spare across rotation");
+        Check(WorldTargetPlan.KeepZoomSpare(2868,1320,2295,1056,true), "preserve reverse pinch reuse");
         Point view=new(2420,1668), small=new(1467,1011), hd=new(1567,1080);
         HostedWorldBudget.Configure("1080");
         foreach (var canvas in new[] { view, new Point(3227,2224), new Point(2224,3227), new Point(2862,1320) })

@@ -227,7 +227,8 @@ internal static class MobileCamera
         }
 
         long bytes=(long)current.ActualWidth*current.ActualHeight*4;
-        if(!HostedWorldBudget.MemoryHold && ScreenField is not null && !current.IsContentLost && bytes+(long)size.X*size.Y*4<=WorldTextureBytes)
+        if(!HostedWorldBudget.MemoryHold && ScreenField is not null && !current.IsContentLost &&
+            WorldTargetPlan.KeepZoomSpare(current.Width,current.Height,width,height,Presenting) && bytes+(long)size.X*size.Y*4<=WorldTextureBytes)
         {
             // The stock property setter disposes the previous target. Transfer
             // ownership first so the next pinch can reuse this world buffer.

@@ -3,8 +3,8 @@ internal sealed class MapMemoryPressure
 {
     private const long MiB = 1L << 20;
     private long nextRequest, nextTrim, nextSample;
-    private long heapFloor;
-    private int generation;
+    private long heapFloor, lastWarp;
+    private int generation, consecutiveWarps;
     private bool transitioning;
 
     internal bool Entering(bool loading)
@@ -61,8 +61,16 @@ internal sealed class MapMemoryPressure
             {
                 heapFloor = heapBytes;
                 generation = collections;
+                consecutiveWarps = 0;
             }
-            growing = heapBytes >= 768 * MiB && heapBytes - heapFloor >= 96 * MiB &&
+            // Repeated entry and exit can add a series of smaller batches
+            // before the next major cycle. Keep the normal limit for isolated
+            // warps and the shared cooldown for every collection request.
+            if (now - lastWarp > 15_000) consecutiveWarps = 0;
+            lastWarp = now;
+            if (consecutiveWarps < 3) consecutiveWarps++;
+            long threshold = consecutiveWarps >= 3 ? 64 * MiB : 96 * MiB;
+            growing = heapBytes >= 768 * MiB && heapBytes - heapFloor >= threshold &&
                 !(availableBytes > 1024 * MiB);
         }
         if (now < nextRequest || heapBytes < 256 * MiB ||

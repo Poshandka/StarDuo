@@ -34,6 +34,18 @@ internal static class ColdLevelChecks
         check(!growth.ShouldCollect(31_000, 635*m, null, false, true, 4)
             && !growth.ShouldCollect(32_000, 767*m, null, false, true, 4)
             && growth.ShouldCollect(32_001, 768*m, 810*m, false, true, 4), "large heap guard and moderate headroom");
+        var doors = new MapMemoryPressure();
+        bool Door(long now, long size, int gen = 1, long? available = null)
+            => doors.ShouldCollect(now, size*m, available, false, true, gen);
+        check(!Door(0, 780) && !Door(4000, 844) && !Door(20000, 845) && !Door(21000, 846),
+            "a pause resets the consecutive warp count");
+        check(!Door(22000, 850, 2) && !Door(23000, 860, 2) && !Door(24000, 913, 2),
+            "major GC resets burst growth, below 64 MiB");
+        check(!Door(25000, 914, 2, 1300*m) && Door(26000, 914, 2, 768*m),
+            "earlier request on rapid travel only with limited headroom");
+        check(!Door(27000, 780, 3) && !Door(29000, 836, 3) && !Door(31000, 900, 3) &&
+            !doors.ShouldCollect(55999, 900*m, 32*m, true) && Door(56000, 900, 3),
+            "repeated doors and warnings respect shared cooldown");
         var night = new MapMemoryPressure();
         bool Saved(long size, int gen = 1, long? left = null)
             => night.ShouldCollect(1, size * m, left, false, collections: gen, saved: true);
