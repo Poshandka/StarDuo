@@ -45,6 +45,8 @@ Install **Stardew Valley 1.6.15.24356 from Steam**. Download one package for you
 
 **Include PC mods**　Choose the game folder and click **PC Mod** to search, select individual mods or select all available mods. Only extracted folders in `Mods` are scanned. Selection is opt-in. The check covers manifests, versions and dependencies. Confirm runtime compatibility in the game. New mods retain their PC configuration. A matching mod already on the device keeps its version, settings and enabled state. Keep builds with personal settings private.
 
+**Local development build (SD-200, unreleased)**　Click anywhere on the **存档** (Saves), **Mod** or **前置框架** (Frameworks) row to change what the builder includes. A yellow skip notice lets you continue with the available items. Click it to see what will be left out. If a required component is missing, click the red notice for details before building.
+
 **Steam asset problems on Windows**　If **游戏素材检查** appears during a build, copy the list or open the game folder. Follow the suggested fixes, click **重新检查** and build again. The scan leaves game files untouched.
 
 **iPhone and iPad**　`Stardew-2.4.0.ipa` includes the game assets. Sign it yourself before installing on iOS or iPadOS 18.0 or later. The app appears as **Stardew**. For an in-place upgrade, back up your saves and mods, then install over the existing app with the same signing identity and app identifier. Check enabled mods and dependencies in [Mod management](#mod-update).

@@ -50,6 +50,7 @@ struct Game {
 final class Builder: ObservableObject {
     @Published var game: URL?
     @Published var valid = false
+    @Published private var verifyingGame = false
     @Published var gameNote = "支持游戏文件夹、.app 或 Contents"
     @Published var destination = URL(fileURLWithPath: prefs.string(forKey: "Destination")
         ?? files.urls(for: .downloadsDirectory, in: .userDomainMask)[0].path)
@@ -105,6 +106,55 @@ final class Builder: ObservableObject {
         let mode = automaticFrameworks ? "自动匹配" : "手动选择"
         return mode + (names.isEmpty ? (automaticFrameworks ? "" : " · 不带入") : " · " + names.joined(separator: "、"))
     }
+    var frameworkCount: String {
+        let mode = automaticFrameworks ? "自动匹配" : "手动选择"
+        return selected.isEmpty ? (automaticFrameworks ? mode : "手动选择 · 不带入") :
+            mode + " " + String(selected.count) + " 个"
+    }
+
+    var blockedMods: Int { pcRows.filter { $0.blocked && $0.skipped != true }.count }
+    var blockedSaves: Int { saveRows.filter { $0.blocked && $0.skipped != true }.count }
+    var canBuild: Bool {
+        valid && !checking && !running && game != nil && pcProblem.isEmpty &&
+            environment?.manual == nil && environment?.ready == true
+    }
+
+    enum Destination { case game, environment, mods, saves, rescan }
+    struct Notice {
+        let text: String
+        let icon: String
+        let action: Destination?
+        init(_ text: String, _ icon: String = "", _ action: Destination? = nil) {
+            self.text = text
+            self.icon = icon
+            self.action = action
+        }
+    }
+
+    var notice: Notice {
+        if checking || preparing { return Notice(environmentText) }
+        if running { return Notice(cancelling ? "正在停止…" : "正在打包…") }
+        if let report = environment, !report.ready || report.manual != nil {
+            let text = report.manual != nil ? report.summary :
+                report.missing.contains { $0.id == "error" } ? "环境检测失败，请查看详情" : "缺少必要组件，请先补齐"
+            return Notice(text, "stop", .environment)
+        }
+        if !valid || game == nil {
+            if verifyingGame { return Notice(gameNote) }
+            return Notice(game == nil ? "请选择游戏目录" : "请更改游戏目录", "attention", .game)
+        }
+        if !pcProblem.isEmpty { return Notice("扫描失败，点击重新扫描", "stop", .rescan) }
+        guard canBuild else { return Notice(environmentText, "attention", .environment) }
+        let mods = blockedMods, saves = blockedSaves
+        if mods > 0 || saves > 0 {
+            var items: [String] = []
+            if mods > 0 { items.append(String(mods) + " 个 Mod") }
+            if saves > 0 { items.append(String(saves) + " 个存档") }
+            return Notice("可以打包，将跳过 " + items.joined(separator: "、"), "attention", mods > 0 ? .mods : .saves)
+        }
+        return Notice("可以打包", "check")
+    }
+
     var environmentText: String {
         if preparing { return cancelling ? "正在停止…" : "正在补齐依赖…" }
         if checking { return toolRoot == nil ? "正在准备打包工具…" : "正在检测环境…" }
@@ -313,7 +363,7 @@ final class Builder: ObservableObject {
             let report = try await inspect(prepare: true)
             environment = report
             failed = !report.ready
-            message = report.ready ? "依赖已补齐，可以打包" :
+            message = report.ready ? "依赖已补齐" :
                 (report.manual == nil ? "部分依赖未就绪，请查看环境详情" : "请在环境详情中完成剩余设置")
             prefs.set(cache.path, forKey: "Cache")
         } catch {
@@ -360,13 +410,16 @@ final class Builder: ObservableObject {
         let request = generation
         clear()
         valid = false
+        verifyingGame = !automatic
         if !automatic {
             game = url
             gameNote = "正在核对游戏文件…"
         }
         Task {
             let check = await Task.detached { Game.find(url) }.value
-            guard generation == request, !running || preparing, check != nil || !automatic else { return }
+            guard generation == request else { return }
+            verifyingGame = false
+            guard !running || preparing, check != nil || !automatic else { return }
             game = url
             gameDirectory = check?.directory
             refresh()
@@ -492,6 +545,8 @@ enum Farm {
     static let caption = Color(red: 0.45, green: 0.25, blue: 0.14)
     static let success = Color(red: 0.16, green: 0.36, blue: 0.10)
     static let error = Color(red: 0.64, green: 0.13, blue: 0.08)
+    static let warning = Color(red: 0.55, green: 0.23, blue: 0.02)
+    static let alertFill = Color(red: 1, green: 0.81, blue: 0.48)
     static let field = Color(red: 1, green: 0.95, blue: 0.78)
     static let line = Color(red: 0.74, green: 0.42, blue: 0.20)
     static let sky = Color(red: 67/255, green: 157/255, blue: 238/255)
@@ -636,6 +691,20 @@ private struct FrameworkPicker: View {
     }
 }
 
+private struct ContentRowStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(configuration.isPressed ? Farm.line.opacity(0.30) :
+                            hovering && enabled ? Farm.field : Color.clear)
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+            .opacity(enabled ? 1 : 0.65)
+    }
+}
+
 private struct Panel: View {
     @ObservedObject var model: Builder
     private enum Sheet: Int, Identifiable {
@@ -649,6 +718,7 @@ private struct Panel: View {
     @State private var hoveredSite: String?
     @State private var pickingMods = false
     @State private var showModReport = false
+    @State private var showBlockedMods = false
     @State private var pickingSaves = false
     @State private var updateHovered = false
 
@@ -739,25 +809,39 @@ private struct Panel: View {
         }.accessibilityElement(children: .contain).accessibilityLabel("生成类型")
     }
 
-    private func contentRow(_ title: String, _ value: String, warning: String = "",
-                            button: String = "管理", action: @escaping () -> Void) -> some View {
-        HStack(spacing: 12) {
-            Text(title).font(.system(size: 15, weight: .semibold)).frame(width: 116, alignment: .leading)
-            Text(value).font(.system(size: 14)).foregroundStyle(Farm.caption)
-                .lineLimit(1).minimumScaleFactor(0.88).help(value)
-            Spacer(minLength: 0)
-            if !warning.isEmpty {
-                Text(warning).font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color(red: 0.56, green: 0.25, blue: 0.04))
-            }
-            Button(button, action: action).buttonStyle(PixelButton(texture: "wood", width: 96, height: 34))
-                .accessibilityLabel(button + title)
-                .disabled(model.checking || (!model.valid && button == "管理"))
-        }.frame(height: 40)
+    private func contentRow(_ title: String, icon: String, value: String, warning: String = "",
+                            help: String, enabled: Bool = true, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 0) {
+                Farm.sprite(icon, 25, 25).drawingGroup().frame(width: 34, alignment: .leading)
+                Text(title).font(.system(size: 15, weight: .semibold)).frame(width: 94, alignment: .leading)
+                Text(value).font(.system(size: 15)).foregroundStyle(Farm.caption)
+                    .lineLimit(1).minimumScaleFactor(0.88)
+                Spacer(minLength: 4)
+                if !warning.isEmpty {
+                    Text(warning).font(.system(size: 13, weight: .semibold)).foregroundStyle(Farm.warning)
+                        .padding(.horizontal, 8).frame(height: 24).background(Farm.alertFill)
+                        .padding(.trailing, 14)
+                }
+                Farm.sprite("next", 16, 16).drawingGroup().padding(.trailing, 6)
+            }.frame(height: 44).contentShape(Rectangle())
+        }.buttonStyle(ContentRowStyle()).help(help)
+            .accessibilityLabel(title + "，" + value + (warning.isEmpty ? "" : "，" + warning))
+            .disabled(model.checking || !enabled)
+    }
+
+    private func openMods(problems: Bool) {
+        showModReport = problems && model.pcIssues.contains { !["bundle", "skip"].contains($0.kind) }
+        showBlockedMods = problems && !showModReport
+        pickingMods = true
+    }
+
+    private var rowLine: some View {
+        Farm.line.opacity(0.42).frame(height: 1).padding(.leading, 34)
     }
 
     private var contents: some View {
-        let pending = model.pcRows.filter { $0.blocked && $0.skipped != true }.count
+        let pending = model.blockedMods
         let placeholder = model.checking ? "正在检查…" : !model.valid ? "等待选择游戏目录" :
             !model.pcProblem.isEmpty ? "扫描失败，请重新扫描" : ""
         return VStack(spacing: 0) {
@@ -766,16 +850,21 @@ private struct Panel: View {
                 Spacer()
                 Text("可能含个人数据，仅供自用").foregroundStyle(Farm.caption).font(.system(size: 13))
             }.frame(height: 34)
-            contentRow("存档", placeholder.isEmpty ? "已选 \(model.saveSelected.keys.count) 个" : placeholder,
-                       warning: placeholder.isEmpty && model.saveRows.contains(where: \.blocked) ? "有存档需检查" : "") {
+            contentRow("存档", icon: "save-slot",
+                       value: placeholder.isEmpty ? "已选 \(model.saveSelected.keys.count) 个" : placeholder,
+                       warning: placeholder.isEmpty && model.blockedSaves > 0 ? "有存档需检查" : "",
+                       help: "管理存档，或更改 Saves 目录", enabled: model.valid) {
                 pickingSaves = true
+            }.overlay(alignment: .bottom) { rowLine.allowsHitTesting(false) }
+            contentRow("Mod", icon: "puzzle",
+                       value: placeholder.isEmpty ? "已选 \(model.pcSelected.keys.count) 个" : placeholder,
+                       warning: pending > 0 && placeholder.isEmpty ? "\(pending) 个需处理" : "",
+                       help: "管理 Mod，查看需处理项目", enabled: model.valid) {
+                openMods(problems: false)
+            }.overlay(alignment: .bottom) { rowLine.allowsHitTesting(false) }
+            contentRow("前置框架", icon: "layers", value: model.frameworkCount, help: model.frameworkSummary) {
+                pickingFrameworks = true
             }
-            contentRow("Mod", placeholder.isEmpty ? "已选 \(model.pcSelected.keys.count) 个" : placeholder,
-                       warning: pending > 0 && placeholder.isEmpty ? "\(pending) 个需处理" : "") {
-                showModReport = false
-                pickingMods = true
-            }
-            contentRow("前置框架", model.frameworkSummary, button: "调整") { pickingFrameworks = true }
         }
     }
 
@@ -787,14 +876,33 @@ private struct Panel: View {
         }
     }
 
+    private func follow(_ action: Builder.Destination) {
+        switch action {
+        case .game: model.choose("Game")
+        case .environment: sheet = .environment
+        case .mods: openMods(problems: true)
+        case .saves: pickingSaves = true
+        case .rescan: model.refresh()
+        }
+    }
+
     private var health: some View {
         let manualOnly = model.environment?.manual != nil &&
             model.environment?.missing.allSatisfy { $0.state == "manual" } == true
+        let info = model.notice
+        let label = HStack(spacing: 8) {
+            if info.icon.isEmpty { WorkingIndicator() }
+            else { Farm.sprite(info.icon, 20, 20).drawingGroup() }
+            Text(info.text).font(.system(size: 14, weight: .semibold))
+                .lineLimit(1).minimumScaleFactor(0.86)
+                .foregroundStyle(info.icon == "check" ? Farm.success : info.icon == "stop" ? Farm.error :
+                                    info.icon == "attention" ? Farm.warning : Farm.ink)
+        }.frame(height: 38).contentShape(Rectangle())
         return HStack(spacing: 8) {
-            if model.checking || model.preparing { WorkingIndicator() }
-            else if model.environment?.ready == true { Farm.sprite("check", 20, 20) }
-            Text(model.environmentText).font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(model.environment?.ready == true ? Farm.success : Farm.ink)
+            if let action = info.action {
+                Button { follow(action) } label: { label }
+                    .buttonStyle(ContentRowStyle()).help("点击查看或处理")
+            } else { label }
             Spacer(minLength: 4)
             if !manualOnly {
                 Button("环境详情") { sheet = .environment }.buttonStyle(ActionLink())
@@ -897,7 +1005,7 @@ private struct Panel: View {
                 } label: {
                     Text(model.result == nil ? "生成" + model.product.title : "打开所在文件夹")
                 }.buttonStyle(PixelButton(texture: "go", width: 200, height: 52))
-                    .keyboardShortcut(.defaultAction).disabled(!model.valid || model.checking || !model.pcProblem.isEmpty || model.environment?.manual != nil || model.environment?.ready != true)
+                    .keyboardShortcut(.defaultAction).disabled(!model.canBuild)
             }
         }
     }
@@ -905,11 +1013,11 @@ private struct Panel: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             VStack(spacing: 0) {
-                Farm.sprite("farm", 720, 600).frame(height: 150, alignment: .top).clipped()
-                Farm.sprite("farm", 720, 676).frame(height: 518, alignment: .bottom).clipped()
+                Farm.sprite("farm", 720, 510).offset(y: -8).frame(height: 110, alignment: .top).clipped()
+                Farm.sprite("farm", 720, 676).frame(height: 530, alignment: .bottom).clipped()
             }
-            title.position(x: 360, y: 103)
-            Farm.sprite("panel", 664, 492).position(x: 360, y: 396)
+            title.position(x: 360, y: 80)
+            Farm.sprite("panel", 664, 504).position(x: 360, y: 362)
             VStack(spacing: 0) {
                 Group {
                     choices
@@ -928,14 +1036,14 @@ private struct Panel: View {
                     health
                 }.disabled(model.running)
                 footer
-            }.frame(width: 608).padding(.top, 174).padding(.leading, 56)
+            }.frame(width: 608).padding(.top, 134).padding(.leading, 56)
             if dragging {
                 Text("松开以选择游戏文件夹").font(.system(size: 19, weight: .bold))
                     .frame(width: 608, height: 184).background(Farm.field)
                     .overlay(Rectangle().strokeBorder(Farm.success, style: StrokeStyle(lineWidth: 3, dash: [8, 5])))
                     .position(x: 360, y: 360).allowsHitTesting(false)
             }
-        }.frame(width: 720, height: 668)
+        }.frame(width: 720, height: 640)
         .disabled(!model.updateStatus.isEmpty)
         .foregroundStyle(Farm.ink).tint(Farm.success).preferredColorScheme(.light)
         .dropDestination(for: URL.self) { urls, _ in
@@ -957,10 +1065,11 @@ private struct Panel: View {
                             if repairing {
                                 model.refresh(afterRepair: {
                                     showModReport = !model.pcIssues.isEmpty
+                                    showBlockedMods = false
                                     pickingMods = true
                                 })
                             } else { model.refresh() }
-                        }, issues: model.pcIssues, assisting: showModReport)
+                        }, issues: model.pcIssues, assisting: showModReport, filter: showBlockedMods ? 2 : 0)
         }
         .sheet(isPresented: $pickingSaves) {
             PCModPicker(rows: model.saveRows, problem: model.pcProblem, draft: model.saveSelected,
@@ -1025,7 +1134,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         edit.addItem(withTitle: "全选", action: #selector(NSResponder.selectAll(_:)), keyEquivalent: "a")
         NSApp.mainMenu = menu
         let view = NSHostingView(rootView: Panel(model: model))
-        window = NSWindow(contentRect: CGRect(origin: .zero, size: NSSize(width: 720, height: 668)),
+        window = NSWindow(contentRect: CGRect(origin: .zero, size: NSSize(width: 720, height: 640)),
                           styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         window.title = "StarDuo 打包助手"
         window.titleVisibility = .hidden

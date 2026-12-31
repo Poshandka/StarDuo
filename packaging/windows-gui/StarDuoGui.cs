@@ -86,7 +86,8 @@ internal static class PackageJob
             if (!process.WaitForExit(prepare ? 240000 : 30000))
             {
                 try { process.Kill(); } catch (InvalidOperationException) { }
-                throw new IOException(prepare ? "补齐前置超时，请检查网络和工具包的写入权限。" : "环境检测超时，请重新检测。");
+                if (!prepare) throw new TimeoutException("环境检测超时，请重新检测。");
+                throw new IOException("补齐前置超时，请检查网络和工具包的写入权限。");
             }
             string error = stderr.GetAwaiter().GetResult().Trim();
             string output = stdout.GetAwaiter().GetResult();
@@ -270,9 +271,8 @@ internal sealed partial class Packager : Form
     private readonly Label gameSummary = new Label();
     private readonly Label status = new Label(), note = new Label(), credit = new Label();
     private readonly PixelButton githubLink = new PixelButton(), redbookLink = new PixelButton();
-    private readonly PixelButton adjust = new PixelButton();
-    private readonly Label saveCount = new Label(), modCount = new Label(), frameworkSummary = new Label();
-    private readonly Label modWarning = new Label(), saveWarning = new Label();
+    private readonly EntryButton adjust = new EntryButton();
+    private readonly PixelButton chooseGame = new PixelButton(), chooseTarget = new PixelButton();
     private readonly PixelButton release = new PixelButton();
     private bool updating;
     private readonly LinkLabel reveal = new LinkLabel();
@@ -282,9 +282,9 @@ internal sealed partial class Packager : Form
         new System.Collections.Generic.Dictionary<string, Image>();
     private readonly PixelButton prepare = new PixelButton();
     private readonly LinkLabel inspect = new LinkLabel();
-    private readonly Label environment = new Label();
-    private string environmentDetail;
-    private bool environmentReady;
+    private readonly EntryButton environment = new EntryButton();
+    private string environmentDetail, environmentSummary;
+    private Action noticeAction;
     private readonly ToolTip tips = new ToolTip();
     private bool automaticFrameworks = true;
     private bool[] manualFrameworks = new bool[PackageJob.Keys.Length];
@@ -295,7 +295,7 @@ internal sealed partial class Packager : Form
     private readonly int systemBuild = PackageJob.SystemBuild();
     private string[] damaged = new string[0], frameworkState;
     private bool initialized, haveSelection;
-    private string checkError;
+    private Exception checkError;
     private enum Work { Check, Prepare, Build, RecheckContent }
     private Work current;
     private readonly float scale;
@@ -317,11 +317,11 @@ internal sealed partial class Packager : Form
         try { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
         catch (Exception) { /* A source-built helper can also run with the default icon. */ }
 
-        // Keep a 720×668 logical canvas, including on small high-DPI laptops.
+        // Keep a 720×640 logical canvas, including on small high-DPI laptops.
         var area = Screen.PrimaryScreen.WorkingArea;
         using (Graphics g = CreateGraphics())
-            scale = Math.Min(g.DpiX / 96f, Math.Min((area.Width - 32) / 720f, (area.Height - 80) / 668f));
-        ClientSize = new Size(Px(720), Px(668));
+            scale = Math.Min(g.DpiX / 96f, Math.Min((area.Width - 32) / 720f, (area.Height - 80) / 640f));
+        ClientSize = new Size(Px(720), Px(640));
         Font = body = new Font("Microsoft YaHei UI", Px(15), FontStyle.Regular, GraphicsUnit.Pixel);
         heading = new Font(Font.FontFamily, Px(16), FontStyle.Bold, GraphicsUnit.Pixel);
         small = new Font(Font.FontFamily, Px(13), FontStyle.Bold, GraphicsUnit.Pixel);
@@ -329,6 +329,7 @@ internal sealed partial class Packager : Form
 
         foreach (string name in new[] { "farm", "panel", "tab-on", "tab-off", "folder", "chest",
                                        "phone", "monitor", "go", "wood", "check", "sprout", "refresh",
+                                       "save-slot", "puzzle", "layers", "next", "attention", "stop",
                                        "github", "github-small", "redbook", "redbook-small" })
         {
             images[name] = null;
@@ -340,22 +341,22 @@ internal sealed partial class Packager : Form
             }
         }
 
-        Put(ipa, "完整 IPA", 56, 174, 296, 48).Glyph = images["phone"];
-        Put(windows, "Windows 桌面版", 368, 174, 296, 48).Glyph = images["monitor"];
+        Put(ipa, "完整 IPA", 56, 134, 296, 48).Glyph = images["phone"];
+        Put(windows, "Windows 桌面版", 368, 134, 296, 48).Glyph = images["monitor"];
         ipa.Font = windows.Font = heading;
         ipa.GlyphSize = windows.GlyphSize = Px(32);
         ipa.Click += (s, e) => SelectProduct(false);
         windows.Click += (s, e) => SelectProduct(true);
-        Put(note, "", 56, 222, 608, 32).TextAlign = ContentAlignment.MiddleCenter;
-        AddPath(game, "游戏目录", 264);
-        AddPath(target, "保存到", 312);
-        Put(new Label(), "本次打包内容", 56, 367, 220, 31).Font = heading;
-        var privacy = Put(new Label(), "可能含个人数据，仅供自用", 336, 367, 328, 31);
+        Put(note, "", 56, 182, 608, 32).TextAlign = ContentAlignment.MiddleCenter;
+        AddPath(game, "游戏目录", 224);
+        AddPath(target, "保存到", 272);
+        Put(new Label(), "本次打包内容", 56, 327, 220, 31).Font = heading;
+        var privacy = Put(new Label(), "可能含个人数据，仅供自用", 336, 327, 328, 31);
         privacy.TextAlign = ContentAlignment.MiddleRight;
         privacy.Font = small;
-        AddContentRow("存档", saveCount, saveWarning, saveButton, 402);
-        AddContentRow("Mod", modCount, modWarning, pcButton, 442);
-        AddContentRow("前置框架", frameworkSummary, null, adjust, 482);
+        AddContentRow("存档", "save-slot", saveButton, 360);
+        AddContentRow("Mod", "puzzle", pcButton, 404);
+        AddContentRow("前置框架", "layers", adjust, 448);
         saveButton.Click += (s, e) => ChooseLocal(true);
         pcButton.Click += (s, e) => ChooseLocal(false);
         adjust.Click += (s, e) => ChooseFrameworks();
@@ -372,16 +373,17 @@ internal sealed partial class Packager : Form
         }
         catch (Exception) { /* The folder picker also works without registry access. */ }
 
-        Put(environment, "", 56, 529, 408, 40).Font = small;
-        Put(inspect, "环境详情", 590, 529, 74, 40).TextAlign = ContentAlignment.MiddleRight;
+        Put(environment, "", 56, 501, 400, 40).Font = small;
+        environment.Click += (s, e) => { if (noticeAction != null) noticeAction(); };
+        Put(inspect, "环境详情", 590, 501, 74, 40).TextAlign = ContentAlignment.MiddleRight;
         inspect.LinkColor = inspect.VisitedLinkColor = Color.FromArgb(35, 94, 43);
-        Put(prepare, "一键补齐", 552, 530, 112, 38).Skin = images["wood"];
+        Put(prepare, "一键补齐", 552, 502, 112, 38).Skin = images["wood"];
         prepare.Font = heading;
         inspect.LinkClicked += (s, e) => ShowEnvironment();
         prepare.Click += (s, e) => Begin(Work.Prepare);
         tips.SetToolTip(inspect, "查看检测结果或重新检测");
 
-        Put(release, "检查更新", 334, 90, 136, 26).Font = small;
+        Put(release, "检查更新", 334, 67, 136, 26).Font = small;
         release.Skin = images["tab-on"];
         release.Glyph = images["refresh"];
         release.GlyphSize = Px(16);
@@ -389,14 +391,14 @@ internal sealed partial class Packager : Form
         tips.SetToolTip(release, "检查 GitHub 正式版，确认后才下载");
         release.Click += (s, e) => CheckUpdate();
         ReadVersion();
-        Put(status, "", 56, 565, 396, 28).Font = heading;
-        Put(credit, "by Poshanka", 84, 583, 130, 28).Font = heading;
+        Put(status, "", 56, 537, 396, 28).Font = heading;
+        Put(credit, "by Poshanka", 84, 555, 130, 28).Font = heading;
         AddWebsite(githubLink, "GitHub", "github", 228, "https://github.com/Poshandka/StarDuo");
         AddWebsite(redbookLink, "小红书", "redbook", 276, "https://xhslink.com/o/3VwQf1aEJ3h");
-        Put(progress, "", 56, 604, 360, 10).Style = ProgressBarStyle.Marquee;
-        Put(reveal, "再次生成", 56, 595, 172, 26).LinkColor = Color.FromArgb(30, 94, 49);
+        Put(progress, "", 56, 576, 360, 10).Style = ProgressBarStyle.Marquee;
+        Put(reveal, "再次生成", 56, 567, 172, 26).LinkColor = Color.FromArgb(30, 94, 49);
         reveal.LinkClicked += (sender, e) => Begin(Work.Build);
-        Put(build, "", 464, 571, 200, 52).Skin = images["go"];
+        Put(build, "", 464, 543, 200, 52).Skin = images["go"];
         build.ForeColor = Color.White;
         build.Click += (s, e) => { if (product == null) Begin(Work.Build); else Reveal(); };
         AcceptButton = build;
@@ -491,7 +493,7 @@ internal sealed partial class Packager : Form
         input.LostFocus += (s, e) => showName();
         input.EnabledChanged += (s, e) => showName();
         summary.Click += (s, e) => { input.Focus(); input.SelectAll(); };
-        var choose = Put(new PixelButton(), "选择", 568, y, 96, 40);
+        var choose = Put(input == game ? chooseGame : chooseTarget, "选择", 568, y, 96, 40);
         input.TextChanged += (sender, e) => {
             showName();
             if (input == game) ScanMods(true);
@@ -524,19 +526,11 @@ internal sealed partial class Packager : Form
         if (initialized) Begin(Work.Check);
     }
 
-    private void AddContentRow(string title, Label value, Label warning, PixelButton button, int y)
+    private void AddContentRow(string title, string icon, EntryButton button, int y)
     {
-        Put(new Label(), title, 56, y, 116, 34).Font = heading;
-        Put(value, "", 184, y, warning == null ? 376 : 220, 34);
-        if (warning != null)
-        {
-            Put(warning, "", 404, y, 152, 34).TextAlign = ContentAlignment.MiddleRight;
-            warning.Font = small;
-            warning.ForeColor = Color.SaddleBrown;
-        }
-        Put(button, warning == null ? "调整" : "管理", 568, y, 96, 34).Skin = images["wood"];
-        button.Font = heading;
-        button.AccessibleName = button.Text + title;
+        Put(button, title, 56, y, 608, 44).Font = heading;
+        button.Icon = images[icon];
+        button.Cursor = Cursors.Hand;
     }
 
     private Image WebsiteGlyph(string icon, int size)
@@ -549,7 +543,7 @@ internal sealed partial class Packager : Form
 
     private void AddWebsite(PixelButton button, string title, string icon, int x, string address)
     {
-        Put(button, title, x, 574, 46, 46);
+        Put(button, title, x, 546, 46, 46);
         button.IconOnly = true;
         button.Font = small;
         button.GlyphSize = Px(36);
@@ -744,14 +738,18 @@ internal sealed partial class Packager : Form
             var info = new TextBox { Bounds = Box(20, 18, 440, 160), BackColor = Field, ForeColor = Ink,
                 Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, TabStop = false,
                 Text = (systemBuild < 22000 ? "Windows 10 x64" : "Windows 11 x64") + "  ·  " +
-                    environment.Text + "\r\n\r\n" + environmentDetail };
+                    environmentSummary + "\r\n\r\n" + environmentDetail };
             var retry = new PixelButton { Text = "重新检测", Bounds = Box(20, 193, 112, 40),
                 Skin = images["wood"], Font = heading, DialogResult = DialogResult.Retry };
             var done = new PixelButton { Text = "完成", Bounds = Box(364, 193, 96, 40),
                 Skin = images["wood"], Font = heading, DialogResult = DialogResult.Cancel };
-            dialog.Controls.AddRange(new Control[] { info, retry, done });
+            var repair = new PixelButton { Text = "一键补齐", Bounds = Box(144, 193, 112, 40),
+                Skin = images["wood"], Font = heading, DialogResult = DialogResult.Yes, Visible = prepare.Visible };
+            dialog.Controls.AddRange(new Control[] { info, retry, repair, done });
             dialog.AcceptButton = dialog.CancelButton = done;
-            if (dialog.ShowDialog(this) == DialogResult.Retry) Begin(Work.Check);
+            DialogResult answer = dialog.ShowDialog(this);
+            if (answer == DialogResult.Retry) Begin(Work.Check);
+            else if (answer == DialogResult.Yes) prepare.PerformClick();
         }
     }
 
@@ -766,11 +764,13 @@ internal sealed partial class Packager : Form
         var titles = frameworkNames.Where((name, i) => active[i]).ToArray();
         int chosen = titles.Length;
         int missing = ready ? frameworkState.Where((state, i) => active[i] && state != "ready").Count() : 0;
-        frameworkSummary.Text = (automaticFrameworks ? "自动匹配" : "手动选择") +
-            (chosen > 0 ? " · " + String.Join("、", titles) : automaticFrameworks ? "" : " · 不带入");
-        tips.SetToolTip(frameworkSummary, frameworkSummary.Text);
+        string mode = automaticFrameworks ? "自动匹配" : "手动选择";
+        adjust.SetSummary(mode + (chosen > 0 ? " " + chosen + " 个" : automaticFrameworks ? "" : " · 不带入"), "");
+        tips.SetToolTip(adjust, chosen > 0 ? mode + " · " + String.Join("、", titles) : adjust.Value);
         adjust.Enabled = ready && !busy && !modScanning;
-        SetPcButton();
+        int blockedMods = localRows.Count(r => r.blocked && !r.skipped);
+        int blockedSaves = farms.Count(r => r.blocked && !r.skipped);
+        SetPcButton(blockedMods, blockedSaves);
         gameSummary.Invalidate();
         release.Enabled = !busy && !String.IsNullOrEmpty(release.VersionText);
         bool invalid = initialized && !busy && !modScanning && ready && !String.IsNullOrWhiteSpace(game.Text) && !gameFound;
@@ -778,20 +778,19 @@ internal sealed partial class Packager : Form
         note.Text = invalid ? "未找到游戏，请在 Steam「已安装文件」中点「浏览」"
             : desktop ? "生成 Windows x64 压缩包，完整解压后打开 Stardew.exe。"
             : "适用于 iPhone 和 iPad，自行签名后安装。";
-        environmentReady = ready && missing == 0 && !(busy && current == Work.Check);
         if (checkError != null)
         {
-            environment.Text = "环境检测失败";
-            environmentDetail = checkError;
+            environmentSummary = checkError is TimeoutException ? "环境检测超时" : "环境检测失败";
+            environmentDetail = checkError.Message;
         }
         else if (damaged.Length != 0)
         {
-            environment.Text = "工具包有 " + damaged.Length + " 项缺失或损坏";
+            environmentSummary = "工具包有 " + damaged.Length + " 项缺失或损坏";
             environmentDetail = "点「一键补齐」选择原版工具包 ZIP。\r\n" + String.Join("\r\n", damaged);
         }
         else
         {
-            environment.Text = busy && current == Work.Check ? "正在检测环境…" : !ready
+            environmentSummary = busy && current == Work.Check ? "正在检测环境…" : !ready
                 ? "待检测" : missing > 0 ? "需下载 " + missing + " 项前置" : "环境已就绪";
             environmentDetail = !ready ? "检测工具包及前置缓存，无需联网" : missing > 0
                 ? "已选 " + chosen + " 项前置，需下载 " + missing + " 项。" +
@@ -802,11 +801,10 @@ internal sealed partial class Packager : Form
                     environmentDetail += "\r\n" + modTitles[i] + " · " +
                         (frameworkState[i] == "ready" ? "已缓存" : frameworkState[i] == "invalid" ? "缓存损坏" : "未缓存");
         }
-        environment.Bounds = environmentReady ? Box(84, 529, 372, 40) : Box(56, 529, 408, 40);
-        environment.ForeColor = environmentReady ? Color.FromArgb(35, 94, 43) : Ink;
         bool needsRepair = damaged.Length != 0 || missing > 0;
+        environment.Bounds = Box(56, 501, needsRepair ? 400 : 508, 40);
         inspect.Enabled = !busy;
-        inspect.Bounds = Box(needsRepair ? 462 : 590, 529, 74, 40);
+        inspect.Bounds = Box(needsRepair ? 462 : 590, 501, 74, 40);
         prepare.Visible = needsRepair;
         tips.SetToolTip(prepare, damaged.Length != 0 ? "从已下载的同版本 ZIP 恢复缺少或损坏的组件。"
             : "联网下载并校验已选缺件，保留其他已缓存的 Mod。");
@@ -819,12 +817,59 @@ internal sealed partial class Packager : Form
         credit.Visible = githubLink.Visible = redbookLink.Visible = idle;
         reveal.Enabled = !busy;
         status.Visible = !idle;
-        status.Bounds = busy || product != null ? Box(56, 565, 396, 28) : Box(56, 583, 396, 28);
-        Invalidate(Box(56, 510, 156, 106));
+        status.Bounds = busy || product != null ? Box(56, 537, 396, 28) : Box(56, 555, 396, 28);
+        Invalidate(Box(56, 555, 156, 28));
         build.Text = busy ? current == Work.Check || current == Work.RecheckContent ? "正在检测…" : current == Work.Prepare ? "正在补齐…" : "正在打包…"
                           : product != null ? "打开所在文件夹" : desktop ? "生成桌面版" : "生成完整 IPA";
+        UpdateNotice(busy, missing, blockedMods, blockedSaves);
         build.Glyph = product == null ? null : images["check"];
         build.Invalidate();
+    }
+
+    private void SetNotice(string text, string icon = null, Action onClick = null)
+    {
+        noticeAction = onClick;
+        environment.Text = text;
+        environment.Icon = icon == null ? null : images[icon];
+        environment.ForeColor = icon == "stop" ? Color.DarkRed : icon == "attention" ? Color.SaddleBrown :
+            icon == "check" ? Color.FromArgb(35, 94, 43) : Ink;
+        environment.Enabled = environment.TabStop = onClick != null;
+        environment.Cursor = onClick == null ? Cursors.Default : Cursors.Hand;
+        environment.AccessibleName = text;
+        tips.SetToolTip(environment, onClick == null ? "" : "点击查看或处理");
+        environment.Invalidate();
+    }
+
+    private void UpdateNotice(bool busy, int missing, int mods, int saves)
+    {
+        if (busy || modScanning)
+            SetNotice(busy ? build.Text : "正在检查…");
+        else if (frameworkState == null && checkError == null && damaged.Length == 0)
+            SetNotice("正在检测…");
+        else if (checkError != null)
+            SetNotice(environmentSummary + "，点击查看详情", "stop", ShowEnvironment);
+        else if (damaged.Length > 0 || (automaticFrameworks && missing > 0))
+            SetNotice("缺少必要组件，请先补齐", "stop", ShowEnvironment);
+        else if (scanFailure.Length > 0)
+            SetNotice("扫描失败，点击重新扫描", "stop", () => ScanMods(false));
+        else if (!gameFound || String.IsNullOrWhiteSpace(game.Text))
+            SetNotice(String.IsNullOrWhiteSpace(game.Text) ? "请选择游戏目录" : "请更改游戏目录", "attention", chooseGame.PerformClick);
+        else if (String.IsNullOrWhiteSpace(target.Text))
+            SetNotice("请选择保存位置", "attention", chooseTarget.PerformClick);
+        else if (unavailable.Count > 0 || missingFarms.Count > 0)
+            SetNotice("已选内容有变化，请复核选择", "stop", () => ChooseLocal(unavailable.Count == 0));
+        else if (mods > 0 || saves > 0)
+        {
+            string skipped = (mods > 0 ? mods + " 个 Mod" : "") + (mods > 0 && saves > 0 ? "、" : "") +
+                (saves > 0 ? saves + " 个存档" : "");
+            SetNotice("可以打包，将跳过 " + skipped, "attention", () => {
+                if (mods == 0) ChooseLocal(true);
+                else ChooseLocal(false, issues.Any(i => i.kind != "skip" && i.kind != "bundle"), true);
+            });
+        }
+        else if (missing > 0)
+            SetNotice("可以打包，生成时将下载 " + missing + " 项前置", "attention", ShowEnvironment);
+        else SetNotice("可以打包", "check");
     }
 
     private sealed class Request
@@ -912,8 +957,8 @@ internal sealed partial class Packager : Form
             {
                 damaged = new string[0];
                 frameworkState = null;
-                checkError = e.Error.Message;
-                status.Text = "请完整解压工具包，再重新检测。";
+                checkError = e.Error;
+                status.Text = "";
             }
             else status.Text = e.Error is SteamContentError ? "游戏素材未通过检查，请按清单处理。" : "未完成，请检查提示后重试。";
             UpdateControls();
@@ -1047,26 +1092,25 @@ internal sealed partial class Packager : Form
     {
         if (images == null || images.Count == 0) { base.OnPaintBackground(e); return; }
         Graphics g = e.Graphics;
-        // Keep the sign, farm and horizon at their native proportions; extend the meadow.
-        PaintTile(g, images["farm"], Box(0, 0, 720, 600), Color.FromArgb(233, 188, 111));
+        // Keep the title and update control on the wooden sign above the shorter panel header.
+        PaintTile(g, images["farm"], Box(0, -8, 720, 510), Color.FromArgb(233, 188, 111));
         if (images["farm"] != null)
-            g.DrawImage(images["farm"], Box(0, 574, 720, 94), 0, 253, 360, 47, GraphicsUnit.Pixel);
+            g.DrawImage(images["farm"], Box(0, 502, 720, 138), 0, 231, 360, 69, GraphicsUnit.Pixel);
         if (images["farm"] == null)
-            TextRenderer.DrawText(g, "StarDuo", action, Box(0, 48, 720, 38), Ink, TextFormatFlags.HorizontalCenter);
-        TextRenderer.DrawText(g, "打包助手", heading, Box(250, 87, 74, 32), Ink,
+            TextRenderer.DrawText(g, "StarDuo", action, Box(0, 28, 720, 38), Ink, TextFormatFlags.HorizontalCenter);
+        TextRenderer.DrawText(g, "打包助手", heading, Box(250, 64, 74, 32), Ink,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
-        PaintTile(g, images["panel"], Box(28, 150, 664, 492), Paper);
-        if (credit.Visible) PaintTile(g, images["sprout"], Box(56, 586, 22, 22), Color.Transparent);
-        if (environmentReady) PaintTile(g, images["check"], Box(56, 539, 20, 20), Color.Transparent);
-        PaintTile(g, images["folder"], Box(56, 271, 26, 26), Color.Transparent);
-        PaintTile(g, images["chest"], Box(56, 319, 26, 26), Color.Transparent);
+        PaintTile(g, images["panel"], Box(28, 110, 664, 504), Paper);
+        if (credit.Visible) PaintTile(g, images["sprout"], Box(56, 558, 22, 22), Color.Transparent);
+        PaintTile(g, images["folder"], Box(56, 231, 26, 26), Color.Transparent);
+        PaintTile(g, images["chest"], Box(56, 279, 26, 26), Color.Transparent);
         using (var rule = new SolidBrush(Color.FromArgb(210, 140, 65)))
         using (var field = new SolidBrush(Field))
         {
-            if (credit.Visible) g.FillRectangle(rule, Box(208, 585, 2, 24));
-            foreach (int y in new[] { 254, 362, 524 })
+            if (credit.Visible) g.FillRectangle(rule, Box(208, 557, 2, 24));
+            foreach (int y in new[] { 214, 322, 496 })
                 g.FillRectangle(rule, Box(56, y, 608, 2));
-            foreach (int y in new[] { 264, 312 })
+            foreach (int y in new[] { 224, 272 })
             {
                 g.FillRectangle(rule, Box(184, y + 1, 372, 38));
                 g.FillRectangle(field, Box(186, y + 3, 368, 34));
@@ -1087,6 +1131,68 @@ internal sealed partial class Packager : Form
             if (small != null) small.Dispose();
         }
         base.Dispose(disposing);
+    }
+
+    // One focusable button owns the icon, label, count and arrow, including their gaps.
+    private sealed class EntryButton : Button
+    {
+        internal Image Icon;
+        internal string Value;
+        private string warning;
+
+        internal EntryButton()
+        {
+            FlatStyle = FlatStyle.Flat;
+            BackColor = Paper;
+            DoubleBuffered = true;
+        }
+
+        internal void SetSummary(string value, string issue)
+        {
+            Value = value;
+            warning = issue;
+            AccessibleName = Text + "，" + value + (issue.Length == 0 ? "" : "，" + issue);
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var owner = (Packager)Parent;
+            var g = e.Graphics;
+            bool over = Enabled && ClientRectangle.Contains(PointToClient(MousePosition));
+            Color fill = !over ? Paper : Capture ? Color.FromArgb(255, 209, 125) : Field;
+            g.Clear(fill);
+            const TextFormatFlags format = TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis;
+            bool notice = Value == null;
+            int side = owner.Px(notice ? 20 : 25);
+            PaintTile(g, Icon, new Rectangle(0, (Height - side) / 2, side, side), Color.Transparent);
+            if (notice)
+            {
+                int start = Icon == null ? 0 : owner.Px(28);
+                TextRenderer.DrawText(g, Text, Font, new Rectangle(start, 0, Width - start, Height), ForeColor, format);
+            }
+            else
+            {
+                var ink = Enabled ? Ink : Color.FromArgb(140, 108, 78);
+                TextRenderer.DrawText(g, Text, Font, owner.Box(34, 0, 94, 44), ink, format);
+                TextRenderer.DrawText(g, Value, owner.body, owner.Box(128, 0, 300, 44), ink, format);
+                if (warning.Length != 0)
+                {
+                    int w = Math.Max(owner.Px(80), TextRenderer.MeasureText(g, warning, owner.small).Width + owner.Px(12));
+                    var badge = new Rectangle(owner.Px(572) - w, owner.Px(10), w, owner.Px(24));
+                    using (var amber = new SolidBrush(Color.FromArgb(255, 207, 122))) g.FillRectangle(amber, badge);
+                    TextRenderer.DrawText(g, warning, owner.small, badge, Color.SaddleBrown, format | TextFormatFlags.HorizontalCenter);
+                }
+                PaintTile(g, owner.images["next"], owner.Box(586, 14, 16, 16), Color.Transparent);
+                if (this != owner.adjust)
+                    using (var line = new Pen(Color.FromArgb(231, 183, 115), owner.Px(1)))
+                        g.DrawLine(line, owner.Px(34), Height - 1, Width, Height - 1);
+                if (!Enabled) using (var shade = new SolidBrush(Color.FromArgb(50, Paper))) g.FillRectangle(shade, ClientRectangle);
+            }
+            if (Focused && ShowFocusCues)
+                ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(ClientRectangle, -1, -1), Ink, fill);
+        }
     }
 
     private sealed class PixelCheck : CheckBox

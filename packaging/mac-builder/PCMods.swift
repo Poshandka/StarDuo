@@ -88,7 +88,7 @@ struct PCModPicker: View {
     var choose: (() -> Void)?
     private var saves: Bool { saveRoot != nil }
     @State private var search = ""
-    @State private var filter = 0
+    @State var filter = 0
     @State private var expanded: String?
     private var listed: [PCMod] { rows.filter { $0.skipped != true } }
     private var pending: Int { listed.filter(\.blocked).count }
