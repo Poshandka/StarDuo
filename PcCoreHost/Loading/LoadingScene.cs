@@ -3,7 +3,7 @@ using CoreGraphics;
 using Foundation;
 using UIKit;
 
-// One painting for the current orientation and one shared sprite atlas.
+// One painting for the current orientation and two small sprite atlases.
 // All coordinates are in the 640 × 360 preview, with overscan above and below.
 internal sealed partial class LoadingScene : IDisposable
 {
@@ -16,29 +16,37 @@ internal sealed partial class LoadingScene : IDisposable
     private readonly CALayer[] dots = new CALayer[3];
     private readonly CALayer[] pads;
     private readonly CALayer[] sparks = new CALayer[2];
-    private readonly CALayer? rail, reflection, splash, leftLeaves, rightLeaves;
-    private bool portrait;
+    private readonly CALayer? rail, reflection, leftLeaves, rightLeaves;
+    private readonly CALayer[] rings;
+    private readonly CALayer[] finale = new CALayer[2];
+    private int canvasHeight;
+    private readonly double waveOrigin = CAAnimation.CurrentMediaTime();
 
     internal double CaptionBottom { get; private set; }
 
     internal static LoadingScene? Open(CALayer parent, bool pond)
     {
+        using var pool = new NSAutoreleasePool();
         string prefix = Path.Combine(NSBundle.MainBundle.BundlePath, "Loading", pond ? "Pond" : "Sky");
-        bool tall = IsTall(parent.Bounds);
-        using var background = Painting(prefix, tall);
+        int height = CanvasHeight(parent.Bounds);
+        using var background = Painting(prefix, height);
         using var atlas = UIImage.FromFile(prefix + "Atlas.png");
         using var image = background?.CGImage;
         using var sprites = atlas?.CGImage;
         if (image == null || sprites is not { Width: 384, Height: 272 }) return null;
-        return new LoadingScene(parent, prefix, pond, tall, image, sprites);
+        return new LoadingScene(parent, prefix, pond, height, image, sprites);
     }
 
-    private static bool IsTall(CGRect bounds) => bounds.Width < bounds.Height * 1.09;
-    private static UIImage? Painting(string prefix, bool tall) =>
-        UIImage.FromFile(prefix + (tall ? "Portrait.png" : ".png"));
+    // Tablet portrait needs only the centre 720 rows of the phone artwork.
+    // Select before decoding so the extra 320 rows never enter memory.
+    private static int CanvasHeight(CGRect bounds) => bounds.Width >= bounds.Height * 1.09
+        ? 480 : bounds.Height <= bounds.Width * 1.5 ? 720 : 1040;
+    private static UIImage? Painting(string prefix, int height) =>
+        UIImage.FromFile(prefix + (height switch { 480 => ".png", 720 => "Tablet.png", _ => "Portrait.png" }));
 
     private static CGRect Region(int x, int y, int w, int h) => new(x / 384d, y / 272d, w / 384d, h / 272d);
-    private static CGRect Pose(int frame) => Region(40 * frame, 0, 40, 40);
+    private static CGRect Pose(int frame) => frame < 8 ? Region(40 * frame, 0, 40, 40)
+        : Region(136 + (frame - 8) * 40, 96, 40, 40);
     private static CGRect Percent(int n) => Region(n % 13 * 28, 144 + n / 13 * 16, 28, 16);
     private static CGRect Pad(int index, int state) => Region((2 * state + index % 2) * 16, 96, 16, 14);
     private static CGRect Star => Region(320, 32, 9, 9);
@@ -54,47 +62,47 @@ internal sealed partial class LoadingScene : IDisposable
         return layer;
     }
 
-    private LoadingScene(CALayer parent, string prefix, bool pond, bool tall, CGImage image, CGImage sprites)
+    private LoadingScene(CALayer parent, string prefix, bool pond, int height, CGImage image, CGImage sprites)
     {
         this.prefix = prefix;
         this.pond = pond;
-        portrait = tall;
+        canvasHeight = height;
         route = new(pond);
         stage = Add(parent, new CGRect(0, 0, 640, 360));
         stage.ZPosition = -1;
-        backdrop = Add(stage, Aperture(tall), image);
+        backdrop = Add(stage, Aperture(height), image);
         CALayer Tile(CGRect source, double x, double y, double w, double h) =>
             Add(stage, new CGRect(x, y, w, h), sprites, source);
 
+        Highlights(sprites);
+        rings = pond ? new CALayer[2] : [];
         pads = pond ? new CALayer[route.Count + 1] : [];
         if (pond)
         {
             leftLeaves = Tile(Region(218, 48, 80, 92), 0, 0, 80, 92);
             rightLeaves = Tile(Region(300, 48, 80, 92), 560, 0, 80, 92);
             var blades = Tile(Region(0, 48, 44, 44), 97, 80, 44, 44);
-            Loop(blades, "transform.rotation", 14, 0, Math.Tau);
-            var birds = Tile(Region(138, 96, 64, 24), 120, 39, 64, 24);
-            Loop(birds, "transform.translation.x", 21, -22, 120, -22);
-            Loop(birds, "transform.translation.y", 4, 0, -3, 0, 2, 0);
-            var fish = Tile(Region(80, 48, 66, 40), 416, 257, 66, 40);
-            fish.Opacity = .30f;
-            Loop(fish, "transform.translation.x", 20, 0, -70, 0);
-            var koi = Tile(Region(148, 48, 62, 40), 190, 270, 62, 40);
-            koi.Opacity = .65f;
-            Loop(koi, "transform.translation.x", 22, 0, 82, 0);
-            Loop(koi, "transform.translation.y", 5, 0, -4, 0, 4, 0);
-            var duck = Tile(Region(46, 48, 32, 32), 426, 172, 32, 32);
-            Loop(duck, "transform.translation.y", 2.5, 0, -1, 0, 1, 0);
-            Loop(duck, "transform.translation.x", 5, 0, 1.6, 0, -1.6, 0);
+            Loop(blades, "transform.rotation", 10 / .72, 0, Math.Tau);
+            var blossom = Tile(Region(46, 48, 38, 29), 179, 170, 38, 29);
+            Loop(blossom, "transform.translation.y", 10d / 3, 0, .8, 0, -.8, 0);
+            BuildWildlife();
+            for (int i = 0; i < rings.Length; ++i)
+            {
+                var ring = rings[i] = Tile(Region(100, 96, 32, 12), 0, 0, 32, 12);
+                ring.Opacity = 0;
+            }
             for (int i = 0; i < pads.Length; ++i)
             {
                 var leaf = pads[i] = Tile(Pad(i, i == 0 ? 1 : 0), 216 + i * 16, 188, 16, 14);
-                Loop(leaf, "transform.translation.y", 3.33, Wave(i), Wave(i + 2), Wave(i + 4), Wave(i + 6), Wave(i));
+                if (motion) Frames(leaf, "transform.translation.y", waveOrigin, 10d / 3,
+                    Numbers(Wave(i), Wave(i + 2), Wave(i + 4), Wave(i + 6), Wave(i)), repeat: true);
             }
-            splash = Tile(Region(100, 96, 32, 12), 0, 0, 32, 12);
-            splash.Opacity = 0;
-            reflection = Tile(Region(104, 114, 15, 10), 217, 200, 15, 10);
-            Loop(reflection, "opacity", 1.6, .12, .35, .12);
+            reflection = Tile(Region(280, 256, 16, 10), 216, 200, 16, 10);
+            reflection.Opacity = .38f;
+            if (motion)
+                Frames(reflection, "contentsRect", 0, 10d / 6,
+                    Array.ConvertAll(new[] { 0, 1, 2, 3, 4 }, i => (NSObject)NSValue.FromCGRect(Region(280 + 16 * i, 256, 16, 10))),
+                    repeat: true, discrete: true);
         }
         else
         {
@@ -106,28 +114,8 @@ internal sealed partial class LoadingScene : IDisposable
             var right = Tile(Region(52, 85, 50, 26), 409, 175, 50, 26);
             Loop(left, "transform.translation.y", 3.33, 0, 1.4, 0, -1.4, 0);
             Loop(right, "transform.translation.y", 3.33, 1.1, 0, -1.1, 0, 1.1);
-            var star = Tile(Region(202, 48, 16, 16), 422, 159, 16, 16);
-            Loop(star, "transform.translation.y", 3.33, 1.6, 0, -1.6, 0, 1.6);
-            var comet = Tile(Region(220, 48, 32, 20), 468, 8, 32, 20);
-            comet.Opacity = 0;
-            Loop(comet, "transform.translation.x", 5.5, 0, -121);
-            Loop(comet, "transform.translation.y", 5.5, 0, 60);
-            Loop(comet, "opacity", 5.5, 0, 0, 0, 0, 0, 0, .85, 0, 0, 0, 0);
-            var shine = Tile(Region(0, 116, 112, 22), 264, 104, 112, 22);
-            shine.Opacity = 0;
-            Loop(shine, "opacity", 5, 0, 0, 0, 0, 0, .23, 0, 0, 0, 0, 0);
-        }
-
-        if (motion)
-        {
-            (int x, int y)[] points = pond
-                ? [(470,163), (518,228), (139,231), (242,278), (383,301), (86,208), (400,383), (238,456)]
-                : [(178,146), (206,70), (457,149), (419,48), (217,253), (452,225), (380,-23), (245,-100), (203,166), (209,170)];
-            foreach (var (x,y) in points)
-            {
-                var light = Tile(Star, x - 4, y - 4, 9, 9);
-                Loop(light, "opacity", 1.6 + (x % 7) * .23, .04, .96, .04);
-            }
+            BuildSky();
+            if (motion) TrailGlints(sprites);
         }
 
         for (int i = 0; i < sparks.Length; ++i)
@@ -137,6 +125,12 @@ internal sealed partial class LoadingScene : IDisposable
         }
         actor = Tile(Pose(0), 0, 0, 20, 20);
         actor.Position = Position(route.At(0));
+        if (!pond)
+        {
+            var aura = Add(actor, new CGRect(-6.5, -3.5, 33, 33), sprites, Region(103, 84, 33, 33));
+            aura.ZPosition = -1;
+            Loop(aura, "opacity", 2.5, .45, .88, .45);
+        }
         emotion = Tile(pond ? Region(330, 32, 9, 9) : Star, 0, 0, 9, 9);
         emotion.Opacity = 0;
         int yText = pond ? 235 : 228;
@@ -145,30 +139,37 @@ internal sealed partial class LoadingScene : IDisposable
         for (int i = 0; i < dots.Length; ++i)
         {
             var dot = dots[i] = Tile(Region(376, 0, 2, 2), 328 + 5 * i, yText + 3, 2, 2);
-            Loop(dot, "transform.translation.y", 1, Wave(-i), Wave(2 - i), Wave(4 - i), Wave(6 - i), Wave(-i));
+            Loop(dot, "transform.translation.y", 1, 0, -.99 * Math.Max(0, Wave(1 - i)),
+                -1.4 * Math.Max(0, Wave(2 - i)), -1.4 * Math.Max(0, Wave(3 - i)),
+                -1.4 * Math.Max(0, Wave(4 - i)), -1.4 * Math.Max(0, Wave(5 - i)), 0, 0, 0);
+        }
+        for (int i = 0; i < finale.Length; i++)
+        {
+            var pin = finale[i] = Tile(Star, 281 + 70 * i, yText - 4, 8, 8);
+            pin.Hidden = true;
         }
         if (motion) Rest(CAAnimation.CurrentMediaTime());
     }
 
     private static double Wave(int i) => Math.Sin(i * Math.PI / 4);
-    private static CGRect Aperture(bool tall) =>
-        tall ? new CGRect(80, -340, 480, 1040) : new CGRect(0, -60, 640, 480);
+    private static CGRect Aperture(int height) =>
+        height == 480 ? new CGRect(0, -60, 640, 480) : new CGRect(80, 180 - height / 2, 480, height);
 
     internal void Layout(CGRect bounds)
     {
         if (bounds.Width <= 0 || bounds.Height <= 0) return;
         CATransaction.Begin();
         CATransaction.DisableActions = true;
-        bool tall = IsTall(bounds);
-        if (tall != portrait)
+        int height = CanvasHeight(bounds);
+        if (height != canvasHeight)
         {
-            using var background = Painting(prefix, tall);
+            using var background = Painting(prefix, height);
             using var image = background?.CGImage;
             if (image != null)
             {
                 backdrop.Contents = image;
-                backdrop.Frame = Aperture(tall);
-                portrait = tall;
+                backdrop.Frame = Aperture(height);
+                canvasHeight = height;
             }
         }
         // Fit the full stage across iPads. Only the painted margins are
@@ -176,6 +177,7 @@ internal sealed partial class LoadingScene : IDisposable
         double scale = Math.Max(bounds.Width / backdrop.Frame.Width, bounds.Height / backdrop.Frame.Height);
         stage.Position = new CGPoint(bounds.GetMidX(), bounds.GetMidY());
         stage.AffineTransform = CGAffineTransform.MakeScale((float)scale, (float)scale);
+        if (!pond) LayoutSky(canvasHeight != 480, bounds, scale);
         if (leftLeaves != null && rightLeaves != null)
         {
             double half = bounds.Width / (2 * scale);
@@ -194,6 +196,7 @@ internal sealed partial class LoadingScene : IDisposable
         foreach (var layer in layers)
         {
             layer.RemoveAllAnimations();
+            layer.Mask = null;
             layer.Contents = null;
             layer.RemoveFromSuperLayer();
             layer.Dispose();

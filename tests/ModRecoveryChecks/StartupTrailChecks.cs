@@ -16,6 +16,8 @@ internal static class StartupTrailChecks
             double ground = (motion.At(99).Y + motion.At(101).Y) / 2;
             check(Math.Abs(ground - peak.Y - (pond ? 4.15 : 3.15)) < .001 &&
                 Math.Abs(peak.Step - .5) < .001 && peak.Pose == 5, theme + " one small arc");
+            check(motion.At(motion.End + .05).Pose == 7 && motion.At(motion.End + .12).Pose == 8 &&
+                motion.At(motion.End + .16).Pose == 0, theme + " land, spring back, rest");
             double mid = (motion.Left(0) + motion.Landed(1)) / 2;
             motion.Advance(last - 1, mid);
             check(peak == motion.At(mid) && !motion.Advance(2, mid), theme + " burst preserves current arc");

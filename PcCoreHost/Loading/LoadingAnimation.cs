@@ -6,15 +6,18 @@ using UIKit;
 internal sealed partial class LoadingScene
 {
     private static void Frames(CALayer layer, string property, double start, double duration,
-        NSObject[] values, bool repeat = false, bool discrete = false)
+        NSObject[] values, bool repeat = false, bool discrete = false, string? key = null)
     {
         using var animation = CAKeyFrameAnimation.FromKeyPath(property);
+        // Core Animation retains the values immediately. A launch can enqueue
+        // several hops in a single turn, so release the binding wrappers now.
         animation.Values = values;
+        foreach (var value in values) value.Dispose();
         animation.BeginTime = start;
         animation.Duration = duration;
         if (repeat) animation.RepeatCount = float.PositiveInfinity;
         if (discrete) animation.CalculationMode = CAAnimation.AnimationDiscrete;
-        layer.AddAnimation(animation, property);
+        layer.AddAnimation(animation, key ?? property);
     }
 
     private void Loop(CALayer layer, string property, double duration, params double[] values)
@@ -38,14 +41,25 @@ internal sealed partial class LoadingScene
     private void Rest(double begin)
     {
         using var idle = CAKeyFrameAnimation.FromKeyPath("contentsRect");
-        idle.Values = [NSValue.FromCGRect(Pose(0)), NSValue.FromCGRect(Pose(1)),
-            NSValue.FromCGRect(Pose(2)), NSValue.FromCGRect(Pose(0))];
-        idle.KeyTimes = [0, .11f, .14f, .26f];
+        using var normal = NSValue.FromCGRect(Pose(0));
+        using var blink = NSValue.FromCGRect(Pose(1));
+        using var smile = NSValue.FromCGRect(Pose(2));
+        idle.Values = [normal, blink, smile, normal, blink, normal];
+        idle.KeyTimes = [0, .06f, .085f, .205f, .694f, .722f];
         idle.CalculationMode = CAAnimation.AnimationDiscrete;
         idle.BeginTime = begin;
         idle.Duration = 3.2;
         idle.RepeatCount = float.PositiveInfinity;
         actor.AddAnimation(idle, "idle");
+
+        if (pond)
+        {
+            // In a long wait the feet follow the same wave as the current pad.
+            double phase = (begin - waveOrigin) * .3 * Math.Tau + route.Target * Math.PI / 4;
+            var bob = new double[9];
+            for (int i = 0; i < bob.Length; ++i) bob[i] = .9 * Math.Sin(phase + i * Math.PI / 4);
+            Frames(actor, "transform.translation.y", begin, 10d / 3, Numbers(bob), repeat: true);
+        }
 
         // Stay on this marker until real work completes. A little star or
         // bubble rises during a wait, changing to a heart near the destination.
@@ -57,10 +71,34 @@ internal sealed partial class LoadingScene
 
     private static NSObject[] Numbers(params double[] values) => values.Select(v => (NSObject)NSNumber.FromDouble(v)).ToArray();
 
+    private void Finish(LoadingMotion.Frame end)
+    {
+        caption.ContentsRect = Region(320, 16, 56, 16);
+        caption.Position = new CGPoint(320, caption.Position.Y);
+        number.Hidden = true;
+        foreach (var dot in dots) dot.Hidden = true;
+        foreach (var spark in sparks) spark.RemoveAllAnimations();
+        foreach (var ring in rings) ring.RemoveAllAnimations();
+        reflection?.RemoveAnimation("position");
+        foreach (var pin in finale)
+        {
+            pin.Hidden = false;
+            Loop(pin, "opacity", 1.4, .65, 1, .65);
+        }
+        actor.ContentsRect = Pose(2);
+        emotion.Position = new CGPoint(end.X + 3, end.Y - 17);
+        emotion.ContentsRect = Region(340, 32, 9, 9);
+        emotion.Opacity = 1;
+        if (motion) Frames(emotion, "transform.translation.y", 0, .55, Numbers(7, 5, 2, 0));
+        if (pond) FinishWildlife();
+        else FinishSky();
+    }
+
     internal void Advance(int next, bool animated = true)
     {
         double now = CAAnimation.CurrentMediaTime();
         if (!route.Advance(next, now)) return;
+        using var pool = new NSAutoreleasePool();
         bool animate = animated && motion && !UIAccessibility.IsReduceMotionEnabled;
         CATransaction.Begin();
         CATransaction.DisableActions = true;
@@ -78,13 +116,7 @@ internal sealed partial class LoadingScene
             {
                 number.RemoveAllAnimations();
                 rail?.RemoveAllAnimations();
-                if (end.Percent == 100)
-                {
-                    caption.ContentsRect = Region(320, 16, 56, 16);
-                    caption.Position = new CGPoint(320, caption.Position.Y);
-                    number.Hidden = true;
-                    foreach (var dot in dots) dot.Hidden = true;
-                }
+                if (end.Percent == 100) Finish(end);
                 return;
             }
 
@@ -109,7 +141,7 @@ internal sealed partial class LoadingScene
             }
             if (reflection != null)
                 Track(reflection, "position", f => NSValue.FromCGPoint(new CGPoint(f.X, 205)));
-            Landings(now, duration + .5);
+            Landings(now);
             Rest(now + duration);
         }
         finally { CATransaction.Commit(); }
@@ -128,48 +160,80 @@ internal sealed partial class LoadingScene
             if (!animate) continue;
             double land = i == 0 ? now : Math.Max(now, route.Landed(i));
             double left = current ? land : route.Left(i);
+            // A short damped push is independent of the continuous wave.
+            void Dip(double eventTime, string key)
+            {
+                if (eventTime + .64 < now) return;
+                using var dip = CAKeyFrameAnimation.FromKeyPath("position.y");
+                dip.Additive = true;
+                dip.BeginTime = eventTime;
+                dip.Duration = .64;
+                var offsets = Numbers(0, .99, .97, .36, -.23, -.36, -.24, -.03, 0);
+                dip.Values = offsets;
+                foreach (var value in offsets) value.Dispose();
+                pad.AddAnimation(dip, key);
+            }
+            if (i > 0) Dip(route.Landed(i), "touch");
+            if (!current) Dip(left, "push");
             if (left <= now) continue;
             using var change = CAKeyFrameAnimation.FromKeyPath("contentsRect");
             change.BeginTime = now;
             change.Duration = left - now;
             change.CalculationMode = CAAnimation.AnimationDiscrete;
-            change.Values = [NSValue.FromCGRect(Pad(i, 0)), NSValue.FromCGRect(Pad(i, 1))];
+            using var unlit = NSValue.FromCGRect(Pad(i, 0));
+            using var lit = NSValue.FromCGRect(Pad(i, 1));
+            change.Values = [unlit, lit];
             change.KeyTimes = [0, (float)((land - now) / change.Duration)];
             pad.AddAnimation(change, "contentsRect");
         }
     }
 
-    private void Landings(double start, double duration)
+    private void Landings(double start)
     {
-        int count = (int)Math.Ceiling(30 * duration) + 1;
-        NSObject[] left = new NSObject[count], right = new NSObject[count], alpha = new NSObject[count];
-        NSObject[] water = new NSObject[count], width = new NSObject[count], fade = new NSObject[count];
-        int i = 0;
-        for (int j = 0; j < count; ++j)
+        // Use a short, finite path per footfall. Distinct keys let a departing
+        // ripple keep expanding while the next pad receives the landing.
+        foreach (var spark in sparks) spark.RemoveAllAnimations();
+        foreach (var ring in rings) ring.RemoveAllAnimations();
+        for (int i = 1; i <= route.Target; ++i)
         {
-            double time = start + duration * j / (count - 1);
-            while (i < route.Target && route.Landed(i + 1) <= time) ++i;
-            double age = i == 0 ? 1 : time - route.Landed(i);
-            double u = Math.Min(1, age / (pond ? .32 : .54));
-            var marker = route.At(i == 0 ? route.Left(0) : route.Landed(i));
-            double y = marker.Y + 7;
-            double rise = pond ? 16 * u * (1 - u) : 9 * u;
-            left[j] = NSValue.FromCGPoint(new CGPoint(marker.X - 4 - 6 * u, y - rise));
-            right[j] = NSValue.FromCGPoint(new CGPoint(marker.X + 4 + 6 * u, y - rise * .8));
-            alpha[j] = NSNumber.FromDouble(1 - u);
-            if (splash == null) continue;
-            if (i < route.Target && time >= route.Left(i)) age = time - route.Left(i);
-            double v = Math.Min(1, age / .63);
-            water[j] = NSValue.FromCGPoint(new CGPoint(marker.X, 195));
-            width[j] = NSNumber.FromDouble(.57 + .65 * v);
-            fade[j] = NSNumber.FromDouble((1 - v) * (1 - v));
+            double takeoff = route.Left(i - 1), land = route.Landed(i);
+            if (land + .65 < start) continue;
+            var marker = route.At(land);
+            if (pond)
+            {
+                Ripple(rings[0], marker.X - 16, takeoff, .60);
+                Ripple(rings[1], marker.X, land, .65);
+            }
+            double lifetime = pond ? .32 : .54;
+            if (land + lifetime < start) continue;
+            for (int j = 0; j < sparks.Length; ++j)
+            {
+                int direction = j == 0 ? -1 : 1;
+                var points = new NSObject[7];
+                for (int k = 0; k < points.Length; ++k)
+                {
+                    double u = k / 6d;
+                    double rise = pond ? 16 * u * (1 - u) : (j == 0 ? 10.26 : 7.56) * u;
+                    points[k] = NSValue.FromCGPoint(new CGPoint(
+                        marker.X + direction * (pond ? 5 + 6 * u : 4 + 2.7 * u), marker.Y + (pond ? 9 : 7) - rise));
+                }
+                Frames(sparks[j], "position", land, lifetime, points, key: "spark" + i);
+                Frames(sparks[j], "opacity", land, lifetime, Numbers(1, 0), key: "light" + i);
+            }
+
+            void Ripple(CALayer layer, double x, double time, double seconds)
+            {
+                if (time + seconds <= start) return;
+                using var point = NSValue.FromCGPoint(new CGPoint(x, 195));
+                using var hold = CABasicAnimation.FromKeyPath("position");
+                hold.From = point;
+                hold.To = point;
+                hold.BeginTime = time;
+                hold.Duration = seconds;
+                layer.AddAnimation(hold, "origin" + i);
+                Frames(layer, "transform.scale", time, seconds, Numbers(.57, 1.22), key: "spread" + i);
+                Frames(layer, "opacity", time, seconds, Numbers(1, .56, .25, .06, 0), key: "ring" + i);
+            }
         }
-        Frames(sparks[0], "position", start, duration, left, discrete: true);
-        Frames(sparks[1], "position", start, duration, right, discrete: true);
-        foreach (var spark in sparks) Frames(spark, "opacity", start, duration, alpha);
-        if (splash == null) return;
-        Frames(splash, "position", start, duration, water, discrete: true);
-        Frames(splash, "transform.scale", start, duration, width);
-        Frames(splash, "opacity", start, duration, fade);
     }
 }

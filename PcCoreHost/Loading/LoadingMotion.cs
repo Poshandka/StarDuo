@@ -45,7 +45,15 @@ internal sealed class LoadingMotion(bool pond)
         int i = 0;
         while (i < Target && time >= hops[i].Land) ++i;
         double step = i, y = Ground(i);
-        int pose = i > 0 && time - hops[i - 1].Land < .105 ? 7 : 0;
+        double age = i == 0 ? 1 : time - hops[i - 1].Land;
+        int pose = age switch
+        {
+            < .024 => 7,
+            < .08 when i % 5 == 3 => 9,
+            < .09 => 7,
+            < .15 => 8,
+            _ => 0
+        };
         if (i < Target && time >= hops[i].Start)
         {
             Hop hop = hops[i];
