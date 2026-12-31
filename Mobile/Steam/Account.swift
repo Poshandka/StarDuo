@@ -3,14 +3,21 @@ import UIKit
 
 // No cookie jar, WebView, third-party relay or redirect. Use the same policy for QR.
 final class LabSignInHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    private static let connection:URLSession = {
+    private static func makeSession(_ timeout: TimeInterval) -> URLSession {
         let c=URLSessionConfiguration.ephemeral
         c.urlCache=nil;c.httpCookieStorage=nil;c.httpShouldSetCookies=false;c.urlCredentialStorage=nil
-        c.timeoutIntervalForResource=30
+        c.timeoutIntervalForResource = timeout
         return URLSession(configuration:c,delegate:LabSignInHTTP(),delegateQueue:nil)
-    }()
+    }
+    private static let connection = makeSession(30)
+    private static let sockets = makeSession(900)
     func urlSession(_ session:URLSession,task:URLSessionTask,willPerformHTTPRedirection response:HTTPURLResponse,
                     newRequest request:URLRequest,completionHandler:@escaping (URLRequest?)->Void){completionHandler(nil)}
+    static func qrSocket(_ endpoint: String) throws -> URLSessionWebSocketTask {
+        guard PublicDirectory.qrServers().contains(endpoint),
+              let url = URL(string: "wss://\(endpoint)/cmsocket/") else { throw URLError(.unsupportedURL) }
+        return sockets.webSocketTask(with: url, protocols: ["steamdataport"])
+    }
     static func send(_ request:URLRequest) async throws -> (Data,URLResponse) {
         guard let url=request.url,url.scheme=="https",url.host=="api.steampowered.com",url.port==nil,
               url.user==nil,url.password==nil,url.path.hasPrefix("/IAuthenticationService/") else {

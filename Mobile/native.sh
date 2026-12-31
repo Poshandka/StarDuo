@@ -19,7 +19,7 @@ for i in "${!files[@]}"; do
     elif [[ "${files[$i]}" = "$m/Core/SteamProtocol.swift" ]]; then
         python3 -B adapt-steam.py "${files[$i]}" "$dest/SteamProtocol.swift"
         files[$i]="$dest/SteamProtocol.swift"
-    elif [[ "${files[$i]}" = "$m/Content/DepotDownloader.swift" || "${files[$i]}" = "$m/Auth/SteamAuthAPI.swift" || "${files[$i]}" = "$m/Core/SteamConnection.swift" ]]; then
+    elif [[ "${files[$i]}" = "$m/Content/DepotDownloader.swift" || "${files[$i]}" = "$m/Auth/SteamAuthAPI.swift" || "${files[$i]}" = "$m/Core/SteamMessageCodec.swift" || "${files[$i]}" = "$m/Core/SteamConnection.swift" ]]; then
         src="${files[$i]}"
         files[$i]="$dest/${src##*/}"
         python3 -B adapt-steam.py "$src" "${files[$i]}"
