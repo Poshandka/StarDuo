@@ -877,7 +877,7 @@ private struct Panel: View {
                             if draft.keys != model.pcSelected.keys { model.apply(draft, saves: false) }
                             if repairing {
                                 model.refresh(afterRepair: {
-                                    showModReport = true
+                                    showModReport = !model.pcIssues.isEmpty
                                     pickingMods = true
                                 })
                             } else { model.refresh() }

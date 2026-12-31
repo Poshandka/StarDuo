@@ -24,7 +24,6 @@ internal sealed class PcMod
     [DataMember] public bool waiting { get; set; }
     [DataMember] public bool retry { get; set; }
     [DataMember] public bool config { get; set; }
-    [DataMember] public string[] examples { get; set; }
     [DataMember] public string[] needs { get; set; }
 }
 
@@ -37,8 +36,7 @@ internal sealed class PcIssue
     [DataMember] public string detail { get; set; }
     [DataMember] public int nexus { get; set; }
     public string Label { get { return kind == "missing" ? "缺少前置" : kind == "skip" ? "自动跳过" :
-        kind == "review" ? "疑似示例" : kind == "example" ? "已排除示例" :
-        kind == "bundle" ? "已自动拆分" : "需检查"; } }
+        kind == "review" ? "疑似示例" : kind == "bundle" ? "已自动拆分" : "需检查"; } }
 }
 
 [DataContract]
@@ -255,7 +253,7 @@ internal sealed partial class Packager
             if (token == modGeneration && !IsDisposed) { modScanning = false; UpdateControls(); }
         }
         if (afterRepair && token == modGeneration && !IsDisposed && scanFailure.Length == 0)
-            ChooseLocal(false, true);
+            ChooseLocal(false, issues.Length > 0);
     }
 
     private string UnavailableMessage(Dictionary<string, string> unavailable)
@@ -319,14 +317,12 @@ internal sealed partial class Packager
             done.Enabled = scanFailure.Length == 0;
             bool rendering = false;
             bool recordsOnly = !saves && scanFailure.Length == 0 && missing.Count == 0 && issues.Length > 0 &&
-                issues.All(i => i.kind == "example" || i.kind == "bundle" || i.kind == "skip");
+                issues.All(i => i.kind == "bundle" || i.kind == "skip");
             int reviews = issues.Count(i => i.kind == "review");
-            int examples = rows.Where(r => !r.blocked && r.examples != null).Sum(r => r.examples.Length);
             Func<string, int, string> stat = (label, value) => value == 0 ? "" : "    " + label + " " + value;
             string stats = saves ? "      需处理 " + rows.Count(r => r.blocked) + " 项" :
                 stat("待确认", reviews) + stat("缺前置", issues.Count(i => i.kind == "missing")) +
-                stat("需检查", issues.Count(i => i.kind == "error")) + stat("跳过整包", rows.Count(r => r.skipped)) +
-                stat("已排除示例", examples);
+                stat("需检查", issues.Count(i => i.kind == "error")) + stat("跳过整包", rows.Count(r => r.skipped));
             Action count = () => title.Text = (saves ? "存档" : assisting ? (recordsOnly ? "处理记录" : "处理结果") : "PC Mod") +
                 "    已选 " + chosen.Count + " / " + rows.Length + stats;
             Action render = () => {
@@ -374,7 +370,7 @@ internal sealed partial class Packager
             all.Click += (s, e) => { chosen = new HashSet<string>(rows.Where(r => !r.blocked).Select(r => r.key)); render(); };
             none.Click += (s, e) => { chosen.Clear(); render(); };
             search.TextChanged += (s, e) => render();
-            if (!saves)
+            if (!saves && issues.Length > 0)
             {
                 var assist = new Button { Text = "一键处理", Bounds = Box(20, 472, 127, 38), Enabled = scanFailure.Length == 0 };
                 var download = new Button { Text = "前往下载 ↗", Bounds = Box(403, 48, 130, 37), Visible = false };
@@ -389,7 +385,7 @@ internal sealed partial class Packager
                 {
                     report.Items.Add(new ListViewItem(new[] { issue.Label, issue.title }) {
                         Tag = issue, ToolTipText = issue.detail, ForeColor = issue.kind == "error" ?
-                            System.Drawing.Color.DarkRed : (issue.kind == "example" || issue.kind == "bundle") ? System.Drawing.Color.DarkGreen : Ink });
+                            System.Drawing.Color.DarkRed : issue.kind == "bundle" ? System.Drawing.Color.DarkGreen : Ink });
                 }
                 dialog.Controls.AddRange(new Control[] { assist, download, confirm, summary, report });
                 var originalHint = hint.Text;
@@ -442,7 +438,8 @@ internal sealed partial class Packager
                 };
                 dialog.Shown += (s, e) => showMode();
             }
-            else render();
+            // Populating a checked list before its handle exists can re-enter ItemCheck on creation.
+            else dialog.Shown += (s, e) => render();
             var result = dialog.ShowDialog(this);
             if (result == DialogResult.Retry)
             {
