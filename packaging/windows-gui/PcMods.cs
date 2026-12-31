@@ -183,7 +183,7 @@ internal static class PcMods
 
 internal sealed partial class Packager
 {
-    private readonly PixelButton saveButton = new PixelButton();
+    private readonly EntryButton saveButton = new EntryButton();
     private string saveRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "StardewValley", "Saves");
     private PcMod[] farms = new PcMod[0];
@@ -192,7 +192,7 @@ internal sealed partial class Packager
     private bool allMods = true, allSaves = true;
     private bool Scanned { get { return !modScanning && unavailable.Count == 0 && missingFarms.Count == 0 && scanFailure.Length == 0; } }
 
-    private readonly PixelButton pcButton = new PixelButton();
+    private readonly EntryButton pcButton = new EntryButton();
     private PcMod[] localRows = new PcMod[0];
     private PcIssue[] issues = new PcIssue[0];
     private HashSet<string> picked = new HashSet<string>();
@@ -204,17 +204,15 @@ internal sealed partial class Packager
     private int modGeneration;
     private bool modScanning, gameFound;
 
-    private void SetPcButton()
+    private void SetPcButton(int blocked, int blockedSaves)
     {
         bool checking = modScanning || (worker.IsBusy && current == Work.Check);
         string pending = checking ? "正在检查…" : scanFailure.Length > 0 ? "扫描失败，请重新扫描" :
             !gameFound ? "等待选择游戏目录" : "";
-        modCount.Text = pending.Length != 0 ? pending : "已选 " + picked.Count + " 个";
-        saveCount.Text = pending.Length != 0 ? pending : "已选 " + saveSelection.Count + " 个";
-        int blocked = localRows.Count(r => r.blocked && !r.skipped);
-        modWarning.Text = pending.Length != 0 ? "" : unavailable.Count > 0 ? "请复核选择" :
-            blocked == 0 ? "" : blocked + " 个需处理";
-        saveWarning.Text = pending.Length == 0 && (missingFarms.Count > 0 || farms.Any(r => r.blocked)) ? "有存档需检查" : "";
+        pcButton.SetSummary(pending.Length != 0 ? pending : "已选 " + picked.Count + " 个",
+            pending.Length != 0 ? "" : unavailable.Count > 0 ? "请复核选择" : blocked == 0 ? "" : blocked + " 个需处理");
+        saveButton.SetSummary(pending.Length != 0 ? pending : "已选 " + saveSelection.Count + " 个",
+            pending.Length == 0 && (missingFarms.Count > 0 || blockedSaves > 0) ? "有存档需检查" : "");
         tips.SetToolTip(saveButton, "默认带入完整的过夜存档，已有进度不覆盖。可更改 Saves 目录。");
         saveButton.Enabled = pcButton.Enabled = (gameFound || scanFailure.Length > 0) && !worker.IsBusy && !modScanning && frameworkState != null && damaged.Length == 0;
         tips.SetToolTip(pcButton, "选择游戏目录 Mods 中的 ZIP 或文件夹，查看兼容性与配置");
@@ -287,7 +285,7 @@ internal sealed partial class Packager
         allMods = false;
     }
 
-    private void ChooseLocal(bool saves, bool assisting = false)
+    private void ChooseLocal(bool saves, bool assisting = false, bool problems = false)
     {
         var rows = saves ? farms : localRows;
         var missing = saves ? missingFarms : unavailable;
@@ -346,7 +344,7 @@ internal sealed partial class Packager
                 issues.All(i => i.kind == "bundle" || i.kind == "skip");
             int reviews = issues.Count(i => i.kind == "review");
             int pending = rows.Count(r => r.blocked && !r.skipped);
-            int filter = 0;
+            int filter = problems && !assisting ? 2 : 0;
             var filters = new Button[saves ? 0 : 3];
             for (int i = 0; i < filters.Length; i++)
             {
