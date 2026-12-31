@@ -1,25 +1,25 @@
-# StarDuo 2.5.0 (local development)
+# StarDuo 2.5.0
 
-[Build 338](APP_BUILD) · Public release 2.4.0 (322) · [Release notes in Chinese](RELEASES/2.4.0.md) · [Download the standalone app and builders](https://github.com/Poshandka/StarDuo/releases/tag/v2.4.0) · [简体中文](README.md)
+[Build 338](APP_BUILD) · [Release notes in Chinese](RELEASES/2.5.0.md) · [Download the standalone app and builders](https://github.com/Poshandka/StarDuo/releases/tag/v2.5.0) · [简体中文](README.md)
 
 [Development workflow (Chinese)](CONTRIBUTING.md) · [Known issues](KNOWN_ISSUES.md) · [Change log](CHANGELOG.md)
 
 Play Stardew Valley on an iPad or unfolded Duo in portrait with the farm on top, a touch screen below and controls on either side of it. A standard iPhone can play in landscape or serve as a second screen for an iPad, Mac or Windows PC on the same local network.
 
-**2.4.0** brings the standalone app and the desktop builders into one project. Back up saves, Mods and settings before updating. Keep the original app identifier and signing identity. Each installation has its own data container.
+**2.5.0** adds Steam Cloud saves, farm boundary repair and easier touch layout editing. Back up saves, Mods and settings before updating. Keep the original app identifier and signing identity. Each installation has its own data container.
 
 ## On-device setup
 
-After installing the standalone app, download your purchased game through Steam or import your complete Windows Steam folder in Files. Verified files can be reused offline. [Download the unsigned standalone IPA](https://github.com/Poshandka/StarDuo/releases/download/v2.4.0/StarDuo-2.4.0-Standalone.ipa) and [check its SHA-256](RELEASES/standalone/2.4.0.json) before signing it for iOS or iPadOS 18 or later. It includes SMAPI and the project icon. Game files, the game-derived wiki and optional mods are excluded. Import any required frameworks separately. To build the standalone IPA from source on a Mac, use the Mac command below with `--standalone`, then sign the app. The graphical builders package your local Steam files.
+After installing the standalone app, download your purchased game through Steam or import your complete Windows Steam folder in Files. Verified files can be reused offline. [Download the unsigned standalone IPA](https://github.com/Poshandka/StarDuo/releases/download/v2.5.0/StarDuo-2.5.0-Standalone.ipa) and [check its SHA-256](RELEASES/standalone/2.5.0.json) before signing it for iOS or iPadOS 18 or later. It includes SMAPI and the project icon. Game files, the game-derived wiki and optional mods are excluded. Import any required frameworks separately. To build the standalone IPA from source on a Mac, use the Mac command below with `--standalone`, then sign the app. The graphical builders package your local Steam files.
 
 ## Graphical builder
 
 Install **Stardew Valley 1.6.15.24356 from Steam**. Download one package for your computer. If you use version 2.3 or earlier, keep a backup and install this release manually once.
 
-| Computer | Download 2.4.0 | First launch |
+| Computer | Download 2.5.0 | First launch |
 | --- | --- | --- |
-| macOS 15 or later (Apple silicon or Intel) | [Universal Mac DMG](https://github.com/Poshandka/StarDuo/releases/download/v2.4.0/StarDuo-2.4.0-Mac-Universal.dmg) | Drag `StarDuo Builder.app` to Applications |
-| Windows 10 or 11 x64 (Intel or AMD) | [Windows ZIP](https://github.com/Poshandka/StarDuo/releases/download/v2.4.0/StarDuo-2.4.0-Windows-x64.zip) | Extract the entire ZIP and open `StarDuo Builder.exe` |
+| macOS 15 or later (Apple silicon or Intel) | [Universal Mac DMG](https://github.com/Poshandka/StarDuo/releases/download/v2.5.0/StarDuo-2.5.0-Mac-Universal.dmg) | Drag `StarDuo Builder.app` to Applications |
+| Windows 10 or 11 x64 (Intel or AMD) | [Windows ZIP](https://github.com/Poshandka/StarDuo/releases/download/v2.5.0/StarDuo-2.5.0-Windows-x64.zip) | Extract the entire ZIP and open `StarDuo Builder.exe` |
 
 - **Mac**　Choose **完整 IPA** (complete IPA) or **Mac 桌面版** (Mac desktop). Allow 4 GB of space while the app unpacks the tools for your processor. [Mac guide in Chinese](docs/BUILD.zh-CN.md)
 - **Windows**　Extract to a new writable folder. Keep the original ZIP and all files next to the EXE. The builder selects the Windows 10 or 11 launcher automatically. [Windows guide in Chinese](docs/WINDOWS.zh-CN.md)
@@ -45,11 +45,11 @@ Install **Stardew Valley 1.6.15.24356 from Steam**. Download one package for you
 
 **Include PC mods**　Choose the game folder and click **PC Mod** to search, select individual mods or select all available mods. Only extracted folders in `Mods` are scanned. Selection is opt-in. The check covers manifests, versions and dependencies. Confirm runtime compatibility in the game. New mods retain their PC configuration. A matching mod already on the device keeps its version, settings and enabled state. Keep builds with personal settings private.
 
-**Local development build (SD-200, unreleased)**　Click anywhere on the **存档** (Saves), **Mod** or **前置框架** (Frameworks) row to change what the builder includes. A yellow skip notice lets you continue with the available items. Click it to see what will be left out. If a required component is missing, click the red notice for details before building.
+**Saves, Mods and dependencies**　Click anywhere on the **存档** (Saves), **Mod** or **前置框架** (Frameworks) row to change what the builder includes. A yellow skip notice lets you continue with the available items. Click it to see what will be left out. If a required component is missing, click the red notice for details before building.
 
 **Steam asset problems on Windows**　If **游戏素材检查** appears during a build, copy the list or open the game folder. Follow the suggested fixes, click **重新检查** and build again. The scan leaves game files untouched.
 
-**iPhone and iPad**　`Stardew-2.4.0.ipa` includes the game assets. Sign it yourself before installing on iOS or iPadOS 18.0 or later. The app appears as **Stardew**. For an in-place upgrade, back up your saves and mods, then install over the existing app with the same signing identity and app identifier. Check enabled mods and dependencies in [Mod management](#mod-update).
+**iPhone and iPad**　`Stardew-2.5.0.ipa` includes the game assets. Sign it yourself before installing on iOS or iPadOS 18.0 or later. The app appears as **Stardew**. For an in-place upgrade, back up your saves and mods, then install over the existing app with the same signing identity and app identifier. Check enabled mods and dependencies in [Mod management](#mod-update).
 
 **Desktop**　Extract the entire output ZIP and open `Stardew.app` on Mac or `Stardew\Stardew.exe` on Windows. Keep the game folder together. The desktop game uses SMAPI to load the iPhone companion.
 
@@ -57,7 +57,7 @@ Install **Stardew Valley 1.6.15.24356 from Steam**. Download one package for you
 
 ## Verify a build made by an AI assistant
 
-Use a clean Git clone of [the official main branch](https://github.com/Poshandka/StarDuo/tree/main) and follow [AGENTS.md](AGENTS.md). Add `--require-latest` to the Mac source command. For an offline builder, run `python3 scripts/check_latest.py --installer "<path to the ZIP or DMG>"` from that clone before extracting it. The check compares the latest release and the [published checksums](RELEASES/2.4.0.json). It requires a network connection, Git and Python 3.12 or later. The offline builders still work independently.
+Use a clean Git clone of [the official main branch](https://github.com/Poshandka/StarDuo/tree/main) and follow [AGENTS.md](AGENTS.md). Add `--require-latest` to the Mac source command. For an offline builder, run `python3 scripts/check_latest.py --installer "<path to the ZIP or DMG>"` from that clone before extracting it. The check compares the latest release and the [published checksums](RELEASES/2.5.0.json). It requires a network connection, Git and Python 3.12 or later. The offline builders still work independently.
 
 Check the finished IPA before and after signing with `python3 scripts/check_latest.py --ipa "<path to the IPA>" --method windows-offline`. Use `mac-offline` for the Mac builder or `mac-source` for a Mac source build. The bottom of the app settings shows the version, build, method, source fingerprint and, when available, commit. You can share those lines for troubleshooting without sending your IPA, saves or signing credentials.
 
@@ -75,7 +75,7 @@ Install native Python 3.12 or later and [the matching Xcode](docs/BUILD.zh-CN.md
 python3 starduo.py "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"
 ```
 
-The result is `~/Downloads/Stardew-2.4.0.ipa`. If that file already exists, use `-o` with a new path. Only use the Mac command-line option `--update-only` on devices with separately imported game assets. Use another full IPA to update devices that use bundled assets. [Mac build and icon instructions in Chinese](docs/BUILD.zh-CN.md)
+The result is `~/Downloads/Stardew-2.5.0.ipa`. If that file already exists, use `-o` with a new path. Only use the Mac command-line option `--update-only` on devices with separately imported game assets. Use another full IPA to update devices that use bundled assets. [Mac build and icon instructions in Chinese](docs/BUILD.zh-CN.md)
 
 <a id="windows-11-x64"></a>
 
@@ -87,7 +87,7 @@ Download and extract the Windows kit from the table above. Building an IPA on Wi
 .\starduo.cmd "D:\SteamLibrary\steamapps\common\Stardew Valley"
 ```
 
-The result is `output\Stardew-2.4.0.ipa`. The kit checks 11 game program files and 3,561 assets. Repeated runs keep earlier outputs. [Windows instructions in Chinese](docs/WINDOWS.zh-CN.md)
+The result is `output\Stardew-2.5.0.ipa`. The kit checks 11 game program files and 3,561 assets. Repeated runs keep earlier outputs. [Windows instructions in Chinese](docs/WINDOWS.zh-CN.md)
 
 ### Build the desktop game
 
@@ -95,8 +95,8 @@ Both desktop games can be built directly from source. Replace the example path w
 
 | Platform | Run in the project directory | Extract and open |
 | --- | --- | --- |
-| Intel or Apple silicon Mac | `python3 starduo.py --desktop "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"` | `Stardew-2.4.0-Mac.zip` in Downloads → `Stardew.app` |
-| Windows x64 | `.\starduo.cmd --desktop "D:\SteamLibrary\steamapps\common\Stardew Valley"` | `output\Stardew-2.4.0-Windows-x64.zip` → `Stardew\Stardew.exe` |
+| Intel or Apple silicon Mac | `python3 starduo.py --desktop "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"` | `Stardew-2.5.0-Mac.zip` in Downloads → `Stardew.app` |
+| Windows x64 | `.\starduo.cmd --desktop "D:\SteamLibrary\steamapps\common\Stardew Valley"` | `output\Stardew-2.5.0-Windows-x64.zip` → `Stardew\Stardew.exe` |
 
 ## Game settings
 
@@ -131,7 +131,7 @@ With DynamicShader perspective and terrain enabled, StarDuo levels the Oasis sto
 | Feature | How it works |
 | --- | --- |
 | Touch controls | Tap the ground to run there, a villager to talk, or a tree or rock to select the appropriate tool. With a placeable item such as a chest selected, tap its destination tile to place it. With food or a drink selected, tap your farmer to open the confirmation prompt. Pinch to zoom. The control settings let you resize the left stick’s inner walking zone. |
-| App settings | Build 202 uses Simplified Chinese for the settings interface. The game language is selected separately. The frame-rate counter defaults to off and can be enabled under 游戏 → 画面与帧率 → 显示帧率 in the 2.5.0 test build or 游戏 → 显示帧率 in 2.4.0. |
+| App settings | Build 202 uses Simplified Chinese for the settings interface. The game language is selected separately. The frame-rate counter defaults to off and can be enabled under 游戏 → 画面与帧率 → 显示帧率. |
 | Controller layout | Starting with build 201, touch controls, the second screen, and controllers connected to an iPhone or iPad default to the Xbox layout (A below, B right, X left, Y above). Existing custom controller bindings carry over. Open **按键设置 → 手柄映射** in the launcher or **手柄按键映射** in the in-game controls menu to reassign or unbind a button, or restore the Xbox defaults. Choosing an assigned button swaps the two bindings. Changes take effect immediately and persist after a restart. If the controller is paired to an iPhone acting as the second screen, open its connection menu in the lower left. |
 | Backpack and chests | Keep the backpack open while moving your farmer with the stick. Drag items to swap slots, split a stack in half, merge matching stacks or organize the inventory. Open a chest to transfer items, fill existing stacks or sort its contents on the second screen. |
 | Map, calendar and dialogue | Look up the map, calendar, social page, quest journal and skills. Tap empty space during a conversation to advance one line. Tap a specific answer when choices appear. After checking the map, return to the same line of dialogue. |
@@ -144,7 +144,7 @@ With DynamicShader perspective and terrain enabled, StarDuo levels the Oasis sto
 
 ### Moving objects
 
-Import and enable [Let's Move It #20943](https://www.nexusmods.com/stardewvalley/mods/20943) 0.7.1, then restart. Use the 2.4.0 Windows kit for these controls.
+Import and enable [Let's Move It #20943](https://www.nexusmods.com/stardewvalley/mods/20943) 0.7.1, then restart. Use the 2.5.0 Windows kit for these controls.
 
 - **Touch** — In a single-player game, open Control settings → Move items → Start moving. The second screen also has More → Move items. Both shortcuts appear when the mod loads. Drag an item and release on a green tile. You can also tap the item, tap its destination to preview, then tap that destination again to place. Turn on repeat to select another object right away.
 - **Box selection** — Drag a rectangle or tap two opposite corners. Move the selection by dragging it or by tapping the destination twice. Check the preview first. Selections can cover up to 2,048 tiles.
@@ -171,7 +171,7 @@ The manual startup diagnostics button has been removed from Mod Management. If s
 
 ### Importing and updating mods
 
-Use an IPA built with 2.4.0. Open **Mod管理** before starting the game.
+Use an IPA built with 2.5.0. Open **Mod管理** before starting the game.
 
 **Batch imports from build 287 onward.** After Files returns your selection, Stardew shows progress and the current file. A read that makes no progress for 30 seconds is skipped. Tap **取消导入** to stop and keep completed imports, then **重试** to choose failed or unfinished items. Find the latest report in **Files → Stardew → Mod导入诊断.txt**. If Files is still waiting for a cloud download, save the files locally first.
 
@@ -195,23 +195,23 @@ Starting with build 206, open Stardew once, then go to **Files → On My iPad (o
 - **Saves** contains your actual overnight saves. Paste the entire unzipped `FarmerName_number` folder, then open **Load** on the game title screen. Existing farms and future overnight saves appear here too. If names conflict on the first upgrade, the farm already in use stays active and the incoming copy is kept in the sibling `存档冲突` folder.
 - **Mods** accepts ZIPs and unpacked mod folders. Return to Stardew or open the mod manager to import them. Results appear in `Mods/导入结果.txt`. After import, the original moves into `Mods/已导入` and can be removed. Enable or remove installed mods in the manager. Enabled mods load on the next game launch.
 
-### Steam Cloud saves in local test build 2.5.0 (338)
+### Steam Cloud saves
 
 - Open **存档中心 → Steam 云存档** in a newly packaged iOS app, or verify the game files in the standalone app and tap the cloud to the left of the question mark in the bottom-right corner. Close the game on your computer and wait for Steam to finish syncing. Compare one farm, confirm a transfer or enable uploads after overnight saves for this session.
 - In builds with SD-203, select a farm marked **可修复** to preview a missing `SaveGameInfo` reconstructed from the Steam save. Check the date and gold before confirming each farm. Only the missing file is uploaded. After verifying both files from Steam, the app downloads a local copy if the slot is empty.
 - Steam transfers only the main farm save and `SaveGameInfo`. For modded farms, tap **Mod 管理** to install the required mods or select them in the desktop builder. The switch on the same row controls whether selected mods load next time. Check mod versions, settings and enabled mods on both devices before loading the farm.
 
-See the [sync and recovery guide in Chinese](docs/STEAM-CLOUD.md). Public build 2.4.0 supports manual import below.
+See the [sync and recovery guide in Chinese](docs/STEAM-CLOUD.md). Public build 2.5.0 supports manual import below.
 
 ### Import a Steam or App Store farm through the Save Center
 
 1. Sleep in the original game to save overnight. For Steam, copy the farmer folder ending in an underscore and a number into Files on your iPhone or iPad. Extract it first if you received a ZIP. App Store farms are under **On My iPhone** or **On My iPad → Stardew Valley**.
-2. Go to **Stardew → 存档中心 (Save Center)** and tap **导入存档 (Import Save)**, labeled **导入农场文件夹** in the public 2.4.0 release. Enter one farmer folder and tap **Open**. The folder should contain the main save file, named after the folder, and `SaveGameInfo`.
+2. Go to **Stardew → 存档中心 (Save Center)** and tap **导入存档 (Import Save)**, labeled **导入农场文件夹** in the previous 2.4.0 release. Enter one farmer folder and tap **Open**. The folder should contain the main save file, named after the folder, and `SaveGameInfo`.
 3. Return to the Stardew home screen, choose **立即开始 (Start)**, then **Load** on the game title screen and select your farm.
 
 The import copies your last overnight save. The original stays in place. If the destination already has a farm with the same folder name, it keeps that farm and shows a message. The importer accepts compatible saves through game content version 1.6.15.
 
-### Map boundary checks and repair on load (development branch SD-206)
+### Map boundary checks and repair on load
 
 After a save or checkpoint loads, StarDuo checks the loaded maps for out-of-bounds farmhouses, doors, buildings and characters. The warning gives a count and one example per category, with the map dimensions. Tile coordinates start at zero, so column 80 is outside an 80-tile-wide map.
 
@@ -226,7 +226,7 @@ Multiplayer sessions only show warnings. Map-defined entrances without a movable
 
 **Use an iPhone as a second screen.** Connect both devices to the same local network. Enter the game on the iPad, or press **F8** in the Mac or Windows game to display the pairing code. On the iPhone, open Stardew, choose **Second screen**, select the host and enter the six-digit code when prompted. Choose the saved host on later visits. Both screens control the same farmer.
 
-**Play on a farm together.** Each player launches the game. One hosts a farm through the game’s co-op menu and the other joins with a separate farmer. An earlier PC-core build was checked with a Mac host app and a Duo simulator taking turns hosting. Both ends saw two players. Farm co-op between the 2.4.0 Mac app and a physical iOS device, including rejoining after locking the device, still awaits verification.
+**Play on a farm together.** Each player launches the game. One hosts a farm through the game’s co-op menu and the other joins with a separate farmer. An earlier PC-core build was checked with a Mac host app and a Duo simulator taking turns hosting. Both ends saw two players. Farm co-op between the 2.5.0 Mac app and a physical iOS device, including rejoining after locking the device, still awaits verification.
 
 ## Devices and verification
 
