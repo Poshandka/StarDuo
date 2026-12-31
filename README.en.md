@@ -206,6 +206,12 @@ See the [sync and recovery guide in Chinese](docs/STEAM-CLOUD.md). Public build 
 
 The import copies your last overnight save. The original stays in place. If the destination already has a farm with the same folder name, it keeps that farm and shows a message. The importer accepts compatible saves through game content version 1.6.15.
 
+### Map boundary warnings on load (development branch SD-205)
+
+After loading a save or resuming a checkpoint, StarDuo checks loaded maps for a farmhouse or entrance, player or visible villager, or building footprint outside the map. A single on-screen warning shows one example per category, the map dimensions and a count for multiple findings. Tile coordinates start at zero, so column 80 is outside an 80-tile-wide map.
+
+If you see a warning, keep the original save. Exit and check the farm type, map mod versions and settings before loading again. The check leaves characters, buildings and save files untouched. It cannot detect missing floor tiles or blocked paths within the map.
+
 ## Pairing a second screen or playing co-op
 
 **Use an iPhone as a second screen.** Connect both devices to the same local network. Enter the game on the iPad, or press **F8** in the Mac or Windows game to display the pairing code. On the iPhone, open Stardew, choose **Second screen**, select the host and enter the six-digit code when prompted. Choose the saved host on later visits. Both screens control the same farmer.
