@@ -204,7 +204,7 @@ internal sealed class ModImportBatch(ModInput[] selection, bool allowUpdates, Ca
             details.Add("要更新已装模组，请在启动游戏前打开「Mod管理」，点「导入/更新」。");
         if (count != 0)
             details.Add(NSUserDefaults.StandardUserDefaults.BoolForKey("StarDuo.LoadMods")
-                ? "下次启动游戏时加载已勾选项。" : "请先在设置中打开「启用模组」。");
+                ? "下次启动游戏时加载已勾选项。" : "请先在设置中打开「启用Mod」。");
         if (failed.Count > 0) summary += $" · 失败 {failed.Count} 项";
         if (remaining > 0) summary = $"已取消 · {summary} · 未处理 {remaining} 项";
         if (reasons.Count > 3) details.Insert(0, $"另有 {reasons.Count - 3} 项失败。");

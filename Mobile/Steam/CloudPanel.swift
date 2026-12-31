@@ -8,7 +8,8 @@ import UIKit
         if let closeLauncherSheet { closeLauncherSheet() }
         else { host?.dismiss(animated: true) }
     }
-    @Published var message = "先关闭电脑上的游戏，等 Steam 完成同步。"
+    @Published var message = "请先退出电脑上的游戏\n等 Steam 同步完成后再登录"
+    @Published var warning = false
     @Published var qr: UIImage?
     @Published var link: URL?
     @Published var rows: [FarmSlot] = []
@@ -37,6 +38,7 @@ import UIKit
     private func run(_ status: String, canCancel: Bool = true, action: @escaping @MainActor () async throws -> Void) {
         guard !busy else { return }
         busy = true
+        warning = false
         message = status
         cancellable = canCancel
         job = Task {
@@ -57,6 +59,7 @@ import UIKit
                     self.sync = nil
                 }
                 self.comparison = nil
+                self.warning = !Task.isCancelled
                 if Task.isCancelled { self.message = "已取消" }
                 else if let problem = error as? CloudFailure { self.message = problem.rawValue }
                 else if (error as NSError).domain == NSCocoaErrorDomain { self.message = CloudFailure.write.rawValue }
@@ -82,6 +85,7 @@ import UIKit
 
     func login(password: Bool) {
         #if targetEnvironment(simulator)
+        warning = true
         message = "模拟器不连接 Steam，请在设备上使用。"
         #else
         guard let host, !connected else { return }
@@ -154,6 +158,7 @@ import UIKit
             let result = try await sync.compare(slot)
             try Task.checkCancellation()
             comparison = result
+            warning = result.plan == .conflict || result.record.attempted != nil
             switch result.plan {
             case .same: message = "本机和 Steam 的过夜进度一致。"
             case .conflict: message = "两份进度不同，已分别备份。请选择要保留的版本，或返回稍后处理。"
@@ -198,90 +203,209 @@ import UIKit
 private struct CloudPanel: View {
     @ObservedObject var model: CloudPanelModel
     @State private var approval: CloudPlan?
-    private let ink = Color(red: 0.31, green: 0.15, blue: 0.07)
-    private let pine = Color(red: 0.10, green: 0.36, blue: 0.23)
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Button(model.connected ? "退出登录" : "返回", action: model.leave).disabled(model.busy)
-                Spacer()
-                if model.connected {
-                    Button("刷新清单", action: model.refresh).disabled(model.busy)
-                }
-            }.font(.headline).padding()
-            ScrollView {
-                VStack(spacing: 18) {
-                    Label("Steam 云存档", systemImage: "icloud.fill")
-                        .font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                    if let qr = model.qr {
-                        Image(uiImage: qr).interpolation(.none).resizable().scaledToFit()
-                            .frame(maxWidth: 240).padding().background(.white).accessibilityLabel("Steam 登录二维码")
+        GeometryReader { screen in
+            let compact = screen.size.height < 460
+            let splitLogin = compact && screen.size.width >= 590 && !typeSize.isAccessibilitySize
+            VStack(spacing: 0) {
+                HStack {
+                    Button(action: model.leave) {
+                        Label(model.connected ? "退出登录" : "返回", systemImage: "chevron.left")
                     }
+                    Spacer(minLength: 8)
                     if model.connected {
-                        Text("Steam 账号 · \(model.accountName)").font(.subheadline).privacySensitive()
+                        Button(action: model.refresh) { Label("刷新清单", systemImage: "arrow.clockwise") }
                     }
-                    Text(model.message).font(.headline).multilineTextAlignment(.center)
-                    if model.busy {
-                        ProgressView()
-                        if let url = model.link {
-                            Button("打开 Steam 确认") {
-                                UIApplication.shared.open(url, options: [.universalLinksOnly: true])
+                }
+                .buttonStyle(CloudButtonStyle(compact: true))
+                .disabled(model.busy)
+                .padding(.horizontal, 16).padding(.vertical, compact ? 4 : 8)
+                GeometryReader { area in
+                    ScrollView {
+                        VStack(spacing: compact ? 12 : 18) {
+                            heading
+                            if model.busy {
+                                working
+                            } else if model.connected {
+                                notice
+                                if let match = model.comparison { detail(match) }
+                                else { farms }
+                                note("archivebox.fill", "换设备前请先过夜保存并退出游戏。备份保存在「文件 → Stardew → Steam云存档备份」。")
+                            } else {
+                                login(split: splitLogin)
                             }
                         }
-                        if model.cancellable { Button("取消", action: model.cancel) }
-                    } else if let match = model.comparison {
-                        detail(match)
-                    } else if model.connected {
-                        ForEach(model.rows, id: \.self) { slot in
-                            Button { model.compare(slot) } label: {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        Text(verbatim: slot.name).font(.headline)
-                                        Text(model.location(slot)).font(.subheadline)
-                                    }
-                                    Spacer()
-                                    Image(systemName: "chevron.right")
-                                }.padding().frame(maxWidth: .infinity).background(.white.opacity(0.64), in: .rect(cornerRadius: 12))
-                            }.buttonStyle(.plain)
-                        }
-                    } else {
-                        Text("第三方客户端直连 Steam，登录仅本次有效。只同步选中农场的主存档和 SaveGameInfo。日间续玩和备份留在本机。读取模组存档前，请核对两端的模组和配置。")
-                        Button("扫码登录") { model.login(password: false) }
-                        Button("账号登录") { model.login(password: true) }
+                        .padding(.horizontal, 28).padding(.vertical, compact ? 20 : 30)
+                        .background { CloudBoard() }
+                        .frame(maxWidth: splitLogin && !model.connected && !model.busy ? 720 : 520)
+                        .padding(.horizontal, 14).padding(.vertical, compact ? 8 : 20)
+                        .frame(maxWidth: .infinity, minHeight: area.size.height)
                     }
-                    if model.connected && !model.busy {
-                        Text("更换设备前请完成过夜保存，关闭另一端游戏。备份位于「文件 → Stardew → Steam云存档备份」。")
-                            .font(.footnote)
-                    }
-                }.frame(maxWidth: 540).padding(22).frame(maxWidth: .infinity)
-            }.buttonStyle(.borderedProminent).controlSize(.large)
+                    .scrollBounceBehavior(.basedOnSize)
+                    .id(model.busy ? "working" : model.comparison?.slot.name ?? (model.connected ? "list" : "login"))
+                }
+            }
         }
-        .foregroundStyle(ink).tint(pine)
-        .background(LinearGradient(colors: [Color(red: 1, green: 0.92, blue: 0.70), Color(red: 1, green: 0.84, blue: 0.54)],
-                                   startPoint: .top, endPoint: .bottom).ignoresSafeArea())
+        .background {
+            GeometryReader { canvas in
+                let name = canvas.size.width > canvas.size.height ? "ValleyWide" : "ValleyTall"
+                Image(uiImage: UIImage(named: name) ?? UIImage())
+                    .resizable().interpolation(.none).scaledToFill()
+                    .frame(width: canvas.size.width, height: canvas.size.height)
+                    .clipped()
+                    .overlay(Color(red: 0.06, green: 0.16, blue: 0.28).opacity(0.13))
+                    .accessibilityHidden(true)
+            }.ignoresSafeArea()
+        }
+        .foregroundStyle(CloudTheme.ink)
+        .tint(CloudTheme.pine)
         .preferredColorScheme(.light)
     }
 
+    private var heading: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                CloudEmblem()
+                Text("Steam 云存档").multilineTextAlignment(.center)
+            }
+            .font(.system(.title, design: .rounded, weight: .heavy))
+            .accessibilityAddTraits(.isHeader)
+            if model.connected {
+                Label(model.accountName, systemImage: "person.crop.circle.fill")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(CloudTheme.pine)
+                    .accessibilityLabel("Steam 账号，\(model.accountName)").privacySensitive()
+            }
+        }
+    }
+
+    private var notice: some View {
+        let caution = model.warning && !model.busy
+        return HStack(alignment: .firstTextBaseline, spacing: 9) {
+            if caution { Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true) }
+            Text(model.message).fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.body.weight(.medium))
+        .foregroundStyle(caution ? CloudTheme.rust : CloudTheme.ink)
+        .multilineTextAlignment(caution ? .leading : .center)
+        .padding(caution ? 12 : 0)
+        .background(caution ? Color.white.opacity(0.6) : Color.clear, in: .rect(cornerRadius: 9))
+    }
+
+    private func login(split: Bool) -> some View {
+        let layout = split ? AnyLayout(HStackLayout(spacing: 18)) : AnyLayout(VStackLayout(spacing: 16))
+        return layout {
+            VStack(spacing: 12) {
+                notice.padding(.bottom, 4)
+                Button { model.login(password: false) } label: {
+                    Label("扫码登录", systemImage: "qrcode.viewfinder")
+                }.buttonStyle(CloudButtonStyle(primary: true))
+                Button { model.login(password: true) } label: {
+                    Label("账号登录", systemImage: "person.fill")
+                }.buttonStyle(CloudButtonStyle())
+            }
+            Divider().overlay(CloudTheme.bark.opacity(0.3))
+            VStack(alignment: .leading, spacing: 12) {
+                note("lock.shield.fill", "第三方客户端直连 Steam，仅本次登录有效。")
+                note("externaldrive.fill", "仅同步所选农场的主存档和 SaveGameInfo。日间续玩和备份留在本机。")
+                note("puzzlepiece.extension.fill", "读取模组存档前，请核对两端的模组和配置。")
+            }
+        }
+    }
+
+    private func note(_ icon: String, _ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: icon).frame(width: 19).foregroundStyle(CloudTheme.bark).accessibilityHidden(true)
+            Text(text).fixedSize(horizontal: false, vertical: true)
+        }.font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var working: some View {
+        if let qr = model.qr {
+            Image(uiImage: qr).interpolation(.none).resizable().scaledToFit()
+                .frame(maxWidth: 240).padding(12).background(.white)
+                .privacySensitive().accessibilityLabel("Steam 登录二维码")
+        } else {
+            ProgressView().controlSize(.large)
+        }
+        notice
+        if let url = model.link {
+            Button {
+                UIApplication.shared.open(url, options: [.universalLinksOnly: true])
+            } label: { Label("打开 Steam 确认", systemImage: "arrow.up.right.square") }
+                .buttonStyle(CloudButtonStyle(primary: true))
+        }
+        if model.cancellable {
+            Button("取消", action: model.cancel).buttonStyle(CloudButtonStyle())
+        }
+    }
+
+    private var farms: some View {
+        LazyVStack(spacing: 10) {
+            ForEach(model.rows, id: \.self) { slot in
+                Button { model.compare(slot) } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "leaf.fill").foregroundStyle(CloudTheme.pine).accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(verbatim: slot.name).font(.headline)
+                            Text(model.location(slot)).font(.subheadline).foregroundStyle(CloudTheme.bark)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").foregroundStyle(CloudTheme.bark).accessibilityHidden(true)
+                    }
+                    .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.white.opacity(0.66), in: .rect(cornerRadius: 10))
+                    .contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func progress(_ title: String, _ icon: String, _ farm: CloudFarm?, _ color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Label(title, systemImage: icon).font(.headline).foregroundStyle(color)
+            if let progress = farm?.progress {
+                Text(progress.dateLabel).monospacedDigit()
+                Text("\(progress.gold.formatted()) 金").monospacedDigit().fontWeight(.semibold)
+            } else {
+                Text("无存档").foregroundStyle(CloudTheme.bark)
+            }
+        }
+        .font(.subheadline)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(12).background(.white.opacity(0.66), in: .rect(cornerRadius: 10))
+        .accessibilityElement(children: .combine)
+    }
+
     @ViewBuilder private func detail(_ match: CloudComparison) -> some View {
-        Text(verbatim: match.slot.name).font(.title3.bold())
-        VStack(alignment: .leading, spacing: 12) {
-            Text("本机　\(match.local?.progress.summary ?? "无存档")")
-            Text("云端　\(match.cloud?.progress.summary ?? "无存档")")
-        }.frame(maxWidth: .infinity, alignment: .leading).padding().background(.white.opacity(0.62), in: .rect(cornerRadius: 12))
-        if match.plan == .receive || match.plan == .conflict {
-            Button(match.local == nil ? "下载到本机" : "用云端进度替换本机") { approval = .receive }
+        Text(verbatim: match.slot.name).font(.title3.bold()).multilineTextAlignment(.center)
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+        layout {
+            progress("本机", "iphone", match.local, CloudTheme.pine)
+            progress("Steam", "icloud.fill", match.cloud, CloudTheme.lake)
+        }.fixedSize(horizontal: false, vertical: true)
+        VStack(spacing: 10) {
+            if match.plan == .receive || match.plan == .conflict {
+                Button { approval = .receive } label: {
+                    Label(match.local == nil ? "下载到本机" : "用云端进度替换本机", systemImage: "arrow.down.to.line")
+                }.buttonStyle(CloudButtonStyle(primary: match.plan == .receive))
+            }
+            if match.plan == .send || match.plan == .conflict {
+                if match.writable {
+                    Button { approval = .send } label: {
+                        Label(match.cloud == nil ? "上传到 Steam" : "用本机进度替换云端", systemImage: "arrow.up.to.line")
+                    }.buttonStyle(CloudButtonStyle(primary: match.plan == .send))
+                } else { note("lock.fill", "此 Steam 存档目录只支持读取。") }
+            }
+            if match.plan == .same && match.writable {
+                Button { approval = .same } label: {
+                    Label("本次过夜自动上传并开始游戏", systemImage: "play.fill")
+                }.buttonStyle(CloudButtonStyle(primary: true))
+                note("moon.stars.fill", "请在标题页加载这个农场。退出应用后需重新授权，离线进度可在下次登录后比较并补传。")
+            }
         }
-        if match.plan == .send || match.plan == .conflict {
-            if match.writable {
-                Button(match.cloud == nil ? "上传到 Steam" : "用本机进度替换云端") { approval = .send }
-            } else { Text("此 Steam 存档目录只支持读取。") }
-        }
-        if match.plan == .same && match.writable {
-            Button("本次过夜自动上传并开始游戏") { approval = .same }
-            Text("请在标题页加载这个农场。退出应用后需重新授权，离线进度可在下次登录后比较并补传。").font(.footnote)
-        }
-        Button("返回农场列表", action: model.refresh).buttonStyle(.bordered)
+        Button("返回农场列表", action: model.refresh).font(.headline).frame(minHeight: 44)
             .alert(approval == .same ? "为该农场开启本次过夜上传？" :
                    (approval == .send ? "确认使用本机进度？" : "确认使用云端进度？"),
                    isPresented: Binding(get: { approval != nil }, set: { if !$0 { approval = nil } }), presenting: approval) { action in

@@ -147,7 +147,7 @@ public sealed partial class ModDiagnostics
                     if (sample == null) continue;
                     var step = sample.Step switch
                     {
-                        "before-activation" => "准备启用模组", "game-assembly-loaded" => "游戏程序集已加载",
+                        "before-activation" => "准备启用Mod", "game-assembly-loaded" => "游戏程序集已加载",
                         "smapi-constructed" => "SMAPI 已构造", "mods-ready" => "模组准备完成", "game-constructed" => "游戏已构造",
                         "async-game-started" => "已请求游戏循环", "first-draw" => "首次绘制回调", _ => null
                     };

@@ -48,7 +48,8 @@ struct FarmProgress: Equatable, Sendable {
     let player: Int64
     let year, season, day, gold: Int
     var date: Int { (year * 4 + season) * 28 + day }
-    var summary: String { "第 \(year) 年 · \(["春", "夏", "秋", "冬"][season]) \(day) 日 · \(gold) 金" }
+    var dateLabel: String { "第 \(year) 年 · \(["春", "夏", "秋", "冬"][season]) \(day) 日" }
+    var summary: String { "\(dateLabel) · \(gold) 金" }
 }
 
 struct CloudFarm: Sendable {
