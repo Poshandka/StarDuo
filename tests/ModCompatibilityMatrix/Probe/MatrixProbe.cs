@@ -126,7 +126,7 @@ public sealed partial class MatrixProbe : Mod
                 if (++ticks % 240 == 0)
                     Log($"progress menu={Game1.activeClickableMenu?.GetType().Name} move={Context.CanPlayerMove} day={Game1.Date.TotalDays}");
                 if (Travel && MenuStep()) return;
-                if (MultipleDays && sleeping && saved && Game1.activeClickableMenu is DialogueBox dialog && ticks % 60 == 0)
+                if (MeasureOvernight && sleeping && saved && Game1.activeClickableMenu is DialogueBox dialog && ticks % 60 == 0)
                 {
                     dialog.finishTyping();
                     dialog.receiveLeftClick(dialog.xPositionOnScreen + 12, dialog.yPositionOnScreen + 12);
@@ -144,7 +144,7 @@ public sealed partial class MatrixProbe : Mod
                     !new StardewModdingAPI.Events.UpdateTickedEventArgs().IsMultipleOf(30)) return;
                 CheckRoots();
                 Require(Constants.CurrentSavePath == Path.Combine(root,slot), "wrong save folder");
-                if (sleeping && (!saved || newDays == 0 || (MultipleDays && frames - morningFrame < 115))) return;
+                if (sleeping && (!saved || newDays == 0 || (MeasureOvernight && frames - morningFrame < 115))) return;
                 if (Travel)
                 {
                     if (!sleeping && !reloading && !Visit()) return;
@@ -167,7 +167,7 @@ public sealed partial class MatrixProbe : Mod
                     if (token is "centerverify" or "trialcommunity") CheckCommunityPack();
                 }
                 if (token.StartsWith("bushverify", StringComparison.Ordinal) ||
-                    (MultipleDays && Helper.ModRegistry.IsLoaded("StarDuoQA.BushPack") && (sleeping || reloading || newDays == 0)))
+                    (MeasureOvernight && Helper.ModRegistry.IsLoaded("StarDuoQA.BushPack") && (sleeping || reloading || newDays == 0)))
                     CheckBush();
                 if (!reloading && !sleeping)
                 {
@@ -186,7 +186,7 @@ public sealed partial class MatrixProbe : Mod
                         if (SerializerCase) SeedModState();
                     }
                     else Require(Game1.Date.TotalDays == startDay + newDays, "days drifted");
-                    if (MultipleDays) InspectMaps(true);
+                    if (MeasureOvernight) InspectMaps(true);
                     sleeping = true;
                     Game1.timeOfDay = 2200;
                     Game1.player.lastSleepLocation.Value = Game1.currentLocation.NameOrUniqueName;
@@ -201,12 +201,12 @@ public sealed partial class MatrixProbe : Mod
                 var proof = Game1.player.Items.Single(x => x != null && x.modData.TryGetValue(Marker, out var v) && v == token);
                 Require(proof.QualifiedItemId == "(O)388" && proof.Stack == 17 && proof.Quality == 0, "item mismatch");
                 if (SerializerCase) CheckModState();
-                if (MultipleDays)
+                if (MeasureOvernight)
                 {
                     LogEdge(reloading ? "reload" : "steady");
                     InspectMaps(false);
                     Log($"verified day={Game1.Date.TotalDays} farmer=ok item=ok");
-                    if (!reloading && newDays < 3)
+                    if (MultipleDays && !reloading && newDays < 3)
                     {
                         sleeping = saved = saving = false;
                         leg = arrived = completedLoops = maxFish = 0;

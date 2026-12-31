@@ -135,6 +135,7 @@ python3 -B "$T/suite.py" --imports "$WORK/imports" --profiles "$WORK/profiles" \
 | trialfashion | 使用 `{"trialfashion":["PeacefulEnd.FashionSense","Fishbloc.GrianFashion"]}` 单独运行。两次都核实上衣和鞋子的非透明像素。首次通过 Fashion Sense API 换上 Fisherman 上衣和 MCC P23 - Shoes，经过至少两次 Rendered 回调和过夜分别核对穿搭 ID。新进程先读回两件穿搭，再在内存中恢复原搭配。测试副本保留过夜结果。 |
 | travel 或该前缀加小写字母 | 在空戒指槽的标准测试农场中启用 UI Info Suite 2 2.3.7、Visible Fish 0.4.2 及必需依赖。渲染阶段打开背包，等候按钮出现，切换设置页。若启用 Wear More Rings 7.9.0，用默认六槽，点击第六槽戴上、取下再戴上磁力戒指，验证加成、过夜和重启读档。分别经小镇和山区两次进入星之酒馆（Saloon）和莱纳斯帐篷（Tent），检查地图渲染帧和实际生成的鱼群。若启用 SVE 1.15.11，再查秘密森林雕像的图块及贴图。 |
 | travellong 或该前缀加小写字母 | 同样的农场和 Mod，建议预留至少 5 分钟。五轮共切图 72 次，进酒馆和帐篷各 10 次。将角色放在门旁，按当前地图触发门动作或碰撞传送，若入口失效则失败。首轮室内停留至少 152 帧，后续至少 48 帧。可按日志中 `warp` 至 `cache` 的毫秒时间戳对齐外部的进程内存采样。`heap` 是到站时托管堆的 MiB 数，`storedBytes` 是实际压缩存储及独立修改量，`sharedBytes` 是避免重复存储的字节数。 |
+| traveldoor 或该前缀加小写字母 | 使用与 travellong 相同的入口，三轮共切图 44 次，两处各进出 6 次。室内首轮至少 152 帧，此后至少 100 帧，退回室外至少 62 帧。用 `warp`、`room land` 和 `room stay` 的时间戳区分进屋、出门和停留。回家过夜一次，可加 Custom Bush 和测试包复查过夜产出与重启采收。详见[进出房屋内存](../../docs/TESTING.md#sd-191-进出房屋内存)。 |
 | travelday 或该前缀加小写字母 | 同一隔离农场内连续过夜 3 次，每天切图 16 次，分别经门口进入帐篷和酒馆各 2 次。记录 `edge` 事件的时间戳、托管堆和累计分配量，次日绘制至少 115 帧后复查旧地图绑定。可加 Custom Bush 1.5.2 与 CustomBushFixture，核对种植、过夜和新进程读档采收。 |
 | traveldayserial | 在 travelday 基础上启用下方 SpaceCore 自定义物品测试。须同时满足两组场景的农场和 Mod 前提。 |
 | bushverify 或该前缀加小写字母 | 单独导入本目录的 `CustomBushFixture`，计划选 `StarDuoQA.BushPack` 及 GMCM，使用 Custom Bush 1.5.2 与 Content Patcher。核对 12 个补丁，实种自定义树苗与原版茶苗，检查空花盆的预判和放置。次日及冷读检查自定义标记、产物，摇落后检查掉落和采收状态。仅用标准测试农场。 |

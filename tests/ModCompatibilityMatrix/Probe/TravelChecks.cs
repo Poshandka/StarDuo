@@ -21,7 +21,9 @@ public sealed partial class MatrixProbe
     private int menuFrame, menuPhase, leg, arrived, entered, maxFish;
     private bool Travel => token.StartsWith("travel", StringComparison.Ordinal);
     private bool MultipleDays => token.StartsWith("travelday", StringComparison.Ordinal);
-    private bool LongRoute => MultipleDays || token.StartsWith("travellong", StringComparison.Ordinal);
+    private bool DoorRoute => token.StartsWith("traveldoor", StringComparison.Ordinal);
+    private bool MeasureOvernight => MultipleDays || DoorRoute;
+    private bool LongRoute => MeasureOvernight || token.StartsWith("travellong", StringComparison.Ordinal);
     private int completedLoops;
     private bool HasRings => Helper.ModRegistry.IsLoaded("bcmpinc.WearMoreRings");
 
@@ -167,6 +169,14 @@ public sealed partial class MatrixProbe
         throw new InvalidOperationException("missing door to " + name);
     }
 
+    private void LogDoor(string stage)
+    {
+        if (!DoorRoute) return;
+        Log($"room {stage} {Game1.currentLocation.Name} round={completedLoops} leg={leg} f={frames} " +
+            $"heap={GC.GetTotalMemory(false) / 1048576} alloc={GC.GetTotalAllocatedBytes(false)} " +
+            $"gen={GC.CollectionCount(GC.MaxGeneration)} t={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}");
+    }
+
     private bool Visit()
     {
         if (leg >= TravelRoute.Length) return true;
@@ -176,13 +186,21 @@ public sealed partial class MatrixProbe
         if (Game1.fadeToBlack || (Game1.fadeIn && !morning) || Game1.eventUp) return false;
         var target = TravelRoute[leg];
         Require(Game1.currentLocation.Name == target.Name, $"wanted {target.Name} got {Game1.currentLocation.Name}");
-        if (arrived == 0) { arrived = frames; entered = ticks; }
+        if (arrived == 0)
+        {
+            arrived = frames;
+            entered = ticks;
+            LogDoor("land");
+        }
         bool room = target.Name is "Saloon" or "Tent";
         if (LongRoute && room && (Game1.fadeToBlackAlpha > .001f ||
-            frames - arrived < (completedLoops == 0 ? 152 : 48))) return false;
+            frames - arrived < (completedLoops == 0 ? 152 : DoorRoute ? 100 : 48))) return false;
         if (LongRoute && completedLoops == 0 && target.Name is ("Forest" or "Woods") &&
             frames - arrived < 60) return false;
-        if (frames - arrived < 12 || ticks - entered < 22) return false;
+        bool leavingRoom = leg > 0 && TravelRoute[leg - 1].Name is ("Saloon" or "Tent");
+        int minimum = DoorRoute ? (leavingRoom ? 62 : 18) : 12;
+        if (frames - arrived < minimum || ticks - entered < 22) return false;
+        LogDoor("stay");
         var map = Game1.currentLocation.Map;
         Require(map.GetLayer("Back") != null && map.TileSheets.Count > 0, "missing map");
         Log($"visited {leg} {target.Name} rendered={frames-arrived} heap={GC.GetTotalMemory(false) / 1048576}");
@@ -191,11 +209,11 @@ public sealed partial class MatrixProbe
             var cold = typeof(Texture2D).GetMethod("HostedColdReport")?.Invoke(null, null);
             Log($"cache {target.Name} gen={GC.CollectionCount(GC.MaxGeneration)} {cold} t={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}");
         }
-        if (leg == 0) Game1.timeOfDay = 1310;
+        if (leg == 0 || (DoorRoute && leg == 2)) Game1.timeOfDay = 1310;
         if (target.Name is "Town" or "Mountain" or "Forest" or "Woods") CheckFish(target.Name);
         leg++;
         // Leave the house once, repeat Town through Mountain, then go home.
-        if (LongRoute && !MultipleDays && leg == TravelRoute.Length - 1 && ++completedLoops < 5)
+        if (LongRoute && !MultipleDays && leg == TravelRoute.Length - 1 && ++completedLoops < (DoorRoute ? 3 : 5))
             leg = 2;
         if (leg == TravelRoute.Length)
         {

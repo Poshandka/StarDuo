@@ -11,7 +11,7 @@ public sealed partial class MatrixProbe
     private void LogEdge(string tag)
     {
         Log(tag);
-        if (MultipleDays)
+        if (MeasureOvernight)
             Log($"edge {tag} n={newDays} heap={GC.GetTotalMemory(false) / 1048576} gen={GC.CollectionCount(GC.MaxGeneration)} " +
                 $"total={GC.GetTotalAllocatedBytes(false)} t={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}");
     }
