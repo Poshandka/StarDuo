@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.MemoryMappedFiles;
 using System.Runtime.InteropServices;
@@ -35,6 +36,11 @@ namespace Microsoft.Xna.Framework.Graphics
         private MemoryMappedViewAccessor view;
         internal readonly int Rows, Stride, Height;
         private int bytes, retired;
+        // Keep small, ordered SetData rectangles with the level until it is
+        // first bound. A single 16x16 edit must not force a whole atlas onto
+        // the GPU. Only this level owns the bytes, never the caller's array.
+        private List<(int X, int Y, int Pitch, byte[] Pixels)> edits;
+        private int editBytes;
 
         private HostedColdLevel(int width, int height)
         {
@@ -152,16 +158,69 @@ namespace Microsoft.Xna.Framework.Graphics
         internal void Release()
         {
             if (Interlocked.Exchange(ref retired, 1) != 0) return;
-            if (view != null)
+            lock (this)
             {
-                lock (view) view.Dispose();
-                Interlocked.Add(ref mappedBytes, -bytes);
+                if (view != null)
+                {
+                    view.Dispose();
+                    Interlocked.Add(ref mappedBytes, -bytes);
+                }
+                edits = null;
+                Interlocked.Add(ref packed, -bytes - editBytes);
+                Interlocked.Add(ref logical, -Stride * Height);
             }
-            Interlocked.Add(ref packed, -bytes);
-            Interlocked.Add(ref logical, -Stride * Height);
         }
 
-        internal unsafe ReadOnlySpan<byte> Inflate(int index)
+        internal bool TryEdit(int x, int y, int width, int height, ReadOnlySpan<byte> data)
+        {
+            if (x < 0 || y < 0 || width < 1 || height < 1 || x > Stride / 4 - width ||
+                y > Height - height || data.Length != width * height * 4) return false;
+            lock (this)
+            {
+                // Bound both resident data and work per decode. On overflow
+                // the caller materializes all prior writes before the new one.
+                if (retired != 0 || edits?.Count >= 64 ||
+                    data.Length > Math.Min(128 * 1024, Stride * Height / 16) - editBytes)
+                    return false;
+                if (Interlocked.Add(ref packed, data.Length) > Limit)
+                {
+                    Interlocked.Add(ref packed, -data.Length);
+                    return false;
+                }
+                try
+                {
+                    if (edits == null) edits = new List<(int, int, int, byte[])>();
+                    edits.Add((x * 4, y, width * 4, data.ToArray()));
+                    editBytes += data.Length;
+                    return true;
+                }
+                catch
+                {
+                    Interlocked.Add(ref packed, -data.Length);
+                    throw;
+                }
+            }
+        }
+
+        internal ReadOnlySpan<byte> Inflate(int index)
+        {
+            lock (this)
+            {
+                var pixels = Original(index); // decoded into this thread's work buffer
+                if (edits == null) return pixels;
+                int begin = index * Rows, end = begin + pixels.Length / Stride;
+                foreach (var edit in edits)
+                {
+                    int last = Math.Min(end, edit.Y + edit.Pixels.Length / edit.Pitch);
+                    for (int row = Math.Max(begin, edit.Y); row < last; ++row)
+                        edit.Pixels.AsSpan((row - edit.Y) * edit.Pitch, edit.Pitch)
+                            .CopyTo(work.AsSpan((row - begin) * Stride + edit.X, edit.Pitch));
+                }
+                return pixels;
+            }
+        }
+
+        private unsafe ReadOnlySpan<byte> Original(int index)
         {
             int count = Math.Min(Height - index * Rows, Rows) * Stride;
             if (view == null) return Decode(blocks[index], count);
@@ -193,9 +252,8 @@ namespace Microsoft.Xna.Framework.Graphics
         internal bool Read(int x, int y, int width, int height, Span<byte> dst)
         {
             if (Volatile.Read(ref retired) != 0) return false;
-            if (view == null) return ReadRows(x, y, width, height, dst);
-            // Do not retire the view between rows of a background GetData.
-            lock (view)
+            // Keep a single snapshot across the rows of a background GetData.
+            lock (this)
                 return Volatile.Read(ref retired) == 0 && ReadRows(x, y, width, height, dst);
         }
 
@@ -249,8 +307,10 @@ namespace Microsoft.Xna.Framework.Graphics
                     return true;
                 }
             }
-            // A partial write needs every untouched pixel. Once materialized, all
-            // later writes take the original path, even while the slot stays bound.
+            else if (level == 0 && slice == 0 && HostedColdLevel.Known<T>() && cold is HostedColdLevel staged &&
+                staged.TryEdit(rect.X, rect.Y, rect.Width, rect.Height, MemoryMarshal.AsBytes(data.AsSpan(start, count))))
+                return true;
+            // Once materialized, all later writes take the original path.
             HostedBindPending();
             return false;
         }

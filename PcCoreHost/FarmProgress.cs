@@ -13,6 +13,24 @@ public sealed partial class CoreSceneDelegate
     [DllImport("__Internal", EntryPoint = "os_proc_available_memory")]
     private static extern nuint FarmAvailableBytes();
 
+    private static readonly MapMemoryPressure pressure = new();
+
+    internal static void RelievePressure(bool warning)
+    {
+        long? left = null;
+        if (!warning)
+        {
+            try { left = (long)FarmAvailableBytes(); }
+            catch (EntryPointNotFoundException) { return; }
+            if (left <= 0 || left > (512L << 20)) return;
+        }
+
+        // Request a non-blocking major cycle. No finalizer wait, compacting
+        // collection, content invalidation or work on a save worker.
+        if (pressure.ShouldCollect(Environment.TickCount64, GC.GetTotalMemory(false), left, warning))
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false, compacting: false);
+    }
+
     private void ObserveFarm(string step)
     {
         try
