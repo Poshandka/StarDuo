@@ -13,6 +13,7 @@ struct NodeCheck: Encodable {
     let directoryError: Int32
     let failedQueries: Int
     let receivedDirectory: Bool
+    let knownOnly: Bool
 
     static func run(
         fetch: @escaping @Sendable (UInt32) async throws -> [Mainland.Server] = {
@@ -38,11 +39,12 @@ struct NodeCheck: Encodable {
             }
         }
         try Task.checkCancellation()
-        // When Steam's directory itself is unreachable, test the same three
-        // built-in HTTPS partners as RouteCases. Never publish these as offers
+        // When the directory fails or supplies no eligible nodes, test three
+        // built-in HTTPS partners for diagnostics. Never publish these as offers
         // or candidate counts and never infer permission to download from them.
         let live=Mainland.List(cells.flatMap {found[$0] ?? []})
-        var list=found.isEmpty
+        let knownOnly=live.candidates.isEmpty && live.alternates.isEmpty
+        var list=knownOnly
             ? Mainland.List(Mainland.partnerHosts.sorted().map{Mainland.Server(host:$0)})
             : live
         try await list.test(inspectAll:true,using:probe)
@@ -65,7 +67,7 @@ struct NodeCheck: Encodable {
             }
         }
         let rows=makeRows(list.candidates,backup:false)+makeRows(list.alternates,backup:true)
-        return (found.isEmpty ? live : list,NodeCheck(rows:rows,directoryError:cells.compactMap{errors[$0]}.first ?? 0,
-                              failedQueries:errors.count,receivedDirectory:!found.isEmpty))
+        return (knownOnly ? live : list,NodeCheck(rows:rows,directoryError:cells.compactMap{errors[$0]}.first ?? 0,
+                              failedQueries:errors.count,receivedDirectory:!found.isEmpty,knownOnly:knownOnly))
     }
 }

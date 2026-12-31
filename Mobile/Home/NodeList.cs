@@ -41,25 +41,26 @@ public sealed partial class MobileHome {
         var rows=report.GetProperty("rows").EnumerateArray().ToArray();
         int code=report.GetProperty("directoryError").GetInt32();
         bool received=report.GetProperty("receivedDirectory").GetBoolean();
+        bool knownOnly=report.GetProperty("knownOnly").GetBoolean();
         int ready=rows.Count(x=>x.GetProperty("state").GetString()=="ok");
         var title=!received ? code==-1001?"获取下载列表超时":"未取得下载列表"
-            :rows.Length==0?"没有符合条件的节点":$"{ready} / {rows.Length} 个节点可连通";
-        var headline=Art.Caption(title,1,ready>0?green:red);
+            :knownOnly?"没有符合条件的节点":$"{ready} / {rows.Length} 个节点可连通";
+        var headline=Art.Caption(title,1,!knownOnly && ready>0?green:red);
         headline.AccessibilityTraits=UIAccessibilityTrait.Header;
         AddNodeView(headline,42);
         string link=connected?"Steam 握手成功":error==0?"Steam 握手未完成":$"Steam 连接失败（{error}）";
         var detail=!received?$"目录请求失败（{code}）。以下节点仅供检测，下载需要重新获取列表。"
-            :rows.Length==0?"Steam 已返回列表，没有符合安全要求的下载节点。请稍后重试。"
+            :knownOnly?"本次列表没有符合条件的下载节点。以下节点仅供检测。"
             :ready==0?"所有节点都没有连通，请稍后或换个网络重测。":"下载时优先使用大陆节点。延迟越低，响应越快。";
         if(received && report.GetProperty("failedQueries").GetInt32()>0)
             link+=$"  ·  部分目录请求失败（{code}）";
         var caption=Art.Caption(link+"\n"+detail,0,Art.Muted);
-        AddNodeView(caption,rows.Length==0?115:64);
+        AddNodeView(caption,64);
         foreach(bool backup in new[]{false,true}){
             var group=rows.Where(x=>x.GetProperty("backup").GetBoolean()==backup).ToArray();
             if(group.Length==0)continue;
             int passed=group.Count(x=>x.GetProperty("state").GetString()=="ok");
-            var region=!received?"已知大陆节点":backup?"备用节点":"大陆节点";
+            var region=knownOnly?"已知大陆节点":backup?"备用节点":"大陆节点";
             var heading=Art.Caption($"   {region}    {passed} / {group.Length} 可连通");
             heading.TextAlignment=UITextAlignment.Left;
             heading.BackgroundColor=Art.Color(0xeab86d);
@@ -75,7 +76,7 @@ public sealed partial class MobileHome {
                 AddNodeView(new NodeRow(host,text,ok,ok?green:red),45);
             }
         }
-        if(received && rows.Length>0)AddNodeView(Art.Caption("仅检测 HTTPS 连通性，登录后会重新选择节点。",2,Art.Muted),54);
+        if(!knownOnly)AddNodeView(Art.Caption("仅检测 HTTPS 连通性，登录后会重新选择节点。",2,Art.Muted),54);
         View!.SetNeedsLayout();
     }
 
