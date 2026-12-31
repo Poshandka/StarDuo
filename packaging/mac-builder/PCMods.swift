@@ -3,7 +3,6 @@ import SwiftUI
 struct PCMod: Decodable {
     let id, key, name, version, path, note: String
     let needs: [String]
-    let examples: [String]?
     let blocked, config: Bool
     let skipped, retry, waiting: Bool?
     let review: String?
@@ -25,7 +24,6 @@ struct PCIssue: Decodable {
         switch kind {
         case "missing": return "缺少前置"
         case "review": return "疑似示例"
-        case "example": return "已排除示例"
         case "bundle": return "已自动拆分"
         case "skip": return "自动跳过"
         default: return "需检查"
@@ -98,20 +96,18 @@ struct PCModPicker: View {
     private var summary: String {
         let selected = "已选 \(draft.keys.count) / \(rows.count)"
         if saves { return selected + "   ·   需处理 \(rows.filter(\.blocked).count) 项" }
-        let examples = rows.filter { !$0.blocked }.reduce(0) { $0 + ($1.examples?.count ?? 0) }
         let counts = [
             ("待确认", issues.filter { $0.kind == "review" }.count),
             ("缺前置", issues.filter { $0.kind == "missing" }.count),
             ("需检查", issues.filter { $0.kind == "error" }.count),
-            ("跳过整包", rows.filter { $0.skipped == true }.count),
-            ("已排除示例", examples)
+            ("跳过整包", rows.filter { $0.skipped == true }.count)
         ]
         return selected + counts.filter { $0.1 > 0 }.map { "   ·   \($0.0) \($0.1)" }.joined()
     }
 
     private var recordsOnly: Bool {
         problem.isEmpty && !issues.isEmpty && issues.allSatisfy {
-            $0.kind == "example" || $0.kind == "bundle" || $0.kind == "skip"
+            $0.kind == "bundle" || $0.kind == "skip"
         }
     }
 
@@ -127,7 +123,7 @@ struct PCModPicker: View {
                     HStack {
                         Text(item.label).font(.callout.bold())
                             .foregroundStyle(item.kind == "error" ? Farm.error :
-                                                (item.kind == "example" || item.kind == "bundle") ? Farm.success : Farm.caption)
+                                                item.kind == "bundle" ? Farm.success : Farm.caption)
                         Text(item.title).font(.system(size: 14, weight: .semibold))
                         Spacer()
                         if item.kind == "review", item.review != nil {
@@ -189,7 +185,7 @@ struct PCModPicker: View {
                  : "自动勾选必需前置。静态检查不能保证运行。配置随新 Mod 导入，已有同 ID 不覆盖。安装后在游戏「Mod 管理」中启用。成品可能含个人配置，请勿公开。")
                 .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
             HStack {
-                if !saves {
+                if !saves && !issues.isEmpty {
                     Button(assisting ? "返回列表" : recordsOnly ? "处理记录" : "一键处理") {
                         if assisting || recordsOnly { assisting.toggle() }
                         else { dismiss(); scan(draft, true) }
