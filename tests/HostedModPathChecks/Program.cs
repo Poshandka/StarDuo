@@ -321,6 +321,7 @@ try
     AssemblyReferenceChecks.Run(Check);
     ReferenceNameChecks.Run(Check);
     TitleSheetChecks.Run(Check);
+    SaveXmlChecks.Run(Check);
     LightingKernelChecks.Run(Check);
     LightingMapChecks.Run(Check);
     LightingSheetChecks.Run(Check);
