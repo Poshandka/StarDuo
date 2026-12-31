@@ -206,7 +206,8 @@ internal sealed partial class Packager
 
     private void SetPcButton()
     {
-        string pending = modScanning ? "正在检查…" : scanFailure.Length > 0 ? "扫描失败，请重新扫描" :
+        bool checking = modScanning || (worker.IsBusy && current == Work.Check);
+        string pending = checking ? "正在检查…" : scanFailure.Length > 0 ? "扫描失败，请重新扫描" :
             !gameFound ? "等待选择游戏目录" : "";
         modCount.Text = pending.Length != 0 ? pending : "已选 " + picked.Count + " 个";
         saveCount.Text = pending.Length != 0 ? pending : "已选 " + saveSelection.Count + " 个";

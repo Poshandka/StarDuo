@@ -418,6 +418,8 @@ internal sealed partial class Packager : Form
         worker.DoWork += Execute;
         worker.ProgressChanged += (sender, e) => status.Text = (string)e.UserState;
         worker.RunWorkerCompleted += Finish;
+        // DPI measurement creates the handle before ClientSize is known.
+        Load += (s, e) => CenterToScreen();
         Shown += (s, e) => { initialized = true; Begin(Work.Check); };
         SelectProduct(false);
         ResumeLayout();
@@ -467,12 +469,14 @@ internal sealed partial class Packager : Form
             var path = input.Text.Trim().Trim('"').TrimEnd('\\', '/');
             summary.Text = path.Length > 0 ? path.Split('\\', '/').Last() :
                 input == game ? "选择或拖入 Steam 游戏文件夹" : "选择保存位置";
-            summary.Visible = !input.Focused;
+            summary.Visible = !input.Enabled || !input.Focused;
             tips.SetToolTip(summary, input.Text);
         };
         showName();
-        input.Enter += (s, e) => summary.Visible = false;
-        input.Leave += (s, e) => showName();
+        // Leave fires before the edit control loses keyboard focus.
+        input.GotFocus += (s, e) => showName();
+        input.LostFocus += (s, e) => showName();
+        input.EnabledChanged += (s, e) => showName();
         summary.Click += (s, e) => { input.Focus(); input.SelectAll(); };
         var choose = Put(new PixelButton(), "选择", 568, y, 96, 40);
         input.TextChanged += (sender, e) => {
@@ -847,7 +851,7 @@ internal sealed partial class Packager : Form
         current = action;
         checkError = null;
         product = null;
-        status.Text = action == Work.Check ? "正在检测本机环境…" : action == Work.Prepare
+        status.Text = action == Work.Check ? "" : action == Work.Prepare
             ? "正在检查所需组件…" : "正在检查文件夹…";
         worker.RunWorkerAsync(new Request {
             Action = action, Desktop = desktop, Game = game.Text,
