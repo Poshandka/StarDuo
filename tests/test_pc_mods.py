@@ -427,6 +427,45 @@ class PcMods(unittest.TestCase):
             self.assertEqual(rows[loader]['blocked'], blocked, v)
             self.assertEqual(rows['Child']['blocked'], blocked, v)
 
+    def test_auto_frameworks_follow_required_dependencies_and_stage_exact_choices(self):
+        self.add('Maps', provider='Pathoschild.ContentPatcher', Dependencies=[
+            dict(UniqueID='SPACECHASE0.SpaceCore', MinimumVersion='1.28.4'),
+            dict(UniqueID='spacechase0.GenericModConfigMenu', IsRequired=False)])
+        self.add('Town', provider='Maps')
+        self.add('Menu', Dependencies=[dict(UniqueID='spacechase0.GenericModConfigMenu')])
+        self.add('Bad', provider='Pathoschild.ContentPatcher', Dependencies=[dict(UniqueID='Missing')])
+        for mode in ('ipa', 'windows', 'mac'):
+            with self.subTest(mode=mode):
+                rows = self.rows(mode, 'auto')
+                self.assertEqual(rows['Maps']['frameworks'], ['cp', 'spacecore'])
+                self.assertEqual(rows['Menu']['frameworks'], ['gmcm'])
+                self.assertTrue(rows['Bad']['blocked'])
+                self.assertNotIn('frameworks', rows['Bad'])
+                selection = [rows['Town']['key'], *rows['Town']['needs']]
+                codes = {code for r in rows.values() if r['key'] in selection for code in r.get('frameworks', [])}
+                self.assertEqual(codes, {'cp', 'spacecore'})
+                pc.stage(self.root, mode, ','.join(sorted(codes)), selection, self.home/mode)
+                with self.assertRaises(ValueError):
+                    pc.stage(self.root, mode, 'auto', selection, self.stage)
+                self.assertTrue(self.rows(mode, 'none')['Town']['blocked'])
+
+    def test_automatic_frameworks_preserve_local_configuration_and_version_checks(self):
+        cp = 'Pathoschild.ContentPatcher'
+        self.add('Pack', provider=cp)
+        self.add('Newer', Dependencies=[dict(UniqueID=cp, MinimumVersion='3.0')])
+        newer = self.rows(frameworks='auto')['Newer']
+        self.assertTrue(newer['blocked'])
+        self.assertIn('内置版本', newer['note'])
+        local = self.add(cp, '2.8')
+        (local/'config.json').write_text('{}')
+        rows = self.rows(frameworks='auto')
+        self.assertTrue(rows[cp]['config'])
+        self.assertEqual(rows['Pack']['needs'], [rows[cp]['key']])
+        self.assertFalse(any(r.get('frameworks') for r in rows.values()))
+        self.assertTrue(rows['Newer']['blocked'])
+        (local/'plugin.dll').unlink()
+        self.assertTrue(self.rows(frameworks='auto')['Pack']['blocked'])
+
     def test_versions_and_builtin(self):
         self.add('Pack', provider='Pathoschild.ContentPatcher')
         self.add('Base', '2.1-rc.1')
