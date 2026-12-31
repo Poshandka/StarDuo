@@ -327,7 +327,7 @@ changes = {
     '        .sheet(isPresented: $showCloudSaves) { CloudSaves(model: cloud) }': '''        .sheet(isPresented: $showCloudSaves) { CloudSaves(model: cloud) }
         .fullScreenCover(isPresented: $showSteamCloud, onDismiss: {
             if sd_cloud_active() != 0 { requestPlay(.title) }
-        }) { PcSteamCloud().interactiveDismissDisabled() }
+        }) { PcSteamCloud().ignoresSafeArea(.container).interactiveDismissDisabled() }
         .onReceive(NotificationCenter.default.publisher(for: .init("StarDuoCloudClosed"))) { _ in showSteamCloud = false }''',
     '.sheet(isPresented:$showSecondScreenHost){StardewRemoteHost()}':
         '.sheet(isPresented:$showSecondScreenHost){StardewRemoteHost()}\n        .sheet(isPresented: $showModLibrary) { PcLauncherMods() }\n        .sheet(isPresented: $showFeedback) { PcLauncherMods(feedback: true) }\n        .onReceive(NotificationCenter.default.publisher(for: .init("StarDuoLauncherCloseMods"))) { _ in showModLibrary = false; showFeedback = false }',
