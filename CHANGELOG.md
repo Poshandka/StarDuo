@@ -6,9 +6,13 @@
 
 - 修复 iOS 启用 Custom Bush 1.5.2 时可能发生的启动闪退。保留自定义灌木种植与采收功能，其他使用 Harmony 重写方法体的 Mod 也使用同一兼容处理。[本地验证范围](docs/TESTING.md#sd-167-harmony)
 
+## SD-178 · 本地开发，未发布
+
+- Windows 和 Mac 助手不再显示已跳过的随包示例、数量或目录。没有其他问题和记录时，只需核对勾选并点「确定」。[双端验证](docs/TESTING.md#sd-178-静默处理随包示例)
+
 ## SD-177 · 本地开发，未发布
 
-- Windows 和 Mac 助手扫描时自动适配已核对的示例，无需逐项确认。BusLocations Continued 2.0.0 和 2.1.0 的随包站点自动拆分保留。已处理的项目可查看「处理记录」。[适配范围](docs/TESTING.md#sd-177-已有-mod-自动适配)
+- Windows 和 Mac 助手扫描时自动适配已核对的示例，无需逐项确认。BusLocations Continued 2.0.0 和 2.1.0 的随包站点自动拆分保留。拆分结果可在「处理记录」中查看。[适配范围](docs/TESTING.md#sd-177-已有-mod-自动适配)
 
 ## SD-175 · 本地开发，未发布
 
