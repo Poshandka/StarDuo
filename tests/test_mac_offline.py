@@ -143,7 +143,8 @@ def package(platform,game,content,runtime,work,stock,catalog,*,icon,frameworks,s
         token = before['issues'][0]['review']
         self.assertTrue(before['mods'][0]['blocked'])
         after = self.call(*args, token)
-        self.assertEqual(after['issues'][0]['kind'], 'example')
+        self.assertEqual(after['issues'], [])
+        self.assertNotIn('示例', after['mods'][0]['note'])
         self.assertEqual(after['mods'][0]['key'], token)
         write(child/'content.json', '{"test":1}')
         self.assertTrue(self.call(*args, token)['mods'][0]['blocked'])

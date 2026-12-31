@@ -66,7 +66,8 @@ class PcMods(unittest.TestCase):
             row = self.rows()[uid]
             self.assertFalse(row['blocked'])
             self.assertEqual(row['examples'], [prefix[:-1]])
-            self.assertEqual(pc.assistance([row])[0]['kind'], 'example')
+            self.assertEqual(pc.assistance([row]), [])
+            self.assertNotIn('示例', row['note'])
             pc.stage(self.root, 'ipa', 'none', [row['key']], self.stage)
             with zipfile.ZipFile(self.stage/(uid+'.zip')) as z:
                 self.assertEqual(z.read(uid+'/config.json'), b'{"mine":true}')
@@ -104,6 +105,8 @@ class PcMods(unittest.TestCase):
                     pc.stage(self.root, mode, 'none', [pending['key']], self.home/'unapproved')
                 rows = {r['id']: r for r in pc.scan(self.root, mode, 'none', [issue['review']])}
                 self.assertEqual(len(rows['Test.Parent']['confirmed']), 2)
+                self.assertEqual(pc.assistance(rows.values()), [])
+                self.assertNotIn('示例', rows['Test.Parent']['note'])
                 self.assertFalse(any(row['blocked'] for row in rows.values()))
                 dest = self.home/mode
                 pc.stage(self.root, mode, 'none', [row['key'] for row in rows.values()], dest)
@@ -116,6 +119,28 @@ class PcMods(unittest.TestCase):
                             if path.is_file():
                                 z.write(path, 'Nested/Parent/'+path.relative_to(base).as_posix())
                     base.rename(self.home/'original')
+
+    def test_mixed_examples_only_report_the_unresolved_directory(self):
+        base = self.add('Host.Mix')
+        known = self.nested(base, 'Examples/Auto', 'Test.Guide')
+        moved = self.nested(base, 'Examples/Moved', 'Test.Moved')
+        pins = {('host.mix', '1.0'): {
+            'Examples/Auto': pc.example_digest({p.name: p for p in known.iterdir()}, ''),
+            'Examples/Original': pc.example_digest({p.name: p for p in moved.iterdir()}, ''),
+        }}
+        with patch.dict(pc.EXAMPLE_PACKS, pins):
+            row = self.rows()['Host.Mix']
+            issue, = pc.assistance([row])
+            self.assertEqual(issue['kind'], 'review')
+            self.assertIn('Examples/Moved', issue['detail'])
+            self.assertNotIn('Examples/Auto', issue['detail'])
+            self.assertNotIn('已核对', issue['detail'])
+            ready, = pc.scan(self.root, 'ipa', 'none', [issue['review']])
+            self.assertEqual(set(ready['examples']), {'Examples/Auto', 'Examples/Moved'})
+            self.assertEqual(pc.assistance([ready]), [])
+            self.add('Needs.Map', Dependencies=[dict(UniqueID='Test.Missing')])
+            rows = pc.scan(self.root, 'ipa', 'none', [issue['review']])
+            self.assertEqual([item['kind'] for item in pc.assistance(rows)], ['missing'])
 
     def test_review_bound_to_one_parent_and_unchanged_example_bytes(self):
         a, b = self.add('Host.One'), self.add('Host.Two')

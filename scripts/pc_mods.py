@@ -708,12 +708,12 @@ def scan(root, target, frameworks, confirmed=()):
         if required:
             row.update(blocked=True, note=f"{references[required]} 需要嵌套包 {children[required]}，请拆分保留")
         elif pending and decision not in approved:
-            row.update(_review=decision, suspected=pending, verified=[p for p in nested if p not in pending])
+            row.update(_review=decision, suspected=pending)
         else:
+            # Keep excluded paths for the staging recheck, not for display.
             row.update(examples=nested, key=decision)
             if pending:
                 row['confirmed'] = pending
-            row['note'] = f"已排除 {len(nested)} 个示例 · " + row['note']
 
     for row in rows:
         if not row['key'] or row['blocked']:
@@ -844,9 +844,8 @@ def assistance(rows):
             skipped.setdefault(row['note'], []).append(row['name'])
             continue
         if row.get('review'):
-            extra = f"（另有 {len(row['verified'])} 个已核对示例）" if row['verified'] else ''
             reviews.append(dict(kind='review', title=row['name'], review=row['review'], nexus=0,
-                                detail=f"仅从本次成品中跳过以下 {len(row['suspected'])} 个目录{extra}。"
+                                detail=f"仅从本次成品中跳过以下 {len(row['suspected'])} 个目录。"
                                 "如需使用或自行修改过，请拆分保留。\n"
                                 + row['path'] + '\n' + '\n'.join(row['suspected'])))
             continue
@@ -854,11 +853,6 @@ def assistance(rows):
             if row.get('bundled'):
                 handled.append(dict(kind='bundle', title=row['name'], nexus=0,
                                     detail=row['note'] + '。只在打包副本中拆分，电脑上的文件保持原样。'))
-            if row.get('examples'):
-                confirmed_paths = row.get('confirmed', [])
-                lines = [('已确认 · ' if p in confirmed_paths else '已核对 · ') + p for p in row['examples']]
-                handled.append(dict(kind='example', title=row['name'],
-                                    detail=row['note'] + '\n' + '\n'.join(lines), nexus=0))
             continue
         for key, (name, minimum) in row.get('missing', {}).items():
             item = missing.setdefault(key, dict(id=name, minimum=minimum, names=[]))
