@@ -68,7 +68,7 @@ public sealed partial class MobileHome : UIViewController
                 return;
             }
             if(Environment.GetEnvironmentVariable("LAB_CHECK_NETWORK")=="1")
-                internet.SendActionForControlEvents(UIControlEvent.TouchUpInside);
+                _=Run("network");
             else if(Environment.GetEnvironmentVariable("LAB_SHOW_INSTRUCTIONS")=="1")
                 play.SendActionForControlEvents(UIControlEvent.TouchUpInside);
             return;
@@ -99,7 +99,9 @@ public sealed partial class MobileHome : UIViewController
     void Report(string kind,object data){
         var tmp=Path.Combine(Docs,"out.tmp");
         File.WriteAllText(tmp,JsonSerializer.Serialize(new {kind,data}));
-        File.Move(tmp,Path.Combine(Docs,"result.json"),true);
+        // A check from Game Files must not replace a successful preparation report.
+        bool checking=previous!=null && !transfer && kind is ("directory" or "network-failed");
+        File.Move(tmp,Path.Combine(Docs,checking?"network.json":"result.json"),true);
     }
     async Task Run(string mode){
         bool steam=mode is "steam" or "password";
@@ -139,12 +141,13 @@ public sealed partial class MobileHome : UIViewController
                 if(n==-9)throw new OperationCanceledException();
                 token.Token.ThrowIfCancellationRequested();
                 if(n==11 && !steam){
-                    Success("网络检测","已连接 Steam",DownloadStatus());
+                    ShowNodes(true,0);
                     Report("directory",new {ok=true,websocket=true,authenticated=false,offered=Meter(17),eligible=Meter(10),unavailableTLS=Meter(18),other=Meter(19),unknown=Meter(20),probed=Meter(21),tlsFailures=Meter(22),bestMs=Meter(23),used=Meter(24),recoveries=Meter(25),changes=Meter(26),lastError=Meter(27),redirects=Meter(28),gapMs=Meter(29),activeMs=Meter(30),wireBytes=Meter(31)});return;
                 }
                 if(n!=10 ||!steam) {
                     int code=DetailCode();
-                    NetworkError(n,steam,code);
+                    if(steam)NetworkError(n,true,code);
+                    else ShowNodes(false,code);
                     Report("network-failed",new {stage=n,code,offered=Meter(17),eligible=Meter(10),unavailableTLS=Meter(18),other=Meter(19),unknown=Meter(20),probed=Meter(21),tlsFailures=Meter(22),bestMs=Meter(23),used=Meter(24),recoveries=Meter(25),changes=Meter(26),lastError=Meter(27),redirects=Meter(28),gapMs=Meter(29),activeMs=Meter(30),wireBytes=Meter(31)});
                     return;
                 }

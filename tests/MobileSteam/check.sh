@@ -22,6 +22,9 @@ if [ -n "${STARDUO_MADEIRA_SOURCE:-}" ]; then
     common=(Mobile/Steam/{Routes,Mainland,Directory,PublicDirectory}.swift "$out"/{SteamProtoMessages,SteamError}.swift)
     check RouteCases "${common[@]}"
     check FallbackCases "${common[@]}"
+    check NodeCheckCases Mobile/Steam/NodeCheck.swift "${common[@]}"
+    # Match the device build. Task-group results differed under Swift optimization.
+    check NodeCheckCases -O -whole-module-optimization Mobile/Steam/NodeCheck.swift "${common[@]}"
     check TransferCases Mobile/Steam/{Transfer,Gate}.swift "${common[@]}"
     for file in SteamCloud.swift SteamKeyValues.swift; do
         git -C "$STARDUO_MADEIRA_SOURCE" show "$rev:app/Madeira/$file" > "$out/$file"
