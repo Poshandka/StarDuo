@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../StarDuo.ModLibrary/StarDuo.ModLibrary.csproj" />
+    <Compile Include="../../PcCoreHost/Loading/StartupTrail.cs" Link="StartupTrail.cs" />
   </ItemGroup>
 </Project>

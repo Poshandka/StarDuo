@@ -400,6 +400,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
     private void InterruptLaunch()
     {
         EndLaunchWatch();
+        loading?.Stop();
         launcherState = LauncherState.Returning;
         launchGeneration++;
         queuedPlay = false;
@@ -434,6 +435,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
         }
         if (gameWindow is not null)
         {
+            loading?.BeginLaunch();
             // MonoGame and SMAPI already own this game instance.
             diagnostics?.SetLaunchSuspended(false);
             if (!Maintenance && diagnostics?.Current is { Healthy: false, Phase: not "failed" })
@@ -475,8 +477,8 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
 
     private void HideLoadingWindow()
     {
-        if (launcherWindow is null) return;
         loading?.Stop();
+        if (launcherWindow is null) return;
         launcherWindow.Hidden = true;
         launcherWindow.WindowLevel = UIWindowLevel.Normal;
     }
@@ -506,6 +508,11 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
                 return;
             }
             if (!startGame) playRequested = Stopwatch.GetTimestamp();
+            if (mode != "manager" && loading != null)
+            {
+                loading.BeginLaunch();
+                report["loadingScene"] = loading.Theme;
+            }
             var gameRoot=Path.Combine(documentRoot,"Game");
             var bundledRuntime=Path.Combine(NSBundle.MainBundle.BundlePath,"GameRuntime");
             bool needsLibrary = mode=="manager" || (LoadMods && mode is ("1" or "launcher"));
@@ -748,6 +755,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
                 }
             }
             Step("modActivation");
+            loading?.Activated();
             report["selectedModIds"] = selected;
             var gameDll = Path.Combine(gameRoot, "Stardew Valley.dll");
             if (!File.Exists(gameDll)) throw new FileNotFoundException("Game inputs have not been staged into this test container.", gameDll);
@@ -766,6 +774,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
                 report["precompiledGameSHA256"] = actual;
             }
             Step("coreVerification");
+            loading?.Verified();
             Directory.SetCurrentDirectory(gameRoot);
             Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
             AssemblyLoadContext.Default.Resolving += (context, name) =>
@@ -832,6 +841,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
                 _ => StardewValley.LocalizedContentManager.LanguageCode.en,
             };
             Step("languageInitialization");
+            loading?.CoreLoaded(usesSmapi && !safeMode && selected.Length > 0);
 #endif
             report["gameAssembly"] = gameAssembly.FullName;
             report["frameworkAssembly"] = typeof(Game).Assembly.FullName;
@@ -899,6 +909,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
                     {
                         if (state == "found" && NSThread.IsMain) loading?.Remember(id, details);
                         diagnostics!.Notify(id, state, reason, details);
+                        if (state == "ready" && NSThread.IsMain) loading?.Initialized();
                     }));
                     core.GetProperty("HostModLog")!.SetValue(smapiCore, new Action<string,string,string>((id, level, message) =>
                     {
@@ -939,6 +950,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
                 runner.GetField("instance", BindingFlags.Public | BindingFlags.Static)?.SetValue(null, game);
                 game.Content.RootDirectory = "Content";
                 if (!Maintenance) diagnostics!.Notify("", "ready", "", "");
+                loading?.Initialized();
             }
             gameWindow = game.Services.GetService(typeof(UIWindow)) as UIWindow
                 ?? throw new InvalidOperationException("无法获取 iOS 游戏窗口。");
@@ -1178,7 +1190,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
             {
                 owner.launchWatch.Advance(null);
                 // Never leave a completed callback named as the current operation.
-                owner.loading?.Show(work.Stage == "launched" ? "正在准备游戏画面…" : "正在准备模组…");
+                owner.loading?.EndItem(work);
             }
         }
     }
@@ -1296,6 +1308,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
             if (draws == 1)
             {
                 owner.EndLaunchWatch();
+                owner.loading?.FirstDraw();
                 owner.SampleLaunch("first-draw");
             }
             if (draws == 1 && owner.launcherState == LauncherState.Other)

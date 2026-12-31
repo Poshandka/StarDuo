@@ -65,6 +65,8 @@ internal static class StartupReportChecks
         run.Notify(secret, "found", secret, "");
         run.Notify("Test.Last", "initializing", "", "");
         run.RequestRecovery();
+        folder = RestartSnapshot.Capture(folder);
+        pending = Path.Combine(folder, "pending.json");
         var retry = Read();
         var before = File.ReadAllBytes(pending);
         var report = Export(retry);
