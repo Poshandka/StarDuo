@@ -5,9 +5,8 @@ import Foundation
 enum Mainland {
     static let cells:[UInt32] = [47,46,48]
     static let alternateCell:UInt32 = 33
-    static let partnerHosts:Set<String> = [
-        "st.dl.eccdnx.com", "dl.steam.clngaa.com", "xz.pphimalayanrt.com"
-    ]
+    // Only this partner passed device trust checks. Every use still needs a fresh probe.
+    static let partnerHosts:Set<String> = ["st.dl.eccdnx.com"]
     private static let cities:Set<String> = [
         "sha","pvg","pek","pkx","ctu","tfu","can","szx","hgh","nkg","wuh","tsn","xiy","cgo","ckg","tao","xmn"
     ]
@@ -62,8 +61,6 @@ enum Mainland {
         var candidates=[String](),alternates=[String](),selected=[String]()
         var tlsFailures=0, unreachable=0
         var initial=[String:Double]()
-        // Only explicit, credential-free checks need to explain every attempted host.
-        private(set) var measurements=[String:Probe]()
         var probed:Int {tlsFailures+unreachable+selected.count}
         init(_ entries:[Server]) {
             count=entries.count
@@ -92,7 +89,6 @@ enum Mainland {
         mutating func test(avoiding:Set<String> = [], inspectAll:Bool = false,
                            supplement:(() async -> [Server]?)? = nil,
                            using probe:@escaping @Sendable (String) async -> Probe = { await Mainland.probe($0) }) async throws {
-            measurements.removeAll()
             var delays=[String:Double](),invalid=0,failed=0
             func measure(_ pool:[String]) async throws {
                 try Task.checkCancellation()
@@ -104,7 +100,6 @@ enum Mainland {
                     await withTaskGroup(of:(String,Probe).self){ group in
                         for endpoint in batch {group.addTask { (endpoint,await probe(endpoint)) }}
                         for await (url,result) in group {
-                            if inspectAll {measurements[url]=result}
                             switch result {
                             case .ok(let delay):delays[url]=delay
                             case .tls:invalid+=1
