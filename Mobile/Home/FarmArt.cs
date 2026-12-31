@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 namespace SteamLab.Farm;
 
 // Whole square pixels, no vector strokes. These assets are available before the first download.
-enum Sprite { Cloud, Chest, Planet, Star, Sprout, Arrow, Tick, Help, Drop, Warning, Book, Spark, GitHub, RedBook }
+enum Sprite { Cloud, Chest, Folder, Planet, Star, Sprout, Arrow, Tick, Help, Drop, Warning, Book, Spark, GitHub, RedBook }
 static class Art
 {
     public const int Ink=0x562612, Dark=0x411c12, Paper=0xffdf9a, Muted=0x824420;
@@ -50,6 +50,12 @@ static class Art
             "......duuuud......",
             ".......duud.......",
             "........dd........"],
+        Sprite.Folder=>[
+            ".######...........", "#ayyyyo#..........", "#yoooooo########..",
+            "#oo############o#.", "#oo#wwwwwwwwww#o#.", "#oo#wwllllllll#o#.",
+            "#o###############.", "##waaaaaaaaaaaaay#", "##ayyyyyyyyyyyyyy#",
+            "##yyyyyyyyyyyyyyo#", "#byyyyyyyyyyyyyyo#", "#byyyyyyyyyyyyyyo#",
+            "#BooooooooooooooB#", ".################."],
         Sprite.Chest=>[
             "...############...",
             "..#yaoyyyyyyooy#..",

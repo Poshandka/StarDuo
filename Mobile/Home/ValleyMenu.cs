@@ -21,7 +21,7 @@ public sealed partial class MobileHome {
     readonly WoodButton play=new("从 Steam 下载",SurfaceKind.Honey,Sprite.Cloud,true);
     readonly WoodButton open=new("本地校验",SurfaceKind.Pine,Sprite.Chest,true);
     readonly WoodButton internet=new("检测网络",SurfaceKind.Pine,Sprite.Planet,true);
-    readonly WoodButton files=new("游戏文件",SurfaceKind.Small,Sprite.Chest);
+    readonly WoodButton files=new("游戏文件",SurfaceKind.Pine,Sprite.Folder,true);
     readonly WoodButton cloud=new("云存档",SurfaceKind.Small,Sprite.Cloud);
     readonly WoodButton help=new("",SurfaceKind.Small,Sprite.Help);
     readonly WoodButton github=new("GitHub",SurfaceKind.Small,Sprite.GitHub);
@@ -51,7 +51,7 @@ public sealed partial class MobileHome {
         View!.BackgroundColor=Art.Color(0x36b8fc);
         View.AddSubviews(meadow,titleArt,home,shade,sheet);
         shade.BackgroundColor=UIColor.FromRGBA(23,34,52,76);
-        home.AddSubviews(sign,play,open,internet,files,cloud,history,github,redBook,help);
+        home.AddSubviews(sign,play,open,internet,files,history,github,redBook,cloud,help);
         cloud.AccessibilityIdentifier="StarDuo.Home.SteamCloud";
         cloud.AccessibilityLabel="Steam 云存档";
         cloud.AccessibilityHint="登录 Steam 比较和同步过夜存档";
@@ -155,7 +155,6 @@ public sealed partial class MobileHome {
         if(previous!=null) {
             play.Caption="开始游戏";play.SetGlyph(Sprite.Sprout);
             open.Caption="设置与模组";
-            internet.Caption="游戏文件";internet.SetGlyph(Sprite.Cloud);
         }
         if(FailedLaunchSettings!=null){
             play.Caption="请重开应用";
@@ -163,8 +162,9 @@ public sealed partial class MobileHome {
             open.Caption="设置与模组";
         }
         home.Hidden=false;sheet.Hidden=shade.Hidden=true;
-        internet.Hidden=previous!=null && FailedLaunchSettings==null;
-        files.Hidden=cloud.Hidden=!internet.Hidden;
+        internet.Hidden=previous!=null;
+        files.Hidden=previous==null;
+        cloud.Hidden=files.Hidden || FailedLaunchSettings!=null;
         history.Hidden=previous==null;titleArt.Hidden=false;
         View!.SetNeedsLayout();
     }
@@ -200,7 +200,7 @@ public sealed partial class MobileHome {
     void FilesMenu()=>Show(Panel.Information,Sprite.Chest,"游戏文件","Stardew 独立版 · "+NSBundle.MainBundle.ObjectForInfoDictionary("CFBundleShortVersionString")+" ("+NSBundle.MainBundle.ObjectForInfoDictionary("CFBundleVersion")+")",
         "先检查本机文件，只修复缺失或损坏的部分。\n存档、模组和设置会保留。","校验并修复",Choice.Repair,"更多方式",Choice.Actions);
     void Guide()=>Show(Panel.Information,Sprite.Book,"使用说明","在 iPad 上玩星露谷物语",
-        "首次从 Steam 下载或校验本地文件，完成后进入游戏。以后直接点「开始游戏」。\n\n在「云存档」比较 Steam 过夜进度，或到「设置与模组」手动导入。两种安装各自保存数据。","知道了",Choice.Back);
+        "首次从 Steam 下载或校验本地文件，完成后进入游戏。以后直接点「开始游戏」。\n\n点右下角问号左侧的云朵，比较 Steam 过夜进度。也可到「设置与模组」手动导入。两种安装各自保存数据。","知道了",Choice.Back);
     void Consent(){
         string details=previous!=null?"将先复用本机已验证文件。登录后由 Steam 核对分块并补齐差异。":Resuming?"上次进度已保留。重新验证购买许可后，将校验已有分块并补齐缺失内容。":
             "仅下载你已购买的游戏。建议预留 2 GB 空间。";
@@ -329,6 +329,35 @@ public sealed partial class MobileHome {
     static double Clamp(double value,double low,double high)=>Math.Clamp(value,low,high);
     static CGRect Frame(double x,double y,double w,double h)=>new(Math.Round(x*2)/2,Math.Round(y*2)/2,
         Math.Max(0,Math.Round(w*2)/2),Math.Max(0,Math.Round(h*2)/2));
+    void LayoutFooter(double origin,double width,double by,double small,double pad){
+        // Reserve the right edge for cloud and help. Compact the labels before
+        // moving the project links off centre, without shrinking tap targets.
+        double spacing=Math.Clamp(Math.Round(small*.20),8,14);
+        double edge=width<440?12:pad;
+        double left=origin+edge,right=origin+width-edge;
+        double wide=small*2.75,extra=cloud.Hidden?0:small+spacing;
+        bool compact=right-left<2*wide+2*small*2.90+extra+3*spacing;
+        history.IconOnly=cloud.IconOnly=compact;
+        double side=compact?small:wide;
+        double helpX=right-small,cloudX=helpX-spacing-side;
+        double start=left+side+spacing,end=(cloud.Hidden?helpX:cloudX)-spacing;
+        double linkWidth=Math.Min(small*2.90,(end-start-spacing)*.5);
+        bool icons=linkWidth<small*2.06;
+        github.IconOnly=redBook.IconOnly=icons;
+        double mid=Math.Min(origin+width/2,end-linkWidth-spacing/2);
+        if(icons){
+            linkWidth=small;
+            spacing=Math.Max(0,(right-left-(cloud.Hidden?4:5)*small)/(cloud.Hidden?3:4));
+            mid=left+2*small+1.5*spacing;
+            cloudX=helpX-spacing-small;
+        }
+        history.Frame=Frame(left,by,side,small);
+        github.Frame=Frame(mid-spacing/2-linkWidth,by,linkWidth,small);
+        redBook.Frame=Frame(mid+spacing/2,by,linkWidth,small);
+        cloud.Frame=Frame(cloudX,by,side,small);
+        help.Frame=Frame(helpX,by,small,small);
+    }
+
     public override void ViewDidLayoutSubviews(){
         base.ViewDidLayoutSubviews();
         var v=View!;var bounds=v.Bounds;double w=bounds.Width,h=bounds.Height;
@@ -361,24 +390,8 @@ public sealed partial class MobileHome {
             sign.Frame=Frame(cx-sw/2,logoY+logoW*.282,sw,plateH);
             play.Frame=Frame(cx-row/2,y,row,rh);
             open.Frame=Frame(cx-row/2,y+rh+gap,row,rh);
-            internet.Frame=Frame(cx-row/2,y+2*(rh+gap),row,rh);
-            double halfRow=(row-gap)/2;
-            files.Frame=Frame(cx-row/2,y+2*(rh+gap),halfRow,rh);
-            cloud.Frame=Frame(cx+gap/2,y+2*(rh+gap),halfRow,rh);
-            // Keep the two links centered even before there is a receipt.
-            double spacing=Math.Clamp(Math.Round(small*.20),8,14);
-            double linkWidth=small*2.90;
-            double half=(aw-2*pad-3*spacing)*.5;
-            bool compact=half<small*2.75+linkWidth;
-            history.IconOnly=compact;
-            double room=half-(compact?small:small*2.75);
-            bool icons=room<small*2.32;
-            github.IconOnly=redBook.IconOnly=icons;
-            linkWidth=icons?small:Math.Min(room,linkWidth);
-            history.Frame=Frame(safe.Left+pad,by,compact?small:small*2.75,small);
-            github.Frame=Frame(cx-spacing/2-linkWidth,by,linkWidth,small);
-            redBook.Frame=Frame(cx+spacing/2,by,linkWidth,small);
-            help.Frame=Frame(w-safe.Right-small-pad,by,small,small);
+            files.Frame=internet.Frame=Frame(cx-row/2,y+2*(rh+gap),row,rh);
+            LayoutFooter(safe.Left,aw,by,small,pad);
             var positions=new(double x,double y,double d)[]{(-.467,.88,16),(-.365,.072,10),(.368,.158,14),(.514,.41,10)};
             for(int i=0;i<sparks.Length;i++){
                 var (x,dy,d)=positions[i];double side=Math.Ceiling(d*scale);

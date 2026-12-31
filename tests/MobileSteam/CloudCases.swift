@@ -102,6 +102,9 @@ private func wire(_ files: [String: Data], revision: UInt64 = 1, delta: Bool = f
         let sync = FarmSync(store: store, server: server)
         let slot = root.appendingPathComponent("Saves/" + farm.name)
         let a = try pair(1), b = try pair(2), c = try pair(3)
+        let progress = try pair(28, 12345).progress
+        check(progress.dateLabel == "第2年 · 秋28日")
+        check(progress.summary == "第 2 年 · 秋 28 日 · 12345 金")
         let names = paths(farm)
         for bad in [".bad_1", "../River_1", "A\\B_1", "A_1/../B_2", "A_+1", "A_0", "A_1_", "a\u{202E}_1"] {
             check(FarmSlot(bad) == nil)

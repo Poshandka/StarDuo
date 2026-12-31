@@ -79,20 +79,22 @@ struct PcLauncherLayout<Header: View, Rows: View>: View {
 
 struct PcModStartupToggle: View {
     @AppStorage("StarDuo.LoadMods") private var enabled = false
+    private let title = "启用Mod"
+    private let hint = "下次进入游戏时加载 SMAPI 和已勾选的 Mod。"
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text("启用模组")
-                Text("下次进入游戏时加载 SMAPI 和已勾选的模组。")
+                Text(title)
+                Text(hint)
                     .font(.caption).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture { enabled.toggle() }
             .accessibilityHidden(true)
-            Toggle("启用模组", isOn: $enabled)
+            Toggle(title, isOn: $enabled)
                 .labelsHidden()
-                .accessibilityHint("下次进入游戏时加载 SMAPI 和已勾选的模组。")
+                .accessibilityHint(hint)
                 .accessibilityIdentifier("launcher.loadMods")
         }
     }

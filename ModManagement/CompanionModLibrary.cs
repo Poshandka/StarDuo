@@ -56,7 +56,7 @@ public sealed class CompanionModLibrary
         this.presenter = presenter;
 #endif
         this.diagnostics = diagnostics;
-        if (!loadingEnabled) message = "本次为原版。可在 应用设置中启用模组。";
+        if (!loadingEnabled) message = "本次为原版。可在应用设置中打开「启用Mod」。";
     }
 
     private void Refresh(IReadOnlyList<ModState> states)
@@ -179,7 +179,7 @@ public sealed class CompanionModLibrary
             else legacyOpen = true;
             ShaderPerspectiveControl.BindLoadedMod();
             if (!busy && (!catalogLoaded || rows.Any(row => row.Entry.State.Perspective is not null)))
-                _ = Work(() => loadingEnabled ? "修改将在下次启动游戏时生效" : "本次为原版。可在 应用设置中启用模组。");
+                _ = Work(() => loadingEnabled ? "修改将在下次启动游戏时生效" : "本次为原版。可在应用设置中打开「启用Mod」。");
             return true;
         }
         if (action == "mod.close")

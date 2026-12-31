@@ -106,6 +106,11 @@ iPhone and iPad builds produced from source on Mac use concurrent major garbage 
 
 ## Keyboard and mouse
 
+In the standalone app, open **设置与模组** (Settings and Mods) first. In the packaged app, use the launcher.
+
+- Open **按键设置** (Controls) to switch between **触控布局** (Touch layout) and **手柄映射** (Controller mapping). Switching tabs keeps both layout drafts until you save or discard them. Controller changes take effect immediately and survive discarding the touch layout.
+- Open **操作 → 键鼠选项 → 键盘映射** (Input → Keyboard and mouse → Keyboard mapping) to remap keys, even while keyboard support is off. On iPad the mouse button swap has its own switch and is unaffected by a keyboard reset.
+
 Use WASD to move, E or Esc to toggle the menu, and the number row through minus and equals to select a tool. On a keyboard without Esc, press Command and period. On iPad, left-click to use a tool, right-click to interact, hover to see details and scroll to change tools or move through menus. Touch the screen or use a controller to switch back. Keyboard and pointer settings are under 操作. Restart the game after changing them.
 
 Click to transfer items in ordinary chests, or drag to the opposite inventory. Green indicates available space, red indicates a full destination. Drag back to the original slot to cancel. Leaving a shop row stops repeat purchases even if you move back immediately. With menu power saving on, iPad pointer activity restores the configured frame rate within thermal limits. After about one idle second, menus return to 30 FPS. In single-player, an untouched stock inventory or shop with a mouse pointer and no companion screen draws at 20 FPS after 10 seconds. The simulation keeps its normal pace.
@@ -120,7 +125,7 @@ With DynamicShader perspective and terrain enabled, StarDuo levels the Oasis sto
 | --- | --- |
 | Touch controls | Tap the ground to run there, a villager to talk, or a tree or rock to select the appropriate tool. With a placeable item such as a chest selected, tap its destination tile to place it. With food or a drink selected, tap your farmer to open the confirmation prompt. Pinch to zoom. The control settings let you resize the left stick’s inner walking zone. |
 | App settings | Build 202 uses Simplified Chinese for the settings interface. The game language is selected separately. The frame-rate counter defaults to off and can be enabled under 游戏 → 显示帧率. |
-| Controller layout | Starting with build 201, touch controls, the second screen, and controllers connected to an iPhone or iPad default to the Xbox layout (A below, B right, X left, Y above). Existing custom controller bindings carry over. Open **手柄按键映射** (controller button mapping) in app settings or the in-game controls menu to reassign or unbind a button, or restore the Xbox defaults. Choosing an assigned button swaps the two bindings. Changes take effect immediately and persist after a restart. If the controller is paired to an iPhone acting as the second screen, open its connection menu in the lower left. |
+| Controller layout | Starting with build 201, touch controls, the second screen, and controllers connected to an iPhone or iPad default to the Xbox layout (A below, B right, X left, Y above). Existing custom controller bindings carry over. Open **按键设置 → 手柄映射** in the launcher or **手柄按键映射** in the in-game controls menu to reassign or unbind a button, or restore the Xbox defaults. Choosing an assigned button swaps the two bindings. Changes take effect immediately and persist after a restart. If the controller is paired to an iPhone acting as the second screen, open its connection menu in the lower left. |
 | Backpack and chests | Keep the backpack open while moving your farmer with the stick. Drag items to swap slots, split a stack in half, merge matching stacks or organize the inventory. Open a chest to transfer items, fill existing stacks or sort its contents on the second screen. |
 | Map, calendar and dialogue | Look up the map, calendar, social page, quest journal and skills. Tap empty space during a conversation to advance one line. Tap a specific answer when choices appear. After checking the map, return to the same line of dialogue. |
 | Crafting and offline guide | Open crafting from the backpack to see learned recipes, check ingredients and craft an item. Look up a selected item’s sources, uses, recipes and related quests, or open a villager’s entry from the social page. The builder generates the guide from your local game data and bundles it with the app for offline use. |
@@ -185,7 +190,7 @@ Starting with build 206, open Stardew once, then go to **Files → On My iPad (o
 
 ### Steam Cloud saves in local test build 2.6.0 (338)
 
-- Open **Steam 云存档** in a newly packaged iOS app, or **云存档** after verifying the game files in the standalone app. Close the game on your computer and wait for Steam to finish syncing. Compare one farm, confirm a transfer or enable uploads after overnight saves for this session.
+- Open **Steam 云存档** in a newly packaged iOS app, or verify the game files in the standalone app and tap the cloud to the left of the question mark in the bottom-right corner. Close the game on your computer and wait for Steam to finish syncing. Compare one farm, confirm a transfer or enable uploads after overnight saves for this session.
 - Steam transfers only the main farm save and `SaveGameInfo`. For modded farms, install the required mods through **Mod管理** or select PC mods in the desktop builder. Check mod versions, settings and enabled mods on both devices before loading the farm.
 
 See the [sync and recovery guide in Chinese](docs/STEAM-CLOUD.md). Public build 2.4.0 supports manual import below.

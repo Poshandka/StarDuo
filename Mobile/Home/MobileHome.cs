@@ -96,14 +96,15 @@ public sealed partial class MobileHome : UIViewController
         -10=>"无法准备下载目录",-13=>"服务器握手未完成",-1=>"无法连接 Steam 目录服务", -2=>"Steam 登录未完成", -3=>"登录或许可查询失败",
         -4=>"当前账号未返回此游戏许可", -5=>"无法读取安装信息", -6=>"Steam 版本与实验清单不匹配",
         -7=>"下载未完成，未替换旧结果", -8=>"未通过下载目录检查", -9=>"已取消",_=>"未完成"};
-    void Report(string kind,object data){
+    void Report(string kind,object data,bool networkCheck=false){
         var tmp=Path.Combine(Docs,"out.tmp");
         File.WriteAllText(tmp,JsonSerializer.Serialize(new {kind,data}));
-        // A check from Game Files must not replace a successful preparation report.
-        bool checking=previous!=null && !transfer && kind is ("directory" or "network-failed");
+        // Keep the preparation report even when a check is cancelled or throws.
+        bool checking=previous!=null && networkCheck;
         File.Move(tmp,Path.Combine(Docs,checking?"network.json":"result.json"),true);
     }
     async Task Run(string mode){
+        void Record(string kind,object data)=>Report(kind,data,networkCheck:mode=="network");
         bool steam=mode is "steam" or "password";
         if(busy || (steam && Simulator))return;
         lastStep=null;
@@ -142,13 +143,13 @@ public sealed partial class MobileHome : UIViewController
                 token.Token.ThrowIfCancellationRequested();
                 if(n==11 && !steam){
                     ShowNodes(true,0);
-                    Report("directory",new {ok=true,websocket=true,authenticated=false,offered=Meter(17),eligible=Meter(10),unavailableTLS=Meter(18),other=Meter(19),unknown=Meter(20),probed=Meter(21),tlsFailures=Meter(22),bestMs=Meter(23),used=Meter(24),recoveries=Meter(25),changes=Meter(26),lastError=Meter(27),redirects=Meter(28),gapMs=Meter(29),activeMs=Meter(30),wireBytes=Meter(31)});return;
+                    Record("directory",new {ok=true,websocket=true,authenticated=false,offered=Meter(17),eligible=Meter(10),unavailableTLS=Meter(18),other=Meter(19),unknown=Meter(20),probed=Meter(21),tlsFailures=Meter(22),bestMs=Meter(23),used=Meter(24),recoveries=Meter(25),changes=Meter(26),lastError=Meter(27),redirects=Meter(28),gapMs=Meter(29),activeMs=Meter(30),wireBytes=Meter(31)});return;
                 }
                 if(n!=10 ||!steam) {
                     int code=DetailCode();
                     if(steam)NetworkError(n,true,code);
                     else ShowNodes(false,code);
-                    Report("network-failed",new {stage=n,code,offered=Meter(17),eligible=Meter(10),unavailableTLS=Meter(18),other=Meter(19),unknown=Meter(20),probed=Meter(21),tlsFailures=Meter(22),bestMs=Meter(23),used=Meter(24),recoveries=Meter(25),changes=Meter(26),lastError=Meter(27),redirects=Meter(28),gapMs=Meter(29),activeMs=Meter(30),wireBytes=Meter(31)});
+                    Record("network-failed",new {stage=n,code,offered=Meter(17),eligible=Meter(10),unavailableTLS=Meter(18),other=Meter(19),unknown=Meter(20),probed=Meter(21),tlsFailures=Meter(22),bestMs=Meter(23),used=Meter(24),recoveries=Meter(25),changes=Meter(26),lastError=Meter(27),redirects=Meter(28),gapMs=Meter(29),activeMs=Meter(30),wireBytes=Meter(31)});
                     return;
                 }
                 local=Path.Combine(staging,"common","Stardew Valley");
@@ -165,13 +166,13 @@ public sealed partial class MobileHome : UIViewController
                 if (mode=="cancel" && s.StartsWith("核对资源")) token.Cancel();
             },token.Token));
             success=true;ShowReceipt(r);
-            Report("prepared",r);
+            Record("prepared",r);
         }catch(OperationCanceledException){
-            Cancelled();Report("cancelled",new {phase});
+            Cancelled();Record("cancelled",new {phase});
         }catch(Exception ex){
             var reason=ex is InvalidDataException ? ex.Message : ex.GetType().Name;
             Problem(phase,reason,steam);
-            Report("failed",new{phase,error=ex.GetType().Name,reason});
+            Record("failed",new{phase,error=ex.GetType().Name,reason});
             if (Simulator) Console.Error.WriteLine(ex);
         }finally{
             expiryWatch?.Invalidate();expiryWatch?.Dispose();

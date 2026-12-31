@@ -250,18 +250,21 @@ changes = {
         }''',
     '@State private var showSecondScreen=false':
         '@State private var showSecondScreen = pcUITestSavedHost != nil || pcRemoteTestEnvironment["STARDUO_UI_TEST_OPEN_COMPANION"] == "1"',
-    '@State private var showTouchControls=false':
-        '@State private var showTouchControls=false\n    @State private var showControllerMapping=false\n    @State private var showKeyboardMapping=false',
+    'private struct SettingRow: View {': 'struct SettingRow: View {',
+    '                            ForEach(m.settings.filter { $0.sectionTitle == section }) { SettingRow(s: $0, m: m) }':
+        '''                            ForEach(m.settings.filter { $0.sectionTitle == section }) { setting in
+                                if setting.env == "DM_KBM" {
+                                    PcKeyboardOptions(model: m)
+                                } else if !PcKeyboardOptions.contains(setting) {
+                                    SettingRow(s: setting, m: m)
+                                }
+                            }''',
     'Button{showTouchControls=true}label:{Label(companionText("Touch controls"),systemImage:"gamecontroller")}':
-        '''Button{showTouchControls=true}label:{Label(companionText("Touch controls"),systemImage:"gamecontroller")}
-                        Button { showKeyboardMapping = true } label: {
-                            Label(UIDevice.current.userInterfaceIdiom == .pad ? "键盘与鼠标" : "键盘映射", systemImage: "keyboard")
-                        }.accessibilityIdentifier("launcher.keyboardMapping")
-                        Button { showControllerMapping = true } label: {
-                            Label("手柄按键映射", systemImage: "arrow.left.arrow.right")
-                        }.accessibilityIdentifier("launcher.controllerMapping")''',
+        '''Button { showTouchControls = true } label: {
+                            Label("按键设置", systemImage: "gamecontroller")
+                        }.accessibilityIdentifier("launcher.inputSettings")''',
     '.sheet(isPresented:$showTouchControls){TouchControlsEditor()}':
-        '.sheet(isPresented:$showTouchControls){TouchControlsEditor()}\n        .sheet(isPresented: $showControllerMapping) { ControllerMappingEditor() }\n        .sheet(isPresented: $showKeyboardMapping) { KeyboardMappingEditor() }',
+        '.sheet(isPresented: $showTouchControls) { PcInputSettings() }',
     '.font(.title.weight(.bold)).multilineTextAlignment(.center)':
         '.font(.title.weight(.bold)).multilineTextAlignment(.center).lineLimit(1).minimumScaleFactor(0.6)',
     '.font(.callout).foregroundStyle(.secondary)\n                    playButton':
@@ -327,7 +330,7 @@ changes = {
     '        .sheet(isPresented: $showCloudSaves) { CloudSaves(model: cloud) }': '''        .sheet(isPresented: $showCloudSaves) { CloudSaves(model: cloud) }
         .fullScreenCover(isPresented: $showSteamCloud, onDismiss: {
             if sd_cloud_active() != 0 { requestPlay(.title) }
-        }) { PcSteamCloud().interactiveDismissDisabled() }
+        }) { PcSteamCloud().ignoresSafeArea(.container).interactiveDismissDisabled() }
         .onReceive(NotificationCenter.default.publisher(for: .init("StarDuoCloudClosed"))) { _ in showSteamCloud = false }''',
     '.sheet(isPresented:$showSecondScreenHost){StardewRemoteHost()}':
         '.sheet(isPresented:$showSecondScreenHost){StardewRemoteHost()}\n        .sheet(isPresented: $showModLibrary) { PcLauncherMods() }\n        .sheet(isPresented: $showFeedback) { PcLauncherMods(feedback: true) }\n        .onReceive(NotificationCenter.default.publisher(for: .init("StarDuoLauncherCloseMods"))) { _ in showModLibrary = false; showFeedback = false }',
@@ -385,7 +388,8 @@ for before, after in {
 save_center_copy = out/'CloudSaves.swift'
 save_center_copy.write_text(save_text)
 swift = [save_center_copy if source == save_center else source for source in swift]
-swift += [launcher_copy, ROOT/'NativeUI/LauncherSupport.swift', ROOT/'NativeUI/FarmImport.swift', ROOT/'NativeUI/RemoteDisplay.swift', ROOT/'NativeUI/ControllerMapping.swift', ROOT/'NativeUI/KeyboardMapping.swift']
+swift += [launcher_copy, ROOT/'NativeUI/LauncherSupport.swift', ROOT/'NativeUI/FarmImport.swift', ROOT/'NativeUI/RemoteDisplay.swift',
+          ROOT/'NativeUI/InputSettings.swift', ROOT/'NativeUI/ControllerMapping.swift', ROOT/'NativeUI/KeyboardMapping.swift']
 remote_source=SOURCE/'dm/ios/Sources/StardewRemoteScreen.swift'
 remote_text=adapt_remote_ui.remote_controller(remote_source.read_text())
 remote_text=replace_once(remote_text, 'if status.text("role") != "client" { status.remote.browse(); status.refresh() }',
