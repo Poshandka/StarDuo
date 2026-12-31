@@ -60,12 +60,13 @@ def copy_files(files, source, dest):
 
 def copy_content(content, dest, catalog, mac):
     files = list(walk(content))
-    if len(files) != catalog['contentFiles']:
-        raise ValueError('Steam Content 文件数量不符。请检查缺失文件和多余的备份。')
+    if len(files) < catalog['contentFiles']:
+        raise ValueError('Steam Content 文件数量不足。请检查缺失的原版素材。')
     facts = copy_files(files, content.parent, dest)
     if tree_hash(facts) == catalog['contentSHA256']:
         return
-    # Validate only the staged Content. The executable tree never gets this exception.
+    # Extra files must pass the same staged texture check as replacements.
+    # The executable tree never gets this exception.
     tools = HERE.parent/'tools'
     checker = tools/'StarDuo.Builder' if mac else windows_builder(tools, windows_build())
     subprocess.run([checker, '--check-custom-content', dest], check=True)
