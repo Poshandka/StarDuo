@@ -37,6 +37,28 @@ python3 tools/regress.py --with-local-inputs --out "$out/full"
 
 [图像专项](../tests/ImageOverlayChecks/README.md)用真实程序集和内存像素对照，GPU 仍需真机验证。[Mod 矩阵](../tests/ModCompatibilityMatrix/README.md)另跑。上表的 core 不会启动游戏、自动安装、修改设备或发布。
 
+## SD-194 启动进度与兼容性
+
+反馈来自 2.4.1（336）的 iPad，启用 60 项，最后记录为初始化 Custom Bush 1.5.2，未收到加载器就绪信号。最后记录只能说明进度停在哪里。开发基线已包含 SD-167。修复前在模拟器重现了初始化错误和背包补丁错误对话框，未重现原机无限等待。
+
+**复测条件**　使用本地 Steam 1.6.15.24356、SMAPI 4.5.2 和隔离的 iPhone 16 Pro Max、iPad Air 第五代模拟器（iOS 27.0）。在副本中组装 Mod，保留作者的资源与各自的补丁逻辑。核对选中项、每项状态、SMAPI 日志和当前菜单。仅记录首帧或标记成功不足以通过，必须到达标题菜单且绘制至少 360 帧。每轮新进程重新准备独立模组库。
+
+- 原组合中使用 47 项相同版本，含从作者源码构建的 BETAS 3.6.0、Bigger Backpack 7.3 和 Extra Machine Config 1.18.4。DISCO 1.1.2 使用作者发布包。相同版本的编译样本不能证明发布 DLL 逐字节相同。
+- 三项使用相近版本。Item Extensions 用 1.15.0 代替 1.16.0，测试编译补齐配置菜单接口声明。Cornucopia.ArtisanMachines 用 1.0.17 代替 1.0.18，Poltergeister.SeasonalCuteCharacters 用 6.1.4 代替 6.0.1。
+- 缺少 AhCuteArt.Nyapu_SeasonalCute、CpdnCristiano.MailServicesBetterMenu、Kyuya.FarmerBody、Maraluna.OvergrownFloweryInterface、Siweipancc.AutoFillPetBowl、aaa.Farm、aaa.FarmForage、aaaa.Greenhouse、season.EasyHarvest 和 yangZ.AutomaticPettingOfAnimals。未用空包占位。报告没有提供各 Mod 的原配置、顺序和存档。
+
+**兼容验证**　对照组 50 项中有 44 项同版。DISCO、Item Extensions、BETAS 和 Custom Backpack Framework 的入口失败，Bigger Backpack 和 Extra Machine Config 的补丁报错。进程已绘制 840 帧时仍停留在错误对话框。复查了物品构造后的回调、背包菜单布局、DISCO 访问器生成与取值、BETAS 击杀触发与平台判断。另核对 Automate、Farm Type Manager 和 Tractor Mod 的目标方法。适配缓存版本从 5 到 6，升级优先从保留的原始程序集重新生成，缺少原始文件时继续保护已有可用版本。
+
+**等待检测**　单独给测试 Mod 的 Entry 加 37 秒同步等待，核对真实步骤、Mod 名称、计时、30 秒提示、恢复后进入标题和 TXT 的「之后已推进」。再令同一测试入口一直等候，等采样写入后结束模拟器中的测试进程。重开读取中断记录，核对同一份反馈里有步骤、时间、「未记录后续进展」和主线程原生调用栈。只记录允许的模块与相对偏移，最多 16 帧。采样可能不完整，无法据此确定某个托管方法有错。前台运行时不终止或跳过 Mod，不在主线程运行嵌套事件循环。若第三方代码始终不返回，需要重新打开应用。
+
+**复查**　私有输入放在源码外。HostedModPathChecks 可通过 STARDUO_TEST_FTM_DLL、STARDUO_TEST_TRACTOR_DLL、STARDUO_TEST_AUTOMATE_DLL 和 STARDUO_TEST_STEAM_REFS、STARDUO_TEST_SMAPI_REFS 复查原 DLL 的签名和重复适配。用本地游戏和 SMAPI 引用构建 tests/ModCompatibilityMatrix/ShopOrderChecks，传入 `--startup <DISCO 的程序集> <BETAS 的程序集>` 检查修改前提、重复执行和写回后读取。另跑 MobileChecks 的升级、修复和回退用例。
+
+**实测**　两份测试包均使用提交 `9b62bdd`（任务分支至 `c95c72f`）。本地 `develop` 通过 `1e147a7` 合入同一份修复，另见 [SD-196 的不同组合验证](#sd-196-设置与启动集成)。测试包沿用开发版 2.5.0（338）。6 轮均加载 44 个代码 Mod、注册 6 个内容包并进入标题，未出现错误对话框、SMAPI 错误、30 秒未推进或系统内存警告。独立版 `portable-interpreter / bcl` 宿主记录的首帧耗时分别为 30.9、38.7、34.4、34.0 秒（前三个数字对应手机，最后一个对应平板）。另用本地打包的 `precompiled-game / game` 在平板模拟器启动两轮，首帧分别为 52.6 和 22.5 秒。原报告为 `portable-interpreter / game`，两组都与原配置有区别。当前构建入口不支持将 Windows 离线模板直接输出为模拟器应用。其中部分轮次与其他模拟器测试并行。耗时不含进入存档的时间。前后测试的部分 Mod 版本不同，不比较性能。
+
+**功能检查**　独立版与本地打包版分别验证。每次另开两个进程，50 项再加两个测试组件。用副本种植普通及自定义灌木、盆栽，过夜保存，重启读档后采收。核对角色、物品标记与原始存档校验值。存档和重启读档两轮各通过 18 个检查，另核对 Custom Bush 的 12 个补丁。实际运行 BETAS 更新内容的动作，检查了触发器、DISCO 取值、物品构造和已挂载的方法。物品栏、制作页和带背包菜单都显示四行、48 格。机器、采集与拖拉机只核对补丁注册，未逐个测试所有游戏行为。
+
+**限制与回退**　测试平板为 iPad13,17 模拟器，原 iPad13,16、系统 27.3.1 与原 60 项仍待复查。在独立版的平板模拟器中另加测试 Mod，入口延迟 37.3 秒时于 30.1 秒抓取 16 帧，结束等待后进入标题。另一次模拟不返回的入口，在记录写入后终止测试进程，用相同 50 项和中断记录再次启动。核对上次等待与本次成功启动出现在同一份 TXT 中。保留 Mod 原包、存档与配置备份，若需对照，在隔离副本从集成前 `6746e04` 重建应用及对应适配缓存，勿用旧缓存覆盖原数据。
+
 ## SD-191 进出房屋内存
 
 **条件**　同一台 iOS 27.0 模拟器、同一初始测试农场，Steam 1.6.15.24356，SMAPI 4.5.2。上次的独立版 `c6d4d22` 对照本次的 `a8c8b40`。反馈 92 项中使用 39 个同版包和从上游源码编译的 Wear More Rings 7.9，另加 Custom Bush 1.5.2 与两个测试组件。两版 2,787 份程序、清单和资源及 31 份配置核对一致。
