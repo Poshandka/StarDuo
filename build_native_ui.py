@@ -411,7 +411,8 @@ save_center_copy = out/'CloudSaves.swift'
 save_center_copy.write_text(save_text)
 swift = [save_center_copy if source == save_center else source for source in swift]
 swift += [launcher_copy, ROOT/'NativeUI/LauncherSupport.swift', ROOT/'NativeUI/FarmImport.swift', ROOT/'NativeUI/RemoteDisplay.swift',
-          ROOT/'NativeUI/LauncherGroups.swift', ROOT/'NativeUI/InputSettings.swift', ROOT/'NativeUI/ControllerMapping.swift', ROOT/'NativeUI/KeyboardMapping.swift']
+          ROOT/'NativeUI/LauncherGroups.swift', ROOT/'NativeUI/InputSettings.swift', ROOT/'NativeUI/TouchLayoutForm.swift',
+          ROOT/'NativeUI/ControllerMapping.swift', ROOT/'NativeUI/KeyboardMapping.swift']
 remote_source=SOURCE/'dm/ios/Sources/StardewRemoteScreen.swift'
 remote_text=adapt_remote_ui.remote_controller(remote_source.read_text())
 remote_text=replace_once(remote_text, 'if status.text("role") != "client" { status.remote.browse(); status.refresh() }',

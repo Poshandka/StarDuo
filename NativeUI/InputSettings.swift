@@ -29,14 +29,46 @@ struct PcInputSettings: View {
     @State private var path = [Int]()
     @State private var confirmExit = false
 
-    private func saveAndClose() {
-        draft.save()
+    private func finish(save: Bool) {
+        if save { draft.save() }
+        confirmExit = false
         dismiss()
     }
 
-    private func close() {
-        if draft.changed { confirmExit = true }
-        else { dismiss() }
+    private var exitButton: some View {
+        Button(tab == .touch ? "取消" : "完成") {
+            if draft.changed { confirmExit = true }
+            else { dismiss() }
+        }
+        .accessibilityIdentifier(tab == .touch ? "controls.cancel" : "controller.mapping.done")
+        .popover(isPresented: $confirmExit, attachmentAnchor: .rect(.bounds),
+                 arrowEdge: UIDevice.current.userInterfaceIdiom == .pad
+                    ? (tab == .touch ? .trailing : .leading) : .top) {
+            VStack(spacing: 0) {
+                Text("保存触控布局的更改？")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.vertical, 14)
+                if tab == .controller {
+                    Text("手柄映射已自动保存。")
+                        .font(.footnote).foregroundStyle(.secondary).padding(.bottom, 10)
+                }
+                Divider()
+                Button { finish(save: true) } label: {
+                    Text("保存布局").fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 46).contentShape(Rectangle())
+                }
+                Divider()
+                Button(role: .destructive) { finish(save: false) } label: {
+                    Text("放弃布局更改").foregroundStyle(.red).frame(maxWidth: .infinity, minHeight: 46).contentShape(Rectangle())
+                }
+                Divider()
+                Button { confirmExit = false } label: {
+                    Text("继续编辑").frame(maxWidth: .infinity, minHeight: 46).contentShape(Rectangle())
+                }
+            }
+            .frame(width: 210)
+            .multilineTextAlignment(.center)
+            .presentationCompactAdaptation(.popover)
+        }
     }
 
     var body: some View {
@@ -64,14 +96,14 @@ struct PcInputSettings: View {
                 }
                 if tab == .touch {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("取消", action: close)
+                        exitButton
                     }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("保存", action: saveAndClose).accessibilityIdentifier("controls.save")
+                        Button("保存") { finish(save: true) }.accessibilityIdentifier("controls.save")
                     }
                 } else {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("完成", action: close).accessibilityIdentifier("controller.mapping.done")
+                        exitButton
                     }
                 }
             }
@@ -79,12 +111,5 @@ struct PcInputSettings: View {
         .modifier(ControllerMappingSession(active: tab == .controller))
         .presentationDetents([.large])
         .interactiveDismissDisabled(draft.changed)
-        .confirmationDialog("保存触控布局的更改？", isPresented: $confirmExit, titleVisibility: .visible) {
-            Button("保存布局", action: saveAndClose)
-            Button("放弃布局更改", role: .destructive) { dismiss() }
-            Button("继续编辑", role: .cancel) {}
-        } message: {
-            Text("手柄映射已自动保存。")
-        }
     }
 }
