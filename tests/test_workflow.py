@@ -98,6 +98,24 @@ class WorkflowTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             flow.standalone_record(self.identity, self.base)
 
+    def test_next_standalone_archive_requires_both_icon_references(self):
+        stamp = dict(self.identity, version='2.5.1')
+        pins = dict(buildIdentity=stamp, assets=[])
+        assets = self.base/'new'
+        assets.mkdir()
+        for name in flow.release_names(stamp['version']):
+            path = assets/name
+            path.write_bytes(b'assistant')
+            pins['assets'].append(dict(name=name, digest='sha256:'+flow.digest(path)))
+        client = dict(name='standalone.ipa', digest='verified')
+        (assets/client['name']).touch()
+        with patch.object(flow, 'check_standalone'), patch('tools.ipa_icons.sync_icons') as sync:
+            with self.assertRaisesRegex(ValueError, 'both private builder IPAs'):
+                flow.check_assets(pins, assets, client)
+            mac, win = self.base/'mac.ipa', self.base/'win.ipa'
+            flow.check_assets(pins, assets, client, mac_ipa=mac, windows_ipa=win)
+            sync.assert_called_once_with(assets/client['name'], mac, win, None, stamp)
+
     def test_report_has_to_match_the_run_and_logs(self):
         path = self.base/'summary.json'
         checks = []

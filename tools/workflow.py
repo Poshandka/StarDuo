@@ -124,7 +124,7 @@ def check_standalone(path, stamp, asset):
             'Only the on-device client can be published')
 
 
-def check_assets(pins, directory, standalone=None):
+def check_assets(pins, directory, standalone=None, *, mac_ipa=None, windows_ipa=None):
     require(pins and directory.is_dir() and not directory.is_symlink(), 'Missing release pins or assets')
     stamp = pins['buildIdentity']
     names = release_names(stamp['version'])
@@ -135,6 +135,11 @@ def check_assets(pins, directory, standalone=None):
             'Builder digest mismatch')
     if standalone:
         check_standalone(directory / standalone['name'], stamp, standalone)
+        # The two historical standalones through 2.5.0 shipped with the previous icon.
+        if identity_key(stamp)[0] > (2, 5, 0):
+            from tools.ipa_icons import sync_icons
+            require(mac_ipa and windows_ipa, 'Supply both private builder IPAs for icon verification')
+            sync_icons(directory / standalone['name'], mac_ipa, windows_ipa, None, stamp)
         actual[standalone['name']] = standalone['digest']
     return actual
 
@@ -167,8 +172,15 @@ def main():
     cmd.add_parser('status')
     cmd.add_parser('check')
     cmd.add_parser('standalone').add_argument('client', type=Path, help='Unsigned public IPA')
+    icons = cmd.add_parser('sync-icons', help='Check builder icons or write a new unsigned standalone copy')
+    icons.add_argument('client', type=Path)
+    icons.add_argument('--mac-ipa', type=Path, required=True)
+    icons.add_argument('--windows-ipa', type=Path, required=True)
+    icons.add_argument('--out', type=Path, help='New external IPA. Omit to compare only.')
     save = cmd.add_parser('archive')
     save.add_argument('--report', type=Path, required=True, help='core summary.json with original logs')
+    save.add_argument('--mac-ipa', type=Path, help='Private Mac builder IPA for icon verification')
+    save.add_argument('--windows-ipa', type=Path, help='Private Windows builder IPA for icon verification')
     save.add_argument('--out', type=Path, required=True, help='New private directory outside Git')
     save.add_argument('--assets', type=Path, help='Verify the exact set of published downloads against tracked pins')
     save.add_argument('--ipa', type=Path, help='Private IPA to verify, never archived')
@@ -188,9 +200,16 @@ def main():
         client = standalone_record(stamp, ROOT/'RELEASES')
         if args.command == 'standalone':
             check_standalone(args.client, stamp, client)
+        if args.command == 'sync-icons':
+            from tools.ipa_icons import sync_icons
+            if client and args.out:
+                check_standalone(args.client, stamp, client)
+            sync_icons(args.client, args.mac_ipa, args.windows_ipa, args.out, stamp)
+            print('Matched iPhone and iPad icons. SHA-256:', digest(args.out or args.client))
         if args.command == 'archive':
             report = check_report(args.report, stamp, commit, strict=bool(args.assets))
-            assets = check_assets(pins, args.assets, client) if args.assets else None
+            assets = check_assets(pins, args.assets, client, mac_ipa=args.mac_ipa,
+                                  windows_ipa=args.windows_ipa) if args.assets else None
             require(bool(args.ipa) == bool(args.method), 'Use --ipa and --method together')
             if args.ipa:
                 validate_ipa(args.ipa, stamp, args.method)
