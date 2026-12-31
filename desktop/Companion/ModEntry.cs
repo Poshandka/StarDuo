@@ -32,6 +32,8 @@ public sealed class ModEntry : Mod
             var diagnostics = new ModDiagnostics(Path.Combine(profile, "ModDiagnostics"));
             var companion = new PcCompanion(GameRunner.instance, new CompanionModLibrary(library, diagnostics));
             GameRunner.instance.Components.Add(companion);
+            GameRunner.instance.Components.Add(new MapCompatibility(GameRunner.instance,
+                () => !PcCompanion.IsRestoringCheckpoint && Context.IsWorldReady));
 #if WINDOWS_DESKTOP
             WindowsBridge.Start(profile, Monitor);
             helper.Events.Display.Rendered += (_, e) => WindowsBridge.DrawPairing(e.SpriteBatch);
