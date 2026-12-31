@@ -328,7 +328,8 @@ internal sealed partial class Packager : Form
         action = new Font(Font.FontFamily, Px(18), FontStyle.Bold, GraphicsUnit.Pixel);
 
         foreach (string name in new[] { "farm", "panel", "tab-on", "tab-off", "folder", "chest",
-                                       "phone", "monitor", "go", "wood", "check", "github", "redbook", "sprout", "refresh" })
+                                       "phone", "monitor", "go", "wood", "check", "sprout", "refresh",
+                                       "github", "github-small", "redbook", "redbook-small" })
         {
             images[name] = null;
             string file = Path.Combine(kit, "tools", "art", name + ".png");
@@ -538,13 +539,21 @@ internal sealed partial class Packager : Form
         button.AccessibleName = button.Text + title;
     }
 
+    private Image WebsiteGlyph(string icon, int size)
+    {
+        // Smaller screens need their own pixel grid to preserve the lettering and tail.
+        var full = images[icon];
+        if (full != null && full.Width <= size) return full;
+        return images[icon + "-small"] ?? full;
+    }
+
     private void AddWebsite(PixelButton button, string title, string icon, int x, string address)
     {
         Put(button, title, x, 574, 46, 46);
         button.IconOnly = true;
         button.Font = small;
-        button.Glyph = images[icon];
         button.GlyphSize = Px(36);
+        button.Glyph = WebsiteGlyph(icon, button.GlyphSize);
         button.AccessibleName = "打开" + title;
         tips.SetToolTip(button, title);
         button.Click += (s, e) =>
