@@ -247,6 +247,11 @@ if (args[0] is "instrument" or "data-hooks" or "render-hooks" or "xml-hooks" or 
             "System.Void StardewValley.Menus.AnimalQueryMenu::.ctor(StardewValley.FarmAnimal)",
             "System.Void StardewValley.Menus.CollectionsPage::.ctor(System.Int32,System.Int32,System.Int32,System.Int32)",
             "System.Void StardewValley.Menus.BobberBar::.ctor(System.String,System.Single,System.Boolean,System.Collections.Generic.List`1<System.String>,System.String,System.Boolean,System.String,System.Boolean)",
+            // Item Extensions' big-craftable postfix and Bigger Backpack's
+            // two extra inventory layouts. No other overloads are admitted.
+            "System.Void StardewValley.Object::.ctor(Microsoft.Xna.Framework.Vector2,System.String,System.Boolean)",
+            PreparedEntry.CraftingConstructor,
+            PreparedEntry.BagConstructor,
             "System.Void StardewValley.Menus.InventoryPage::.ctor(System.Int32,System.Int32,System.Int32,System.Int32)",
             "System.Void StardewValley.Menus.LetterViewerMenu::.ctor(System.String,System.String,System.Boolean)",
             "System.Void StardewValley.Menus.LoadGameMenu/SaveFileSlot::.ctor(StardewValley.Menus.LoadGameMenu,StardewValley.Farmer,System.Nullable`1<System.Int32>)",

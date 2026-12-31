@@ -22,7 +22,7 @@ public static class LocalRepair
     // install can lack some original DLLs. Never relax a framework mismatch,
     // invalid content, or a future/incompatible adapter revision.
     public static bool CanDeferUpgrade(Verifier.Receipt previous, string framework, Result result) =>
-        Verifier.AdapterRevision == 5 && previous.Adapter is 0 or 1 or 2 or 3 or 4 &&
+        Verifier.AdapterRevision == 6 && previous.Adapter is 0 or 1 or 2 or 3 or 4 or 5 &&
         result.Updated == null && result.MissingOriginals > 0 && result.MissingContent == 0 &&
         previous.FrameworkSha256 == Verifier.Hash(framework);
 

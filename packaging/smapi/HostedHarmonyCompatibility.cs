@@ -23,7 +23,9 @@ internal static class HostedHarmonyCompatibility
         bool local = module.AssemblyReferences.Any(a => a.Name == "0Harmony" && a.Version.Major == 2);
         bool external = module.Mvid == new Guid("87be113b-5804-40fe-a7fd-32595d2b3191")
             && modId == "Annosz.UiInfoSuite2" && version == "2.3.7";
-        if (!local && known == null && !external)
+        bool automate = modId == "Pathoschild.Automate" && version == "2.6.1"
+            && module.Mvid == new Guid("0b9efb57-e7cf-4217-a7e6-70c6e8aa88fd");
+        if (!local && known == null && !external && !automate)
             return 0;
 
         var targets = new HashSet<MethodDefinition>();
@@ -62,6 +64,9 @@ internal static class HostedHarmonyCompatibility
             Include("GenericModConfigMenu.Framework.ModConfigMenu", "gameWindowSizeChanged", "draw", "update", "receiveLeftClick", "receiveScrollWheelAction", "performHoverAction");
             Include("GenericModConfigMenu.Framework.SpecificModConfigMenu", "draw");
         }
+        // Extra Machine Config patches this target during Entry, after Automate loads.
+        if (automate)
+            Include("Pathoschild.Stardew.Automate.Framework.Machines.DataBasedObjectMachine", "GetOutput");
         if (external)
         {
             Include("UIInfoSuite2.UIElements.LocationOfTownsfolk", "GetMapCoordinatesForNPC", "DrawNPC");

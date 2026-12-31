@@ -7,6 +7,7 @@ using System.Text;
 using HarmonyLib;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
+using Mono.Cecil.Rocks;
 using Code = Mono.Cecil.Cil.Code;
 using StardewValley;
 
@@ -20,6 +21,10 @@ public static class HostedPackCompatibility
     {
         switch (id, version)
         {
+            case ("mushymato.DISCO", "1.1.2") when m.Mvid == new Guid("3ee0926a-4eb2-45bf-b80a-e7d4402ea154"):
+                return PrepareSpriteFields(m);
+            case ("Spiderbuttons.BETAS", "3.6.0") when m.Assembly.Name.Name == "BETAS":
+                return PrepareMonster(m) | PrepareTriggerFields(m);
             case ("Spiderbuttons.BETAS", "3.5.2") when m.Mvid == new Guid("957f0c34-2b81-4907-a05c-dd73f076c4fc"):
                 return PrepareMonster(m);
             case ("Juppa.VampireSebbyCode", "1.0.4") when m.Mvid == new Guid("5673d31a-f00b-419d-9644-d8d2c255e800"):
@@ -126,6 +131,76 @@ public static class HostedPackCompatibility
             return result == null ? value : result.Append(value, start, value.Length - start).ToString();
         }
     }
+
+    // Associate each accessor with its declaring type instead of the anonymous
+    // dynamic module. Keep the original delegate, field lookup and emitted IL.
+    private static bool PrepareSpriteFields(ModuleDefinition m)
+    {
+        var type = m.GetType("DynamicItemSpriteCompositor.Framework.DynamicMethods");
+        if (type == null) return false;
+        var sites = new List<(MethodDefinition method, Instruction ctor)>();
+        foreach (string name in new[] { "MakeFieldGetter", "MakeFieldSetter" })
+        {
+            var method = type.Methods.SingleOrDefault(x => x.Name == name && x.IsStatic && x.HasBody
+                && x.GenericParameters.Count == 2 && x.Parameters.Count == 2);
+            var ctor = method?.Body.Instructions.SingleOrDefault(i => i.OpCode == OpCodes.Newobj &&
+                i.Operand is MethodReference { FullName: "System.Void System.Reflection.Emit.DynamicMethod::.ctor(System.String,System.Type,System.Type[])" });
+            if (method == null || ctor == null || !method.Body.Instructions.Any(i =>
+                i.Operand is MethodReference { Name: "DeclaredField", DeclaringType.FullName: "HarmonyLib.AccessTools" })) return false;
+            sites.Add((method, ctor));
+        }
+        var owned = m.ImportReference(typeof(System.Reflection.Emit.DynamicMethod).GetConstructor(
+            new[] { typeof(string), typeof(Type), typeof(Type[]), typeof(Type) })!);
+        foreach (var (method, ctor) in sites)
+        {
+            var il = method.Body.GetILProcessor();
+            il.InsertBefore(ctor, il.Create(OpCodes.Ldtoken, method.GenericParameters[0]));
+            il.InsertBefore(ctor, il.Create(OpCodes.Call, m.ImportReference(typeof(Type).GetMethod(nameof(Type.GetTypeFromHandle))!)));
+            ctor.Operand = owned;
+        }
+        return true;
+    }
+
+    // BETAS compiles against publicized references. The original assemblies
+    // retain their access modifiers on iOS. Match only the three field reads.
+    private static bool PrepareTriggerFields(ModuleDefinition m)
+    {
+        if (m.GetType("BETAS.BETAS")?.BaseType?.FullName != "StardewModdingAPI.Mod") return false;
+        bool changed = false;
+        void Redirect(string caller, string target, string helper)
+        {
+            var type = m.GetType(caller);
+            if (type == null) return;
+            foreach (var method in type.Methods.Where(x => x.HasBody))
+            {
+                var reads = method.Body.Instructions.Where(i => i.OpCode == OpCodes.Ldfld
+                    && i.Operand is FieldReference f && f.FullName == target).ToArray();
+                if (reads.Length == 0) continue;
+                method.Body.SimplifyMacros();
+                var il = method.Body.GetILProcessor();
+                foreach (var read in reads)
+                {
+                    var field = (FieldReference)read.Operand;
+                    read.OpCode = OpCodes.Call;
+                    read.Operand = Helper(m, helper);
+                    il.InsertAfter(read, il.Create(OpCodes.Castclass, field.FieldType));
+                }
+                method.Body.OptimizeMacros();
+                changed = true;
+            }
+        }
+        Redirect("BETAS.BETAS", "StardewModdingAPI.Framework.ModRegistry StardewModdingAPI.Framework.SCore::ModRegistry", nameof(ReadRegistry));
+        Redirect("BETAS.AdvancedPermissions.GlobalModData", "StardewModdingAPI.Toolkit.Serialization.JsonHelper StardewModdingAPI.Framework.ModHelpers.DataHelper::JsonHelper", nameof(ReadJsonHelper));
+        Redirect("BETAS.TriggerActions.PatchUpdate", "ContentPatcher.Framework.Commands.CommandHandler ContentPatcher.ModEntry::CommandHandler", nameof(ReadCommands));
+        return changed;
+    }
+
+    private static object? Field(object instance, string name) => instance.GetType().GetField(name,
+        System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public |
+        System.Reflection.BindingFlags.Instance)!.GetValue(instance);
+    public static object? ReadRegistry(object core) => Field(core, "ModRegistry");
+    public static object? ReadJsonHelper(object data) => Field(data, "JsonHelper");
+    public static object? ReadCommands(object patcher) => Field(patcher, "CommandHandler");
 
     private static bool PrepareMonster(ModuleDefinition m)
     {

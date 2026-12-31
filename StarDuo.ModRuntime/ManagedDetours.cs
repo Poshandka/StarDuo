@@ -128,7 +128,8 @@ public static class ManagedDetours
     // An older on-device preparation may have only an empty postfix stub.
     // Require the split marker before permitting a transpiler.
     public static bool HasInventoryBody(MethodBase method)
-        => method.IsConstructor && method.DeclaringType?.FullName == "StardewValley.Menus.InventoryPage"
+        => method.IsConstructor && method.DeclaringType?.FullName is ("StardewValley.Menus.InventoryPage"
+            or "StardewValley.Menus.CraftingPage" or "StardewValley.Menus.MenuWithInventory")
             && method.GetCustomAttribute<OriginalBodyAttribute>()?.MethodName == "__StarDuo_InventoryBody";
 
     public static MethodBase OriginalSourceForInspection(MethodBase method)
