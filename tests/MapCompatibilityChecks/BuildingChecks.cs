@@ -128,5 +128,28 @@ internal static class BuildingChecks
         var after = new MapBounds();
         after.CheckLocation(shared);
         Check(after.Total == 1 && MapRepair.Apply(offered, after) == 0, "Applied a stale request");
+
+        // The farmer's standing point is in column zero, but their box extends into column one.
+        var edge = Lot(2, 1);
+        var cabin = Place(edge, "Cabin", 2, 0);
+        var player = Game1.player;
+        var original = player.Position;
+        var here = Game1.currentLocation;
+        var previous = player.currentLocation;
+        try
+        {
+            Game1.game1.instanceGameLocation = edge;
+            player.currentLocation = edge;
+            player.Position = new Vector2(24, 0);
+            Check(player.TilePoint.X == 0 && player.GetBoundingBox().Right > 64, "Invalid straddle fixture");
+            Check(!MapBuildingRepair.TryMove(edge, cabin, false) && cabin.tileX.Value == 2,
+                "Placed a building over part of a farmer");
+        }
+        finally
+        {
+            Game1.game1.instanceGameLocation = here;
+            player.currentLocation = previous;
+            player.Position = original;
+        }
     }
 }

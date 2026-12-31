@@ -45,7 +45,10 @@ internal sealed class MapRepair(MapBounds offered, bool zh)
             Game1.player != player || Game1.currentLocation != location ||
             Game1.uniqueIDForThisGame != farmId || Game1.Date.TotalDays != day) return false;
         if (question != null && Game1.activeClickableMenu == question) return true;
-        if (!accepted || Game1.activeClickableMenu != null || Game1.dialogueUp) return false;
+        if (!accepted) return false;
+        // A menu can temporarily cover a background backup. Keep the request until
+        // it closes, then recheck both the saved world above and the live targets below.
+        if (Game1.activeClickableMenu != null || Game1.dialogueUp) return true;
 
         if (backup == null)
         {

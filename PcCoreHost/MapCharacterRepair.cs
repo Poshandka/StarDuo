@@ -75,30 +75,30 @@ internal static class MapCharacterRepair
         try
         {
             actor.setTileLocation(target.ToVector2());
-            placed = actor.TilePoint == target;
+            if (actor.TilePoint != target) return false;
+            actor.Halt();
+            actor.controller = null;
+            actor.xVelocity = actor.yVelocity = 0;
+            if (actor is Farmer player)
+            {
+                player.lerpPosition = -1;
+                player.lastPosition = player.Position;
+                Game1.forceSnapOnNextViewportUpdate = true;
+            }
+            else if (actor is NPC resident)
+            {
+                resident.temporaryController = null;
+                resident.isMovingOnPathFindPath.Value = false;
+                resident.IsWalkingInSquare = false;
+                resident.lastPosition = resident.Position;
+            }
+            placed = true;
+            return true;
         }
         finally
         {
             if (!placed) actor.Position = original;
         }
-        if (!placed) return false;
-        actor.Halt();
-        actor.controller = null;
-        actor.xVelocity = actor.yVelocity = 0;
-        if (actor is Farmer player)
-        {
-            player.lerpPosition = -1;
-            player.lastPosition = player.Position;
-            Game1.forceSnapOnNextViewportUpdate = true;
-        }
-        else if (actor is NPC resident)
-        {
-            resident.temporaryController = null;
-            resident.isMovingOnPathFindPath.Value = false;
-            resident.IsWalkingInSquare = false;
-            resident.lastPosition = resident.Position;
-        }
-        return true;
     }
 }
 #endif

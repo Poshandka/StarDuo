@@ -92,7 +92,7 @@ internal static class MapBuildingRepair
             return !location.objects.ContainsKey(tile) && !location.terrainFeatures.ContainsKey(tile) &&
                 Property("TouchAction", ground) == null && Property("Action", walls) == null &&
                 location.CanItemBePlacedHere(tile, false, CollisionMask.All & ~CollisionMask.Buildings,
-                    CollisionMask.None, true, false);
+                    CollisionMask.None, useFarmerTile: false, ignorePassablesExactly: false);
         }
 
         bool Fits(Point origin)

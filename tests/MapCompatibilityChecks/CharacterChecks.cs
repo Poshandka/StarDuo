@@ -8,6 +8,11 @@ using xTile.Tiles;
 
 internal static class CharacterChecks
 {
+    private sealed class BrokenMovement : NPC
+    {
+        public override void Halt() => throw new InvalidOperationException("Movement callback failed");
+    }
+
     internal static void Run()
     {
         static void Check(bool ok, string reason)
@@ -58,6 +63,13 @@ internal static class CharacterChecks
         room.characters.Add(edge);
         Check(MapCharacterRepair.TryMove(room, edge) && edge.StandingPixel == new Point(32, 32),
             "Old bounding box blocked repair of a one-pixel overrun");
+
+        var broken = new BrokenMovement { Name = "Broken", Position = new(13 * 64, 0), Sprite = new AnimatedSprite() };
+        room.characters.Add(broken);
+        bool failed = false;
+        try { MapCharacterRepair.TryMove(room, broken); }
+        catch (InvalidOperationException e) when (e.Message == "Movement callback failed") { failed = true; }
+        Check(failed && broken.Position == new Vector2(13 * 64, 0), "Failed movement left a character moved");
 
         var player = Game1.player;
         var here = Game1.currentLocation;
