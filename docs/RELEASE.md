@@ -22,7 +22,17 @@ python3 scripts/stage_builder_release.py "$mac" "$windows" "$out/assets" --pins 
 
 ## 独立版附件
 
-另行导出未签名的设备下载版，检查应用标识、构建指纹、运行文件清单和游戏数据排除项。用项目图标替换本机素材，去掉本地生成的百科和 Mod 包。保留 SMAPI 运行时。不得上传完整游戏 IPA、个人安装包或签名文件。
+另行导出未签名的设备下载版，检查应用标识、构建指纹、运行文件清单和游戏数据排除项。去掉本地生成的百科、Mod 包和图标目录 `Assets.car`，保留 SMAPI 运行时、四个主屏幕 PNG 和两个设备的图标声明。不得上传完整游戏 IPA、个人安装包或签名文件。
+
+**统一桌面图标**　独立版沿用 Mac、Windows 打包助手成品的星空标题，勿再替换成宝箱。两端使用相同的图标输入，发布前核实素材的使用权限。将两份本地验收 IPA 的路径赋给 `macIPA` 和 `windowsIPA`，将去除私有数据的未签名独立包路径赋给 `client`。三个文件应来自同一版本、构建号和源码指纹。在写入新附件摘要前执行以下操作。
+
+```sh
+standalone="$out/assets/StarDuo-$v-Standalone.ipa"
+python3 tools/workflow.py sync-icons "$client" --mac-ipa "$macIPA" --windows-ipa "$windowsIPA" --out "$standalone"
+python3 tools/workflow.py sync-icons "$standalone" --mac-ipa "$macIPA" --windows-ipa "$windowsIPA"
+```
+
+第一条只向新文件写入四张图，逐项复核其余内容。第二条只检查。两端图标不同、缺尺寸或旧图集仍在时会停止。两个助手生成的 IPA 留在本地。2.5.0 及以前已发布的附件和校验值保持不变，对历史原件生成的换图副本仅供本地使用。
 
 保留已发布的标签和助手原始校验记录。在 `RELEASES/standalone/X.Y.Z.json` 单独锁定独立附件名称、字节数、SHA-256 和同一构建标识。签名前执行 `python3 tools/workflow.py standalone "<下载的独立版 IPA>"`。检查只接受与记录相同且标记为 `on-device` 的原始文件。有独立记录时，归档用的附件目录应当包含两个助手和已核对的独立客户端。
 
@@ -34,7 +44,8 @@ python3 scripts/stage_builder_release.py "$mac" "$windows" "$out/assets" --pins 
 python3 tools/workflow.py check
 python3 tools/regress.py --with-local-inputs --out "$out/core"
 python3 tools/workflow.py archive --report "$out/core/summary.json" \
-  --assets "$out/assets" --ipa "$ipa" --method mac-offline --out "$out/archive"
+  --assets "$out/assets" --ipa "$ipa" --method mac-offline \
+  --mac-ipa "$macIPA" --windows-ipa "$windowsIPA" --out "$out/archive"
 ```
 
 开发归档可只传 `--report` 和 `--out`。脚本检查干净状态、历史版本次序、报告提交、测试完整性和日志摘要。指定 `--assets` 会拒绝多余附件、错误 SHA-256、缺少私有输入验证或跳过测试。`--ipa` 与 `--method` 配对，记录摘要，IPA 留在原处。归档含所选提交的源码 ZIP 和 `manifest.json`，归档本身不上传。回归日志、真机记录和成品私下按同一版本保留。脚本不能验证人工体验和设备测试结论。
