@@ -72,15 +72,15 @@ internal static class MapCharacterRepair
         else if (actor is not NPC npc || npc.IsInvisible || !(npc.IsVillager || npc is Child) ||
                  !location.characters.Contains(npc)) return false;
 
-        // Recheck the live anchor. The player or a schedule may have moved since the warning.
+        // Recheck the live anchor after the backup and any building callbacks.
         int width = layers[0].LayerWidth, height = layers[0].LayerHeight;
         var origin = MapBounds.StandingTile(actor);
-        // A schedule or a building callback may have hidden this NPC since the scan.
-        if (actor is NPC villager && MapBounds.IsHiddenHome(villager, location, origin)) return false;
         int x = origin.X, y = origin.Y;
         if (x >= 0 && y >= 0 && x < width && y < height &&
             (!landing || actor is not Farmer || SafeExit(location, x, y))) return false;
+        if (actor is NPC villager && MapBounds.IsScripted(villager, location, origin)) return false;
 
+        var original = actor.Position;
         var box = actor.GetBoundingBox();
         if (box.Width is <= 0 or > Game1.tileSize || box.Height is <= 0 or > Game1.tileSize) return false;
         bool Available(Point point)
@@ -126,7 +126,10 @@ internal static class MapCharacterRepair
         }
 
         if (MapRepair.Nearest(width, height, x, y, Available) is not { } target) return false;
-        var original = actor.Position;
+        // Collision lookups can invoke mod code too. Never undo a scripted warp
+        // or clear a controller attached while looking for a free tile.
+        if (actor is NPC candidate && (actor.Position != original || !location.characters.Contains(candidate) ||
+            MapBounds.IsScripted(candidate, location, origin))) return false;
         bool placed = false;
         try
         {

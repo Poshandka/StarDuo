@@ -78,6 +78,105 @@ internal static class CharacterChecks
         finally { Game1.characterData = original; }
     }
 
+    private static void CheckScriptedResidents(Map map)
+    {
+        var room = new GameLocation { Map = map };
+        room.name.Value = "ScriptRoom";
+        var npc = new NPC { Name = "ScriptOnly", Sprite = new AnimatedSprite() };
+        room.characters.Add(npc);
+        MapBounds Scan(MapBounds? previous = null)
+        {
+            var bounds = new MapBounds(previous);
+            bounds.CheckLocation(room);
+            Check(bounds.Skipped == 0, "An exception masked a scripted NPC");
+            return bounds;
+        }
+
+        void Protected(string reason)
+        {
+            var position = npc.Position;
+            var controller = npc.controller;
+            var temporary = npc.temporaryController;
+            bool moving = npc.isMovingOnPathFindPath.Value;
+            Check(Scan() is { Total: 0, CanMove: false }, $"Reported {reason}");
+            Check(!MapCharacterRepair.TryMove(room, npc) && npc.Position == position &&
+                npc.controller == controller && npc.temporaryController == temporary &&
+                npc.isMovingOnPathFindPath.Value == moving, $"Disturbed {reason}");
+        }
+
+        void Rescue(string reason)
+        {
+            Check(Scan().Actors.Single().Actor == npc && MapCharacterRepair.TryMove(room, npc) &&
+                Scan().Total == 0, $"Failed to rescue {reason}");
+        }
+
+        // Scripts can park an ordinary villager with no Home or visibility flag.
+        foreach (Point tile in new Point[] { new(-1, -1), new(-2, -2), new(-50, -50), new(-100, 23),
+            new(-2000, 15), new(1000, -1000), new(2000, 15), new(200, 200) })
+        {
+            npc.Position = tile.ToVector2() * Game1.tileSize;
+            Protected($"scripted parking at {tile}");
+        }
+
+        npc.Position = new(-33, -33);
+        Rescue("a one-pixel corner overrun");
+
+        // A one-pixel overrun is repairable unless a script controls the NPC.
+        npc.Position = new(-33, 0);
+        npc.EventActor = true;
+        Protected("an event actor");
+        npc.EventActor = false;
+        npc.daysUntilNotInvisible = 2;
+        Protected("temporary invisibility");
+        npc.daysUntilNotInvisible = 0;
+        npc.controller = new(new Stack<Point>(), npc, room);
+        Protected("an active controller");
+        npc.controller = null;
+        npc.temporaryController = new(new Stack<Point>(), npc, room);
+        Protected("a temporary controller");
+        npc.temporaryController = null;
+        npc.isMovingOnPathFindPath.Value = true;
+        Protected("an active path");
+        npc.isMovingOnPathFindPath.Value = false;
+        npc.DirectionsToNewLocation = new(new Stack<Point>(), 2, null, null, room.Name, new(-1, 0));
+        Protected("a matching negative schedule destination");
+        npc.DirectionsToNewLocation = new(new Stack<Point>(), 2, null, null, "Town", new(-1, 0));
+        Rescue("an actor whose schedule targets another location");
+        npc.DirectionsToNewLocation = null;
+
+        npc.Position = new(-33, 0);
+        var offered = Scan();
+        Check(offered.Characters == 1, "A normal overrun was ignored");
+        npc.Position += new Vector2(-1, 0); // Still outside, still on the same tile.
+        var shifted = npc.Position;
+        Check(Scan(offered).Total == 0 && MapRepair.Apply(offered, Scan()) == 0 && npc.Position == shifted,
+            "Overwrote a script move during backup");
+        var refreshed = Scan();
+        npc.EventActor = true;
+        Check(Scan(refreshed).Total == 0 && MapRepair.Apply(refreshed, refreshed) == 0 && npc.Position == shifted,
+            "Moved an NPC claimed by an event after the last scan");
+        npc.EventActor = false;
+        Rescue("a released villager just outside the map");
+
+        var original = Game1.characterData;
+        try
+        {
+            var tile = new Point(200, 200);
+            Game1.characterData = new Dictionary<string, CharacterData>
+            {
+                [npc.Name] = new() { Home = [new() { Location = room.Name, Tile = tile }] }
+            };
+            npc.Position = tile.ToVector2() * Game1.tileSize;
+            Rescue("a positive home on a formerly larger map");
+        }
+        finally { Game1.characterData = original; }
+
+        var child = new Child { Name = "Child", Sprite = new AnimatedSprite(), Position = new(-128, -128) };
+        room.characters.Add(child);
+        Check(Scan().Actors.Single().Actor == child && MapCharacterRepair.TryMove(room, child),
+            "An unclaimed child was mistaken for a parked villager");
+    }
+
     internal static void Run()
     {
         var map = new Map();
@@ -89,6 +188,7 @@ internal static class CharacterChecks
         map.AddTileSheet(sheet);
         for (int x = 1; x < 12; x++) back.Tiles[x, 0] = new StaticTile(back, sheet, BlendMode.Alpha, 0);
         CheckHiddenHomes(map);
+        CheckScriptedResidents(map);
         var room = new GameLocation { Map = map };
         room.name.Value = "TestRoom";
         back.Tiles[1, 0].Properties["Water"] = "T";
