@@ -22,6 +22,7 @@ try
     StartupSkipChecks.Run(work.FullName, Check);
     LaunchInterruptionChecks.Run(work.FullName, Check);
     StartupReportChecks.Run(work.FullName, Check);
+    FeedbackChecks.Run(work.FullName, Check);
     FarmReportChecks.Run(work.FullName, Check);
     ExpansionPackages.CheckWarnings(work.FullName, Check);
     ExpansionRepairChecks.Run(work.FullName, Check);

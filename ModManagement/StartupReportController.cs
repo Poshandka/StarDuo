@@ -53,7 +53,7 @@ public sealed class StartupReportController : UIViewController
         };
         if (feedback)
         {
-            systemLog = new UIBarButtonItem("系统日志", UIBarButtonItemStyle.Plain, (_, _) => ChooseSystemLog())
+            systemLog = new UIBarButtonItem("补充日志", UIBarButtonItemStyle.Plain, (_, _) => ChooseSystemLog())
             { AccessibilityIdentifier = "StarDuoFeedbackSystemLog", Enabled = false };
             NavigationItem.RightBarButtonItems = [share, systemLog];
         }
@@ -69,7 +69,7 @@ public sealed class StartupReportController : UIViewController
             TranslatesAutoresizingMaskIntoConstraints = false,
             Font = UIFont.PreferredFootnote ?? UIFont.SystemFontOfSize(13), TextColor = UIColor.SecondaryLabel, Lines = 0,
             Text = feedback
-                ? "分享只生成一份 TXT，不会自动上传。闪退时可从「设置 → 隐私与安全性 → 分析与改进 → 分析数据」将对应的 JetsamEvent 或 PcCoreHost 存到「文件」，再点「系统日志」选取，仅添加本应用的摘要。"
+                ? "直接点「分享」即可导出一份 TXT，已含切图、内存及收到的 iOS 诊断。不会自动上传。需要补充时，可将「设置 → 隐私与安全性 → 分析与改进 → 分析数据」中的对应报告存到「文件」，再点「补充日志」。"
                 : "含设备型号、系统版本和 Mod 清单，请先核对。不会自动上传。点「分享」可发送或存储到文件。"
         };
         View.AddSubviews(notice, preview);
@@ -115,7 +115,7 @@ public sealed class StartupReportController : UIViewController
         if (report != original)
         {
             preview.Text = report = original;
-            systemLog.Title = "系统日志";
+            systemLog.Title = "补充日志";
             return;
         }
         share.Enabled = systemLog.Enabled = false;
@@ -153,7 +153,7 @@ public sealed class StartupReportController : UIViewController
         }
         finally
         {
-            systemLog.Title = report == original ? "系统日志" : "移除摘要";
+            systemLog.Title = report == original ? "补充日志" : "移除摘要";
             share.Enabled = systemLog.Enabled = true;
         }
     }

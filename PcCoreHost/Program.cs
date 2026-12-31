@@ -316,6 +316,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
                 Environment.SetEnvironmentVariable("STARDUO_REMOTE_TEST_REPORT", Path.Combine(reports, "remote-status.json"));
         }
         diagnostics = new ModDiagnostics(Path.Combine(documentRoot, "ModDiagnostics"));
+        ExitSubscriber.Listen(diagnostics);
         StarDuo.ModRuntime.FarmCreation.Observe = ObserveFarm;
         report["mode"] = LoadMods ? "smapi-pc-core" : "vanilla-pc-core";
         report["gameplayVerified"] = false;
