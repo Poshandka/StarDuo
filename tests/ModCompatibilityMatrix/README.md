@@ -134,6 +134,7 @@ python3 -B "$T/suite.py" --imports "$WORK/imports" --profiles "$WORK/profiles" \
 | --- | --- |
 | trialfashion | 使用 `{"trialfashion":["PeacefulEnd.FashionSense","Fishbloc.GrianFashion"]}` 单独运行。两次都核实上衣和鞋子的非透明像素。首次通过 Fashion Sense API 换上 Fisherman 上衣和 MCC P23 - Shoes，经过至少两次 Rendered 回调和过夜分别核对穿搭 ID。新进程先读回两件穿搭，再在内存中恢复原搭配。测试副本保留过夜结果。 |
 | travel 或该前缀加小写字母 | 在空戒指槽的标准测试农场中启用 UI Info Suite 2 2.3.7、Visible Fish 0.4.2 及必需依赖。渲染阶段打开背包，等候按钮出现，切换设置页。若启用 Wear More Rings 7.9.0，用默认六槽，点击第六槽戴上、取下再戴上磁力戒指，验证加成、过夜和重启读档。分别经小镇和山区两次进入星之酒馆（Saloon）和莱纳斯帐篷（Tent），检查地图渲染帧和实际生成的鱼群。若启用 SVE 1.15.11，再查秘密森林雕像的图块及贴图。 |
+| travellong 或该前缀加小写字母 | 同样的农场和 Mod，建议预留至少 5 分钟。五轮共切图 72 次，进酒馆和帐篷各 10 次。将角色放在门旁，按当前地图触发门动作或碰撞传送，若入口失效则失败。首轮室内停留至少 152 帧，后续至少 48 帧。可按日志中 `warp` 至 `cache` 的毫秒时间戳对齐外部的进程内存采样。`heap` 是到站时托管堆的 MiB 数，`storedBytes` 是实际压缩存储及独立修改量，`sharedBytes` 是避免重复存储的字节数。 |
 | bushverify 或该前缀加小写字母 | 单独导入本目录的 `CustomBushFixture`，计划选 `StarDuoQA.BushPack` 及 GMCM，使用 Custom Bush 1.5.2 与 Content Patcher。核对 12 个补丁，实种自定义树苗与原版茶苗，检查空花盆的预判和放置。次日及冷读检查自定义标记、产物，摇落后检查掉落和采收状态。仅用标准测试农场。 |
 | loopverify | Better Pigs、Conversation Topic Utilities、Passable Farm Animals、Bundles Open Sooner。重启后查四处补丁调用，执行产出倍率、碰撞与对话辅助方法，临时完成一个收集包检查布告栏，随后恢复原值 |
 | menuverify | Better Fish Ponds、Fish Pond Aquaponics、Bigger Storage、Hats On Animals、Pending Secret Notes、Prismatic Dinosaur、Tune Bobbers。分别检查菜单后置入口、60 格与 36 格的连续切换、帽子按钮、怪物名称和浮标系数 |

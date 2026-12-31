@@ -20,6 +20,8 @@ public sealed partial class MatrixProbe
     private GameMenu? travelMenu;
     private int menuFrame, menuPhase, leg, arrived, entered, maxFish;
     private bool Travel => token.StartsWith("travel", StringComparison.Ordinal);
+    private bool LongRoute => token.StartsWith("travellong", StringComparison.Ordinal);
+    private int completedLoops;
     private bool HasRings => Helper.ModRegistry.IsLoaded("bcmpinc.WearMoreRings");
 
     // Exercise the frame between the last update and the Mod's MenuChanged.
@@ -122,6 +124,48 @@ public sealed partial class MatrixProbe
         }
     }
 
+    // Use the entrance on the currently patched map. Move the test farmer
+    // next to the door so the test doesn't depend on pathfinding or a mouse.
+    private void EnterBuilding(string name)
+    {
+        var here = Game1.currentLocation;
+        var layer = here.Map.GetLayer("Buildings");
+        for (int y = 0; y < layer.LayerSize.Height; y++)
+        for (int x = 0; x < layer.LayerSize.Width; x++)
+        {
+            if (layer.Tiles[x, y] == null) continue;
+            var action = here.doesTileHaveProperty(x, y, "Action", "Buildings");
+            if (action == null || !action.Split(' ').Contains(name)) continue;
+            Game1.player.Halt();
+            Game1.player.setTileLocation(new Microsoft.Xna.Framework.Vector2(x, y + 1));
+            Game1.player.faceDirection(0);
+            var point = new Microsoft.Xna.Framework.Vector2(x * 64 + 32, y * 64 + 32);
+            var world = AppDomain.CurrentDomain.GetAssemblies().Single(a => a.GetName().Name == "PcCoreHost")
+                .GetType("MobileWorld", true)!;
+            var host = AccessTools.Field(world, "current").GetValue(null);
+            var target = AccessTools.Method(world, "Classify").Invoke(null, new object[] { point, false })!;
+            var intent = AccessTools.Property(target.GetType(), "Action").GetValue(target)!.ToString();
+            Log($"door action {here.Name} {x},{y} to={name} intent={intent} verb={action.Split(' ')[0]}");
+            Require(host != null && intent == "Check", "mobile door not classified");
+            Require((bool)AccessTools.Method(world, "Perform").Invoke(host, new[] { target })!, "door not handled");
+            return;
+        }
+
+        foreach (var warp in here.warps)
+        {
+            if (warp.npcOnly.Value || warp.TargetName != name) continue;
+            Log($"door collision {here.Name} {warp.X},{warp.Y} to={name}");
+            Game1.player.setTileLocation(new Microsoft.Xna.Framework.Vector2(warp.X, warp.Y + 1));
+            Game1.player.faceDirection(0);
+            var tile = new Microsoft.Xna.Framework.Rectangle(warp.X * 64 + 1, warp.Y * 64 + 1, 60, 60);
+            var hit = here.isCollidingWithWarp(tile, Game1.player);
+            Require(hit != null && hit.TargetName == name, "missing door collision");
+            Game1.warpFarmer(hit!.TargetName, hit.TargetX, hit.TargetY, false);
+            return;
+        }
+        throw new InvalidOperationException("missing door to " + name);
+    }
+
     private bool Visit()
     {
         if (leg >= TravelRoute.Length) return true;
@@ -130,21 +174,36 @@ public sealed partial class MatrixProbe
         var target = TravelRoute[leg];
         Require(Game1.currentLocation.Name == target.Name, $"wanted {target.Name} got {Game1.currentLocation.Name}");
         if (arrived == 0) { arrived = frames; entered = ticks; }
+        bool room = target.Name is "Saloon" or "Tent";
+        if (LongRoute && room && (Game1.fadeToBlackAlpha > .001f ||
+            frames - arrived < (completedLoops == 0 ? 152 : 48))) return false;
+        if (LongRoute && completedLoops == 0 && target.Name is ("Forest" or "Woods") &&
+            frames - arrived < 60) return false;
         if (frames - arrived < 12 || ticks - entered < 22) return false;
         var map = Game1.currentLocation.Map;
         Require(map.GetLayer("Back") != null && map.TileSheets.Count > 0, "missing map");
         Log($"visited {leg} {target.Name} rendered={frames-arrived} heap={GC.GetTotalMemory(false) / 1048576}");
+        if (LongRoute)
+        {
+            var cold = typeof(Texture2D).GetMethod("HostedColdReport")?.Invoke(null, null);
+            Log($"cache {target.Name} gen={GC.CollectionCount(GC.MaxGeneration)} {cold} t={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}");
+        }
         if (leg == 0) Game1.timeOfDay = 1310;
         if (target.Name is "Town" or "Mountain" or "Forest" or "Woods") CheckFish(target.Name);
-        if (++leg == TravelRoute.Length)
+        leg++;
+        // Leave the house once, repeat Town through Mountain, then go home.
+        if (LongRoute && leg == TravelRoute.Length - 1 && ++completedLoops < 5)
+            leg = 2;
+        if (leg == TravelRoute.Length)
         {
             Require(maxFish > 0, "no visible fish spawned");
             return true;
         }
         target = TravelRoute[leg];
         arrived = 0;
-        Log("warp " + target.Name);
-        Game1.warpFarmer(target.Name, target.X, target.Y, false);
+        Log("warp " + target.Name + (LongRoute ? $" t={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}" : ""));
+        if (LongRoute && target.Name is ("Saloon" or "Tent")) EnterBuilding(target.Name);
+        else Game1.warpFarmer(target.Name, target.X, target.Y, false);
         return false;
     }
 }
