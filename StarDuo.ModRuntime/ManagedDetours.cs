@@ -125,6 +125,12 @@ public static class ManagedDetours
         return FindOriginalBody(method, mapping);
     }
 
+    // An older on-device preparation may have only an empty postfix stub.
+    // Require the split marker before permitting a transpiler.
+    public static bool HasInventoryBody(MethodBase method)
+        => method.IsConstructor && method.DeclaringType?.FullName == "StardewValley.Menus.InventoryPage"
+            && method.GetCustomAttribute<OriginalBodyAttribute>()?.MethodName == "__StarDuo_InventoryBody";
+
     public static MethodBase OriginalSourceForInspection(MethodBase method)
         => !method.IsConstructor && method.GetCustomAttribute<OriginalBodyAttribute>() is { } mapping ? FindOriginalBody(method, mapping) : method;
 

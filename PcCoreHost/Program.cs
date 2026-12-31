@@ -54,6 +54,7 @@ public sealed class CoreAppDelegate : UIApplicationDelegate
         Microsoft.Xna.Framework.Graphics.HostedWorldBudget.MemoryWarning();
         // UIApplication delivers this on the same main thread as iOS draws.
         Microsoft.Xna.Framework.Graphics.HostedDynamicShader.ReleaseLightingSheets();
+        if (RunningGame) CoreSceneDelegate.RelievePressure(warning: true);
         foreach (var scene in application.ConnectedScenes)
             if (scene.Delegate is CoreSceneDelegate host) host.NoteStartupMemoryWarning();
     }
@@ -1223,6 +1224,13 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
         public override void Draw(GameTime gameTime)
         {
             draws++;
+#if PRECOMPILED_PC_CORE
+            // Sample only the edge of a warp or the first post-save refresh.
+            if (pressure.Entering(StardewValley.Game1.locationRequest != null ||
+                StardewValley.Game1.fadeToBlack ||
+                (owner.diagnostics?.CreatingFarm == true && Volatile.Read(ref owner.farmPhase) >= 4)))
+                RelievePressure(warning: false);
+#endif
             if (owner.diagnostics?.CreatingFarm == true || owner.farmOverlay != null)
                 owner.ObserveFarmDraw();
             if (draws == 1) owner.SampleLaunch("first-draw");

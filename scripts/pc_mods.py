@@ -208,9 +208,16 @@ def managed_dll(path):
         return len(entry) == 8 and all(struct.unpack('<II', entry))
 
 
-def children(folder):
+# Visible Fish references this exact hidden texture from assets/statue.tmx.
+# Keep dot-directories, unrelated dotfiles and AppleDouble metadata excluded.
+FISH_SHEET = 'assets/.VFStatue.png'
+
+
+def children(folder, *, include_fish_sheet=False):
     check_path(folder, True)
-    return sorted((p for p in folder.iterdir() if not p.name.startswith('.') and
+    return sorted((p for p in folder.iterdir() if
+                   (not p.name.startswith('.') or include_fish_sheet and p.name == '.VFStatue.png' and
+                    not p.is_dir()) and
                    p.name.lower() not in IGNORE), key=lambda p: p.name.casefold())
 
 
@@ -272,7 +279,8 @@ def zip_packages(archive):
             raise ValueError('ZIP 含不安全路径、链接或特殊文件')
         if info.flag_bits & 1:
             raise ValueError('请先解密 ZIP')
-        if any(t.startswith('.') or t.casefold() in IGNORE for t in parts):
+        sheet = not name.endswith('/') and '/'.join(parts[-2:]) == FISH_SHEET
+        if any(t.startswith('.') or t.casefold() in IGNORE for t in (parts[:-1] if sheet else parts)):
             continue
         key = name.casefold().rstrip('/')
         if key in seen or key in directories and not name.endswith('/'):
@@ -309,7 +317,7 @@ def payload(folder, *, ftm=False):
     todo, size, paths = [folder], 0, set()
     while todo:
         parent = todo.pop()
-        for file in children(parent):
+        for file in children(parent, include_fish_sheet=parent == folder / 'assets'):
             rel = file.relative_to(folder)
             name = unicodedata.normalize('NFC', rel.as_posix())
             if (len(rel.parts) > 64 or any(ch in name for ch in ':\\') or
@@ -418,6 +426,8 @@ def package_files(row, folder, members=None, *, staging=False):
         (file, name) for name, file in members.items() if not omitted(name, ftm))
     files, nested = {}, []
     for file, name in source:
+        if name.endswith('/.VFStatue.png') and (uid != 'shekurika.waterfish' or name != FISH_SHEET):
+            continue
         if len(files) >= 30000:
             raise ValueError('单个 Mod 超过 30,000 个文件')
         files[name] = file

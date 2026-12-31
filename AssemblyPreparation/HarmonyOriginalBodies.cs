@@ -71,10 +71,19 @@ internal static class HarmonyOriginalBodies
         il.InsertBefore(existing, Instruction.Create(OpCodes.Brfalse, existing));
         foreach (var name in new[] { "prefixes", "transpilers", "finalizers", "innerprefixes", "innerpostfixes" })
         {
+            var next = Instruction.Create(OpCodes.Nop);
+            if (name == "transpilers")
+            {
+                var allowed = module.ImportReference(typeof(ManagedDetours).GetMethod(nameof(ManagedDetours.HasInventoryBody))!);
+                il.InsertBefore(existing, Instruction.Create(OpCodes.Ldarg_0));
+                il.InsertBefore(existing, Instruction.Create(OpCodes.Call, allowed));
+                il.InsertBefore(existing, Instruction.Create(OpCodes.Brtrue, next));
+            }
             il.InsertBefore(existing, Instruction.Create(OpCodes.Ldarg_1));
             il.InsertBefore(existing, Instruction.Create(OpCodes.Ldfld, patchInfo.Fields.Single(field => field.Name == name)));
             il.InsertBefore(existing, Instruction.Create(OpCodes.Ldlen));
             il.InsertBefore(existing, Instruction.Create(OpCodes.Brtrue, reject));
+            if (name == "transpilers") il.InsertBefore(existing, next);
         }
         il.InsertBefore(existing, Instruction.Create(OpCodes.Br, existing));
         il.InsertBefore(existing, reject);

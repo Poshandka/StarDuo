@@ -519,6 +519,31 @@ class PcMods(unittest.TestCase):
                 z.writestr(n, data)
         return path
 
+    def test_visible_fish_preserves_only_its_referenced_sheet(self):
+        for archive in (False, True):
+            uid = 'shekurika.WaterFish'
+            base = self.add(uid, '0.4.2')
+            files = {'assets/.VFStatue.png': b'sheet', 'assets/statue.tmx': b'map',
+                     'assets/.DS_Store': b'skip', 'assets/._.VFStatue.png': b'skip',
+                     'assets/.other.png': b'skip', '.tmp/assets/.VFStatue.png': b'skip'}
+            for name, data in files.items():
+                (base/name).parent.mkdir(parents=True, exist_ok=True)
+                (base/name).write_bytes(data)
+            if archive:
+                with zipfile.ZipFile(self.root/'test.zip', 'w') as z:
+                    for file in base.rglob('*'):
+                        if file.is_file():
+                            z.write(file, file.relative_to(self.root))
+                shutil.rmtree(base)
+            selected = self.rows()[uid]
+            target = self.home / str(archive)
+            pc.stage(self.root, 'ipa', 'none', [selected['key']], target)
+            with zipfile.ZipFile(target/(uid+'.zip')) as z:
+                self.assertEqual(z.read(uid+'/assets/.VFStatue.png'), b'sheet')
+                self.assertFalse(any(z.read(n) == b'skip' for n in z.namelist()))
+            if not archive:
+                shutil.rmtree(base)
+
     def test_direct_zip_multiple_manifests_windows_slashes_and_protected_files(self):
         self.archive('中文 打包.ZIP', [('分组\\春季\\', 'Test.A'),('分组/秋季/', 'Test.B')],
                      [('分组/春季/子目录/图.png', b'pixels'), ('分组/春季/Saves/slot', b'private'),

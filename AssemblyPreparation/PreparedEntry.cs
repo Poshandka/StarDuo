@@ -38,7 +38,11 @@ internal static class PreparedEntry
         var type = method.DeclaringType;
         var module = type.Module;
         var suffix = method.MetadataToken.ToInt32().ToString("x8");
-        var bodyName = "__StarDuo_Original_" + suffix;
+        // Keep field initializers and the base call in the real constructor.
+        // Only this audited constructor has an independently callable tail.
+        bool inventory = constructorPostfix && SupportsOptimizedCore(module) &&
+            method.FullName == "System.Void StardewValley.Menus.InventoryPage::.ctor(System.Int32,System.Int32,System.Int32,System.Int32)";
+        var bodyName = inventory ? "__StarDuo_InventoryBody" : "__StarDuo_Original_" + suffix;
         var slotName = "__StarDuo_Detour_" + suffix;
         var delegateName = "__StarDuo_Delegate_" + suffix;
         var clone = new MethodDefinition(bodyName, Attr.Private | Attr.HideBySig | (method.IsStatic ? Attr.Static : 0), method.ReturnType)
@@ -52,7 +56,9 @@ internal static class PreparedEntry
             if (parameter.HasConstant) copy.Constant = parameter.Constant;
             clone.Parameters.Add(copy);
         }
-        if (constructorPostfix)
+        if (inventory)
+            SplitInventoryBody(method, clone);
+        else if (constructorPostfix)
             clone.Body.GetILProcessor().Emit(OpCodes.Ret);
         else
             clone.Body = method.Body;
@@ -92,7 +98,7 @@ internal static class PreparedEntry
                 : method.Parameters[1].ParameterType.FullName == "Microsoft.Xna.Framework.Rectangle"
                     && method.Parameters[2].ParameterType.FullName == "System.Nullable`1<Microsoft.Xna.Framework.Rectangle>");
         if (tileDraw || spriteDraw) il.Append(unpatched);
-        if (!constructorPostfix && !EmitDropGetter(method, clone, il) && !EmitShortDropBody(method, clone, il))
+        if ((!constructorPostfix || inventory) && !EmitDropGetter(method, clone, il) && !EmitShortDropBody(method, clone, il))
         {
             EmitArguments(il, method);
             il.Emit(OpCodes.Call, clone);
@@ -339,6 +345,32 @@ internal static class PreparedEntry
         il.Emit(OpCodes.Call, original);
         il.Emit(OpCodes.Ret);
         il.Append(normal);
+    }
+
+    private static void SplitInventoryBody(MethodDefinition method, MethodDefinition clone)
+    {
+        var body = method.Body;
+        var code = body.Instructions;
+        var baseCall = code.Single(i => i.OpCode == OpCodes.Call && i.Operand is MethodReference m &&
+            m.FullName == "System.Void StardewValley.Menus.IClickableMenu::.ctor(System.Int32,System.Int32,System.Int32,System.Int32,System.Boolean)");
+        var start = code.Take(code.IndexOf(baseCall) + 1).ToArray();
+        // Never move a branch target, a live local or an exception boundary
+        // across the split. Unsupported game images keep postfix-only dispatch.
+        if (body.HasExceptionHandlers || start.Any(i => i.OpCode.FlowControl is FlowControl.Branch or FlowControl.Cond_Branch ||
+                i.OpCode.Name.Contains("loc")) ||
+            code.Any(i => i.Operand is Instruction target && start.Contains(target) ||
+                i.Operand is Instruction[] targets && targets.Any(t => start.Contains(t))))
+            throw new InvalidOperationException("Unexpected inventory constructor layout.");
+
+        clone.Body = body;
+        method.Body = new MethodBody(method);
+        var il = method.Body.GetILProcessor();
+        foreach (var instruction in start)
+        {
+            code.RemoveAt(0);
+            il.Append(instruction);
+        }
+        il.Emit(OpCodes.Ret); // PrepareDispatch replaces this with the slot check.
     }
 
     private static ILProcessor PrepareDispatch(MethodDefinition method, bool constructorPostfix)

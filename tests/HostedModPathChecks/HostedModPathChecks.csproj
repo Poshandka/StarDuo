@@ -8,6 +8,7 @@
     <DefineConstants>$(DefineConstants);PRECOMPILED_PC_CORE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../PcCoreHost/MapMemoryPressure.cs" Link="MapMemoryPressure.cs" />
     <Compile Include="../../PcCoreHost/WaterFishCandidates.cs" Link="WaterFishCandidates.cs" />
     <Compile Include="../../packaging/smapi/WaterFishCompatibility.cs" Link="WaterFishCompatibility.cs" />
   </ItemGroup>

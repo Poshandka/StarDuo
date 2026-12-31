@@ -97,8 +97,8 @@ public static class Verifier
         public int Adapter { get; init; } = 1;
     }
     // Rebuild the prepared DLL from verified local originals on first launch
-    // after the portable core gained the audited debris and menu paths.
-    public const int AdapterRevision = 4;
+    // to enable the audited InventoryPage constructor tail.
+    public const int AdapterRevision = 5;
     public static Receipt Prepare(string source,string store,string framework,bool steam,
         Action<string> tell,CancellationToken cancel,string? verifiedRuntime=null)
     {
