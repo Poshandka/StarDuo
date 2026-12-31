@@ -80,6 +80,30 @@ private func wire(_ files: [String: Data], revision: UInt64 = 1, delta: Bool = f
     }
 }
 
+// No real FarmCloud can be injected here. The only peer is a new in-memory server,
+// and each side gets a new disposable directory outside the active save tree.
+@MainActor func verifyRebuiltPair(_ pair: CloudFarm) async throws {
+    let files = FileManager.default
+    let root = files.temporaryDirectory.appendingPathComponent("info-check-" + UUID().uuidString)
+    try files.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? files.removeItem(at: root) }
+    let server = Server()
+    func fresh(_ leaf: String) throws -> CloudStore {
+        let dir = root.appendingPathComponent(leaf)
+        try files.createDirectory(at: dir, withIntermediateDirectories: false)
+        return CloudStore(documents: dir, support: dir)
+    }
+    let left = try fresh("source"), right = try fresh("destination")
+    let a = FarmSync(store: left, server: server), b = FarmSync(store: right, server: server)
+    try left.install(pair, replacing: nil)
+    try await a.apply(.send, to: a.compare(pair.slot))
+    try await b.apply(.receive, to: b.compare(pair.slot))
+    try cloudCheck(try right.local(pair.slot)?.body == pair.body, .integrity)
+    try cloudCheck(try await b.compare(pair.slot).plan == .same, .changed)
+    try cloudCheck(try await a.compare(pair.slot).plan == .same, .changed)
+    try cloudCheck(server.uploads == 1 && server.files.count == 2, .integrity)
+}
+
 @main @MainActor struct CloudCases {
     private static var count = 0
     private static func check(_ ok: Bool, line: UInt = #line) {
@@ -102,6 +126,24 @@ private func wire(_ files: [String: Data], revision: UInt64 = 1, delta: Bool = f
         let sync = FarmSync(store: store, server: server)
         let slot = root.appendingPathComponent("Saves/" + farm.name)
         let a = try pair(1), b = try pair(2), c = try pair(3)
+        let raw = String(decoding: c.body[0], as: UTF8.self)
+        let sample = raw.replacingOccurrences(of: "<SaveGame>", with: "<SaveGame xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">")
+            .replacingOccurrences(of: "<player>", with: "<player><dayOfMonthForSaveGame>1</dayOfMonthForSaveGame><items><Item xsi:nil=\"true\"/></items>")
+            .replacingOccurrences(of: "梨</name>", with: "梨 &amp; 橘</name>")
+            .replacingOccurrences(of: "</SaveGame>", with: "<farmhands><player><name>other</name></player></farmhands></SaveGame>")
+        let restored = try RebuildInfo.pair(Data(sample.utf8), slot: farm, timestamp: 1_700_000_000)
+        check(restored.progress == c.progress && restored.body[0] == Data(sample.utf8))
+        let summary = String(decoding: restored.body[1], as: UTF8.self)
+        check(!summary.contains("other") && summary.contains("梨 &amp; 橘"))
+        check(summary.contains("xsi:nil=\"true\"") && summary.contains("xmlns:xsi="))
+        try await verifyRebuiltPair(restored)
+        for broken in [raw + "<", raw.replacingOccurrences(of: "<player>", with: "<player/><player>"),
+                       raw.replacingOccurrences(of: "12345", with: "99"),
+                       raw.replacingOccurrences(of: "<dayOfMonth>3", with: "<dayOfMonth>29"),
+                       raw.replacingOccurrences(of: "1.6.15", with: "9.0.0"),
+                       "<!DOCTYPE SaveGame>" + raw] {
+            await reject { _ = try RebuildInfo.pair(Data(broken.utf8), slot: farm, timestamp: 0) }
+        }
         let progress = try pair(28, 12345).progress
         check(progress.dateLabel == "第2年 · 秋28日")
         check(progress.summary == "第 2 年 · 秋 28 日 · 12345 金")

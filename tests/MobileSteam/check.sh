@@ -35,7 +35,7 @@ if [ -n "${STARDUO_MADEIRA_SOURCE:-}" ]; then
     done
     python3 -B Mobile/adapt-steam.py "$out/SteamCloud.swift" "$out/CloudMessages.swift"
     cloud=(Mobile/Steam/Cloud{Catalog,Farm,Store,Sync}.swift "$out"/{CloudMessages,SteamProtoMessages,SteamError,SteamKeyValues}.swift)
-    check CloudCases Mobile/Steam/CloudHTTP.swift "${cloud[@]}"
+    check CloudCases tests/MobileSteam/RebuildInfo.swift Mobile/Steam/CloudHTTP.swift "${cloud[@]}"
     check CloudServiceCases Mobile/Steam/{Gate,CloudService,CloudRetry,Directory,PublicDirectory}.swift "$out/SteamProtocol.swift" "${cloud[@]}"
 else
     echo "SKIP directory, routing, transfer and cloud tests (set STARDUO_MADEIRA_SOURCE)"
