@@ -124,7 +124,7 @@ With DynamicShader perspective and terrain enabled, StarDuo levels the Oasis sto
 | Feature | How it works |
 | --- | --- |
 | Touch controls | Tap the ground to run there, a villager to talk, or a tree or rock to select the appropriate tool. With a placeable item such as a chest selected, tap its destination tile to place it. With food or a drink selected, tap your farmer to open the confirmation prompt. Pinch to zoom. The control settings let you resize the left stick’s inner walking zone. |
-| App settings | Build 202 uses Simplified Chinese for the settings interface. The game language is selected separately. The frame-rate counter defaults to off and can be enabled under 游戏 → 显示帧率. |
+| App settings | Build 202 uses Simplified Chinese for the settings interface. The game language is selected separately. The frame-rate counter defaults to off and can be enabled under 游戏 → 画面与帧率 → 显示帧率 in the 2.5.0 test build or 游戏 → 显示帧率 in 2.4.0. |
 | Controller layout | Starting with build 201, touch controls, the second screen, and controllers connected to an iPhone or iPad default to the Xbox layout (A below, B right, X left, Y above). Existing custom controller bindings carry over. Open **按键设置 → 手柄映射** in the launcher or **手柄按键映射** in the in-game controls menu to reassign or unbind a button, or restore the Xbox defaults. Choosing an assigned button swaps the two bindings. Changes take effect immediately and persist after a restart. If the controller is paired to an iPhone acting as the second screen, open its connection menu in the lower left. |
 | Backpack and chests | Keep the backpack open while moving your farmer with the stick. Drag items to swap slots, split a stack in half, merge matching stacks or organize the inventory. Open a chest to transfer items, fill existing stacks or sort its contents on the second screen. |
 | Map, calendar and dialogue | Look up the map, calendar, social page, quest journal and skills. Tap empty space during a conversation to advance one line. Tap a specific answer when choices appear. After checking the map, return to the same line of dialogue. |
@@ -190,8 +190,8 @@ Starting with build 206, open Stardew once, then go to **Files → On My iPad (o
 
 ### Steam Cloud saves in local test build 2.5.0 (338)
 
-- Open **Steam 云存档** in a newly packaged iOS app, or verify the game files in the standalone app and tap the cloud to the left of the question mark in the bottom-right corner. Close the game on your computer and wait for Steam to finish syncing. Compare one farm, confirm a transfer or enable uploads after overnight saves for this session.
-- Steam transfers only the main farm save and `SaveGameInfo`. For modded farms, install the required mods through **Mod管理** or select PC mods in the desktop builder. Check mod versions, settings and enabled mods on both devices before loading the farm.
+- Open **存档中心 → Steam 云存档** in a newly packaged iOS app, or verify the game files in the standalone app and tap the cloud to the left of the question mark in the bottom-right corner. Close the game on your computer and wait for Steam to finish syncing. Compare one farm, confirm a transfer or enable uploads after overnight saves for this session.
+- Steam transfers only the main farm save and `SaveGameInfo`. For modded farms, tap **Mod 管理** to install the required mods or select them in the desktop builder. The switch on the same row controls whether selected mods load next time. Check mod versions, settings and enabled mods on both devices before loading the farm.
 
 See the [sync and recovery guide in Chinese](docs/STEAM-CLOUD.md). Public build 2.4.0 supports manual import below.
 
