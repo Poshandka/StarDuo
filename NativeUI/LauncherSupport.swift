@@ -77,26 +77,27 @@ struct PcLauncherLayout<Header: View, Rows: View>: View {
     }
 }
 
-struct PcModStartupToggle: View {
+struct PcModRow: View {
     @AppStorage("StarDuo.LoadMods") private var enabled = false
-    private let title = "启用Mod"
-    private let hint = "下次进入游戏时加载 SMAPI 和已勾选的 Mod。"
+    let manage: () -> Void
+
     var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                Text(hint)
-                    .font(.caption).foregroundStyle(.secondary)
+        HStack(spacing: 12) {
+            Button(action: manage) {
+                Label("Mod 管理", systemImage: "puzzlepiece.extension")
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .onTapGesture { enabled.toggle() }
-            .accessibilityHidden(true)
-            Toggle(title, isOn: $enabled)
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier("launcher.mods")
+            Toggle("启用 Mod", isOn: $enabled)
                 .labelsHidden()
-                .accessibilityHint(hint)
+                .fixedSize()
+                .accessibilityLabel("启用 Mod")
+                .accessibilityHint("下次进入游戏时加载 SMAPI 和已勾选的 Mod。")
                 .accessibilityIdentifier("launcher.loadMods")
         }
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -164,9 +165,16 @@ struct FarmImportPicker: UIViewControllerRepresentable {
 
 struct FarmImportSection: View {
     @ObservedObject var model: CloudSaveModel
+    @Binding var showSteamCloud: Bool
 
     var body: some View {
         Section {
+            Button { showSteamCloud = true } label: {
+                Label("Steam 云存档", systemImage: "icloud")
+            }
+            .accessibilityIdentifier("launcher.steamCloud")
+            .disabled(model.busy || model.waitingForPlay || model.farmPicker != nil ||
+                      !starduo_launcher_can_sync() || sd_cloud_active() != 0)
             Button {
                 model.chooseFarmFolder()
             } label: {

@@ -251,14 +251,15 @@ changes = {
     '@State private var showSecondScreen=false':
         '@State private var showSecondScreen = pcUITestSavedHost != nil || pcRemoteTestEnvironment["STARDUO_UI_TEST_OPEN_COMPANION"] == "1"',
     'private struct SettingRow: View {': 'struct SettingRow: View {',
-    '                            ForEach(m.settings.filter { $0.sectionTitle == section }) { SettingRow(s: $0, m: m) }':
-        '''                            ForEach(m.settings.filter { $0.sectionTitle == section }) { setting in
-                                if setting.env == "DM_KBM" {
-                                    PcKeyboardOptions(model: m)
-                                } else if !PcKeyboardOptions.contains(setting) {
-                                    SettingRow(s: setting, m: m)
-                                }
-                            }''',
+    '    @ObservedObject var m: LauncherModel\n\n    private var locked: Bool':
+        '    @ObservedObject var m: LauncherModel\n    var launcherIcon: String? = nil\n\n    private var locked: Bool',
+    '            Text(s.label)\n            if !note.isEmpty':
+        '''            if let launcherIcon {
+                Label(s.env == "DM_KITCHEN_STYLE" ? "厨房外观" : s.label, systemImage: launcherIcon)
+            } else { Text(s.label) }
+            if !note.isEmpty && (launcherIcon == nil || locked)''',
+    '                        }.disabled(startRequested)\n                        Button{showTouchControls':
+        '                        }.disabled(startRequested).accessibilityIdentifier("launcher.saveCenter")\n                        Button{showTouchControls',
     'Button{showTouchControls=true}label:{Label(companionText("Touch controls"),systemImage:"gamecontroller")}':
         '''Button { showTouchControls = true } label: {
                             Label("按键设置", systemImage: "gamecontroller")
@@ -271,19 +272,9 @@ changes = {
         '.font(.callout).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.6)\n                    playButton',
     '@State private var showResidents = false': '@State private var showResidents = false\n    @State private var showModLibrary = false\n    @State private var showFeedback = false',
     '    @State private var showCloudSaves = false': '''    @State private var showCloudSaves = false
-    @State private var showSteamCloud = false''',
-    '                        if isStardewCompanion() {': '''                        Button { showSteamCloud = true } label: {
-                            Label("Steam 云存档", systemImage: "icloud")
-                        }
-                        .accessibilityIdentifier("launcher.steamCloud")
-                        .disabled(!starduo_launcher_can_sync() || sd_cloud_active() != 0)
-                        PcModStartupToggle()
-                        Button { showModLibrary = true } label: {
-                            Label("Mod管理", systemImage: "puzzlepiece.extension")
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                        }
-                        .accessibilityIdentifier("launcher.mods")
+    @State private var settingPage: PcSettingGroups.Page?
+    @State private var startFromSteam = false''',
+    '                        if isStardewCompanion() {': '''                        PcModRow { showModLibrary = true }
                         Button { showFeedback = true } label: {
                             Label("日志与反馈", systemImage: "doc.text.magnifyingglass")
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -327,23 +318,30 @@ changes = {
               launchWindow.rootViewController === parent else { return }''',
     '            done()\n        }':
         '            if launchWindow.rootViewController === parent { done() }\n        }',
-    '        .sheet(isPresented: $showCloudSaves) { CloudSaves(model: cloud) }': '''        .sheet(isPresented: $showCloudSaves) { CloudSaves(model: cloud) }
-        .fullScreenCover(isPresented: $showSteamCloud, onDismiss: {
+    '        .sheet(isPresented: $showCloudSaves) { CloudSaves(model: cloud) }': '''        .sheet(isPresented: $showCloudSaves, onDismiss: {
+            guard startFromSteam else { return }
+            startFromSteam = false
             if sd_cloud_active() != 0 { requestPlay(.title) }
-        }) { PcSteamCloud().ignoresSafeArea(.container).interactiveDismissDisabled() }
-        .onReceive(NotificationCenter.default.publisher(for: .init("StarDuoCloudClosed"))) { _ in showSteamCloud = false }''',
+        }) {
+            CloudSaves(model: cloud) {
+                startFromSteam = true
+                showCloudSaves = false
+            }
+        }
+        .sheet(item: $settingPage) { PcSettingGroups.Details(page: $0, model: m) }''',
     '.sheet(isPresented:$showSecondScreenHost){StardewRemoteHost()}':
         '.sheet(isPresented:$showSecondScreenHost){StardewRemoteHost()}\n        .sheet(isPresented: $showModLibrary) { PcLauncherMods() }\n        .sheet(isPresented: $showFeedback) { PcLauncherMods(feedback: true) }\n        .onReceive(NotificationCenter.default.publisher(for: .init("StarDuoLauncherCloseMods"))) { _ in showModLibrary = false; showFeedback = false }',
 }
 for before, after in changes.items():
     assert launcher.count(before) == 1, before
     launcher = launcher.replace(before, after)
-begin = launcher.index('                    if residentCatalogURL != nil {')
-end = launcher.index('                    if m.settings.contains', begin)
-launcher = launcher[:begin] + launcher[end:]
+begin = launcher.index('                    ForEach(m.sections,')
+end = launcher.index('                    Section {\n                        Button("恢复默认设置")', begin)
+launcher = launcher[:begin] + '                    PcSettingGroups(model: m, page: $settingPage)\n' + launcher[end:]
 begin = launcher.index('        .sheet(isPresented: $showResidents) {')
-end = launcher.index('        .sheet(isPresented: $showControllerTest)', begin)
+end = launcher.index('        .sheet(isPresented: $showCloudSaves,', begin)
 launcher = launcher[:begin] + launcher[end:]
+launcher = replace_once(launcher, '    @State private var showControllerTest = false\n', '')
 # Keep the existing runtime preferences and diagnostics. Only remove the
 # standalone performance sheet from the StarDuo launcher.
 for line in (
@@ -375,21 +373,32 @@ for before, after in {
     @Published var farmPicker: FarmPickerRequest?
     var latestFarmPickerID: UUID?
     @Published var farmImportStatus = FarmImportStatus.idle''',
-    '                LocalSaveCenterSections(model:model)': '''                FarmImportSection(model: model)
+    'struct CloudSaves: View {\n    @ObservedObject var model: CloudSaveModel': '''struct CloudSaves: View {
+    @ObservedObject var model: CloudSaveModel
+    let playFromSteam: () -> Void
+    @State private var showSteamCloud = false''',
+    '                LocalSaveCenterSections(model:model)': '''                FarmImportSection(model: model, showSteamCloud: $showSteamCloud)
                 LocalSaveCenterSections(model:model)''',
-    '.onAppear{model.refreshCenter()}': '''.sheet(item: $model.farmPicker, onDismiss: model.farmPickerClosed) { request in
+    '.onAppear{model.refreshCenter()}': '''.fullScreenCover(isPresented: $showSteamCloud, onDismiss: {
+            if sd_cloud_active() != 0 { playFromSteam() }
+            else if !model.busy { model.refreshCenter() }
+        }) { PcSteamCloud().ignoresSafeArea(.container).interactiveDismissDisabled() }
+        .onReceive(NotificationCenter.default.publisher(for: .init("StarDuoCloudClosed"))) { _ in
+            showSteamCloud = false
+        }
+        .sheet(item: $model.farmPicker, onDismiss: model.farmPickerClosed) { request in
             FarmImportPicker { model.handleFarmSelection(request, urls: $0) }
                 .presentationDetents([.large])
         }
-        .onAppear{if model.farmPicker == nil { model.refreshCenter() }}''',
-    '.onDisappear { if !model.busy && !model.choosingFolder': '.onDisappear { if !model.busy && model.farmPicker == nil && !model.choosingFolder',
+        .onAppear{if model.farmPicker == nil && !model.busy && !showSteamCloud && sd_cloud_active() == 0 { model.refreshCenter() }}''',
+    '.onDisappear { if !model.busy && !model.choosingFolder': '.onDisappear { if !showSteamCloud && !model.busy && model.farmPicker == nil && !model.choosingFolder',
 }.items():
     save_text = replace_once(save_text, before, after)
 save_center_copy = out/'CloudSaves.swift'
 save_center_copy.write_text(save_text)
 swift = [save_center_copy if source == save_center else source for source in swift]
 swift += [launcher_copy, ROOT/'NativeUI/LauncherSupport.swift', ROOT/'NativeUI/FarmImport.swift', ROOT/'NativeUI/RemoteDisplay.swift',
-          ROOT/'NativeUI/InputSettings.swift', ROOT/'NativeUI/ControllerMapping.swift', ROOT/'NativeUI/KeyboardMapping.swift']
+          ROOT/'NativeUI/LauncherGroups.swift', ROOT/'NativeUI/InputSettings.swift', ROOT/'NativeUI/ControllerMapping.swift', ROOT/'NativeUI/KeyboardMapping.swift']
 remote_source=SOURCE/'dm/ios/Sources/StardewRemoteScreen.swift'
 remote_text=adapt_remote_ui.remote_controller(remote_source.read_text())
 remote_text=replace_once(remote_text, 'if status.text("role") != "client" { status.remote.browse(); status.refresh() }',
