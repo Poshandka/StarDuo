@@ -13,7 +13,7 @@ internal partial class ReceiptJson : JsonSerializerContext {}
 
 public sealed partial class MobileHome {
     enum Choice { None, Back, Check, Probe, Consent, StartSteam, OpenSteam, Stop, Password, Discard, LocalFile, Repair, Actions, Rebuild, Sources }
-    enum Panel { Menu, Information, Progress, Scan, Login }
+    enum Panel { Menu, Information, Progress, Scan, Login, Nodes }
     readonly UIImageView titleArt=Art.Picture("StarDuo.png");
     readonly UIImageView meadow=new() {ContentMode=UIViewContentMode.ScaleAspectFill,ClipsToBounds=true};
     readonly UIView home=new(),sheet=new(),shade=new();
@@ -74,6 +74,11 @@ public sealed partial class MobileHome {
         Qr.IsAccessibilityElement=true;
         Qr.AccessibilityLabel="Steam 登录二维码。请用官方 Steam 应用扫描。";
         sheet.AddSubviews(board,tab,heading,badge,status,body,white,Qr,progress,primary,other,loginBack,clearDownload);
+        sheet.AddSubviews(testNodes,nodeList);
+        internet.AccessibilityIdentifier="StarDuo.Home.Network";
+        files.AccessibilityIdentifier="StarDuo.Home.Files";
+        testNodes.AccessibilityIdentifier="StarDuo.Files.Network";
+        testNodes.TouchUpInside+=async(_,_)=>await Run("network");
         loginBack.TouchUpInside+=(_,_)=>{if(!busy)Menu();};
         clearDownload.TouchUpInside+=(_,_)=>{if(!busy)ConfirmDiscard();};
         heading.AccessibilityTraits=UIAccessibilityTrait.Header;
@@ -145,6 +150,7 @@ public sealed partial class MobileHome {
 
     void Menu(){
         EndPulse();screen=Panel.Menu;
+        ClearNodes();
         play.Caption=Resuming?"继续下载":"从 Steam 下载";
         if(previous!=null) {
             play.Caption="开始游戏";play.SetGlyph(Sprite.Sprout);
@@ -178,7 +184,11 @@ public sealed partial class MobileHome {
         clearDownload.Hidden=target!=Panel.Login || !Resuming;
         white.Hidden=target!=Panel.Scan;
         Qr.Hidden=white.Hidden||UIApplication.SharedApplication.ApplicationState!=UIApplicationState.Active;
-        badge.Hidden=target==Panel.Scan;
+        testNodes.Hidden=alternate!=Choice.Actions;
+        if(target!=Panel.Nodes)ClearNodes();
+        nodeList.Hidden=target!=Panel.Nodes;
+        status.Hidden=body.Hidden=target==Panel.Nodes;
+        badge.Hidden=target is Panel.Scan or Panel.Nodes;
         progress.Hidden=target!=Panel.Progress;
         if(progress.Hidden)EndPulse();
         View!.SetNeedsLayout();
@@ -230,8 +240,6 @@ public sealed partial class MobileHome {
         Show(Panel.Information,Sprite.Warning,"校验未完成",step=="准备"?"检查游戏文件":step,message,
             steam?"下载说明":"重新校验",steam?Choice.Consent:Choice.Check,"返回",Choice.Back);
     }
-    string DownloadStatus()=>Meter(10)>0?$"已连通 {Meter(10)} 个下载节点。\n登录后可尝试下载已购买的游戏。":
-        "暂未找到可用的下载节点。登录后会再检查一次。";
     static (string,string) DownloadIssue(int code,long ready,long tested,long tlsFailures){
         if(code==621)return ("暂时无法获取下载列表","请稍后重试，或先检测网络。");
         if(code==622 || ready==0 && tested>0 && tlsFailures==tested)
@@ -304,7 +312,8 @@ public sealed partial class MobileHome {
             return;
         }
         var link=n is 1 or 7;
-        Working(Message(n,percent),"请保持应用在前台。",n==6?percent/100d:null,
+        Working(link && !transfer?"正在检测 Steam 节点":Message(n,percent),
+            link && !transfer?"正在检查下载节点和 Steam 连接，请保持应用在前台。":"请保持应用在前台。",null,
             link?Sprite.Planet:Sprite.Cloud,link?"检测网络":"从 Steam 下载");
     }
     void ShowVerificationStep(string s){
@@ -379,8 +388,9 @@ public sealed partial class MobileHome {
         }
         bool qr=screen==Panel.Scan,process=screen==Panel.Progress,login=screen==Panel.Login || !loginBack.Hidden;
         double unit=Clamp(Math.Min(aw/590,ah/690),.68,1.14);
-        double width=Math.Min(aw-24,548*unit);
-        double height=Math.Min(ah-20,(qr?562:login?497:process?425:427)*unit);
+        bool nodes=screen==Panel.Nodes;
+        double width=Math.Min(aw-24,nodes?Math.Max(460,568*unit):548*unit);
+        double height=Math.Min(ah-20,(nodes?652:qr?562:login?497:process?425:427)*unit);
         if(width<=0 ||height<=0)return;
         sheet.Frame=Frame(cx-width/2,cy-height/2,width,height);
         double tabH=58*unit,tabW=Math.Min(width-32,252*unit);
@@ -392,12 +402,17 @@ public sealed partial class MobileHome {
         double buttonH=Clamp(66*unit,47,80),buttonY=height-buttonH-30*unit;
         double btnW=Math.Min((width-2*inset-14*unit)/2,187*unit);
         if(login){
-            loginBack.Frame=Frame(clearDownload.Hidden?width*.35:inset,buttonY,width*.30,buttonH*.85);
+            loginBack.Frame=Frame(clearDownload.Hidden && testNodes.Hidden?width*.35:inset,buttonY,width*.30,buttonH*.85);
+            testNodes.Frame=Frame(width-inset-width*.40,buttonY,width*.40,buttonH*.85);
             clearDownload.Frame=Frame(width-inset-width*.36,buttonY,width*.36,buttonH*.85);
             buttonY-=buttonH+10*unit;
         }
         primary.Frame=Frame(width*.5+(other.Hidden?-btnW/2:7*unit),buttonY,btnW,buttonH);
         other.Frame=Frame(width*.5-7*unit-btnW,buttonY,btnW,buttonH);
+        if(nodes){
+            LayoutNodes(inset,tabH,width,buttonY,unit);
+            return;
+        }
         status.Font=Art.Face((nfloat)(Math.Round(5*unit)*6));
         body.Font=UIFont.SystemFontOfSize((nfloat)Clamp(19*unit,14,23),UIFontWeight.Medium)!;
         if(qr){

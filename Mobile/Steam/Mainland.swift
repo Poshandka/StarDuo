@@ -62,6 +62,8 @@ enum Mainland {
         var candidates=[String](),alternates=[String](),selected=[String]()
         var tlsFailures=0, unreachable=0
         var initial=[String:Double]()
+        // Only explicit, credential-free checks need to explain every attempted host.
+        private(set) var measurements=[String:Probe]()
         var probed:Int {tlsFailures+unreachable+selected.count}
         init(_ entries:[Server]) {
             count=entries.count
@@ -87,24 +89,26 @@ enum Mainland {
                 }
             }
         }
-        mutating func test(avoiding:Set<String> = [],
+        mutating func test(avoiding:Set<String> = [], inspectAll:Bool = false,
                            supplement:(() async -> [Server]?)? = nil,
                            using probe:@escaping @Sendable (String) async -> Probe = { await Mainland.probe($0) }) async throws {
+            measurements.removeAll()
             var delays=[String:Double](),invalid=0,failed=0
             func measure(_ pool:[String]) async throws {
                 try Task.checkCancellation()
                 // Don't skip a working ninth mainland cache if the first eight fail.
                 var remaining=pool[...]
-                while !remaining.isEmpty && delays.isEmpty {
+                while !remaining.isEmpty && (inspectAll || delays.isEmpty) {
                     let batch=remaining.prefix(Self.batchSize)
                     remaining=remaining.dropFirst(batch.count)
                     await withTaskGroup(of:(String,Probe).self){ group in
                         for endpoint in batch {group.addTask { (endpoint,await probe(endpoint)) }}
                         for await (url,result) in group {
+                            if inspectAll {measurements[url]=result}
                             switch result {
                             case .ok(let delay):delays[url]=delay
                             case .tls:invalid+=1
-                            case .unreachable:failed+=1
+                            case .timeout,.unreachable:failed+=1
                             }
                         }
                     }
@@ -114,7 +118,9 @@ enum Mainland {
             // During the one transfer retry, try fresh routes before returning
             // to a cache that passed HEAD but failed to deliver actual data.
             try await measure(candidates.filter{!avoiding.contains($0)})
-            if delays.isEmpty {
+            if inspectAll {
+                try await measure(alternates)
+            } else if delays.isEmpty {
                 // Some directories contain only mainland partners. Ask Steam
                 // once for another list only when it hasn't supplied a fallback.
                 if alternates.isEmpty,let supplement,let rows=await supplement() {
@@ -135,7 +141,7 @@ enum Mainland {
             selected=(candidates+alternates).filter{delays[$0] != nil}.sorted{delays[$0]! < delays[$1]!}
         }
     }
-    enum Probe:Sendable {case ok(Double),tls,unreachable}
+    enum Probe:Sendable {case ok(Double),tls,timeout,unreachable}
     static func probe(_ endpoint:String) async -> Probe {
         guard let url=URL(string:endpoint+"/"),let host=url.host,contentHost(host),
               endpoint=="https://"+host,!Task.isCancelled else {return .unreachable}
@@ -147,7 +153,8 @@ enum Mainland {
             guard let r=reply as? HTTPURLResponse,r.url==url,
                   (200...399).contains(r.statusCode) || [403,404,405].contains(r.statusCode) else {return .unreachable}
             return .ok(max(0.001,ProcessInfo.processInfo.systemUptime-start))
-        }catch let error as URLError where (-1206 ... -1200).contains(error.code.rawValue) {return .tls}
+        }catch let error as URLError where error.code == .timedOut {return .timeout}
+        catch let error as URLError where (-1206 ... -1200).contains(error.code.rawValue) {return .tls}
         catch{return .unreachable}
     }
     // Manifest and chunk paths have no existing query. Preserve the supplied
