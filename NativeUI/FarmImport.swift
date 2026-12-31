@@ -3,7 +3,7 @@ import Darwin
 
 enum FarmSaveImport {
     enum Failure: LocalizedError {
-        case chooseFarm, incomplete(String), selectPair, mismatched, invalid(String, String), newer(String, String), exists(String)
+        case chooseFarm, incomplete(String), mismatched, invalid(String, String), newer(String, String), exists(String)
 
         var errorDescription: String? {
             switch self {
@@ -11,10 +11,8 @@ enum FarmSaveImport {
                 return "请选择名称以「_数字」结尾的角色文件夹，里面应有同名主存档和 SaveGameInfo。"
             case .incomplete(let detail):
                 return "存档文件夹不完整。\(detail)"
-            case .selectPair:
-                return "请同时选择同一农场的两个文件：名称以「_数字」结尾的主存档和 SaveGameInfo。也可以返回选择整个角色文件夹。"
             case .mismatched:
-                return "所选主存档和 SaveGameInfo 属于不同的角色，请从同一份 Steam 存档重新选择。"
+                return "文件夹中的主存档和 SaveGameInfo 属于不同的角色。请选择同一农场的完整存档文件夹。"
             case .invalid(let file, let detail):
                 return "存档文件「\(file)」无法导入。\(detail)"
             case .newer(let saved, let supported):
@@ -63,12 +61,6 @@ enum FarmSaveImport {
                            to: saves, gameVersion: gameVersion)
     }
 
-    static func copy(files selection: [URL], to saves: URL, gameVersion: String) throws -> String {
-        guard selection.count == 2, let main = selection.first(where: { isSlotName($0.lastPathComponent) }),
-              let info = selection.first(where: { $0.lastPathComponent == "SaveGameInfo" }) else { throw Failure.selectPair }
-        return try install(main: main, info: info, to: saves, gameVersion: gameVersion)
-    }
-
     private static func install(main: URL, info: URL, to saves: URL, gameVersion: String) throws -> String {
         let files = FileManager.default
         let slot = main.lastPathComponent
@@ -87,7 +79,7 @@ enum FarmSaveImport {
             try coordinatedRead(source) { readable in
                 let values = try readable.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
                 guard values.isRegularFile == true, values.isSymbolicLink != true else {
-                    throw Failure.invalid(source.lastPathComponent, "请选择普通文件，不能使用链接或文件夹。")
+                    throw Failure.invalid(source.lastPathComponent, "存档文件夹中包含链接或非常规文件。")
                 }
                 try files.copyItem(at: readable, to: target)
             }
@@ -99,7 +91,7 @@ enum FarmSaveImport {
                 throw Failure.invalid(target.lastPathComponent, "XML 内容损坏或不完整（第 \(parser.lineNumber) 行）。")
             }
             guard header.root == root, header.hasRequiredChild else {
-                throw Failure.invalid(target.lastPathComponent, "缺少 \(root) 存档结构，或文件与角色信息选反了。")
+                throw Failure.invalid(target.lastPathComponent, "缺少 \(root) 存档结构。请选择完整的存档文件夹。")
             }
             if root == "SaveGame" {
                 mainFarmerID = header.farmerID

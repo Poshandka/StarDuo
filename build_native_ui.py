@@ -378,7 +378,7 @@ for before, after in {
     '                LocalSaveCenterSections(model:model)': '''                FarmImportSection(model: model)
                 LocalSaveCenterSections(model:model)''',
     '.onAppear{model.refreshCenter()}': '''.sheet(item: $model.farmPicker, onDismiss: model.farmPickerClosed) { request in
-            FarmImportPicker(request: request) { model.handleFarmSelection(request, urls: $0) }
+            FarmImportPicker { model.handleFarmSelection(request, urls: $0) }
                 .presentationDetents([.large])
         }
         .onAppear{if model.farmPicker == nil { model.refreshCenter() }}''',
