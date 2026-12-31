@@ -105,9 +105,9 @@ internal sealed class MapCompatibility(Game game, Func<bool> ready, Func<MapRepa
         Game1.addHUDMessage(new Warning(report) { noIcon = true, timeLeft = 4500f });
     }
 
-    internal static MapBounds Inspect()
+    internal static MapBounds Inspect(MapBounds? beforeBackup = null)
     {
-        var bounds = new MapBounds();
+        var bounds = new MapBounds(beforeBackup);
         bounds.CheckFarmer(Game1.player, Game1.currentLocation);
         if (Game1.IsMultiplayer)
             foreach (var other in Game1.getOnlineFarmers())

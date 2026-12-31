@@ -36,8 +36,8 @@ internal sealed class MapRepair(MapBounds offered, bool zh, Func<MapRepairBackup
 
         // Recheck after the asynchronous copy. Mod callbacks and NPC schedules
         // can change the world. Only move objects present in both scans on the same map.
-        int moved = Apply(offered, MapCompatibility.Inspect());
-        var remaining = MapCompatibility.Inspect();
+        int moved = Apply(offered, MapCompatibility.Inspect(offered));
+        var remaining = MapCompatibility.Inspect(offered);
         Console.WriteLine($"[StarDuo map] moved={moved}, remaining={remaining.Total}, skipped={remaining.Skipped}");
         if (remaining.Total > 0)
             Game1.addHUDMessage(new MapCompatibility.Warning(MapCompatibility.Format(remaining, zh)) { noIcon = true });
@@ -81,7 +81,9 @@ internal sealed class MapRepair(MapBounds offered, bool zh, Func<MapRepairBackup
         }
         foreach (var item in current.Actors)
         {
+            // A building callback can move an NPC after the second scan.
             if (!offered.Actors.Any(old => old.Location == item.Location && old.Actor == item.Actor) ||
+                offered.ChangedPosition(item.Location, item.Actor) ||
                 !seen.Add(item.Actor)) continue;
             try
             {

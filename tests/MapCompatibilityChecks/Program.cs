@@ -279,6 +279,8 @@ internal static class Checks
         var hidden = new NPC { Name = "HiddenResident", Sprite = new AnimatedSprite(), Position = new(-192, -192) };
         Game1.characterData[hidden.Name] = new() { Home = [new() { Location = room.Name, Tile = new(-3, -3) }] };
         room.characters.Add(hidden);
+        var scripted = new NPC { Name = "ParkedByScript", Sprite = new AnimatedSprite(), Position = new(-6400, 1472) };
+        room.characters.Add(scripted);
         Game1.hudMessages.Clear();
         int captures = 0;
         string store = Path.Combine(root, "Saves");
@@ -293,7 +295,8 @@ internal static class Checks
         try
         {
             Tick();
-            Expect(captures == 0 && Game1.hudMessages.Count == 0, "Hidden NPC triggered a backup or notice");
+            Expect(captures == 0 && Game1.hudMessages.Count == 0 && scripted.Position == new Vector2(-6400, 1472),
+                "Hidden NPC triggered a backup, move or notice");
             var lost = new NPC { Name = "Stranded", Sprite = new AnimatedSprite(), Position = new(640, 64) };
             room.characters.Add(lost);
             check = Start();
@@ -326,6 +329,7 @@ internal static class Checks
             Tick();
             Expect(hidden.Position == new Vector2(-192, -192) && Game1.hudMessages.Count == 0 &&
                 Game1.activeClickableMenu == null && captures == 2, "Hidden NPC changed, repeated backup or UI on success");
+            Expect(scripted.Position == new Vector2(-6400, 1472), "Moved a scripted NPC alongside a real repair");
 
             lost.Position = new(640, 64);
             check = Start();

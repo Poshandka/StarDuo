@@ -6,10 +6,10 @@ using StardewValley.Characters;
 using StardewValley.Locations;
 
 // Keep references only while the backup for this load is in flight.
-internal sealed class MapBounds
+internal sealed class MapBounds(MapBounds? beforeBackup = null)
 {
     internal readonly List<(GameLocation Location, Building Building, bool House)> Structures = [];
-    internal readonly List<(GameLocation Location, Character Actor)> Actors = [];
+    internal readonly List<(GameLocation Location, Character Actor, Vector2 Position)> Actors = [];
     internal int Total => Farmhouses + Characters + Buildings;
     internal bool CanMove => Structures.Count > 0 || Actors.Count > 0;
     internal sealed record Example(string? Location, string? Subject, long X, long Y, int Width, int Height);
@@ -61,24 +61,56 @@ internal sealed class MapBounds
             (int)Math.Floor(feet.Y / (double)Game1.tileSize));
     }
 
-    // Content packs can park a replaced villager outside the map. Use the
-    // game's active Home condition, not a name list or the cached save position.
-    // A positive home beyond a smaller replacement map still needs repair.
-    internal static bool IsHiddenHome(NPC npc, GameLocation location, Point tile)
+    // Only called for a villager outside the map. Events and path controllers
+    // can claim an NPC without changing its Home or setting IsInvisible.
+    internal static bool IsScripted(NPC npc, GameLocation location, Point tile)
     {
-        if (npc is Child || (tile.X >= 0 && tile.Y >= 0) || npc.GetData() is not { } data)
-            return false;
-        return NPC.ReadNpcHomeData(data, location, out var map, out var home, out _) &&
-            home == tile && !string.IsNullOrEmpty(map) && (map == location.Name || map == location.NameOrUniqueName);
+        if (npc.IsInvisible || npc.EventActor || npc.daysUntilNotInvisible > 0 ||
+            npc.controller != null || npc.temporaryController != null || npc.isMovingOnPathFindPath.Value)
+            return true;
+        if (npc is Child) return false;
+
+        bool Here(string? name) => !string.IsNullOrEmpty(name) &&
+            (name == location.Name || name == location.NameOrUniqueName);
+        bool MatchesHome() => npc.GetData() is { } data &&
+            NPC.ReadNpcHomeData(data, location, out var map, out var home, out _) && home == tile && Here(map);
+        if (tile.X < 0 || tile.Y < 0)
+        {
+            // Scripts stage actors on a negative diagonal or a distant row or
+            // column. A few pixels beyond the top-left corner isn't a staged tile.
+            if (tile.X <= -10 || tile.Y <= -10 ||
+                (tile.X == tile.Y && npc.Position.X <= -Game1.tileSize && npc.Position.Y <= -Game1.tileSize))
+                return true;
+
+            // Read already-resolved destinations only. Parsing schedules here can
+            // update the NPC or force deferred locations to load.
+            if (npc.DirectionsToNewLocation is { } route && route.targetTile == tile && Here(route.targetLocationName))
+                return true;
+            if (npc.Schedule is { } schedule)
+                foreach (var stop in schedule.Values)
+                    if (stop != null && stop.targetTile == tile && Here(stop.targetLocationName)) return true;
+            return MatchesHome();
+        }
+
+        // Events also use (200,200) or (2000,15). Preserve ordinary edge
+        // overruns and explicit positive homes stranded by a smaller map.
+        var layer = location.map.Layers[0];
+        return (Distant(tile.X, layer.LayerWidth) || Distant(tile.Y, layer.LayerHeight)) && !MatchesHome();
+        static bool Distant(int coordinate, int size) => coordinate >= 200 && (long)coordinate - size >= 10;
     }
+
+    internal bool ChangedPosition(GameLocation location, Character actor) =>
+        actor is NPC && Actors.Any(previous => previous.Location == location && previous.Actor == actor &&
+            previous.Position != actor.Position);
 
     private void CheckCharacter(Character actor, GameLocation location, Grid grid)
     {
         var tile = StandingTile(actor);
         int x = tile.X, y = tile.Y;
         if (!grid.Outside(x, y)) return;
-        if (actor is NPC npc && IsHiddenHome(npc, location, tile)) return;
-        Actors.Add((location, actor));
+        if (actor is NPC npc && (IsScripted(npc, location, tile) ||
+            beforeBackup?.ChangedPosition(location, npc) == true)) return;
+        Actors.Add((location, actor, actor.Position));
         Characters++;
         Person ??= new(location.Name, actor is Farmer ? null : actor.Name, x, y, grid.Width, grid.Height);
     }

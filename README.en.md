@@ -215,7 +215,9 @@ The import copies your last overnight save. The original stays in place. If the 
 
 In single-player, the development build (SD-218) checks loaded maps when you load a save or resume a checkpoint. If anything out of bounds can be moved, StarDuo **automatically backs up and verifies the local save**. It then moves the farmhouse, other buildings and characters, in that order, to the nearest available tiles on their own maps. No confirmation is needed, and successful repairs are silent. The changes take effect in the running game. Check the layout, then save as usual.
 
-Some mods hide NPCs by placing them off the map. Both detection and repair skip a villager whose current map and tile match a location with a negative coordinate in the character’s active `Home` data. For example, Stardew Valley Expanded hides the original Marlon at (-50,-50) in the Adventurer’s Guild. Other out-of-bounds positions are still checked.
+Some mods hide villagers off the map. For example, Stardew Valley Expanded hides the original Marlon at (-50,-50) in the Adventurer’s Guild. Detection and repair skip villagers at their declared hiding place. Even without a matching `Home`, StarDuo checks for temporary invisibility, events, pathfinding, schedule destinations and common off-map positions used by scripts. Villagers moved by a script during backup stay where the script left them.
+
+Hidden villagers alone trigger no backup or alert. Coordinates alone can be ambiguous. StarDuo may move a villager hidden just beyond the edge without any other indication, or skip one genuinely stranded far away.
 
 If the backup fails, StarDuo warns you and skips the repair. Objects without a safe destination stay in place, and a warning tells you if anything remains out of bounds. If a map mod is missing, quit before saving, restore the mod and its settings, then reload.
 
