@@ -62,7 +62,7 @@ def check(suite, steam, previous, work, frame):
         run("Rebuild",cancel="转换游戏方法")
         assert marker.read_text()==old.name and sha(receipt)==old_hash
         upgraded=summary("Check")["Updated"]
-        assert upgraded and upgraded["Adapter"]==2 and marker.read_text()!=old.name
+        assert upgraded and upgraded["Adapter"]==5 and marker.read_text()!=old.name
         assert sha(receipt)==old_hash
         slot=store/marker.read_text()
         runtime=slot/"GameRuntime"
