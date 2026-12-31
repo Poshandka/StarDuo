@@ -1,6 +1,7 @@
 using Foundation;
 using StarDuo.ModLibrary;
 using UIKit;
+using UniformTypeIdentifiers;
 
 namespace StarDuo.ModManagement;
 
@@ -16,7 +17,8 @@ public sealed class StartupReportController : UIViewController
         Text = "正在生成报告…"
     };
     private readonly UIBarButtonItem share;
-    private string? report;
+    private readonly UIBarButtonItem? systemLog;
+    private string? report, original;
 
     internal static void Open(UIViewController owner, ModDiagnostics diagnostics, string? startupError = null)
     {
@@ -49,7 +51,13 @@ public sealed class StartupReportController : UIViewController
             AccessibilityIdentifier = "StarDuoStartupReportShare",
             Enabled = false
         };
-        NavigationItem.RightBarButtonItem = share;
+        if (feedback)
+        {
+            systemLog = new UIBarButtonItem("系统日志", UIBarButtonItemStyle.Plain, (_, _) => ChooseSystemLog())
+            { AccessibilityIdentifier = "StarDuoFeedbackSystemLog", Enabled = false };
+            NavigationItem.RightBarButtonItems = [share, systemLog];
+        }
+        else NavigationItem.RightBarButtonItem = share;
     }
 
     public override void ViewDidLoad()
@@ -61,7 +69,7 @@ public sealed class StartupReportController : UIViewController
             TranslatesAutoresizingMaskIntoConstraints = false,
             Font = UIFont.PreferredFootnote ?? UIFont.SystemFontOfSize(13), TextColor = UIColor.SecondaryLabel, Lines = 0,
             Text = feedback
-                ? "先核对设备、创建角色步骤和 Mod 清单。点「分享」保存或发给开发者，请附上出问题前的操作。不会自动上传。"
+                ? "分享只生成一份 TXT，不会自动上传。闪退时可从「设置 → 隐私与安全性 → 分析与改进 → 分析数据」将对应的 JetsamEvent 或 PcCoreHost 存到「文件」，再点「系统日志」选取，仅添加本应用的摘要。"
                 : "含设备型号、系统版本和 Mod 清单，请先核对。不会自动上传。点「分享」可发送或存储到文件。"
         };
         View.AddSubviews(notice, preview);
@@ -88,7 +96,8 @@ public sealed class StartupReportController : UIViewController
             string model = UIDevice.CurrentDevice.UserInterfaceIdiom == UIUserInterfaceIdiom.Pad ? "iPad" : "iPhone";
             string text = await Task.Run(() => diagnostics.ExportStartupReport(version, build, system, model, startupError));
             if (NavigationController?.TopViewController != this) return;
-            preview.Text = report = text;
+            preview.Text = report = original = text;
+            if (systemLog != null) systemLog.Enabled = true;
             share.Enabled = true;
         }
         catch
@@ -100,10 +109,60 @@ public sealed class StartupReportController : UIViewController
     private bool CanPresent => NavigationController?.TopViewController == this &&
         ViewIfLoaded?.Window is not null && PresentedViewController is null && !IsMovingFromParentViewController;
 
+    private async void ChooseSystemLog()
+    {
+        if (!CanPresent || systemLog?.Enabled != true || original is not { } text) return;
+        if (report != original)
+        {
+            preview.Text = report = original;
+            systemLog.Title = "系统日志";
+            return;
+        }
+        share.Enabled = systemLog.Enabled = false;
+        try
+        {
+            var result = new TaskCompletionSource<NSUrl?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var picker = new UIDocumentPickerViewController([UTTypes.Data], asCopy: false)
+                { AllowsMultipleSelection = false, ShouldShowFileExtensions = true };
+            picker.WasCancelled += (_, _) => result.TrySetResult(null);
+            picker.DidPickDocumentAtUrls += (_, args) => result.TrySetResult(args.Urls.FirstOrDefault());
+            PresentViewController(picker, true, null);
+            var url = await result.Task;
+            await ModGroupPicker.DismissFiles(picker);
+            if (url == null || !CanPresent) return;
+            systemLog.Title = "读取中…";
+            string combined = await Task.Run(() => ModFileAccess.Read(new ModInput(url), CancellationToken.None, (path, _) =>
+            {
+                var file = new FileInfo(path);
+                if (!file.Exists || file.LinkTarget != null || file.Length > AppleDiagnostic.MaxBytes)
+                    throw new InvalidDataException();
+                using var input = file.OpenRead();
+                return AppleDiagnostic.Include(text, input);
+            }));
+            if (!CanPresent) return;
+            preview.Text = report = combined;
+            preview.ScrollRangeToVisible(new NSRange(0, 0));
+        }
+        catch
+        {
+            if (!CanPresent) return;
+            var alert = UIAlertController.Create("没有添加系统日志",
+                "请选含 StarDuo 或 PcCoreHost 的完整 iOS 分析记录（不超过 8 MiB）。原反馈仍可分享。", UIAlertControllerStyle.Alert);
+            alert.AddAction(UIAlertAction.Create("好", UIAlertActionStyle.Default, null));
+            PresentViewController(alert, true, null);
+        }
+        finally
+        {
+            systemLog.Title = report == original ? "系统日志" : "移除摘要";
+            share.Enabled = systemLog.Enabled = true;
+        }
+    }
+
     private async void Share()
     {
         if (!CanPresent || !share.Enabled || report is not { } text) return;
         share.Enabled = false;
+        if (systemLog != null) systemLog.Enabled = false;
         string? file = null;
         try
         {
@@ -124,6 +183,7 @@ public sealed class StartupReportController : UIViewController
         finally
         {
             if (file is not null) await Task.Run(() => DeleteReport(file));
+            if (systemLog != null) systemLog.Enabled = true;
             share.Enabled = true;
         }
     }

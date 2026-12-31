@@ -54,9 +54,11 @@ public sealed class CoreAppDelegate : UIApplicationDelegate
         Microsoft.Xna.Framework.Graphics.HostedWorldBudget.MemoryWarning();
         // UIApplication delivers this on the same main thread as iOS draws.
         Microsoft.Xna.Framework.Graphics.HostedDynamicShader.ReleaseLightingSheets();
-        if (RunningGame) CoreSceneDelegate.RelievePressure(warning: true);
         foreach (var scene in application.ConnectedScenes)
             if (scene.Delegate is CoreSceneDelegate host) host.NoteStartupMemoryWarning();
+        if (RunningGame && CoreSceneDelegate.RelievePressure(warning: true))
+            foreach (var scene in application.ConnectedScenes)
+                if (scene.Delegate is CoreSceneDelegate host) host.NoteTravel("gc");
     }
     public override void WillTerminate(UIApplication application){ if (RunningGame) OnQuit?.Invoke(); }
 #endif
@@ -92,6 +94,9 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
     {
         diagnostics?.NoteStartupMemoryWarning();
         if (diagnostics?.CreatingFarm == true) ObserveFarm("warning");
+#if PRECOMPILED_PC_CORE
+        if (CoreAppDelegate.RunningGame) NoteTravel("warning");
+#endif
     }
     private StartupLoadingController? loading;
     private bool startupAttempted, startupFailed, failedHomeVisible, preparing;
@@ -1225,11 +1230,14 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
         {
             draws++;
 #if PRECOMPILED_PC_CORE
+            owner.ObserveTravel();
             // Sample only the edge of a warp or the first post-save refresh.
             if (pressure.Entering(StardewValley.Game1.locationRequest != null ||
                 StardewValley.Game1.fadeToBlack ||
                 (owner.diagnostics?.CreatingFarm == true && Volatile.Read(ref owner.farmPhase) >= 4)))
-                RelievePressure(warning: false);
+            {
+                if (RelievePressure(warning: false)) owner.NoteTravel("gc");
+            }
 #endif
             if (owner.diagnostics?.CreatingFarm == true || owner.farmOverlay != null)
                 owner.ObserveFarmDraw();

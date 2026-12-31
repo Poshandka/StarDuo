@@ -15,21 +15,68 @@ public sealed partial class CoreSceneDelegate
 
     private static readonly MapMemoryPressure pressure = new();
 
-    internal static void RelievePressure(bool warning)
+    internal static bool RelievePressure(bool warning)
     {
         long? left = null;
         if (!warning)
         {
             try { left = (long)FarmAvailableBytes(); }
-            catch (EntryPointNotFoundException) { return; }
-            if (left <= 0 || left > (512L << 20)) return;
+            catch (EntryPointNotFoundException) { return false; }
+            if (left <= 0 || left > (512L << 20)) return false;
         }
 
         // Request a non-blocking major cycle. No finalizer wait, compacting
         // collection, content invalidation or work on a save worker.
-        if (pressure.ShouldCollect(Environment.TickCount64, GC.GetTotalMemory(false), left, warning))
-            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false, compacting: false);
+        if (!pressure.ShouldCollect(Environment.TickCount64, GC.GetTotalMemory(false), left, warning)) return false;
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false, compacting: false);
+        return true;
     }
+
+#if PRECOMPILED_PC_CORE
+    private string? lastDrawnMap, pendingMap;
+
+    // Keep only names, never the locations or their content managers.
+    private void ObserveTravel()
+    {
+        if (!MobileWorld.Ready) return;
+        var request = StardewValley.Game1.locationRequest;
+        if (request != null)
+        {
+            if (request.Name != pendingMap)
+            {
+                pendingMap = request.Name;
+                NoteTravel("request");
+            }
+            return;
+        }
+        if (StardewValley.Game1.fadeToBlack || StardewValley.Game1.fadeIn ||
+            StardewValley.Game1.fadeToBlackAlpha > .01f) return;
+        string? here = StardewValley.Game1.currentLocation?.Name;
+        if (here == null || (here == lastDrawnMap && pendingMap == null)) return;
+        pendingMap = null;
+        lastDrawnMap = here;
+        NoteTravel("draw");
+    }
+
+    internal void NoteTravel(string kind)
+    {
+        try
+        {
+            if (diagnostics?.Current?.Healthy != true) return;
+            long? rss = null, available = null;
+#if STARDUO_NATIVE_UI
+            try
+            {
+                rss = PerformanceRecorder.ResidentBytes() / 1048576;
+                available = (long)(FarmAvailableBytes() / 1048576);
+            }
+            catch (EntryPointNotFoundException) { }
+#endif
+            diagnostics.RecordTravel(kind, lastDrawnMap, pendingMap, rss, available, GC.GetTotalMemory(false) / 1048576);
+        }
+        catch { /* Diagnostics must not interfere with the map or a memory warning. */ }
+    }
+#endif
 
     private void ObserveFarm(string step)
     {
