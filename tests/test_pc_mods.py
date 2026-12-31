@@ -144,12 +144,23 @@ class PcMods(unittest.TestCase):
         (first/'config.json').write_bytes(b'{}')
         self.assertNotIn('review', self.rows()['Host.One'])
 
-    def test_known_functional_pack_requires_review_and_modified_copy_is_protected(self):
+    def test_original_optional_example_is_automatic_only_under_verified_parent(self):
         base = self.add('Host.Maps')
         child = self.nested(base, 'Examples/Maps', 'Maps.Real', 'Extra town')
         prefix = 'Examples/Maps/'
         ref = pc.example_digest({prefix+p.name: p for p in child.iterdir()}, prefix)
-        with patch.dict(pc.REVIEW_PACKS, {('host.maps', '1.0'): {prefix[:-1]: ref}}):
+        main = base/'manifest.json'
+        original = pc.read_manifest(main)[1]
+        pins = {('host.maps', '1.0'): (original, {prefix[:-1]: ref})}
+        with patch.dict(pc.OPTIONAL_EXAMPLES, pins):
+            auto = self.rows()['Host.Maps']
+            self.assertFalse(auto['blocked'])
+            self.assertNotIn('review', auto)
+            self.assertEqual(auto['examples'], ['Examples/Maps'])
+            pc.stage(self.root, 'windows', 'none', [auto['key']], self.stage)
+            with zipfile.ZipFile(self.stage/'Host.Maps.zip') as z:
+                self.assertEqual(set(z.namelist()), {'Host.Maps/manifest.json', 'Host.Maps/plugin.dll'})
+            main.write_bytes(main.read_bytes() + b' ')
             review = self.rows()['Host.Maps']['review']
             row, = pc.scan(self.root, 'mac', 'none', [review])
             self.assertEqual(row['confirmed'], ['Examples/Maps'])
@@ -159,6 +170,64 @@ class PcMods(unittest.TestCase):
             self.assertNotIn('review', protected)
             self.assertNotIn('examples', protected)
             self.assertIn('原件不符', protected['note'])
+
+    def test_auto_split_verified_content_pack_without_modifying_inputs(self):
+        main = self.add('Bus.Host')
+        (main/'config.json').write_bytes(b'{"tickets":2}')
+        stop = self.add('Bus.Desert', provider='Bus.Host', folder='Bus.Host/Desert')
+        proof = pc.example_digest({p.name: p for p in stop.iterdir()}, '')
+        pin = pc.read_manifest(main/'manifest.json')[1], ('Desert', proof)
+        paths = {p.relative_to(main): p.read_bytes() for p in main.rglob('*') if p.is_file()}
+        with patch.dict(pc.BUNDLED_CONTENT, {('bus.host', '1.0'): pin}):
+            for source in ('directory', 'archive'):
+                if source == 'archive':
+                    with zipfile.ZipFile(self.root/'Two.zip', 'w') as z:
+                        for name, data in paths.items():
+                            z.writestr('Bundle/Main/' + name.as_posix(), data)
+                    main.rename(self.home/'original')
+                for target in ('ipa', 'mac', 'windows'):
+                    with self.subTest(source=source, target=target):
+                        rows = self.rows(target)
+                        self.assertEqual(set(rows), {'Bus.Host', 'Bus.Desert'})
+                        self.assertFalse(any(r['blocked'] for r in rows.values()))
+                        host, child = rows['Bus.Host'], rows['Bus.Desert']
+                        self.assertEqual(child['needs'], [host['key']])
+                        self.assertIn('Desert', child['path'])
+                        self.assertEqual([i['kind'] for i in pc.assistance(rows.values())], ['bundle'])
+                        dest = self.home/(source + target)
+                        with self.assertRaisesRegex(ValueError, '前置'):
+                            pc.stage(self.root, target, 'none', [child['key']], dest)
+                        pc.stage(self.root, target, 'none', [host['key'], child['key']], dest)
+                        with zipfile.ZipFile(dest/'Bus.Host.zip') as parent:
+                            self.assertEqual(parent.read('Bus.Host/config.json'), paths[Path('config.json')])
+                            self.assertFalse(any('/Desert/' in n for n in parent.namelist()))
+                        with zipfile.ZipFile(dest/'Bus.Desert.zip') as station:
+                            self.assertEqual(station.read('Bus.Desert/content.json'), paths[Path('Desert/content.json')])
+                        only = self.home/(source + target + '-only')
+                        pc.stage(self.root, target, 'none', [host['key']], only)
+                        self.assertEqual([p.name for p in only.iterdir()], ['Bus.Host.zip'])
+                if source == 'directory':
+                    self.assertEqual(paths, {p.relative_to(main): p.read_bytes() for p in main.rglob('*') if p.is_file()})
+            with zipfile.ZipFile(self.root/'Two.zip', 'a') as z:
+                z.writestr('Bundle/Main/Desert/user.json', b'{}')
+            self.assertTrue(self.rows()['Bus.Host']['blocked'])
+            with self.assertRaisesRegex(ValueError, '不可用'):
+                pc.stage(self.root, 'ipa', 'none', [host['key']], self.home/'stale')
+
+    def test_changed_content_pack_or_unverified_host_cannot_be_auto_split(self):
+        main = self.add('Bus.Host')
+        stop = self.add('Bus.Desert', provider='Bus.Host', folder='Bus.Host/Desert')
+        proof = pc.example_digest({p.name: p for p in stop.iterdir()}, '')
+        pin = pc.read_manifest(main/'manifest.json')[1], ('Desert', proof)
+        with patch.dict(pc.BUNDLED_CONTENT, {('bus.host', '1.0'): pin}):
+            row = self.rows()['Bus.Host']
+            (stop/'content.json').write_bytes(b'{"mine":1}')
+            self.assertTrue(self.rows()['Bus.Host']['blocked'])
+            with self.assertRaisesRegex(ValueError, '拆分保留'):
+                pc.package_files(row, main, staging=True)
+            (stop/'content.json').write_bytes(b'{}')
+            (main/'manifest.json').write_bytes((main/'manifest.json').read_bytes() + b' ')
+            self.assertTrue(self.rows()['Bus.Host']['blocked'])
 
     def test_external_dependency_protects_both_verified_and_unverified_children(self):
         for i, verified in enumerate((False, True)):
