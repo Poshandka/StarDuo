@@ -186,12 +186,12 @@ def main():
         from Mobile import build as mobile
         report['steamCloudSource'] = mobile.MADEIRA
         if args.standalone:
-            source = mobile.stage(work, content, framework, prepared_framework, preparation, dotnet, run)
+            steam_source = mobile.stage(work, content, framework, prepared_framework, preparation, dotnet, run)
             report['mobile'] = {'steamSource': mobile.MADEIRA, 'embeddedContent': False,
                                 'contentIndex': digest(work/'Mobile/Content.sha256')}
         else:
             (work/'Mobile').mkdir(exist_ok=True)
-            source = mobile.stage_steam(work/'Mobile')
+            steam_source = mobile.stage_steam(work/'Mobile')
             shutil.copy2(xml_serializers, game_runtime)
         shutil.copy2(runtime_source/'stardew-wiki.json', runtime)
         for name in ('ModSeed.zip', 'ModSeed-GMCM.zip'):
@@ -263,9 +263,9 @@ def main():
                 '-p:BuildIpa=false', '-p:ArchiveOnBuild=false']
             sdk = 'iphoneos' if rid == 'ios-arm64' else 'iphonesimulator'
             if args.standalone:
-                command += mobile.arguments(work, framework, sdk, source, run)
+                command += mobile.arguments(work, framework, sdk, steam_source, run)
             else:
-                run('steam-cloud-' + sdk, ['/bin/bash', mobile.ROOT/'native.sh', sdk, source, work/'Mobile', 'cloud'])
+                run('steam-cloud-' + sdk, ['/bin/bash', mobile.ROOT/'native.sh', sdk, steam_source, work/'Mobile', 'cloud'])
             run('compile-' + rid, command)
             target_framework = 'net10.0-ios' + host.ios
             app = build_root / 'bin/PcCoreHost/Release' / target_framework / rid / 'PcCoreHost.app'
@@ -273,8 +273,8 @@ def main():
             notices = app/'SteamNotices'
             notices.mkdir(exist_ok=True)
             for name in ('LICENSE', 'LICENSE-BCD.md', 'LICENSE-EXCEPTION.md', 'THIRD-PARTY-NOTICES.md'):
-                shutil.copy2(source/name, notices/name)
-            shutil.copytree(source/'LICENSES', notices/'LICENSES', dirs_exist_ok=True)
+                shutil.copy2(steam_source/name, notices/name)
+            shutil.copytree(steam_source/'LICENSES', notices/'LICENSES', dirs_exist_ok=True)
             aot_arch = 'x86_64' if rid == 'iossimulator-x64' else 'arm64'
             if args.standalone:
                 mobile.strip_build_inputs(app, work, framework, prepared_framework)
