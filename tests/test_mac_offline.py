@@ -128,6 +128,26 @@ def package(platform,game,content,runtime,work,stock,catalog,*,icon,frameworks,s
         self.assertEqual(previous.read_text(), 'previous')
         self.assertFalse(list(self.cache.glob('offline-run-*')))
 
+    def test_confirm_only_the_reviewed_example(self):
+        for helper in ('pc_mods.py', 'pc_saves.py'):
+            shutil.copyfile(ROOT/'scripts'/helper, self.root/helper)
+        host = self.game/'Mods'/'Host'
+        child = host/'example'
+        for path, uid, name in [(host, 'Test.Host', 'Pack'), (child, 'Test.Demo', 'An example')]:
+            write(path/'manifest.json', json.dumps(dict(Name=name, Version='1.0', UniqueID=uid,
+                ContentPackFor=dict(UniqueID='Pathoschild.ContentPatcher'))))
+            write(path/'content.json', '{}')
+        args = ('--scan-pc', self.game, 'mac', 'cp', self.root/'Saves')
+        before = self.call(*args)
+        self.assertEqual(before['issues'][0]['kind'], 'review')
+        token = before['issues'][0]['review']
+        self.assertTrue(before['mods'][0]['blocked'])
+        after = self.call(*args, token)
+        self.assertEqual(after['issues'][0]['kind'], 'example')
+        self.assertEqual(after['mods'][0]['key'], token)
+        write(child/'content.json', '{"test":1}')
+        self.assertTrue(self.call(*args, token)['mods'][0]['blocked'])
+
     def test_scan_and_bundle_selected_farms(self):
         for helper in ('pc_mods.py', 'pc_saves.py'):
             shutil.copyfile(ROOT/'scripts'/helper, self.root/helper)

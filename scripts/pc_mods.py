@@ -33,6 +33,57 @@ EXAMPLE_PACKS = {
         'examples/[CP] Advanced Bush Bloom Example': '8d208d232096efc1ce778e41fe5f64d87af4171e3eef1952fb84ca4cc5922d5d',
         'examples/[CP] Basic Bush Bloom Example': '19f174b1af0d269351d8e91028f3a47d256bd274f8c1f68f2d39776bbe37a3e1',
     },
+    # SD-174. Author templates, pinned by parent, version, path and entire payload.
+    ('giahung.untranslatedstardew', '1.3.2'): {
+        'examples/ContentPatcherPack': 'fff68c13855f0589e8763717fcbf72b4d8b11c939599c3017b97af591b5b7368',
+        'examples/LanguageSourcePack': 'a393484e249908e247a635d2290ee617915638ccdde21e4babea38b3b500af3c',
+    },
+    ('peacefulend.fashionsense', '7.6.0'): {
+        'Examples/[CP] Example Pack': '3937e8002f351e07680d6fee6cf6602c78266990e8135a03795151160de8b600',
+        'Examples/[FS] Example Pack': 'de30249241c1e6e54aee854eb9a53f93bce598d30cc6074cbe53c519de872dfd',
+    },
+    ('peacefulend.alternativetextures', '8.1.1'): {
+        'Examples/[AT] Example Pack': 'fe825f0f66661bf60320bf4b01a0312430b61aa0da24eb44b920c6c85b2e1562',
+        'Examples/[CP] Content Patcher Example': '14992dd036c415da210bf2575f7d1865cf9edcb411cb68d8aef42babd006cf04',
+        'Examples/[DGA] Dynamic Game Asset Example': '16a75e51c0637350a83036800dd939bbcea8d1e76ded78e3a19f98f41fc640eb',
+        'Examples/[JA] Json Asset Example': '1ade614e26e2c07e83aac11fe1fb5d7ce0612c218d31dbab87d0946aed00fa63',
+    },
+    ('peacefulend.customcompanions', '4.0.0-alpha.1'): {
+        'Examples/[CC] Example Pack': 'b092769259f7a715dec6e62b57f18eececb44f8fbf6c45be6d9dca003597245e',
+        'Examples/[CP] Content Patcher Tests': '99b93924f05295ed7f55645070e3f899705c47dc7464e4f756142c36dac6863e',
+    },
+    ('peacefulend.archery', '3.0.2'): {
+        'Examples/[Archery] Example Pack': '0eda9e3e8e119bad34522cba98ce6757d1cd6084a3d9ed37af722f8e571b35fa',
+    },
+    ('peacefulend.dynamicreflections', '4.0.1'): {
+        'Examples/[SF] Example Pack': '84977f3c3ac9efe7871a0340194aa88e70d790ed98693ae626e24d17ad0faf98',
+    },
+    ('peacefulend.solidfoundations', '3.0.0'): {
+        'Examples/[CP] Example Pack': '68c7f714bc009740c342b5c0185cf03b64811341856ffe89985c011271453d90',
+        'Examples/[JA] Example Pack': '5adc9f27e3d548b3033389f2d2a63c1429c8c883f5b81eda598da1f4c1ab1fd5',
+        'Examples/[SF] Example Pack': 'a74747f2cbf4943221c5fa4bb6fe83bfb5502ca789c71999b6065369a7e43a76',
+    },
+    ('aedenthorn.advancedmeleeframework', '0.8.2'): {
+        'examples/example pack 1': 'ad961b1dddda3752f7f056045e6fea4e2fa72e8b15fa26e7631e6a270017e97b',
+        'examples/example pack 2': '5ee440a909122e0d114dd98cba805745ea9ad21cbf96ebc7670f1432f4c47430',
+    },
+}
+
+# These authors also distribute playable content in their example directories.
+# Even an exact match requires a decision. See docs/TESTING.md for the sources.
+REVIEW_PACKS = {
+    ('hierocles.fashionsensebuffs', '0.2.0'): {
+        'examples/[CP] PDW Outfit Buffs': 'e3516a3cdfd22eb8d1228ca83cafc6df5321b13a40ef7083674a595f3bcbe4b6',
+    },
+    ('peacefulend.alternativetextures', '8.1.1'): {
+        'Examples/[AT] Crystal Mini-Obelisks': '761f6bd6fb4aad8677f42ba9c776d016ad2a95c20963da2e66ba881a72554bde',
+        'Examples/[AT] Mystical Mini-Obelisks': '4937dbc4d0199bfae2715e37b99af35fc9930e6dcbb879881b33a8810f86aaed',
+        'Examples/[AT] Snowcrows': '8c17b9c4614a81043be42674d00cfeb635d4cb2867924d6b69539eed21509a97',
+    },
+    ('peacefulend.dynamicreflections', '4.0.1'): {
+        'Examples/Fashionable Mirrors/[CP] Fashionable Mirrors': 'c424f8645ec7b99ed9e63af4b94a0969607a6dd2dd76d7ae6bda72818ab2fac5',
+        'Examples/Fashionable Mirrors/[DR] Fashionable Mirrors': '80d4e5823de8adcf63a49dc52e9d492c508fb92dd6be7975d03d2318e9510da7',
+    },
 }
 # The assistants construct a fixed Nexus URL from a known numeric ID. Never open
 # addresses or update keys supplied by a third-party manifest.
@@ -286,37 +337,65 @@ def example_digest(files, prefix):
     return digest.hexdigest()
 
 
-def is_example_pack(files, prefix, parent, required, known):
-    """Fail closed on ambiguous folders, real dependencies and edited known packs."""
-    if len(prefix.split('/')) > 3 or prefix.split('/')[0].lower() not in ('example', 'examples'):
-        return False
-    manifests = [file for name, file in files.items() if name.lower().endswith('/manifest.json')]
+def example_policy(row, files, prefix, required):
+    """Return (child ID, fingerprint, needs consent). Ambiguous payloads stay blocked."""
+    path = prefix[:-1]
+    parts = path.split('/')
+    if len(parts) > 3 or parts[0].lower() not in ('example', 'examples'):
+        raise ValueError('嵌套了另一份清单，请核对并拆分 · ' + path)
+    manifests = [f for n, f in files.items() if n.lower().endswith('/manifest.json')]
     if len(manifests) != 1:
-        return False
+        raise ValueError('嵌套示例内还有其他清单，请拆分 · ' + path)
     child, _ = read_manifest(manifests[0])
-    uid = child.get('uniqueid')
-    if (not isinstance(uid, str) or not ID.fullmatch(uid) or uid.lower() in required
-            or child.get('entrydll') or not child.get('contentpackfor')):
-        return False
-    if known is not None:
-        expected = known.get(prefix[:-1])
-        return bool(expected and example_digest(files, prefix) == expected)
-    # An unknown author's example needs explicit evidence in both the pack
-    # identity and the human-readable name, and must only contain content.
-    title = child.get('name')
-    provider, _, _ = dependency(child['contentpackfor'])
-    if (provider.lower() not in (parent, 'pathoschild.contentpatcher')
-            or not isinstance(title, str) or not re.search(r'\bexamples?\b|示例|範例|范例', title, re.I)
-            or not re.search(r'(^|[._-])(?i:examples?)([._-]|$|[A-Z])', uid)
-            or not child.get('version')):
-        return False
-    version(child['version'])
+    uid, title = child.get('uniqueid'), child.get('name')
+    if (not isinstance(uid, str) or not ID.fullmatch(uid) or child.get('entrydll')
+            or not child.get('contentpackfor') or not isinstance(title, str) or not title.strip()):
+        raise ValueError('嵌套清单不是可确认的示例内容包，请检查 · ' + path)
+    row.setdefault('_embedded', {})[uid.lower()] = path
+    if uid.lower() in required:
+        raise ValueError('主 Mod 需要嵌套包 ' + uid + '，请拆分保留')
     names = {n[len(prefix):].lower() for n in files}
-    return ('content.json' in names and not any(n.endswith('config.json') for n in names)
-            and all(n.endswith(('.json', '.png', '.txt', '.md', '.tmx', '.tsx')) for n in names))
+    if (len(names) < 2 or any(n.endswith('config.json') or not n.endswith(
+            ('.json', '.png', '.txt', '.md', '.tmx', '.tsx')) for n in names)):
+        raise ValueError('嵌套包内容不完整或含配置、程序等文件，请核对 · ' + path)
+    provider, _, _ = dependency(child['contentpackfor'])
+    version(child.get('version'))
+    parent = row['id'].lower()
+    key = (parent, row['version'])
+    digest = example_digest(files, prefix)
+    if not digest:
+        raise ValueError('嵌套示例过大，无法核对全部文件 · ' + path)
+    auto = EXAMPLE_PACKS.get(key, {})
+    review = REVIEW_PACKS.get(key, {})
+    if auto.get(path) == digest:
+        confirm = False
+    elif review.get(path) == digest:
+        confirm = True
+    elif any(mod == parent for packs in (EXAMPLE_PACKS, REVIEW_PACKS) for mod, _ in packs):
+        # A moved, otherwise identical template still needs the user's consent.
+        if parent == 'ncarigon.bushbloommod' or digest not in (*auto.values(), *review.values()):
+            raise ValueError('嵌套示例的版本或内容与已核对的原件不符，请拆分保留 · ' + path)
+        confirm = True
+    else:
+        # No reference bytes for this author. Never exclude on the strength of
+        # the directory name, or assume every framework uses content.json.
+        evidence = re.search(r'\bexamples?\b|示例|範例|范例', title, re.I) or re.search(
+            r'(^|[._-])(?i:examples?)([._-]|$|[A-Z])', uid)
+        if (not evidence or not any(n != 'manifest.json' and n.endswith('.json') for n in names)
+                or (provider.lower() == 'pathoschild.contentpatcher' and 'content.json' not in names)):
+            raise ValueError('嵌套了另一份清单，无法确认是示例，请核对并拆分 · ' + path)
+        confirm = True
+    links = [dependency(d) for d in child.get('dependencies') or []]
+    return uid, digest, confirm, [provider] + [name for name, _, needed in links if needed]
 
 
-def package_files(row, folder, members=None):
+def manifest_key(key):
+    # Approved selections also bind their decision to the exact excluded files.
+    return key.split(':', 1)[0] if isinstance(key, str) and re.fullmatch(
+        r'[0-9a-f]{64}:[0-9a-f]{64}', key) else key
+
+
+def package_files(row, folder, members=None, *, staging=False):
     """Apply the same bounded file checks and exclusions to scans and staged copies."""
     uid = row['id'].lower()
     ftm = uid == 'esca.farmtypemanager'
@@ -330,6 +409,8 @@ def package_files(row, folder, members=None):
         if name.lower().endswith('/manifest.json'):
             nested.append(name.rsplit('/', 1)[0])
     if not nested:
+        if staging and row.get('examples'):
+            raise ValueError('嵌套清单已变化，请重新扫描')
         return files
     if len(nested) > 32:
         raise ValueError('嵌套清单过多，请拆分 Mod 目录')
@@ -337,7 +418,7 @@ def package_files(row, folder, members=None):
     if main is None:
         raise ValueError('主清单已变化，请重新扫描')
     manifest, digest = read_manifest(main)
-    if digest != row['key']:
+    if digest != manifest_key(row['key']):
         raise ValueError('清单已变化，请重新扫描')
     required = {uid}
     for item in (manifest.get('dependencies') or []):
@@ -346,9 +427,6 @@ def package_files(row, folder, members=None):
             required.add(name.lower())
     if manifest.get('contentpackfor'):
         required.add(dependency(manifest['contentpackfor'])[0].lower())
-    known = EXAMPLE_PACKS.get((uid, row['version']))
-    if known is None and any(mod == uid for mod, _ in EXAMPLE_PACKS):
-        known = {}  # Don't fall back to name matching on an unverified version.
     # A content pack may load files directly from its own example directory.
     # Keep it blocked if the entry file refers to that directory or is too
     # large to check. Ordinary Mods without nested manifests never pay this cost.
@@ -357,14 +435,30 @@ def package_files(row, folder, members=None):
             if name.lower() == 'content.json' and (file_size(file) > 1024 * 1024 or
                     re.search(rb'examples?[/\\]', file.read_bytes(), re.I)):
                 raise ValueError('内容包可能引用嵌套目录，不能自动排除，请核对原文件')
-    for folder_name in nested:
+    # Work on a complete set first. Never filter just the "good" children of
+    # a protected parent, nor assume archive order matches folder enumeration.
+    proofs, pending, refs, children = [], [], [], {}
+    for folder_name in sorted(nested):
         prefix = folder_name + '/'
-        sample = {k: v for k, v in files.items() if k.startswith(prefix)}
-        if not is_example_pack(sample, prefix, uid, required, known):
-            raise ValueError('嵌套了另一份清单，无法确认是原装示例，请核对并拆分 · ' + folder_name)
-        for name in sample:
+        child_files = {k: v for k, v in files.items() if k.startswith(prefix)}
+        child, fingerprint, confirm, links = example_policy(row, child_files, prefix, required)
+        if child.lower() in children:
+            raise ValueError('嵌套包 ID 重复，请拆分保留 · ' + child)
+        children[child.lower()] = child
+        proofs.append((folder_name, fingerprint))
+        refs.extend(links)
+        if confirm:
+            pending.append(folder_name)
+        for name in child_files:
             del files[name]
-    row['examples'] = nested
+    signature = hashlib.sha256(json.dumps([row['path'], proofs]).encode()).hexdigest()
+    decision = digest + ':' + signature if pending else digest
+    if staging:
+        if row['key'] != decision or sorted(row.get('examples', [])) != sorted(nested):
+            raise ValueError('嵌套示例已变化，请重新扫描并确认')
+    else:
+        row.update(_children=children, _references=refs, _decision=decision, _pending=pending,
+                   _nested=sorted(nested))
     return files
 
 
@@ -466,11 +560,9 @@ def inspect_mod(row, path, mobile, members=None):
         row['note'] = '需同版主包、SpaceCore、Custom Companions 和 Farm Type Manager'
     if mobile and any(n.lower().endswith(('.so', '.dylib', '.exe')) for n in files):
         row['note'] = '含桌面原生组件，iOS 可能无法运行'
-    if row.get('examples'):
-        row['note'] = f"已排除 {len(row['examples'])} 个示例 · " + row['note']
 
 
-def scan(root, target, frameworks):
+def scan(root, target, frameworks, confirmed=()):
     root = local_path(root)
     try:
         root.lstat()
@@ -540,6 +632,36 @@ def scan(root, target, frameworks):
                     inspect(file, manifest, '', prefix, members)
         except (OSError, ValueError, RuntimeError, zipfile.BadZipFile, EOFError, zlib.error) as exc:
             inspect(file, None, '无法读取 ZIP，请检查或重新下载 · ' + str(exc))
+    # A required child can be named by a different Mod later in the scan,
+    # including a different ZIP. Apply these guards before resolving dependencies.
+    references, embedded = {}, {}
+    for row in rows:
+        for uid, path in row.pop('_embedded', {}).items():
+            embedded[uid] = row['path'] + '/' + path
+        for name, _, needed in row['_deps']:
+            if needed:
+                references.setdefault(name.lower(), row['name'])
+        for name in row.pop('_references', []):
+            references.setdefault(name.lower(), row['name'])
+    approved = set(confirmed)
+    for row in rows:
+        children = row.pop('_children', {})
+        pending = row.pop('_pending', [])
+        decision = row.pop('_decision', None)
+        nested = row.pop('_nested', [])
+        if not nested or row['blocked']:
+            continue
+        required = next((key for key in children if key in references), None)
+        if required:
+            row.update(blocked=True, note=f"{references[required]} 需要嵌套包 {children[required]}，请拆分保留")
+        elif pending and decision not in approved:
+            row.update(_review=decision, suspected=pending, verified=[p for p in nested if p not in pending])
+        else:
+            row.update(examples=nested, key=decision)
+            if pending:
+                row['confirmed'] = pending
+            row['note'] = f"已排除 {len(nested)} 个示例 · " + row['note']
+
     for row in rows:
         if not row['key'] or row['blocked']:
             row['key'] = '!' + row['path']
@@ -576,13 +698,16 @@ def scan(root, target, frameworks):
                     if group == SVE and any(by_id.get(k.lower(), {}).get('version', row['version']) != row['version']
                                             for k in group[1:]):
                         raise ValueError('SVE 三个组件版本不一致，请整套更新到 1.15.11')
-        needs, missing, errors = set(), {}, []
+        needs, missing, errors, waiting = set(), {}, [], []
         for name, minimum, required in deps:
             if not required:
                 continue
             key = name.lower()
             dep, pin = by_id.get(key), pins.get(key)
             if not pin and not dep:
+                if key in embedded:
+                    errors.append('需要嵌套包 ' + name + '，请拆分保留 · ' + embedded[key])
+                    continue
                 merge_missing(missing, {key: (name, minimum)})
                 continue
             if pin:
@@ -594,7 +719,9 @@ def scan(root, target, frameworks):
                     dep.update(blocked=True, note=str(exc))
                 if dep['blocked']:
                     merge_missing(missing, dep.get('missing', {}))
-                    if not dep.get('retry'):
+                    if dep.get('review') or dep.get('waiting'):
+                        waiting.append(dep['name'])
+                    elif not dep.get('retry'):
                         errors.append('前置不可用 ' + name + ' · ' + dep['note'][:170])
                     continue
                 actual = dep['version']
@@ -609,6 +736,14 @@ def scan(root, target, frameworks):
                 errors.append('缺少 ' + name + (' ≥ ' + minimum if minimum else '') + action)
         if errors:
             row.update(blocked=True, note=' · '.join(errors))
+            return
+        if waiting:
+            row.update(blocked=True, retry=True, waiting=True,
+                       note='等待前置确认示例 · ' + '、'.join(waiting))
+            return
+        if row.get('_review'):
+            row.update(blocked=True, review=row['_review'],
+                       note=f"嵌套了 {len(row['suspected'])} 个疑似示例，请在「一键处理」中确认")
             return
         row.update(needs=sorted(needs), _done=True)
 
@@ -643,21 +778,31 @@ def scan(root, target, frameworks):
             row['needs'] = sorted(all_keys - {row['key']})
         row.pop('_deps')
         row.pop('_done', None)
+        row.pop('_review', None)
     return sorted(rows, key=lambda r: (r['blocked'], r.get('skipped', False), r['name'].casefold(), r['path']))
 
 
 def assistance(rows):
     """Group actual missing IDs, never infer a cause from translated error text."""
-    missing, manual, handled, skipped = {}, [], [], {}
+    missing, manual, reviews, handled, skipped = {}, [], [], [], {}
     builtins = {uid.lower(): name for uid, _, name in FRAMEWORKS.values()}
     for row in rows:
         if row.get('skipped'):
             skipped.setdefault(row['note'], []).append(row['name'])
             continue
+        if row.get('review'):
+            extra = f"（另有 {len(row['verified'])} 个已核对示例）" if row['verified'] else ''
+            reviews.append(dict(kind='review', title=row['name'], review=row['review'], nexus=0,
+                                detail=f"仅从本次成品中跳过以下 {len(row['suspected'])} 个目录{extra}。"
+                                "如需使用或自行修改过，请拆分保留。\n"
+                                + row['path'] + '\n' + '\n'.join(row['suspected'])))
+            continue
         if not row['blocked']:
             if row.get('examples'):
+                confirmed_paths = row.get('confirmed', [])
+                lines = [('已确认 · ' if p in confirmed_paths else '已核对 · ') + p for p in row['examples']]
                 handled.append(dict(kind='example', title=row['name'],
-                                    detail=row['note'] + '\n' + '\n'.join(row['examples']), nexus=0))
+                                    detail=row['note'] + '\n' + '\n'.join(lines), nexus=0))
             continue
         for key, (name, minimum) in row.get('missing', {}).items():
             item = missing.setdefault(key, dict(id=name, minimum=minimum, names=[]))
@@ -676,7 +821,7 @@ def assistance(rows):
         dependencies.append(dict(kind='missing', title=label + need, detail=detail, nexus=nexus))
     for note, names in skipped.items():
         handled.append(dict(kind='skip', title=note, detail='、'.join(names), nexus=0))
-    return dependencies + manual + handled
+    return dependencies + reviews + manual + handled
 
 
 def stage(root, target, frameworks, selection, out):
@@ -685,7 +830,7 @@ def stage(root, target, frameworks, selection, out):
     if not selection:
         return
     root, out = local_path(root), local_path(out)
-    rows = {r['key']: r for r in scan(root, target, frameworks)}
+    rows = {r['key']: r for r in scan(root, target, frameworks, selection)}
     chosen = set(selection)
     if any(k not in rows or rows[k]['blocked'] for k in chosen):
         raise ValueError('所选 Mod 已变化或不可用，请重新扫描并勾选')
@@ -701,7 +846,7 @@ def stage(root, target, frameworks, selection, out):
         for key in sorted(chosen):
             row = rows[key]
             if 'archive' not in row:
-                yield row, package_files(row, root / row['path'])
+                yield row, package_files(row, root / row['path'], staging=True)
             else:
                 grouped.setdefault(row['archive'], []).append(row)
         for relative, packages in grouped.items():
@@ -713,7 +858,7 @@ def stage(root, target, frameworks, selection, out):
                     files = contents.get(row['prefix'])
                     if not files:
                         raise ValueError('ZIP 已变化，请重新扫描')
-                    yield row, package_files(row, None, files)
+                    yield row, package_files(row, None, files, staging=True)
 
     for r, members in selected_files():
         # Keep each mod in its own archive. Existing 2.3.3+ installers import
@@ -737,7 +882,7 @@ def stage(root, target, frameworks, selection, out):
         # Reopen the finished directory to verify the same paths the phone sees.
         with zipfile.ZipFile(archive) as z:
             manifests = [i for i in z.filelist if i.filename.rsplit('/', 1)[-1].lower() == 'manifest.json']
-            if len(manifests) != 1 or hashlib.sha256(z.read(manifests[0])).hexdigest() != r['key']:
+            if len(manifests) != 1 or hashlib.sha256(z.read(manifests[0])).hexdigest() != manifest_key(r['key']):
                 raise ValueError('清单已变化，请重新扫描')
 
 
@@ -757,7 +902,7 @@ def attach(archive, target, staged, selection=None):
                     raise ValueError('随包 Mod 清单不完整，已停止生成')
                 raw = mod.read(manifests[0])
                 actual.append(hashlib.sha256(raw).hexdigest())
-        if not isinstance(selection, list) or sorted(actual) != sorted(selection):
+        if not isinstance(selection, list) or sorted(actual) != sorted(map(manifest_key, selection)):
             raise ValueError('待写入的 Mod 与勾选项不符，请重新扫描')
     with zipfile.ZipFile(archive, 'a') as z:
         names = {n.casefold() for n in z.namelist()}
@@ -781,7 +926,8 @@ if __name__ == '__main__':
     try:
         action, path, platform, keys, *extra = sys.argv[1:]
         if action == 'inventory':
-            rows = scan(Path(path), platform, keys)
+            confirmed = json.load(sys.stdin) if extra == ['--confirmed'] else []
+            rows = scan(Path(path), platform, keys, confirmed)
             print(json.dumps(dict(mods=rows, issues=assistance(rows)), ensure_ascii=False))
         elif action == 'scan':
             print(json.dumps(scan(Path(path), platform, keys), ensure_ascii=False))

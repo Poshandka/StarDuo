@@ -3,10 +3,13 @@ import SwiftUI
 struct PCMod: Decodable {
     let id, key, name, version, path, note: String
     let needs: [String]
+    let examples: [String]?
     let blocked, config: Bool
-    let skipped, retry: Bool?
+    let skipped, retry, waiting: Bool?
+    let review: String?
 
     var status: String {
+        if review != nil || waiting == true { return "待确认 · " }
         if skipped == true { return "自动跳过 · " }
         if retry == true { return "待补前置 · " }
         return blocked ? "需处理 · " : ""
@@ -16,10 +19,12 @@ struct PCMod: Decodable {
 struct PCIssue: Decodable {
     let kind, title, detail: String
     let nexus: Int
+    let review: String?
 
     var label: String {
         switch kind {
         case "missing": return "缺少前置"
+        case "review": return "疑似示例"
         case "example": return "已排除示例"
         case "skip": return "自动跳过"
         default: return "需检查"
@@ -39,6 +44,12 @@ struct ModSelection {
             keys.remove(row.key)
             for other in rows where other.needs.contains(row.key) { keys.remove(other.key) }
         }
+    }
+
+    mutating func confirmExamples(_ issue: PCIssue, rows: [PCMod]) {
+        guard issue.kind == "review", let review = issue.review,
+              rows.contains(where: { $0.blocked && $0.review == review }) else { return }
+        keys.insert(review)
     }
 
     mutating func includeAll(_ rows: [PCMod]) {
@@ -86,15 +97,20 @@ struct PCModPicker: View {
     private var summary: String {
         let selected = "已选 \(draft.keys.count) / \(rows.count)"
         if saves { return selected + "   ·   需处理 \(rows.filter(\.blocked).count) 项" }
-        let missing = issues.filter { $0.kind == "missing" }.count
-        let errors = issues.filter { $0.kind == "error" }.count
-        let skipped = rows.filter { $0.skipped == true }.count
-        return selected + "   ·   缺前置 \(missing)   ·   需检查 \(errors)   ·   自动跳过 \(skipped)"
+        let examples = rows.filter { !$0.blocked }.reduce(0) { $0 + ($1.examples?.count ?? 0) }
+        let counts = [
+            ("待确认", issues.filter { $0.kind == "review" }.count),
+            ("缺前置", issues.filter { $0.kind == "missing" }.count),
+            ("需检查", issues.filter { $0.kind == "error" }.count),
+            ("跳过整包", rows.filter { $0.skipped == true }.count),
+            ("已排除示例", examples)
+        ]
+        return selected + counts.filter { $0.1 > 0 }.map { "   ·   \($0.0) \($0.1)" }.joined()
     }
 
     private var report: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
-            if !issues.contains(where: { $0.kind == "missing" || $0.kind == "error" }) {
+            if !issues.contains(where: { $0.kind == "missing" || $0.kind == "error" || $0.kind == "review" }) {
                 Text("没有待处理问题，已选 \(draft.keys.count) 项。").foregroundStyle(Farm.success).padding(12)
                 Divider()
             }
@@ -107,7 +123,13 @@ struct PCModPicker: View {
                                                 item.kind == "example" ? Farm.success : Farm.caption)
                         Text(item.title).font(.system(size: 14, weight: .semibold))
                         Spacer()
-                        if item.nexus > 0,
+                        if item.kind == "review", item.review != nil {
+                            Button("确认跳过示例") {
+                                draft.confirmExamples(item, rows: rows)
+                                dismiss()
+                                scan(draft, true)
+                            }.fixedSize()
+                        } else if item.nexus > 0,
                            let url = URL(string: "https://www.nexusmods.com/stardewvalley/mods/\(item.nexus)?tab=files") {
                             Link("前往下载 ↗", destination: url).fixedSize()
                         }
@@ -124,7 +146,7 @@ struct PCModPicker: View {
             HStack {
                 Text(saves ? "随包带入存档" : assisting ? "处理结果" : "电脑上的 Mod").font(.title3.bold())
                 Spacer()
-                Text(summary).foregroundStyle(Farm.caption)
+                Text(summary).foregroundStyle(Farm.caption).lineLimit(1).minimumScaleFactor(0.8)
             }
             if let saveRoot {
                 HStack {
@@ -152,6 +174,7 @@ struct PCModPicker: View {
                 }
             }.frame(height: 326).background(Farm.field)
             Text(saves ? "默认带入全部完整的过夜存档。启动游戏时只导入本机没有的农场，已有进度不会被覆盖。成品含个人数据，请勿分发。"
+                 : assisting && issues.contains(where: { $0.kind == "review" }) ? "逐项核对疑似示例。确认后会重新扫描并勾选主包及所需前置。未经确认的主包不会带入。"
                  : assisting ? "重扫会勾选补齐后可用的项目和所需前置。也可只带入已选项。若存档依赖缺失的 Mod，请补齐后再读档。"
                  : "自动勾选必需前置。静态检查不能保证运行。配置随新 Mod 导入，已有同 ID 不覆盖。安装后在游戏「Mod 管理」中启用。成品可能含个人配置，请勿公开。")
                 .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)

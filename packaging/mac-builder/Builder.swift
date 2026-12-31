@@ -156,7 +156,8 @@ final class Builder: ObservableObject {
     private func inspectMods(_ directory: URL, _ token: Int) async throws {
         let tool = try await runtime()
         try Task.checkCancellation()
-        let (task, pipe) = try command(tool, ["--scan-pc", directory.path, product.rawValue, keys, saveRoot.path])
+        let approvals = pcSelected.keys.filter { $0.contains(":") }
+        let (task, pipe) = try command(tool, ["--scan-pc", directory.path, product.rawValue, keys, saveRoot.path] + approvals)
         probe = task
         let data = await Task.detached {
             let bytes = pipe.fileHandleForReading.readDataToEndOfFile()

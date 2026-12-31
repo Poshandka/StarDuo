@@ -89,7 +89,21 @@ class PcMods(unittest.TestCase):
             with self.subTest(mode=mode):
                 rows = self.rows(mode)
                 self.assertEqual(set(rows), {'Test.Parent', 'Example.Standalone'})
-                self.assertEqual(len(rows['Test.Parent']['examples']), 2)
+                pending = rows['Test.Parent']
+                self.assertTrue(pending['blocked'])
+                self.assertTrue(rows['Example.Standalone']['blocked'])
+                self.assertTrue(rows['Example.Standalone']['waiting'])
+                self.assertTrue(rows['Example.Standalone']['retry'])
+                self.assertNotIn('missing', rows['Example.Standalone'])
+                self.assertEqual(len(pending['suspected']), 2)
+                issue, = pc.assistance(rows.values())
+                self.assertEqual(issue['kind'], 'review')
+                self.assertIn('ExAmPlEs/Guide', issue['detail'])
+                self.assertEqual(pending['review'], issue['review'])
+                with self.assertRaisesRegex(ValueError, '不可用'):
+                    pc.stage(self.root, mode, 'none', [pending['key']], self.home/'unapproved')
+                rows = {r['id']: r for r in pc.scan(self.root, mode, 'none', [issue['review']])}
+                self.assertEqual(len(rows['Test.Parent']['confirmed']), 2)
                 self.assertFalse(any(row['blocked'] for row in rows.values()))
                 dest = self.home/mode
                 pc.stage(self.root, mode, 'none', [row['key'] for row in rows.values()], dest)
@@ -102,6 +116,82 @@ class PcMods(unittest.TestCase):
                             if path.is_file():
                                 z.write(path, 'Nested/Parent/'+path.relative_to(base).as_posix())
                     base.rename(self.home/'original')
+
+    def test_review_bound_to_one_parent_and_unchanged_example_bytes(self):
+        a, b = self.add('Host.One'), self.add('Host.Two')
+        first = self.nested(a, uid='One.Example')
+        self.nested(b, uid='Two.Example')
+        approval = self.rows()['Host.One']['review']
+        rows = {r['id']: r for r in pc.scan(self.root, 'ipa', 'none', [approval])}
+        self.assertFalse(rows['Host.One']['blocked'])
+        self.assertTrue(rows['Host.Two']['blocked'])
+        self.assertEqual(rows['Host.One']['key'], approval)
+        pc.stage(self.root, 'ipa', 'none', [approval], self.stage)
+        out = self.home/'app.ipa'
+        with zipfile.ZipFile(out, 'w') as z:
+            z.writestr('Payload/Game.app/Info.plist', b'test')
+        with self.assertRaisesRegex(ValueError, '不符'):
+            pc.attach(out, 'ipa', self.stage, [rows['Host.Two']['review']])
+        pc.attach(out, 'ipa', self.stage, [approval])
+        self.assertTrue(self.rows()['Host.One']['blocked'])  # a new session has no consent
+        (first/'content.json').write_bytes(b'{"user":true}')
+        changed = self.rows()['Host.One']
+        self.assertNotEqual(approval, changed['review'])
+        with self.assertRaisesRegex(ValueError, '不可用'):
+            pc.stage(self.root, 'ipa', 'none', [approval], self.home/'stale')
+        with self.assertRaisesRegex(ValueError, '已变化'):
+            pc.package_files(rows['Host.One'], a, staging=True)
+        (first/'config.json').write_bytes(b'{}')
+        self.assertNotIn('review', self.rows()['Host.One'])
+
+    def test_known_functional_pack_requires_review_and_modified_copy_is_protected(self):
+        base = self.add('Host.Maps')
+        child = self.nested(base, 'Examples/Maps', 'Maps.Real', 'Extra town')
+        prefix = 'Examples/Maps/'
+        ref = pc.example_digest({prefix+p.name: p for p in child.iterdir()}, prefix)
+        with patch.dict(pc.REVIEW_PACKS, {('host.maps', '1.0'): {prefix[:-1]: ref}}):
+            review = self.rows()['Host.Maps']['review']
+            row, = pc.scan(self.root, 'mac', 'none', [review])
+            self.assertEqual(row['confirmed'], ['Examples/Maps'])
+            (child/'new.json').write_bytes(b'{"custom":true}')
+            protected, = pc.scan(self.root, 'mac', 'none', [review])
+            self.assertTrue(protected['blocked'])
+            self.assertNotIn('review', protected)
+            self.assertNotIn('examples', protected)
+            self.assertIn('原件不符', protected['note'])
+
+    def test_external_dependency_protects_both_verified_and_unverified_children(self):
+        for i, verified in enumerate((False, True)):
+            uid, child_id = 'Host.'+str(i), 'Example.Template'+str(i)
+            child = self.nested(self.add(uid), uid=child_id)
+            proof = pc.example_digest({'examples/Guide/'+p.name: p for p in child.iterdir()}, 'examples/Guide/')
+            pins = {(uid.lower(), '1.0'): {'examples/Guide': proof}} if verified else {}
+            with patch.dict(pc.EXAMPLE_PACKS, pins):
+                row = self.rows()[uid]
+                previous = row['key'] if verified else row['review']
+                self.add('Later.'+str(i), Dependencies=[dict(UniqueID=child_id.swapcase())])
+                rows = {r['id']: r for r in pc.scan(self.root, 'ipa', 'none', [previous])}
+                for key in (uid, 'Later.'+str(i)):
+                    self.assertTrue(rows[key]['blocked'])
+                    self.assertIn('拆分保留', rows[key]['note'])
+                    self.assertNotIn('review', rows[key])
+                    self.assertNotIn('examples', rows[key])
+                self.assertFalse(any(i['kind'] == 'missing' for i in pc.assistance(rows.values())))
+                with self.assertRaisesRegex(ValueError, '不可用'):
+                    pc.stage(self.root, 'ipa', 'none', [previous], self.home/'unsafe')
+
+    def test_review_for_non_cp_template_and_guard_for_unrelated_nested_pack(self):
+        main = self.add('New.Host')
+        pack = self.nested(main, 'examples/Assets', 'New.AssetTemplate', 'Asset Example')
+        (pack/'content.json').rename(pack/'texture.json')
+        child = json.loads((pack/'manifest.json').read_text())
+        child['ContentPackFor']['UniqueID'] = 'New.Host'
+        (pack/'manifest.json').write_text(json.dumps(child))
+        self.assertIn('review', self.rows()['New.Host'])
+        self.nested(main, 'examples/Another', 'Real.Town', 'Town')
+        denied = self.rows()['New.Host']
+        self.assertTrue(denied['blocked'])
+        self.assertNotIn('review', denied)
 
     def test_real_nested_packs_must_not_disappear(self):
         cases = ['sample', 'samples', 'data', 'name', 'id', 'dll', 'config', 'deeper', 'dependency', 'reference']
