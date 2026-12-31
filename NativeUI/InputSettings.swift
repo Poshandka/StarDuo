@@ -28,6 +28,8 @@ struct PcInputSettings: View {
     @State private var draft = TouchDraft()
     @State private var path = [Int]()
     @State private var confirmExit = false
+    @State private var exitFrame = CGRect.zero
+    private let confirmationWidth: CGFloat = 210
 
     private func finish(save: Bool) {
         if save { draft.save() }
@@ -41,34 +43,34 @@ struct PcInputSettings: View {
             else { dismiss() }
         }
         .accessibilityIdentifier(tab == .touch ? "controls.cancel" : "controller.mapping.done")
-        .popover(isPresented: $confirmExit, attachmentAnchor: .rect(.bounds),
-                 arrowEdge: UIDevice.current.userInterfaceIdiom == .pad
-                    ? (tab == .touch ? .trailing : .leading) : .top) {
-            VStack(spacing: 0) {
-                Text("保存触控布局的更改？")
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.vertical, 14)
-                if tab == .controller {
-                    Text("手柄映射已自动保存。")
-                        .font(.footnote).foregroundStyle(.secondary).padding(.bottom, 10)
-                }
-                Divider()
-                Button { finish(save: true) } label: {
-                    Text("保存布局").fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 46).contentShape(Rectangle())
-                }
-                Divider()
-                Button(role: .destructive) { finish(save: false) } label: {
-                    Text("放弃布局更改").foregroundStyle(.red).frame(maxWidth: .infinity, minHeight: 46).contentShape(Rectangle())
-                }
-                Divider()
-                Button { confirmExit = false } label: {
-                    Text("继续编辑").frame(maxWidth: .infinity, minHeight: 46).contentShape(Rectangle())
-                }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { exitFrame = $0 }
+    }
+
+    private var exitConfirmation: some View {
+        VStack(spacing: 0) {
+            Text("保存触控布局的更改？")
+                .font(.subheadline.weight(.semibold))
+                .padding(.vertical, 14)
+            if tab == .controller {
+                Text("手柄映射已自动保存。")
+                    .font(.footnote).foregroundStyle(.secondary).padding(.bottom, 10)
             }
-            .frame(width: 210)
-            .multilineTextAlignment(.center)
-            .presentationCompactAdaptation(.popover)
+            Divider()
+            Button { finish(save: true) } label: {
+                Text("保存布局").fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 46).contentShape(Rectangle())
+            }
+            Divider()
+            Button(role: .destructive) { finish(save: false) } label: {
+                Text("放弃布局更改").foregroundStyle(.red).frame(maxWidth: .infinity, minHeight: 46).contentShape(Rectangle())
+            }
+            Divider()
+            Button { confirmExit = false } label: {
+                Text("继续编辑").frame(maxWidth: .infinity, minHeight: 46).contentShape(Rectangle())
+            }
         }
+        .frame(width: confirmationWidth)
+        .multilineTextAlignment(.center)
+        .presentationCompactAdaptation(.popover)
     }
 
     var body: some View {
@@ -107,6 +109,21 @@ struct PcInputSettings: View {
                     }
                 }
             }
+        }
+        // A popover on a toolbar item can cover the button itself. Anchor it
+        // to the same rectangle in the sheet so the system can use its left edge.
+        .overlay {
+            GeometryReader { sheet in
+                let origin = sheet.frame(in: .global).origin
+                let fitsLeft = tab == .touch && exitFrame.minX >= confirmationWidth + 32
+                Color.clear
+                    .frame(width: exitFrame.width, height: exitFrame.height)
+                    .popover(isPresented: $confirmExit, arrowEdge: fitsLeft ? .trailing : .top) {
+                        exitConfirmation
+                    }
+                    .position(x: exitFrame.midX - origin.x, y: exitFrame.midY - origin.y)
+            }
+            .allowsHitTesting(false)
         }
         .modifier(ControllerMappingSession(active: tab == .controller))
         .presentationDetents([.large])

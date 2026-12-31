@@ -15,7 +15,8 @@ struct TouchLayoutForm: View {
 
     var body: some View {
         GeometryReader { space in
-            let wide = space.size.width > space.size.height && space.size.width >= 540
+            // Keep the full preview in nearly square iPad sheets, even as the toolbar resizes.
+            let wide = space.size.width >= 540 && space.size.width > space.size.height * 1.2
             let width = max(1, space.size.width - 32)
             let canvasWidth = wide ? width * 0.56 : width
             let height = min(canvasWidth * (portrait ? 0.88 : 0.48),
