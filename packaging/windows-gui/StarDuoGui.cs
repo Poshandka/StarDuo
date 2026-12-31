@@ -86,7 +86,8 @@ internal static class PackageJob
             if (!process.WaitForExit(prepare ? 240000 : 30000))
             {
                 try { process.Kill(); } catch (InvalidOperationException) { }
-                throw new IOException(prepare ? "补齐前置超时，请检查网络和工具包的写入权限。" : "环境检测超时，请重新检测。");
+                if (!prepare) throw new TimeoutException("环境检测超时，请重新检测。");
+                throw new IOException("补齐前置超时，请检查网络和工具包的写入权限。");
             }
             string error = stderr.GetAwaiter().GetResult().Trim();
             string output = stdout.GetAwaiter().GetResult();
@@ -294,7 +295,7 @@ internal sealed partial class Packager : Form
     private readonly int systemBuild = PackageJob.SystemBuild();
     private string[] damaged = new string[0], frameworkState;
     private bool initialized, haveSelection;
-    private string checkError;
+    private Exception checkError;
     private enum Work { Check, Prepare, Build, RecheckContent }
     private Work current;
     private readonly float scale;
@@ -779,8 +780,8 @@ internal sealed partial class Packager : Form
             : "适用于 iPhone 和 iPad，自行签名后安装。";
         if (checkError != null)
         {
-            environmentSummary = "环境检测失败";
-            environmentDetail = checkError;
+            environmentSummary = checkError is TimeoutException ? "环境检测超时" : "环境检测失败";
+            environmentDetail = checkError.Message;
         }
         else if (damaged.Length != 0)
         {
@@ -846,7 +847,7 @@ internal sealed partial class Packager : Form
         else if (frameworkState == null && checkError == null && damaged.Length == 0)
             SetNotice("正在检测…");
         else if (checkError != null)
-            SetNotice(environmentSummary, "stop", ShowEnvironment);
+            SetNotice(environmentSummary + "，点击查看详情", "stop", ShowEnvironment);
         else if (damaged.Length > 0 || (automaticFrameworks && missing > 0))
             SetNotice("缺少必要组件，请先补齐", "stop", ShowEnvironment);
         else if (scanFailure.Length > 0)
@@ -956,8 +957,8 @@ internal sealed partial class Packager : Form
             {
                 damaged = new string[0];
                 frameworkState = null;
-                checkError = e.Error.Message;
-                status.Text = "请完整解压工具包，再重新检测。";
+                checkError = e.Error;
+                status.Text = "";
             }
             else status.Text = e.Error is SteamContentError ? "游戏素材未通过检查，请按清单处理。" : "未完成，请检查提示后重试。";
             UpdateControls();
