@@ -19,6 +19,7 @@ typealias LabAuth = (refreshToken: String, accessToken: String, accountName: Str
     var path = ""
     var batch = [String: Data]()
     var pending = [String]()
+    var expectedRepair: String?
     var duplicate = false
     var encrypted = false
     var deny = false
@@ -71,7 +72,9 @@ typealias LabAuth = (refreshToken: String, accessToken: String, accountName: Str
             result.writeUInt64(fieldNumber: 3, value: UInt64(data[path]!.count))
         case .cloudBeginAppUploadBatch:
             pending = bytes[3]!.map { String(decoding: $0, as: UTF8.self) }
-            precondition(pending.count == 2 && bytes[4] == nil && fields[6] == 16826371)
+            if let expectedRepair { precondition(pending == [expectedRepair]) }
+            else { precondition(pending.count == 2) }
+            precondition(bytes[4] == nil && fields[6] == 16826371)
             result.writeUInt64(fieldNumber: 1, value: 101)
         case .cloudClientBeginFileUpload:
             path = String(decoding: bytes[6]![0], as: UTF8.self)
@@ -278,6 +281,25 @@ typealias LabAuth = (refreshToken: String, accessToken: String, accountName: Str
         await reject(.account) { _ = try await service.catalog() }
         await service.close()
         precondition(service.account == 0 && SteamSignIn.transient == nil)
+        // The actual service must submit just one path, without a main file or deletion.
+        let repairService = CloudService()
+        let peer = SteamSession.active!
+        try await repairService.login(auth)
+        let fresh = temp.appendingPathComponent("fresh")
+        try FileManager.default.createDirectory(at: fresh, withIntermediateDirectories: false)
+        let flow = FarmSync(store: CloudStore(documents: fresh, support: fresh), server: repairService)
+        peer.expectedRepair = targets.paths[1]
+        peer.data = [targets.paths[0]: farm.body[0], "other": Data([1])]
+        let item = try await flow.previewRepair(slot, from: repairService.catalog())
+        precondition(!peer.calls.contains(.cloudBeginAppUploadBatch))
+        _ = try await flow.confirmRepair(item)
+        let saved = try flow.store.local(slot)
+        precondition(saved?.body == item.farm.body)
+        precondition(peer.data == [targets.paths[0]: farm.body[0], targets.paths[1]: item.farm.body[1], "other": Data([1])])
+        precondition(peer.calls.filter { $0 == .cloudClientCommitFileUpload }.count == 1)
+        precondition(peer.calls.filter { $0 == .cloudClientFileDownload }.count == 3)
+        await repairService.close()
+        print("PASS: confirmed one-file repair, untouched main, verified two-file download")
         try await retryChecks(auth, farm)
         print("PASS: cloud permissions, ownership, batch fields, commits, readback, duplicates, abort, competing save, cancellation, refusal and account change")
     }

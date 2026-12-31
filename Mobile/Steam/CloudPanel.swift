@@ -14,6 +14,7 @@ import UIKit
     @Published var link: URL?
     @Published var rows: [FarmSlot] = []
     @Published var comparison: CloudComparison?
+    @Published var repair: CloudRepair?
     @Published var connected = false
     @Published var accountName = ""
     @Published var busy = false
@@ -59,6 +60,7 @@ import UIKit
                     self.sync = nil
                 }
                 self.comparison = nil
+                self.repair = nil
                 self.warning = !Task.isCancelled
                 if Task.isCancelled { self.message = "已取消" }
                 else if let problem = error as? CloudFailure { self.message = problem.rawValue }
@@ -148,6 +150,7 @@ import UIKit
 
     private func list(_ flow: FarmSync) async throws {
         comparison = nil
+        repair = nil
         let remote = try await flow.server.catalog()
         try Task.checkCancellation()
         local = try flow.store.slots()
@@ -164,6 +167,14 @@ import UIKit
     func compare(_ slot: FarmSlot) {
         guard let sync else { return }
         run("正在核对两份文件…") { [self] in
+            if let snapshot, snapshot.repairSource(slot) != nil {
+                message = "正在读取主存档并生成 SaveGameInfo…"
+                let preview = try await sync.previewRepair(slot, from: snapshot)
+                try Task.checkCancellation()
+                repair = preview
+                message = "已根据主存档生成 SaveGameInfo。请核对农场进度，确认前不会写入。"
+                return
+            }
             let result = try await sync.compare(slot)
             try Task.checkCancellation()
             comparison = result
@@ -175,6 +186,17 @@ import UIKit
             case .send: message = result.cloud == nil ? "可在 Steam 上新建这个农场。" : "本机有尚未上传的进度。"
             }
             if result.record.attempted != nil { message = "上次上传结果未确认，请重新核对这两份进度。" }
+        }
+    }
+
+    func confirmRepair(_ item: CloudRepair) {
+        guard let sync, repair != nil else { return }
+        run("正在备份、补传 SaveGameInfo 并回读核对…", canCancel: false) { [self] in
+            snapshot = try await sync.confirmRepair(item)
+            repair = nil
+            local = try sync.store.slots()
+            message = item.downloadsCopy ? "修复成功。Steam 回读核对一致，已下载到本机。" :
+                "修复成功。Steam 回读核对一致。已保留本机进度，请重新比较。"
         }
     }
 
@@ -212,6 +234,7 @@ import UIKit
 private struct CloudPanel: View {
     @ObservedObject var model: CloudPanelModel
     @State private var approval: CloudPlan?
+    @State private var confirmingRepair = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -239,7 +262,8 @@ private struct CloudPanel: View {
                                 working
                             } else if model.connected {
                                 notice
-                                if let match = model.comparison { detail(match) }
+                                if let item = model.repair { repairView(item) }
+                                else if let match = model.comparison { detail(match) }
                                 else { farms }
                                 note("archivebox.fill", "换设备前请先过夜保存并退出游戏。备份保存在「文件 → Stardew → Steam云存档备份」。")
                             } else {
@@ -385,6 +409,25 @@ private struct CloudPanel: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(12).background(.white.opacity(0.66), in: .rect(cornerRadius: 10))
         .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private func repairView(_ item: CloudRepair) -> some View {
+        Text(verbatim: item.farm.slot.name).font(.title3.bold()).multilineTextAlignment(.center)
+        progress("Steam 主存档", "icloud.fill", item.farm, CloudTheme.lake)
+            .fixedSize(horizontal: false, vertical: true)
+        let effect = item.downloadsCopy ? "核对成功后将下载完整存档到本机。" : "本机已有存档，将保留本机进度。"
+        note("doc.badge.plus", "只补传缺少的 SaveGameInfo，保留 Steam 主存档和其他农场。\(effect)")
+        Button { confirmingRepair = true } label: {
+            Label(item.downloadsCopy ? "修复并下载到本机" : "补齐云端存档", systemImage: "icloud.and.arrow.up")
+        }
+        .buttonStyle(CloudButtonStyle(primary: true))
+        .alert("确认修复这个农场？", isPresented: $confirmingRepair) {
+            Button("取消", role: .cancel) {}
+            Button("确认修复") { model.confirmRepair(item) }
+        } message: {
+            Text("\(item.farm.slot.name)\n\(item.farm.progress.summary)\n只向 Steam 补传 SaveGameInfo。\(effect)")
+        }
+        Button("返回农场列表", action: model.refresh).font(.headline).frame(minHeight: 44)
     }
 
     @ViewBuilder private func detail(_ match: CloudComparison) -> some View {

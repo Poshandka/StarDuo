@@ -62,6 +62,19 @@ private func wire(_ files: [String: Data], revision: UInt64 = 1, delta: Bool = f
         onDownload = nil
         return corrupt ? data + Data([0]) : data
     }
+    func uploadInfo(_ data: Data, to target: CloudCatalog.MissingInfo,
+                    valid: (CloudUploadPhase) async throws -> Void) async throws {
+        uploads += 1
+        try await valid(.file)
+        try onUpload?()
+        onUpload = nil
+        try await valid(.commit)
+        precondition(files[target.path] == nil)
+        files[target.path] = data
+        revision += 1
+        if outside { files["other"] = Data("changed".utf8) }
+        if loseAck { throw URLError(.timedOut) }
+    }
     func upload(_ data: CloudFarm, paths names: [String], valid: (CloudUploadPhase) async throws -> Void) async throws {
         precondition(names == paths(data.slot))
         uploads += 1
@@ -116,6 +129,68 @@ private func wire(_ files: [String: Data], revision: UInt64 = 1, delta: Bool = f
         catch { check(expected == nil || error as? CloudFailure == expected, line: line) }
     }
 
+    private static func repairCases(_ a: CloudFarm, _ b: CloudFarm, in root: URL) async throws {
+        let names = paths(farm)
+        let initial = [names[0]: a.body[0], "other": Data("unrelated".utf8)]
+        let server = Server()
+        server.files = initial
+        let store = CloudStore(documents: root, support: root)
+        let sync = FarmSync(store: store, server: server)
+        func preview() async throws -> CloudRepair {
+            try await sync.previewRepair(farm, from: server.catalog())
+        }
+        let first = try await preview()
+        check(first.downloadsCopy && first.farm.body[0] == a.body[0] && first.farm.progress == a.progress)
+        check(try store.slots().isEmpty && server.uploads == 0 && server.files == initial)
+        let removed = try CloudCatalog(wire: wire([:], revision: 2))
+        await reject(.uncertain) { try removed.verifyRepair(from: await server.catalog(), farm: first.farm) }
+        let second = try await preview()
+        await reject(.changed) { _ = try await sync.confirmRepair(first) }
+        server.account += 1
+        await reject(.account) { _ = try await sync.confirmRepair(second) }
+        server.account -= 1
+        let stale = try await preview()
+        server.revision += 1
+        await reject(.changed) { _ = try await sync.confirmRepair(stale) }
+        server.corrupt = true
+        await reject(.integrity) { _ = try await preview() }
+        server.corrupt = false
+        let interrupted = try await preview()
+        check(server.uploads == 0)
+        server.onUpload = { server.revision += 1 }
+        await reject(.repairUnverified) { _ = try await sync.confirmRepair(interrupted) }
+        check(server.files == initial)
+        for failure in 0..<3 {
+            let item = try await preview()
+            server.loseAck = failure == 0
+            server.outside = failure == 1
+            server.corrupt = failure == 2
+            await reject(.repairUnverified) { _ = try await sync.confirmRepair(item) }
+            await reject(.changed) { _ = try await sync.confirmRepair(item) }
+            check(try store.slots().isEmpty && server.files[names[0]] == a.body[0] && server.uploads == failure + 2)
+            server.files = initial
+            server.loseAck = false
+            server.outside = false
+            server.corrupt = false
+        }
+        let item = try await preview()
+        let before = server.downloads
+        let result = try await sync.confirmRepair(item)
+        check(result.issue(for: farm) == nil && server.downloads == before + 2)
+        check(try store.local(farm)?.body == item.farm.body)
+        check(try await sync.compare(farm).plan == .same)
+        await reject(.changed) { _ = try await sync.confirmRepair(item) }
+        check(server.uploads == 5 && server.files == initial.merging([names[1]: item.farm.body[1]]) { _, new in new })
+
+        server.files = initial
+        let withLocal = try await preview()
+        check(!withLocal.downloadsCopy)
+        try store.install(b, replacing: item.farm.digest)
+        await reject(.changed) { _ = try await sync.confirmRepair(withLocal) }
+        _ = try await sync.confirmRepair(preview())
+        check(try store.local(farm)?.body == b.body && server.files[names[0]] == a.body[0] && server.uploads == 6)
+    }
+
     static func main() async throws {
         let manager = FileManager.default
         let root = manager.temporaryDirectory.appendingPathComponent("sd-cloud-" + UUID().uuidString)
@@ -126,6 +201,9 @@ private func wire(_ files: [String: Data], revision: UInt64 = 1, delta: Bool = f
         let sync = FarmSync(store: store, server: server)
         let slot = root.appendingPathComponent("Saves/" + farm.name)
         let a = try pair(1), b = try pair(2), c = try pair(3)
+        let repairs = root.appendingPathComponent("repairs")
+        try manager.createDirectory(at: repairs, withIntermediateDirectories: false)
+        try await repairCases(a, b, in: repairs)
         let raw = String(decoding: c.body[0], as: UTF8.self)
         let sample = raw.replacingOccurrences(of: "<SaveGame>", with: "<SaveGame xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">")
             .replacingOccurrences(of: "<player>", with: "<player><dayOfMonthForSaveGame>1</dayOfMonthForSaveGame><items><Item xsi:nil=\"true\"/></items>")
@@ -168,7 +246,14 @@ private func wire(_ files: [String: Data], revision: UInt64 = 1, delta: Bool = f
         let mainOnly = try CloudCatalog(wire: wire([names[0]: a.body[0]]))
         let duplicate = try CloudCatalog(wire: wire([names[0]: a.body[0], CloudCatalog.defaultRoot + "River_12345/SaveGameInfo": a.body[1]]))
         check(infoOnly.issue(for: farm) == "云端缺少可用的主存档")
-        check(mainOnly.issue(for: farm) == "云端缺少可用的 SaveGameInfo")
+        check(mainOnly.issue(for: farm) == "缺少 SaveGameInfo · 可修复")
+        check(mainOnly.repairSource(farm)?.path == names[1])
+        let deleted = try CloudCatalog(wire: wire([names[0]: a.body[0], names[1]: a.body[1]], deleted: names[1]))
+        let mac = names[0].replacingOccurrences(of: "%WinAppDataRoaming%", with: "%MacAppSupport%")
+        let readOnly = try CloudCatalog(wire: wire([mac: a.body[0]]))
+        for unsafe in [infoOnly, oldOnly, deleted, readOnly, duplicate] {
+            check(unsafe.repairSource(farm) == nil)
+        }
         check(oldOnly.issue(for: farm) == "云端两份存档文件均不可用")
         check(duplicate.issue(for: farm) == "农场编号或目录冲突")
         await reject(.cloudMain) { _ = try infoOnly.target(farm) }
