@@ -48,8 +48,10 @@ struct FarmProgress: Equatable, Sendable {
     let player: Int64
     let year, season, day, gold: Int
     var date: Int { (year * 4 + season) * 28 + day }
-    var dateLabel: String { "第 \(year) 年 · \(["春", "夏", "秋", "冬"][season]) \(day) 日" }
-    var summary: String { "\(dateLabel) · \(gold) 金" }
+    private var seasonName: String { ["春", "夏", "秋", "冬"][season] }
+    var dateLabel: String { "第\(year)年 · \(seasonName)\(day)日" }
+    // Used in on-disk backup names. Keep it independent of the compact UI date.
+    var summary: String { "第 \(year) 年 · \(seasonName) \(day) 日 · \(gold) 金" }
 }
 
 struct CloudFarm: Sendable {
