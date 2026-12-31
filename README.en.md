@@ -106,6 +106,8 @@ iPhone and iPad builds produced from source on Mac use concurrent major garbage 
 
 ## Keyboard and mouse
 
+Open **按键设置** (Controls) in the launcher to choose the touch layout, keyboard mapping or controller mapping. On iPad the keyboard entry is **键盘与鼠标** (Keyboard and mouse) and also offers a mouse button swap. In the standalone app, open **设置与模组** (Settings and Mods) first. The three editors keep their separate preferences.
+
 Use WASD to move, E or Esc to toggle the menu, and the number row through minus and equals to select a tool. On a keyboard without Esc, press Command and period. On iPad, left-click to use a tool, right-click to interact, hover to see details and scroll to change tools or move through menus. Touch the screen or use a controller to switch back. Keyboard and pointer settings are under 操作. Restart the game after changing them.
 
 Click to transfer items in ordinary chests, or drag to the opposite inventory. Green indicates available space, red indicates a full destination. Drag back to the original slot to cancel. Leaving a shop row stops repeat purchases even if you move back immediately. With menu power saving on, iPad pointer activity restores the configured frame rate within thermal limits. After about one idle second, menus return to 30 FPS. In single-player, an untouched stock inventory or shop with a mouse pointer and no companion screen draws at 20 FPS after 10 seconds. The simulation keeps its normal pace.
