@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text.Json;
 
 namespace StarDuo.ModLibrary;
@@ -40,6 +41,8 @@ public sealed partial class ModDiagnostics
     private int writeQueued;
     private bool recoveryRequested;
     private bool launchSuspended;
+    // Shared only under ioGate while the loader emits successive snapshots.
+    private ArrayBufferWriter<byte>? startupBuffer;
     public ModLaunchRecord? Previous { get; }
     public bool PreviousIncomplete { get; }
     public string? ReadError { get; }
@@ -294,24 +297,37 @@ public sealed partial class ModDiagnostics
         lock (ioGate)
         {
             if (Current is not { } record) return;
+            var buffer = startupBuffer;
             try
             {
-                // The two atomic files carry the same checkpoint. Encode once, without
-                // building an indented UTF-16 copy on each Mod entry and completion.
-                byte[] json = JsonSerializer.SerializeToUtf8Bytes(record, Json);
-                AtomicWrite(lastFile, json);
-                if (!record.Healthy && !launchSuspended) AtomicWrite(pendingFile, json);
+                // Both files must describe the same checkpoint. Avoid a new full-size
+                // UTF-8 array for every discovery, Entry and launch callback.
+                buffer ??= new ArrayBufferWriter<byte>(4096);
+                using (var writer = new Utf8JsonWriter(buffer))
+                    JsonSerializer.Serialize(writer, record, Json);
+                AtomicWrite(lastFile, buffer.WrittenSpan);
+                if (!record.Healthy && !launchSuspended) AtomicWrite(pendingFile, buffer.WrittenSpan);
                 else if (File.Exists(pendingFile)) File.Delete(pendingFile);
                 PersistenceError = null;
             }
             catch (Exception failure) { PersistenceError = failure.Message; }
+            finally
+            {
+                startupBuffer = null;
+                if (buffer is { Capacity: <= 65536 } && !record.Healthy && !launchSuspended && record.Phase != "failed")
+                {
+                    buffer.Clear();
+                    startupBuffer = buffer;
+                }
+            }
         }
     }
 
-    private static void AtomicWrite(string path, byte[] data)
+    private static void AtomicWrite(string path, ReadOnlySpan<byte> data)
     {
         string temporary = path + ".writing";
-        File.WriteAllBytes(temporary, data);
+        using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.Read, bufferSize: 1))
+            stream.Write(data);
         File.Move(temporary, path, overwrite: true);
     }
 

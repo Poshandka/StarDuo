@@ -8,5 +8,6 @@
   <ItemGroup>
     <ProjectReference Include="../../StarDuo.ModLibrary/StarDuo.ModLibrary.csproj" />
     <Compile Include="../../PcCoreHost/Loading/StartupTrail.cs" Link="StartupTrail.cs" />
+    <Compile Include="../../ModManagement/BundledRuntimeInstaller.cs" Link="BundledRuntimeInstaller.cs" />
   </ItemGroup>
 </Project>

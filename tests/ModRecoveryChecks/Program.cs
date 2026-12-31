@@ -21,6 +21,7 @@ try
     BundledSaveChecks.Run(work.FullName, Check);
     StartupSkipChecks.Run(work.FullName, Check);
     StartupTrailChecks.Run(Check);
+    StartupMemoryChecks.Run(work.FullName, Check);
     LaunchInterruptionChecks.Run(work.FullName, Check);
     StartupReportChecks.Run(work.FullName, Check);
     FeedbackChecks.Run(work.FullName, Check);

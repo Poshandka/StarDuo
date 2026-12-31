@@ -48,7 +48,7 @@ public static class BundledRuntimeInstaller
             ?? throw new InvalidDataException("安装包内的资源索引为空。");
         if (index.Format != "starduo-runtime-v1" || index.Files is null || index.Files.Length is 0 or >30000)
             throw new InvalidDataException("安装包内的资源索引无效。");
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seen = new HashSet<string>(index.Files.Length, StringComparer.OrdinalIgnoreCase);
         foreach (var file in index.Files)
         {
             if (file is null) throw new InvalidDataException("安装包内有空的资源条目。");
@@ -71,7 +71,8 @@ public static class BundledRuntimeInstaller
         }
         var old = previous?.Files.ToDictionary(x => x.File.Path, StringComparer.Ordinal)
             ?? new Dictionary<string, Installed>(StringComparer.Ordinal);
-        var installed = new List<Installed>(index.Files.Length);
+        var installed = new Installed[index.Files.Length];
+        int completed = 0;
         var checkedTargets = new HashSet<string>(StringComparer.Ordinal);
         var checkedSources = new HashSet<string>(StringComparer.Ordinal);
         int copied = 0, hashed = 0, reused = 0, retired = 0;
@@ -88,8 +89,8 @@ public static class BundledRuntimeInstaller
             if(attributes!=(FileAttributes)(-1)&&(attributes&FileAttributes.ReparsePoint)!=0)
                 throw new InvalidDataException("安装包的资源路径含有链接："+entry.Path);
             bool matches = file.Exists && file.Length == entry.Bytes;
-            bool recorded = matches && old.TryGetValue(entry.Path, out var record)
-                && record.File == entry && record.ModifiedUtcTicks == file.LastWriteTimeUtc.Ticks;
+            var record = matches ? old.GetValueOrDefault(entry.Path) : null;
+            bool recorded = record != null && record.File == entry && record.ModifiedUtcTicks == file.LastWriteTimeUtc.Ticks;
             if (matches && !recorded)
             {
                 hashed++;
@@ -104,8 +105,8 @@ public static class BundledRuntimeInstaller
                 file.Refresh();
             }
             else reused++;
-            installed.Add(new(entry, file.LastWriteTimeUtc.Ticks));
-            progress?.Report(new(installed.Count, index.Files.Length, copiedBytes));
+            installed[completed++] = recorded ? record! : new(entry, file.LastWriteTimeUtc.Ticks);
+            progress?.Report(new(completed, index.Files.Length, copiedBytes));
         }
         // Retire only unchanged, previously bundle-owned files. A modified file
         // stays in place; neither enumeration nor cleanup enters player folders.
@@ -126,8 +127,8 @@ public static class BundledRuntimeInstaller
         }
         // Publish the new receipt only after every file succeeds. Interrupted
         // updates resume by checking existing files; each replacement is atomic.
-        if (previous?.Id != index.Id || previous.Files.Length != installed.Count || copied > 0 || hashed > 0 || retired > 0)
-            AtomicJson(receiptPath, new Receipt(1, index.Id, installed.ToArray()));
+        if (previous?.Id != index.Id || previous.Files.Length != installed.Length || copied > 0 || hashed > 0 || retired > 0)
+            AtomicJson(receiptPath, new Receipt(1, index.Id, installed));
         return new(index.Files.Length, copied, copiedBytes, hashed, reused, retired,
             Math.Round(timer.Elapsed.TotalMilliseconds, 2), index.Id);
     }
@@ -140,7 +141,7 @@ public static class BundledRuntimeInstaller
             using var stream=File.OpenRead(path);
             var receipt = JsonSerializer.Deserialize(stream,RuntimeIndexJson.Default.Receipt);
             if (receipt?.Format != 1 || receipt.Files is null || receipt.Files.Length > 30000) return null;
-            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var names = new HashSet<string>(receipt.Files.Length, StringComparer.OrdinalIgnoreCase);
             foreach (var record in receipt.Files)
             {
                 if (record?.File is null) return null;
@@ -154,10 +155,19 @@ public static class BundledRuntimeInstaller
 
     private static void ValidatePath(string path)
     {
-        if (string.IsNullOrWhiteSpace(path) || path.StartsWith('/') || path.Contains('\\') || path.Contains(':')
-            || path.Split('/').Any(x => x is "" or "." or "..")
-            || new[] { "Mods", "Saves", "Checkpoints", "ModLibrary" }.Contains(path.Split('/')[0], StringComparer.OrdinalIgnoreCase))
+        if (string.IsNullOrWhiteSpace(path) || path.Contains('\\') || path.Contains(':'))
             throw new InvalidDataException("安装包的资源路径无效：" + path);
+        ReadOnlySpan<char> name = path;
+        foreach (var range in name.Split('/'))
+        {
+            var part = name[range];
+            if (part is "" or "." or ".." || range.Start.Value == 0 &&
+                (part.Equals("Mods", StringComparison.OrdinalIgnoreCase) ||
+                 part.Equals("Saves", StringComparison.OrdinalIgnoreCase) ||
+                 part.Equals("Checkpoints", StringComparison.OrdinalIgnoreCase) ||
+                 part.Equals("ModLibrary", StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("安装包的资源路径无效：" + path);
+        }
     }
 
     private static void NoLinks(string root, string relative, HashSet<string>? checkedPaths = null)
@@ -169,9 +179,11 @@ public static class BundledRuntimeInstaller
             if (checkedPaths?.Contains(current) == true) continue;
             try
             {
-                if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                var attributes = File.GetAttributes(current);
+                if ((attributes & FileAttributes.ReparsePoint) != 0)
                     throw new InvalidDataException("安装包的资源路径含有链接：" + relative);
-                checkedPaths?.Add(current);
+                // Every file is unique in the validated index. Only parents will be revisited.
+                if ((attributes & FileAttributes.Directory) != 0) checkedPaths?.Add(current);
             }
             catch (FileNotFoundException) { return; }
             catch (DirectoryNotFoundException) { return; }
@@ -199,9 +211,16 @@ public static class BundledRuntimeInstaller
     private static string Identity(IEnumerable<Entry> files)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        // Hash the same UTF-8 records without allocating two strings and a byte array per file.
+        Span<byte> line = stackalloc byte[1024];
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
         foreach (var file in files.OrderBy(x => x.Path, StringComparer.Ordinal))
-            hash.AppendData(Encoding.UTF8.GetBytes(file.Path + "\0" + file.Bytes.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                + "\0" + file.Sha256 + "\n"));
+        {
+            if (System.Text.Unicode.Utf8.TryWrite(line, culture, $"{file.Path}\0{file.Bytes}\0{file.Sha256}\n", out int written))
+                hash.AppendData(line[..written]);
+            else
+                hash.AppendData(Encoding.UTF8.GetBytes(file.Path + "\0" + file.Bytes.ToString(culture) + "\0" + file.Sha256 + "\n"));
+        }
         return Convert.ToHexStringLower(hash.GetHashAndReset());
     }
     private static void AtomicJson<T>(string path, T value)
