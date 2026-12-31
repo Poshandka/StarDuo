@@ -18,6 +18,17 @@ if [ -n "${STARDUO_MADEIRA_SOURCE:-}" ]; then
     for file in Core/SteamError.swift Core/SteamProtocol.swift Proto/SteamProtoMessages.swift; do
         git -C "$STARDUO_MADEIRA_SOURCE" show "$rev:app/Madeira/SwiftSteam/$file" > "$out/${file##*/}"
     done
+    for file in Core/SteamMessageCodec.swift Core/SteamSession.swift Auth/SteamAuthAPI.swift Auth/SteamQRAuth.swift Helpers/SteamDevice.swift; do
+        git -C "$STARDUO_MADEIRA_SOURCE" show "$rev:app/Madeira/SwiftSteam/$file" > "$out/${file##*/}"
+    done
+    mkdir "$out/qr"
+    for file in SteamMessageCodec.swift SteamProtocol.swift SteamAuthAPI.swift; do
+        python3 -B Mobile/adapt-steam.py "$out/$file" "$out/qr/$file"
+    done
+    sed -n '1,10p;/^import Compression$/,$p' "$out/SteamSession.swift" > "$out/Inflate.swift"
+    sed '/^import UIKit/d;/^typealias LabAuth/,$d' Mobile/Steam/Account.swift > "$out/HTTP.swift"
+    check ClientQRCases Mobile/Steam/{ClientQR,Gate,Module,CloudRetry,Directory,PublicDirectory}.swift \
+        "$out"/qr/*.swift "$out"/{Inflate,HTTP,SteamQRAuth,SteamDevice,SteamProtoMessages,SteamError}.swift
     check DirectoryChecks Mobile/Steam/{Directory,PublicDirectory}.swift "$out/SteamError.swift"
     git -C "$STARDUO_MADEIRA_SOURCE" show "$rev:app/Madeira/SwiftSteam/Core/CMServerList.swift" > "$out/CMSource.swift"
     test "$(grep -cF 'URLSession.shared.data(for: request)' "$out/CMSource.swift")" = 1

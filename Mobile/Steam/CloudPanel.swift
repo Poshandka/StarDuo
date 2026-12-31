@@ -97,13 +97,14 @@ import UIKit
         guard let host, !connected else { return }
         run("正在连接 Steam…") { [self] in
             SteamHost.prepareConnection()
+            var servers = [String]()
             let auth: LabAuth
             if password {
                 let entry = AccountSheet(host)
                 sheet = entry
                 auth = try await entry.login()
             } else {
-                let sign = SteamQRAuth()
+                let sign = ClientQR()
                 challenge = sign
                 sign.onNewChallenge = { [weak self] next, value in
                     guard let self, let url = EntitlementGate.allowedLink(value) else { self?.cancel(); return }
@@ -111,7 +112,7 @@ import UIKit
                     self.link = url
                 }
                 let first = try await CloudRetry.run(notice: { attempt in
-                    message = "正在重新请求 Steam 二维码（\(attempt)/\(CloudRetry.limit)）…"
+                    message = attempt == 1 ? "正在尝试另一台 Steam 登录服务器…" : "正在通过 Steam 网页接口重新取码…"
                 }) { try await sign.beginQRAuth() }
                 guard case .showingQR(_, let value) = sign.authState,
                       let url = EntitlementGate.allowedLink(value) else { throw CloudFailure.account }
@@ -121,6 +122,7 @@ import UIKit
                 auth = try await sign.pollForConfirmation()
                 qr = nil
                 link = nil
+                servers = sign.connectedServers
                 sign.cancel()
             }
             while UIApplication.shared.applicationState != .active {
@@ -133,7 +135,7 @@ import UIKit
                 self?.message = "正在重连 Steam，优先尝试备用服务器（\(attempt)/\(CloudRetry.limit)）…"
             }
             message = "正在核对游戏授权与存档范围…"
-            try await api.login(auth)
+            try await PublicDirectory.$preferred.withValue(servers) { try await api.login(auth) }
             let files = FileManager.default
             let store = CloudStore(documents: try files.url(for: .documentDirectory, in: .userDomainMask,
                                                              appropriateFor: nil, create: true),

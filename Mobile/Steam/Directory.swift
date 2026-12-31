@@ -38,6 +38,7 @@ enum LabNetwork {
         else { throw DirectoryFailure(code: 605) }
         let offline=ProcessInfo.processInfo.environment["LAB_TEST"]=="offline-net"
         try Task.checkCancellation()
+        if !offline, let route = PublicDirectory.fromQR(request.url) { return route }
         if !offline,let recent=PublicDirectory.read(request.url,ageLimit:120) {return recent}
         for attempt in 0..<2 {
             try Task.checkCancellation()

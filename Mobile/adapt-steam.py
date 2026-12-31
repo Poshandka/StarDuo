@@ -67,7 +67,16 @@ elif src.name=='SteamCloud.swift':
     swap('listing.files = raw.map { entry in', 'listing.files = try raw.map { entry in')
     swap('if let index = entry.prefixIndex, prefixes.indices.contains(index) { file.prefix = prefixes[index] }',
          'if let index = entry.prefixIndex { guard prefixes.indices.contains(index) else { throw SteamFileError.invalid("prefix index") }; file.prefix = prefixes[index] }')
+elif src.name=='SteamMessageCodec.swift':
+    # Only the pre-login service request needs the public realm. Keep normal RPCs intact.
+    swap('let headerData = header.serialize()', '''var headerData = header.serialize()
+            if eMsg == .authService {
+                var realm = ProtobufEncoder()
+                realm.writeUInt32(fieldNumber: 32, value: 1)
+                headerData.append(realm.data)
+            }''')
 elif src.name=='SteamProtocol.swift':
+    swap('case clientHello = 4006','case clientHello = 9805\n    case authService = 9804')
     swap('enum SteamServiceMethod: String {','enum SteamServiceMethod: String {\n    case mainlandDirectory = "ContentServerDirectory.GetServersForSteamPipe#1"')
 elif src.name=='SteamConnection.swift':
     if sha256(src.read_bytes()).hexdigest()!='c9bc73e6c3d65bcdb6895f8b7e4830fbf6f561e02224a18d2709d988eb38f063':
