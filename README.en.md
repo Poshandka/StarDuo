@@ -213,10 +213,11 @@ The import copies your last overnight save. The original stays in place. If the 
 
 ### Map boundary checks and repair on load
 
-After a save or checkpoint loads, StarDuo checks the loaded maps for out-of-bounds farmhouses, doors, buildings and characters. The warning gives a count and one example per category, with the map dimensions. Tile coordinates start at zero, so column 80 is outside an 80-tile-wide map.
+In single-player, the development build (SD-218) checks loaded maps when you load a save or resume a checkpoint. If anything out of bounds can be moved, StarDuo **automatically backs up and verifies the local save**. It then moves the farmhouse, other buildings and characters, in that order, to the nearest available tiles on their own maps. No confirmation is needed, and successful repairs are silent. The changes take effect in the running game. Check the layout, then save as usual.
 
-- **Leave unchanged** keeps everything in place. If a map mod is missing, restore the original mod and its settings before reloading.
-- **Back up and repair** copies and verifies the local save first. If the backup fails, nothing moves. Otherwise the farmhouse, other buildings and characters move in that order to the nearest available tiles on their own maps. Objects without a safe destination stay in place. Check the results, then save as usual. Repair does not immediately overwrite the save.
+Some mods hide NPCs by placing them off the map. Both detection and repair skip a villager whose current map and tile match a location with a negative coordinate in the character’s active `Home` data. For example, Stardew Valley Expanded hides the original Marlon at (-50,-50) in the Adventurer’s Guild. Other out-of-bounds positions are still checked.
+
+If the backup fails, StarDuo warns you and skips the repair. Objects without a safe destination stay in place, and a warning tells you if anything remains out of bounds. If a map mod is missing, quit before saving, restore the mod and its settings, then reload.
 
 Each backup has its own folder under `MapRepairBackups` beside `Saves`. On iPhone or iPad, open the Stardew folder in Files. To restore an overnight save, exit the game, move the current farm folder somewhere safe, then copy the entire farm folder from the backup's `Saves` directory into the game's `Saves`. A resumed checkpoint is also backed up in its own `Checkpoint` folder.
 
@@ -224,9 +225,9 @@ Multiplayer sessions only show warnings. Map-defined entrances without a movable
 
 ### Safe arrivals after a map change (development branch SD-216)
 
-In single-player, if you arrive outside the map, the game moves you to the nearest safe tile with at least one open step and brings the camera back to you. When leaving the farmhouse, it also checks for water, walls and blocked exits. This works even if you chose **Leave unchanged** on load or there was no room to move the house.
+In single-player, if you arrive outside the map, the game moves you to the nearest safe tile with at least one open step and brings the camera back to you. When leaving the farmhouse, it also checks for water, walls and blocked exits. This works even if there was no room to move the house. In the development build (SD-218), a successful move is silent.
 
-This adjusts only your current position. It leaves buildings, villagers and save files untouched and creates no extra backup on each trip. To relocate the farmhouse, use **Back up and repair** on load. Multiplayer sessions only show warnings. If no safe tile exists, check the farm type and map mod settings before saving overnight.
+This adjusts only your current position. It leaves buildings, villagers and save files untouched and creates no extra backup on each trip. Multiplayer sessions only show warnings. If no safe tile exists, check the farm type and map mod settings before saving overnight.
 
 ## Pairing a second screen or playing co-op
 
