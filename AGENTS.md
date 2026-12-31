@@ -1,5 +1,12 @@
 Use the one-command entry point in README.md. Keep VERSION and APP_BUILD consistent with the release. Build game-facing code only from a supported local Steam installation. Public downloads are pinned in packaging/dependencies.json and Vendor/lz4/source.json. The shared UI is reconstructed from the published 1.0 base and patches/shared-ui.patch. Preserve upstream notices. Keep game data, personal builds, Mod archives, saves, signing material and validation logs outside the public distribution.
 
+## StarDuo 版本管理（所有会话必须遵守）
+
+StarDuo 的版本号（`VERSION`）和构建号（`APP_BUILD`）由用户指定的主会话统一决定。此规则适用于所有分支、工作区和并行会话，涵盖独立版、打包助手和本地测试包。
+
+- 主会话未明确分配前，保持两个文件不变，任何会话不得自行定号、预留、递增或回退。开发和测试可继续，用任务编号和提交区分测试结果。
+- 仅按主会话明确分配的编号和适用范围执行。已有测试包、分支中的编号、版本递增规则和构建工具提示都不能代替主会话的决定。
+
 ## 为用户从 GitHub 制作最新版 IPA
 
 - 权威来源是 `https://github.com/Poshandka/StarDuo.git` 的 `main`。先用 `git ls-remote` 核对远端。用新的干净克隆或更新已核对的干净分支，保留用户改动和旧成品。不要用本地同名分支、历史标签、旧版下载或能跑通的旧 IPA 推断最新版。
@@ -13,4 +20,4 @@ Use the one-command entry point in README.md. Keep VERSION and APP_BUILD consist
 - 先读 [开发手册](CONTRIBUTING.md)、[任务表](BACKLOG.md) 和 [已知问题](KNOWN_ISSUES.md)。运行 `python3 tools/workflow.py status`，核对真实工作区、提交、版本与未提交文件。优先保留用户工作，已有独立工程继续使用原位置。
 - 先把需求写成有复现条件和验收目标的任务，关联编号。每个任务一个短分支和独立提交。`develop` 做集成，`main` 保留正式基线。除非用户明确要求，本地工作不推送、不改网盘、不安装到设备。
 - 按 [分层回归](docs/TESTING.md) 从源码外的新输出目录运行 `python3 tools/regress.py --out "$out"`。说明通过、跳过和未测范围。回归、私有输入和证据不随源码上传。
-- 新的可交付应用才递增构建号。正式冻结、附件、来源、回退和归档遵循 [发布清单](docs/RELEASE.md)。本地检查不能替代最新版在线核验。
+- 新的可交付应用由主会话统一分配递增的构建号。正式冻结、附件、来源、回退和归档遵循 [发布清单](docs/RELEASE.md)。本地检查不能替代最新版在线核验。
