@@ -1,6 +1,6 @@
-# StarDuo 2.4.0
+# StarDuo 2.5.0（本地开发版）
 
-[构建 322](APP_BUILD) · [更新说明](RELEASES/2.4.0.md) · [下载独立版与打包助手](https://github.com/Poshandka/StarDuo/releases/tag/v2.4.0) · [English](README.en.md)
+[构建 338](APP_BUILD) · 当前公开版 2.4.0（322） · [更新说明](RELEASES/2.4.0.md) · [下载独立版与打包助手](https://github.com/Poshandka/StarDuo/releases/tag/v2.4.0) · [English](README.en.md)
 
 [开发手册](CONTRIBUTING.md) · [任务表](BACKLOG.md) · [已知问题](KNOWN_ISSUES.md) · [版本记录](CHANGELOG.md)
 
@@ -233,7 +233,7 @@ Mod 管理页不再显示「启动诊断」按钮。若上次启动失败，恢�
 
 如果要保持现有版本，请使用「批量操作 → 仅导入未安装的 Mod」。重新启动游戏后，在「Mod 管理」检查加载状态和缺失依赖。Android APK、原生 Android 库和 Android 版 SMAPI 无法在 iOS 上运行。要迁移农场，请单独从 `desktop/Saves` 选取存档。
 
-### 本地测试版 2.6.0（338）的 Steam 云存档
+### 本地测试版 2.5.0（338）的 Steam 云存档
 
 - **Steam 农场**　用新版助手重新生成 IPA，在启动器打开「Steam 云存档」。独立版校验游戏后，点首页右下角问号左侧的云朵。先退出电脑上的游戏并等待 Steam 同步，再比较一个农场，确认上传、下载或开启本次游玩的过夜上传。
 - **使用 Mod 的农场**　Steam 只传输农场主存档和 `SaveGameInfo`。请用「Mod管理」导入所需模组，或在电脑打包时选好 PC Mod。读档前核对两端的版本、配置和启用状态。

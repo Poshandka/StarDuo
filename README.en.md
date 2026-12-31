@@ -1,6 +1,6 @@
-# StarDuo 2.4.0
+# StarDuo 2.5.0 (local development)
 
-[Build 322](APP_BUILD) · [Release notes in Chinese](RELEASES/2.4.0.md) · [Download the standalone app and builders](https://github.com/Poshandka/StarDuo/releases/tag/v2.4.0) · [简体中文](README.md)
+[Build 338](APP_BUILD) · Public release 2.4.0 (322) · [Release notes in Chinese](RELEASES/2.4.0.md) · [Download the standalone app and builders](https://github.com/Poshandka/StarDuo/releases/tag/v2.4.0) · [简体中文](README.md)
 
 [Development workflow (Chinese)](CONTRIBUTING.md) · [Known issues](KNOWN_ISSUES.md) · [Change log](CHANGELOG.md)
 
@@ -188,7 +188,7 @@ Starting with build 206, open Stardew once, then go to **Files → On My iPad (o
 - **Saves** contains your actual overnight saves. Paste the entire unzipped `FarmerName_number` folder, then open **Load** on the game title screen. Existing farms and future overnight saves appear here too. If names conflict on the first upgrade, the farm already in use stays active and the incoming copy is kept in the sibling `存档冲突` folder.
 - **Mods** accepts ZIPs and unpacked mod folders. Return to Stardew or open the mod manager to import them. Results appear in `Mods/导入结果.txt`. After import, the original moves into `Mods/已导入` and can be removed. Enable or remove installed mods in the manager. Enabled mods load on the next game launch.
 
-### Steam Cloud saves in local test build 2.6.0 (338)
+### Steam Cloud saves in local test build 2.5.0 (338)
 
 - Open **Steam 云存档** in a newly packaged iOS app, or verify the game files in the standalone app and tap the cloud to the left of the question mark in the bottom-right corner. Close the game on your computer and wait for Steam to finish syncing. Compare one farm, confirm a transfer or enable uploads after overnight saves for this session.
 - Steam transfers only the main farm save and `SaveGameInfo`. For modded farms, install the required mods through **Mod管理** or select PC mods in the desktop builder. Check mod versions, settings and enabled mods on both devices before loading the farm.
