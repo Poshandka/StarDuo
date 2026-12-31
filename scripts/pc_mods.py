@@ -69,22 +69,32 @@ EXAMPLE_PACKS = {
     },
 }
 
-# These authors also distribute playable content in their example directories.
-# Even an exact match requires a decision. See docs/TESTING.md for the sources.
-REVIEW_PACKS = {
-    ('hierocles.fashionsensebuffs', '0.2.0'): {
+# The upstream releases leave these optional add-ons out of the main mod.
+# Match the original parent manifest as well as the complete nested payload.
+# Installing the same add-on separately always keeps it as an independent Mod.
+OPTIONAL_EXAMPLES = {
+    ('hierocles.fashionsensebuffs', '0.2.0'): ('410c2c0ce3e80d6c56a7660cf9967eb71667b9b9c7d28f632de4ea99813c5ba6', {
         'examples/[CP] PDW Outfit Buffs': 'e3516a3cdfd22eb8d1228ca83cafc6df5321b13a40ef7083674a595f3bcbe4b6',
-    },
-    ('peacefulend.alternativetextures', '8.1.1'): {
+    }),
+    ('peacefulend.alternativetextures', '8.1.1'): ('fb417ca40adcac7e9514a3e335822bc7f27bab69cc37333e0f3d6d4dbf25736f', {
         'Examples/[AT] Crystal Mini-Obelisks': '761f6bd6fb4aad8677f42ba9c776d016ad2a95c20963da2e66ba881a72554bde',
         'Examples/[AT] Mystical Mini-Obelisks': '4937dbc4d0199bfae2715e37b99af35fc9930e6dcbb879881b33a8810f86aaed',
         'Examples/[AT] Snowcrows': '8c17b9c4614a81043be42674d00cfeb635d4cb2867924d6b69539eed21509a97',
-    },
-    ('peacefulend.dynamicreflections', '4.0.1'): {
+    }),
+    ('peacefulend.dynamicreflections', '4.0.1'): ('7665796830f6d5c6e0de63a0f75d41fed8a2ac70bed6738e3dab00547c3c038a', {
         'Examples/Fashionable Mirrors/[CP] Fashionable Mirrors': 'c424f8645ec7b99ed9e63af4b94a0969607a6dd2dd76d7ae6bda72818ab2fac5',
         'Examples/Fashionable Mirrors/[DR] Fashionable Mirrors': '80d4e5823de8adcf63a49dc52e9d492c508fb92dd6be7975d03d2318e9510da7',
-    },
+    }),
 }
+# BusLocations Continued ships a working destination under the framework.
+# Only split the verified release layout. Both parts use normal dependency,
+# duplicate, selection and staging checks. See SD-177 in docs/TESTING.md.
+DESERT_PACK = ('[BL] Desert', '7d0c2c0b6f2cb74dca0c3fba1d3d24e0528a7adc811155d01e9d1ec73d192e6a')
+BUNDLED_CONTENT = {
+    ('hootless.buslocations', '2.0.0'): ('c77dab619eaaa75d684db8945671cea08b6bb1011641178bda530fe5b294c607', DESERT_PACK),
+    ('hootless.buslocations', '2.1.0'): ('dd2137d2c2b52c860c55351cc86465bdc4176ec7fadf3a658909114d31306451', DESERT_PACK),
+}
+
 # The assistants construct a fixed Nexus URL from a known numeric ID. Never open
 # addresses or update keys supplied by a third-party manifest.
 DEPENDENCY_PAGES = {
@@ -338,7 +348,7 @@ def example_digest(files, prefix):
 
 
 def example_policy(row, files, prefix, required):
-    """Return (child ID, fingerprint, needs consent). Ambiguous payloads stay blocked."""
+    """Identify the child, content fingerprint, consent requirement and dependencies."""
     path = prefix[:-1]
     parts = path.split('/')
     if len(parts) > 3 or parts[0].lower() not in ('example', 'examples'):
@@ -366,14 +376,14 @@ def example_policy(row, files, prefix, required):
     if not digest:
         raise ValueError('嵌套示例过大，无法核对全部文件 · ' + path)
     auto = EXAMPLE_PACKS.get(key, {})
-    review = REVIEW_PACKS.get(key, {})
+    original, optional = OPTIONAL_EXAMPLES.get(key, (None, {}))
     if auto.get(path) == digest:
         confirm = False
-    elif review.get(path) == digest:
-        confirm = True
-    elif any(mod == parent for packs in (EXAMPLE_PACKS, REVIEW_PACKS) for mod, _ in packs):
+    elif optional.get(path) == digest:
+        confirm = manifest_key(row['key']) != original
+    elif any(mod == parent for packs in (EXAMPLE_PACKS, OPTIONAL_EXAMPLES) for mod, _ in packs):
         # A moved, otherwise identical template still needs the user's consent.
-        if parent == 'ncarigon.bushbloommod' or digest not in (*auto.values(), *review.values()):
+        if parent == 'ncarigon.bushbloommod' or digest not in (*auto.values(), *optional.values()):
             raise ValueError('嵌套示例的版本或内容与已核对的原件不符，请拆分保留 · ' + path)
         confirm = True
     else:
@@ -395,6 +405,11 @@ def manifest_key(key):
         r'[0-9a-f]{64}:[0-9a-f]{64}', key) else key
 
 
+def subfolder(files, directory):
+    prefix = directory + '/'
+    return {name[len(prefix):]: file for name, file in files.items() if name.startswith(prefix)}
+
+
 def package_files(row, folder, members=None, *, staging=False):
     """Apply the same bounded file checks and exclusions to scans and staged copies."""
     uid = row['id'].lower()
@@ -408,8 +423,10 @@ def package_files(row, folder, members=None, *, staging=False):
         files[name] = file
         if name.lower().endswith('/manifest.json'):
             nested.append(name.rsplit('/', 1)[0])
+    if row.get('partDigest') and example_digest(files, '') != row['partDigest']:
+        raise ValueError('随包内容已变化，请重新扫描')
     if not nested:
-        if staging and row.get('examples'):
+        if staging and (row.get('examples') or row.get('bundled')):
             raise ValueError('嵌套清单已变化，请重新扫描')
         return files
     if len(nested) > 32:
@@ -420,6 +437,16 @@ def package_files(row, folder, members=None, *, staging=False):
     manifest, digest = read_manifest(main)
     if digest != manifest_key(row['key']):
         raise ValueError('清单已变化，请重新扫描')
+    bundle = BUNDLED_CONTENT.get((uid, row['version']))
+    if bundle:
+        original, (name, fingerprint) = bundle
+        if (nested != [name] or digest != original or
+                example_digest(subfolder(files, name), '') != fingerprint):
+            raise ValueError('随包目录与已核对的原版不符，请检查并拆分保留 · ' + nested[0])
+        if staging and row.get('bundled') != name:
+            raise ValueError('随包内容已变化，请重新扫描')
+        row['bundled'] = name
+        return {n: f for n, f in files.items() if not n.startswith(name + '/')}
     required = {uid}
     for item in (manifest.get('dependencies') or []):
         name, _, needed = dependency(item)
@@ -581,17 +608,23 @@ def scan(root, target, frameworks, confirmed=()):
                 zip_hashes[relative] = hashlib.file_digest(stream, 'sha256').digest()
         return zip_hashes[relative]
 
-    def inspect(folder, manifest, error, prefix='', members=None):
+    def inspect(folder, manifest, error, prefix='', members=None, part=None):
         relative = folder.relative_to(root).as_posix()
         row = dict(name=folder.name, path=relative, version='', id='',
                    note='', config=False, key='', blocked=True, needs=[], _deps=[])
         if members is not None:
             row.update(archive=relative, prefix=prefix, path=relative + '/' + prefix)
+        if part:
+            name, row['partDigest'] = part
+            if members is not None:
+                row.update(part=name, path=row['path'].rstrip('/') + '/' + name)
         rows.append(row)
         try:
             if error or folder == root:
                 raise ValueError(error or '不要将清单直接放在 Mods 根目录')
             inspect_mod(row, manifest, target == 'ipa', members)
+            if row.get('bundled'):
+                row['note'] = '已自动拆分 · ' + row['bundled'] + ' 可单独勾选'
             if members is not None:
                 row['note'] = 'ZIP · ' + row['note']
             row['blocked'] = False
@@ -620,6 +653,16 @@ def scan(root, target, frameworks, confirmed=()):
                         item.update(blocked=True, note='UniqueID 重复，请仅保留一个版本')
             else:
                 by_id[key] = row
+        # Keep a shipped, playable content pack visible. A folder on disk and
+        # a subfolder within the same ZIP both pass through inspect_mod again.
+        if row.get('bundled') and not row['blocked']:
+            _, child = BUNDLED_CONTENT[(row['id'].lower(), row['version'])]
+            name = child[0]
+            if members is None:
+                inspect(folder/name, folder/name/'manifest.json', '', part=child)
+            else:
+                subset = subfolder(members, name)
+                inspect(folder, subset['manifest.json'], '', prefix, subset, child)
 
     for folder, manifest, error in discover(root, archives=archives):
         inspect(folder, manifest, error)
@@ -798,6 +841,9 @@ def assistance(rows):
                                 + row['path'] + '\n' + '\n'.join(row['suspected'])))
             continue
         if not row['blocked']:
+            if row.get('bundled'):
+                handled.append(dict(kind='bundle', title=row['name'], nexus=0,
+                                    detail=row['note'] + '。只在打包副本中拆分，电脑上的文件保持原样。'))
             if row.get('examples'):
                 confirmed_paths = row.get('confirmed', [])
                 lines = [('已确认 · ' if p in confirmed_paths else '已核对 · ') + p for p in row['examples']]
@@ -856,6 +902,8 @@ def stage(root, target, frameworks, selection, out):
                 contents = zip_packages(archive)
                 for row in packages:
                     files = contents.get(row['prefix'])
+                    if files and row.get('part'):
+                        files = subfolder(files, row['part'])
                     if not files:
                         raise ValueError('ZIP 已变化，请重新扫描')
                     yield row, package_files(row, None, files, staging=True)
