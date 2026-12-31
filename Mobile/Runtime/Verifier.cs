@@ -98,7 +98,7 @@ public static class Verifier
     }
     // Rebuild the prepared DLL from verified local originals on first launch
     // to enable the audited InventoryPage constructor tail.
-    public const int AdapterRevision = 5;
+    public const int AdapterRevision = 6;
     public static Receipt Prepare(string source,string store,string framework,bool steam,
         Action<string> tell,CancellationToken cancel,string? verifiedRuntime=null)
     {

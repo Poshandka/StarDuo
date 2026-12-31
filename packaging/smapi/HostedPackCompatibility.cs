@@ -7,6 +7,7 @@ using System.Text;
 using HarmonyLib;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
+using Mono.Cecil.Rocks;
 using Code = Mono.Cecil.Cil.Code;
 using StardewValley;
 
@@ -20,6 +21,10 @@ public static class HostedPackCompatibility
     {
         switch (id, version)
         {
+            case ("mushymato.DISCO", "1.1.2") when m.Mvid == new Guid("3ee0926a-4eb2-45bf-b80a-e7d4402ea154"):
+                return PrepareSpriteFields(m);
+            case ("Spiderbuttons.BETAS", "3.6.0") when m.Assembly.Name.Name == "BETAS":
+                return PrepareMonster(m) | PrepareTriggerFields(m);
             case ("Spiderbuttons.BETAS", "3.5.2") when m.Mvid == new Guid("957f0c34-2b81-4907-a05c-dd73f076c4fc"):
                 return PrepareMonster(m);
             case ("Juppa.VampireSebbyCode", "1.0.4") when m.Mvid == new Guid("5673d31a-f00b-419d-9644-d8d2c255e800"):
@@ -126,6 +131,137 @@ public static class HostedPackCompatibility
             return result == null ? value : result.Append(value, start, value.Length - start).ToString();
         }
     }
+
+    // Associate each accessor with its declaring type instead of the anonymous
+    // dynamic module. Keep the original delegate, field lookup and emitted IL.
+    private static bool PrepareSpriteFields(ModuleDefinition m)
+    {
+        var type = m.GetType("DynamicItemSpriteCompositor.Framework.DynamicMethods");
+        if (type == null) return false;
+        var sites = new List<(MethodDefinition method, Instruction ctor)>();
+        foreach (string name in new[] { "MakeFieldGetter", "MakeFieldSetter" })
+        {
+            var method = type.Methods.SingleOrDefault(x => x.Name == name && x.IsStatic && x.HasBody
+                && x.GenericParameters.Count == 2 && x.Parameters.Count == 2);
+            var ctor = method?.Body.Instructions.SingleOrDefault(i => i.OpCode == OpCodes.Newobj &&
+                i.Operand is MethodReference { FullName: "System.Void System.Reflection.Emit.DynamicMethod::.ctor(System.String,System.Type,System.Type[])" });
+            if (method == null || ctor == null || !method.Body.Instructions.Any(i =>
+                i.Operand is MethodReference { Name: "DeclaredField", DeclaringType.FullName: "HarmonyLib.AccessTools" })) return false;
+            sites.Add((method, ctor));
+        }
+        var owned = m.ImportReference(typeof(System.Reflection.Emit.DynamicMethod).GetConstructor(
+            new[] { typeof(string), typeof(Type), typeof(Type[]), typeof(Type) })!);
+        foreach (var (method, ctor) in sites)
+        {
+            var il = method.Body.GetILProcessor();
+            il.InsertBefore(ctor, il.Create(OpCodes.Ldtoken, method.GenericParameters[0]));
+            il.InsertBefore(ctor, il.Create(OpCodes.Call, m.ImportReference(typeof(Type).GetMethod(nameof(Type.GetTypeFromHandle))!)));
+            ctor.Operand = owned;
+        }
+        return true;
+    }
+
+    // The author built against publicized SMAPI and Content Patcher. Even
+    // public methods on internal types can fail access checks on Mono.
+    // Only adapt the original reads/calls. Leave BETAS permission checks,
+    // event registration, action arguments and branch targets in place.
+    private static bool PrepareTriggerFields(ModuleDefinition m)
+    {
+        if (m.GetType("BETAS.BETAS")?.BaseType?.FullName != "StardewModdingAPI.Mod") return false;
+        const string smapi = "StardewModdingAPI.";
+        const string framework = smapi + "Framework.";
+        const string metadata = framework + "IModMetadata";
+        const string registry = framework + "ModRegistry";
+        const string core = framework + "SCore";
+        bool changed = false;
+        foreach (var type in m.GetTypes().Where(t => t.FullName.StartsWith("BETAS.", StringComparison.Ordinal)))
+        foreach (var method in type.Methods.Where(x => x.HasBody))
+        {
+            bool expanded = false;
+            foreach (var site in method.Body.Instructions.ToArray())
+            {
+                if (site.Operand is not MemberReference target) continue;
+                if (site.OpCode == OpCodes.Ldfld && target.FullName == registry + " " + core + "::ModRegistry" &&
+                    type.FullName == "BETAS.BETAS" && method.Name == "Entry" && site.Previous?.OpCode == OpCodes.Call &&
+                    site.Previous.Operand is MethodReference getter && getter.FullName == core + " " + core + "::get_Instance()")
+                {
+                    site.Previous.Operand = Helper(m, nameof(ReadRegistry));
+                    site.OpCode = OpCodes.Castclass;
+                    site.Operand = ((FieldReference)target).FieldType;
+                    changed = true;
+                    continue;
+                }
+
+                // The three platform checks select desktop vs Android code.
+                // Preserve the platform value from the current SMAPI build.
+                if (site.OpCode == OpCodes.Call &&
+                    target.FullName == smapi + "Toolkit.Utilities.Platform " + smapi + "Constants::get_Platform()" &&
+                    type.FullName is "BETAS.Triggers.ForgeUsed" or "BETAS.Triggers.ItemSold" &&
+                    method.Name is "TargetMethods" or "Transpiler" && site.Next?.OpCode.Code is Code.Brtrue or Code.Brtrue_S)
+                {
+                    site.Operand = Helper(m, nameof(ReadPlatform));
+                    changed = true;
+                    continue;
+                }
+                if (site.OpCode != OpCodes.Ldfld && site.OpCode != OpCodes.Callvirt && site.OpCode != OpCodes.Call) continue;
+                string? helper = target.FullName switch
+                {
+                    metadata + " " + registry + "::Get(System.String)" => nameof(FindMetadata),
+                    "System.Collections.Generic.IEnumerable`1<" + metadata + "> " + registry + "::GetAll(System.Boolean,System.Boolean)" => nameof(AllMetadata),
+                    smapi + "IMod " + metadata + "::get_Mod()" => nameof(ReadMod),
+                    smapi + "IContentPack " + metadata + "::get_ContentPack()" => nameof(ReadPack),
+                    smapi + "IMonitor " + metadata + "::get_Monitor()" => nameof(ReadMonitor),
+                    smapi + "Toolkit.Serialization.JsonHelper " + framework + "ModHelpers.DataHelper::JsonHelper"
+                        when type.FullName == "BETAS.AdvancedPermissions.GlobalModData" => nameof(ReadJsonHelper),
+                    "ContentPatcher.Framework.Commands.CommandHandler ContentPatcher.ModEntry::CommandHandler"
+                        when type.FullName == "BETAS.TriggerActions.PatchUpdate" => nameof(ReadCommands),
+                    "System.Boolean Pathoschild.Stardew.Common.Commands.GenericCommandHandler::Handle(System.String[])"
+                        when type.FullName == "BETAS.TriggerActions.PatchUpdate" => nameof(HandleCommand),
+                    _ => null
+                };
+                if (helper == null) continue;
+                var call = Helper(m, helper);
+                site.OpCode = OpCodes.Call;
+                site.Operand = call;
+                if (call.ReturnType.MetadataType == MetadataType.Object)
+                {
+                    if (!expanded) method.Body.SimplifyMacros();
+                    expanded = true;
+                    var result = target is FieldReference field ? field.FieldType : ((MethodReference)target).ReturnType;
+                    method.Body.GetILProcessor().InsertAfter(site, Instruction.Create(OpCodes.Castclass, result));
+                }
+                changed = true;
+            }
+            if (expanded) method.Body.OptimizeMacros();
+        }
+        return changed;
+    }
+
+    private const System.Reflection.BindingFlags StaticProperties = System.Reflection.BindingFlags.Public |
+        System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
+    private static object? Field(object instance, string name) => instance.GetType().GetField(name,
+        System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public |
+        System.Reflection.BindingFlags.Instance)!.GetValue(instance);
+    public static int ReadPlatform() => Convert.ToInt32(typeof(Constants).GetProperty("Platform", StaticProperties)!
+        .GetValue(null), CultureInfo.InvariantCulture);
+    public static object? ReadRegistry()
+    {
+        var core = typeof(Mod).Assembly.GetType("StardewModdingAPI.Framework.SCore", throwOnError: true)!;
+        return Field(core.GetProperty("Instance", StaticProperties)!.GetValue(null)!, "ModRegistry");
+    }
+    public static object? FindMetadata(object registry, string id) =>
+        registry.GetType().GetMethod("Get", new[] { typeof(string) })!.Invoke(registry, new object[] { id });
+    public static object? AllMetadata(object registry, bool first, bool second) =>
+        registry.GetType().GetMethod("GetAll", new[] { typeof(bool), typeof(bool) })!.Invoke(registry, new object[] { first, second });
+    private static object? Metadata(object mod, string name) => typeof(Mod).Assembly
+        .GetType("StardewModdingAPI.Framework.IModMetadata", throwOnError: true)!.GetProperty(name)!.GetValue(mod);
+    public static object? ReadMod(object mod) => Metadata(mod, "Mod");
+    public static object? ReadPack(object mod) => Metadata(mod, "ContentPack");
+    public static object? ReadMonitor(object mod) => Metadata(mod, "Monitor");
+    public static object? ReadJsonHelper(object data) => Field(data, "JsonHelper");
+    public static object? ReadCommands(object patcher) => Field(patcher, "CommandHandler");
+    public static bool HandleCommand(object handler, string[] args) => (bool)handler.GetType()
+        .GetMethod("Handle", new[] { typeof(string[]) })!.Invoke(handler, new object[] { args })!;
 
     private static bool PrepareMonster(ModuleDefinition m)
     {

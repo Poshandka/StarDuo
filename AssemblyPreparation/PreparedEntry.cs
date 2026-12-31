@@ -32,16 +32,20 @@ internal static class PreparedEntry
 
     internal static bool SupportsOptimizedCore(ModuleDefinition module) => verified.TryGetValue(module, out _);
 
+    internal const string CraftingConstructor =
+        "System.Void StardewValley.Menus.CraftingPage::.ctor(System.Int32,System.Int32,System.Int32,System.Int32,System.Boolean,System.Boolean,System.Collections.Generic.List`1<StardewValley.Inventories.IInventory>)";
+    internal const string BagConstructor =
+        "System.Void StardewValley.Menus.MenuWithInventory::.ctor(StardewValley.Menus.InventoryMenu/highlightThisItem,System.Boolean,System.Boolean,System.Int32,System.Int32,System.Int32,StardewValley.Menus.ItemExitBehavior,System.Boolean)";
+
     internal static void Add(MethodDefinition method, MethodReference attributeConstructor, MethodReference compilerGeneratedConstructor,
         MethodReference? nonInstancedConstructor = null, bool constructorPostfix = false)
     {
         var type = method.DeclaringType;
         var module = type.Module;
         var suffix = method.MetadataToken.ToInt32().ToString("x8");
-        // Keep field initializers and the base call in the real constructor.
-        // Only this audited constructor has an independently callable tail.
-        bool inventory = constructorPostfix && SupportsOptimizedCore(module) &&
-            method.FullName == "System.Void StardewValley.Menus.InventoryPage::.ctor(System.Int32,System.Int32,System.Int32,System.Int32)";
+        bool inventory = constructorPostfix && SupportsOptimizedCore(module) && method.FullName is
+            "System.Void StardewValley.Menus.InventoryPage::.ctor(System.Int32,System.Int32,System.Int32,System.Int32)"
+            or CraftingConstructor or BagConstructor;
         var bodyName = inventory ? "__StarDuo_InventoryBody" : "__StarDuo_Original_" + suffix;
         var slotName = "__StarDuo_Detour_" + suffix;
         var delegateName = "__StarDuo_Delegate_" + suffix;
@@ -347,21 +351,66 @@ internal static class PreparedEntry
         il.Append(normal);
     }
 
+    // The 5-argument constructor starts with the exact same initialization
+    // as the parameterless one. Share the remaining layout code. This keeps
+    // the real base call out of Harmony and lets the Mod change height BEFORE
+    // initialize(), including the two 600-pixel constants in MenuWithInventory.
+    private static MethodDefinition LayoutBody(TypeDefinition menu, MethodDefinition sized, MethodDefinition empty)
+    {
+        const string name = "__StarDuo_MenuBounds";
+        var existing = menu.Methods.SingleOrDefault(m => m.Name == name);
+        if (existing != null) return existing;
+        var prefix = empty.Body.Instructions.Take(empty.Body.Instructions.Count - 1).ToArray();
+        var body = sized.Body;
+        var code = body.Instructions;
+        if (prefix.Length != 5 || empty.Body.Instructions.Last().OpCode != OpCodes.Ret ||
+            prefix.Last().Operand is not MethodReference { FullName: "System.Void System.Object::.ctor()" } ||
+            body.HasExceptionHandlers || body.HasVariables || code.Count <= prefix.Length ||
+            prefix.Where((i, n) => i.OpCode != code[n].OpCode || i.Operand?.ToString() != code[n].Operand?.ToString()).Any() ||
+            code.Any(i => i.Operand is Instruction target && code.IndexOf(target) < prefix.Length))
+            throw new InvalidOperationException("Unexpected IClickableMenu initialization.");
+        var layout = new MethodDefinition(name, Attr.Assembly | Attr.HideBySig, menu.Module.TypeSystem.Void);
+        foreach (var p in sized.Parameters)
+            layout.Parameters.Add(new ParameterDefinition(p.Name, ParameterAttributes.None, p.ParameterType));
+        menu.Methods.Add(layout);
+        // The body has no locals or exception regions. Keep the unchanged
+        // constructor path for all other menus.
+        var tail = code.Skip(prefix.Length).ToArray();
+        var copies = tail.ToDictionary(i => i, i => Instruction.Create(OpCodes.Nop));
+        foreach (var i in tail)
+        {
+            var copy = copies[i];
+            copy.OpCode = i.OpCode;
+            copy.Operand = i.Operand switch
+            {
+                Instruction jump => copies[jump],
+                ParameterDefinition arg => layout.Parameters[arg.Index],
+                Instruction[] => throw new InvalidOperationException("Unexpected menu layout switch."),
+                _ => i.Operand
+            };
+            layout.Body.Instructions.Add(copy);
+        }
+        return layout;
+    }
+
     private static void SplitInventoryBody(MethodDefinition method, MethodDefinition clone)
     {
         var body = method.Body;
         var code = body.Instructions;
-        var baseCall = code.Single(i => i.OpCode == OpCodes.Call && i.Operand is MethodReference m &&
-            m.FullName == "System.Void StardewValley.Menus.IClickableMenu::.ctor(System.Int32,System.Int32,System.Int32,System.Int32,System.Boolean)");
-        var start = code.Take(code.IndexOf(baseCall) + 1).ToArray();
-        // Never move a branch target, a live local or an exception boundary
-        // across the split. Unsupported game images keep postfix-only dispatch.
-        if (body.HasExceptionHandlers || start.Any(i => i.OpCode.FlowControl is FlowControl.Branch or FlowControl.Cond_Branch ||
-                i.OpCode.Name.Contains("loc")) ||
+        var menu = method.Module.GetType("StardewValley.Menus.IClickableMenu");
+        var empty = menu.Methods.Single(m => m.IsConstructor && !m.IsStatic && !m.HasParameters);
+        var sized = menu.Methods.Single(m => m.FullName ==
+            "System.Void StardewValley.Menus.IClickableMenu::.ctor(System.Int32,System.Int32,System.Int32,System.Int32,System.Boolean)");
+        var call = code.Single(i => i.OpCode == OpCodes.Call && i.Operand is MethodReference m && m.FullName == sized.FullName);
+        var lastField = code.Take(code.IndexOf(call)).Last(i => i.OpCode == OpCodes.Stfld);
+        var start = code.Take(code.IndexOf(lastField) + 1).ToArray();
+        if (lastField.Next.OpCode != OpCodes.Ldarg_0 ||
+            start.Any(i => i.OpCode.FlowControl is FlowControl.Branch or FlowControl.Cond_Branch || i.OpCode.Name.Contains("loc")) ||
+            body.ExceptionHandlers.Any(h => start.Contains(h.TryStart) || start.Contains(h.HandlerStart) || start.Contains(h.FilterStart)) ||
             code.Any(i => i.Operand is Instruction target && start.Contains(target) ||
                 i.Operand is Instruction[] targets && targets.Any(t => start.Contains(t))))
-            throw new InvalidOperationException("Unexpected inventory constructor layout.");
-
+            throw new InvalidOperationException("Unexpected menu constructor layout: " + method.FullName);
+        call.Operand = LayoutBody(menu, sized, empty);
         clone.Body = body;
         method.Body = new MethodBody(method);
         var il = method.Body.GetILProcessor();
@@ -370,7 +419,9 @@ internal static class PreparedEntry
             code.RemoveAt(0);
             il.Append(instruction);
         }
-        il.Emit(OpCodes.Ret); // PrepareDispatch replaces this with the slot check.
+        il.Emit(OpCodes.Ldarg_0);
+        il.Emit(OpCodes.Call, empty);
+        il.Emit(OpCodes.Ret);
     }
 
     private static ILProcessor PrepareDispatch(MethodDefinition method, bool constructorPostfix)

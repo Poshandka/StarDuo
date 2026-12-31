@@ -7,6 +7,66 @@ internal static class ModApiChecks
 {
     private static void CheckKnownTargets(Action<bool, string> check)
     {
+        // Automate has no local declaration for these external postfixes.
+        const string ns = "Pathoschild.Stardew.Automate";
+        foreach (string machineName in new[] { "Framework.Machines.DataBasedObjectMachine", "Framework.Machines.Objects.CrabPotMachine", "TrackedItem" })
+        {
+            using var automate = AssemblyDefinition.CreateAssembly(new("Automate", new Version(2, 6, 1)), "Automate.dll", ModuleKind.Dll);
+            var input = automate.MainModule;
+            input.Mvid = new Guid("0b9efb57-e7cf-4217-a7e6-70c6e8aa88fd");
+            string name = ns + "." + machineName;
+            int dot = name.LastIndexOf('.');
+            var machineOwner = new TypeDefinition(name[..dot], name[(dot + 1)..], TypeAttributes.Public, input.TypeSystem.Object);
+            input.Types.Add(machineOwner);
+            bool take = machineName == "TrackedItem";
+            var returns = new TypeDefinition(take ? "StardewValley" : ns, take ? "Item" : "ITrackedStack",
+                TypeAttributes.Public, input.TypeSystem.Object);
+            input.Types.Add(returns);
+            var method = new MethodDefinition(take ? "Take" : "GetOutput", MethodAttributes.Public, returns);
+            machineOwner.Methods.Add(method);
+            if (take) method.Parameters.Add(new ParameterDefinition(input.TypeSystem.Int32));
+            method.Body.GetILProcessor().Emit(OpCodes.Ldnull);
+            method.Body.GetILProcessor().Emit(OpCodes.Ret);
+            Verify(input, "Pathoschild.Automate", "2.6.1", method);
+        }
+
+        // Optional real builds exercise the same pins, nested types and
+        // overload selection as SMAPI. Don't require any Mod in source.
+        void CheckExternal(string key, string id, string version, params (string type, string name, int args)[] sites)
+        {
+            if (Environment.GetEnvironmentVariable(key) is not { Length: > 0 } path) return;
+            using var resolver = new DefaultAssemblyResolver();
+            resolver.AddSearchDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+            resolver.AddSearchDirectory(Path.GetDirectoryName(typeof(object).Assembly.Location)!);
+            foreach (string variable in new[] { "STARDUO_TEST_STEAM_REFS", "STARDUO_TEST_SMAPI_REFS" })
+                if (Environment.GetEnvironmentVariable(variable) is { Length: > 0 } refs)
+                    resolver.AddSearchDirectory(refs);
+            using var input = ModuleDefinition.ReadModule(path, new ReaderParameters { AssemblyResolver = resolver });
+            var expected = sites.Select(site => input.GetType(site.type).Methods.Single(m =>
+                m.Name == site.name && m.Parameters.Count == site.args)).ToArray();
+            bool Prepared(MethodDefinition method) => method.CustomAttributes.Any(a =>
+                a.AttributeType.FullName == "StarDuo.ModRuntime.OriginalBodyAttribute");
+            HostedHarmonyCompatibility.Prepare(input, id, "0.0.1");
+            check(!expected.Any(Prepared), id + " cross-Mod targets gated by version");
+            HostedHarmonyCompatibility.Prepare(input, id, version);
+            check(expected.All(Prepared) && HostedHarmonyCompatibility.Prepare(input, id, version) == 0,
+                id + " real cross-Mod targets prepared once");
+            if (id == "Esca.FarmTypeManager")
+                check(!expected[0].DeclaringType.Methods.Any(m => m.Name == "SpawnForage" &&
+                    m.Parameters.Count != 4 && Prepared(m)), "leave saved-object forage overload alone");
+            using var stream = new MemoryStream();
+            input.Write(stream);
+        }
+        CheckExternal("STARDUO_TEST_FTM_DLL", "Esca.FarmTypeManager", "1.26.1",
+            ("FarmTypeManager.ModEntry/Utility", "SpawnForage", 4));
+        CheckExternal("STARDUO_TEST_TRACTOR_DLL", "Pathoschild.TractorMod", "4.24.4",
+            ("Pathoschild.Stardew.TractorMod.Framework.TractorManager", "UpdateAttachmentEffects", 0),
+            ("Pathoschild.Stardew.TractorMod.Framework.Attachments.SeedAttachment", "Apply", 7));
+        CheckExternal("STARDUO_TEST_AUTOMATE_DLL", "Pathoschild.Automate", "2.6.1",
+            (ns + ".Framework.Machines.DataBasedObjectMachine", "GetOutput", 0),
+            (ns + ".Framework.Machines.Objects.CrabPotMachine", "GetOutput", 0),
+            (ns + ".TrackedItem", "Take", 1));
+
         // GMCM itself doesn't reference Harmony. The name translation Mod
         // finds its getter only after both assemblies have been loaded.
         using var gmcm = AssemblyDefinition.CreateAssembly(new("GenericModConfigMenu", new Version(1, 16, 0, 0)),
