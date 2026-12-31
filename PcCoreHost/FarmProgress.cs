@@ -51,7 +51,8 @@ public sealed partial class CoreSceneDelegate
         // Request a non-blocking major cycle. No finalizer wait, compacting
         // collection, content invalidation or work on a save worker.
         if (!pressure.ShouldCollect(now, GC.GetTotalMemory(false), left, warning,
-            warp, GC.CollectionCount(GC.MaxGeneration), saved, refreshed)) return false;
+            warp, GC.CollectionCount(GC.MaxGeneration), saved,
+            refreshAllocated: refreshed ? GC.GetTotalAllocatedBytes(false) : null)) return false;
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false, compacting: false);
         return true;
     }

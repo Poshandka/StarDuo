@@ -40,15 +40,15 @@ internal sealed class MapMemoryPressure
     private int saveGeneration;
     private long beforeRefresh;
     private int refreshGeneration;
-    private bool includeSave;
+    private long allocatedAtRefresh;
 
     internal bool RefreshPending => beforeRefresh != 0;
 
-    internal void Refreshing(long heapBytes, int collections)
+    internal void Refreshing(long heapBytes, int collections, long allocatedBytes)
     {
         beforeRefresh = heapBytes;
         refreshGeneration = collections;
-        includeSave = false;
+        allocatedAtRefresh = allocatedBytes;
     }
 
     internal void CancelRefresh() => beforeRefresh = 0;
@@ -61,16 +61,19 @@ internal sealed class MapMemoryPressure
     }
 
     internal bool ShouldCollect(long now, long heapBytes, long? availableBytes, bool warning,
-        bool warp = false, int collections = 0, bool saved = false, bool refreshed = false)
+        bool warp = false, int collections = 0, bool saved = false, long? refreshAllocated = null)
     {
         bool growing = false;
-        if (refreshed)
+        if (refreshAllocated is long allocated)
         {
-            // SaveLoaded/Saved and DayStarted can rebuild a whole set of
-            // sheets. Never request another cycle if the runtime caught up.
-            growing = RefreshPending && collections == refreshGeneration &&
-                heapBytes >= 768 * MiB && heapBytes - beforeRefresh >= (includeSave ? 64 : 96) * MiB &&
-                !(availableBytes > 1024 * MiB);
+            // A major collection in the middle of a large edit cannot free
+            // objects still held by the editor or by the old map bindings.
+            // Only revisit that case after substantial *net* growth as well.
+            long growth = heapBytes - beforeRefresh;
+            bool burst = collections - refreshGeneration == 1 &&
+                allocated - allocatedAtRefresh >= 512 * MiB && growth >= 128 * MiB;
+            growing = RefreshPending && heapBytes >= 768 * MiB && !(availableBytes > 1024 * MiB) &&
+                (burst || (collections == refreshGeneration && growth >= 96 * MiB));
             CancelRefresh();
         }
         else if (saved)
@@ -79,16 +82,6 @@ internal sealed class MapMemoryPressure
             // rebuild assets. A collection during serialization cancels it.
             growing = beforeSave > 0 && collections == saveGeneration && heapBytes >= 768 * MiB &&
                 heapBytes - beforeSave >= 64 * MiB && !(availableBytes > 1024 * MiB);
-            // Under moderate pressure combine the two windows. Wait until the
-            // replaced maps have been unbound, without deferring low-memory
-            // relief or carrying a large heap into the next day's rebuild.
-            if (growing && RefreshPending && !Low(availableBytes) && heapBytes < 1024 * MiB)
-            {
-                beforeRefresh = beforeSave;
-                refreshGeneration = saveGeneration;
-                includeSave = true;
-                growing = false;
-            }
             beforeSave = 0;
         }
         else if (warp)

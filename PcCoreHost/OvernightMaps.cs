@@ -23,10 +23,16 @@ internal sealed class OvernightMaps<TLocation, TMap>
 
     internal void Advance(HashSet<TLocation> locations, Func<TLocation, TMap?> read)
     {
-        foreach (var pair in before)
-            if (pair.Owner.TryGetTarget(out var owner) && locations.Contains(owner) &&
-                read(owner) is { } next)
+        // A Mod can hold a removed location alive indefinitely. It must not
+        // trigger another world walk on each arrival or release its map.
+        for (int i = before.Count - 1; i >= 0; --i)
+        {
+            var pair = before[i];
+            if (!pair.Owner.TryGetTarget(out var owner) || !locations.Contains(owner))
+                before.RemoveAt(i);
+            else if (read(owner) is { } next)
                 pair.Map.SetTarget(next);
+        }
     }
 
     internal HashSet<TMap> Replaced(HashSet<TLocation> locations, Func<TLocation, TMap?> read)

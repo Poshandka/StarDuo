@@ -1108,7 +1108,8 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
         if (OriginalLoadMemory || StardewValley.Game1.IsMultiplayer ||
             diagnostics?.Current is not { ModsReady: true, SafeMode: false, Mods.Length: > 0 })
             return false;
-        pressure.Refreshing(GC.GetTotalMemory(false), GC.CollectionCount(GC.MaxGeneration));
+        pressure.Refreshing(GC.GetTotalMemory(false), GC.CollectionCount(GC.MaxGeneration),
+            GC.GetTotalAllocatedBytes(false));
         return true;
     }
 #endif
@@ -1133,6 +1134,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
             if (diagnostics?.CreatingFarm == false && TrackRefresh())
             {
                 RememberOvernightMaps(loading: true);
+                if (nightMaps != null) nightDraws = 8;
                 return FarmRefresh.Open(null);
             }
 #endif
@@ -1352,8 +1354,8 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
             if (owner.nightDraws > 0) owner.RetireOvernightMaps();
             if (pressure.RefreshPending && owner.nightDraws == 0)
             {
-                // The callbacks have unwound. After a night, also let the
-                // display drop its bindings to replaced maps first.
+                // The callbacks have unwound and the display has had a
+                // chance to retire replaced maps, even on the first day.
                 if (StardewValley.Game1.gameMode != 3 || StardewValley.Game1.IsMultiplayer ||
                     StardewValley.SaveGame.IsProcessing || StardewValley.Game1.currentLoader != null)
                     pressure.CancelRefresh();
