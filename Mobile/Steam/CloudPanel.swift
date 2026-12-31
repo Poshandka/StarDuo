@@ -246,7 +246,7 @@ private struct CloudPanel: View {
                             }.buttonStyle(.plain)
                         }
                     } else {
-                        Text("第三方客户端直连 Steam，登录仅本次有效。只同步选中农场的主存档和 SaveGameInfo。日间续玩和备份留在本机。模组请到启动设置里的「Mod 与配置同步」单独操作。")
+                        Text("第三方客户端直连 Steam，登录仅本次有效。只同步选中农场的主存档和 SaveGameInfo。日间续玩和备份留在本机。读取模组存档前，请核对两端的模组和配置。")
                         Button("扫码登录") { model.login(password: false) }
                         Button("账号登录") { model.login(password: true) }
                     }

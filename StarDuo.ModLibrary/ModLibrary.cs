@@ -723,10 +723,9 @@ public sealed partial class ModLibrary
             .Select(entry => entry.ReplacedKeys is null ? entry : entry with { ReplacedKeys = null }).ToList());
     }
 
-    private List<(ZipArchiveEntry Entry, string Relative)> ValidateArchive(ZipArchive archive, CancellationToken cancellation, ImportLimits? upper = null)
+    private List<(ZipArchiveEntry Entry, string Relative)> ValidateArchive(ZipArchive archive, CancellationToken cancellation)
     {
-        var bound = upper ?? limits;
-        if (archive.Entries.Count > bound.Entries) throw new InvalidDataException("压缩包中的文件和文件夹数量超过了导入上限。");
+        if (archive.Entries.Count > limits.Entries) throw new InvalidDataException("压缩包中的文件和文件夹数量超过了导入上限。");
         long total = 0;
         var paths = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         var directories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -768,7 +767,7 @@ public sealed partial class ModLibrary
         // checks above for the entire archive, even for ignored profiles.
         foreach (var (entry, _) in entries)
         {
-            if (entry.Length < 0 || entry.Length > bound.FileBytes || entry.Length > bound.TotalBytes - total)
+            if (entry.Length < 0 || entry.Length > limits.FileBytes || entry.Length > limits.TotalBytes - total)
                 throw new InvalidDataException("压缩包超过了导入大小上限。");
             total += entry.Length;
         }

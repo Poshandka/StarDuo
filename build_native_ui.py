@@ -268,18 +268,12 @@ changes = {
         '.font(.callout).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.6)\n                    playButton',
     '@State private var showResidents = false': '@State private var showResidents = false\n    @State private var showModLibrary = false\n    @State private var showFeedback = false',
     '    @State private var showCloudSaves = false': '''    @State private var showCloudSaves = false
-    @State private var showSteamCloud = false
-    @State private var showModSync = false''',
+    @State private var showSteamCloud = false''',
     '                        if isStardewCompanion() {': '''                        Button { showSteamCloud = true } label: {
                             Label("Steam 云存档", systemImage: "icloud")
                         }
                         .accessibilityIdentifier("launcher.steamCloud")
                         .disabled(!starduo_launcher_can_sync() || sd_cloud_active() != 0)
-                        Button { showModSync = true } label: {
-                            Label("Mod 与配置同步", systemImage: "arrow.triangle.2.circlepath")
-                        }
-                        .accessibilityIdentifier("launcher.modSync")
-                        .disabled(!starduo_launcher_can_sync())
                         PcModStartupToggle()
                         Button { showModLibrary = true } label: {
                             Label("Mod管理", systemImage: "puzzlepiece.extension")
@@ -331,13 +325,12 @@ changes = {
     '            done()\n        }':
         '            if launchWindow.rootViewController === parent { done() }\n        }',
     '        .sheet(isPresented: $showCloudSaves) { CloudSaves(model: cloud) }': '''        .sheet(isPresented: $showCloudSaves) { CloudSaves(model: cloud) }
-        .sheet(isPresented: $showModSync) { PcLauncherMods(sync: true).interactiveDismissDisabled() }
         .fullScreenCover(isPresented: $showSteamCloud, onDismiss: {
             if sd_cloud_active() != 0 { requestPlay(.title) }
         }) { PcSteamCloud().interactiveDismissDisabled() }
         .onReceive(NotificationCenter.default.publisher(for: .init("StarDuoCloudClosed"))) { _ in showSteamCloud = false }''',
     '.sheet(isPresented:$showSecondScreenHost){StardewRemoteHost()}':
-        '.sheet(isPresented:$showSecondScreenHost){StardewRemoteHost()}\n        .sheet(isPresented: $showModLibrary) { PcLauncherMods() }\n        .sheet(isPresented: $showFeedback) { PcLauncherMods(feedback: true) }\n        .onReceive(NotificationCenter.default.publisher(for: .init("StarDuoLauncherCloseMods"))) { _ in showModLibrary = false; showFeedback = false; showModSync = false }',
+        '.sheet(isPresented:$showSecondScreenHost){StardewRemoteHost()}\n        .sheet(isPresented: $showModLibrary) { PcLauncherMods() }\n        .sheet(isPresented: $showFeedback) { PcLauncherMods(feedback: true) }\n        .onReceive(NotificationCenter.default.publisher(for: .init("StarDuoLauncherCloseMods"))) { _ in showModLibrary = false; showFeedback = false }',
 }
 for before, after in changes.items():
     assert launcher.count(before) == 1, before

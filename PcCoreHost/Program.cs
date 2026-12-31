@@ -589,13 +589,11 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
         return (false,false);
 #endif
     }
-    private UIViewController LauncherModManager(int page)
+    private UIViewController LauncherModManager(bool feedback)
     {
         // Available even if the library has not been scanned or a Mod failed.
-        if (page == 1) return StartupReportController.Feedback(diagnostics!, NativeLauncher.CloseMods);
+        if (feedback) return StartupReportController.Feedback(diagnostics!, NativeLauncher.CloseMods);
         string bundleRoot = NSBundle.MainBundle.BundlePath;
-        if (page == 2 && gameWindow == null && !startupFailed && testProfile == null)
-            return new UINavigationController(new ModSyncController(() => ReadSharedMods(bundleRoot), NativeLauncher.CloseMods));
         return new UINavigationController(new ModLibraryController(() => ReadSharedMods(bundleRoot),
             NativeLauncher.CloseMods, gameRunning: true, diagnostics: diagnostics,
             allowUpdates: gameWindow is null));
