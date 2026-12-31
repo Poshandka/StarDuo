@@ -43,7 +43,7 @@ Install **Stardew Valley 1.6.15.24356 from Steam**. Download one package for you
 4. **For your first offline build, leave optional frameworks unchecked.** To include Content Patcher, SpaceCore or GMCM, select them and click **一键补齐** to download and verify missing packages while online. The builder checks dependencies automatically. Cached packages work offline. Unchecked packages stay out of the build. Open **环境详情** (Environment Details) to check again or change the build cache on Mac.
 5. Set **保存到** (Save to) outside the game folder, then click the green build button. The default is Downloads on Mac and the kit’s `output` folder on Windows. Repeated builds get numbered names. Click **在访达中显示** (Show in Finder) or **打开所在文件夹** (Open containing folder) to find the result.
 
-**Include PC mods**　Choose the game folder and click **PC Mod** to search, select individual mods or select all available mods. Only extracted folders in `Mods` are scanned. Selection is opt-in. The check covers manifests, versions and dependencies. Confirm runtime compatibility in the game. New mods retain their PC configuration. A matching mod already on the device keeps its version, settings and enabled state. Keep builds with personal settings private.
+**Include PC mods**　The graphical builders preselect complete overnight saves and eligible local Mods. Open **Mod** to change the selection and review dependencies. ZIPs and extracted Mod folders are supported. The personal package may contain saves and settings. Keep it private.
 
 **Saves, Mods and dependencies**　Click anywhere on the **存档** (Saves), **Mod** or **前置框架** (Frameworks) row to change what the builder includes. A yellow skip notice lets you continue with the available items. Click it to see what will be left out. If a required component is missing, click the red notice for details before building.
 
@@ -201,7 +201,7 @@ Starting with build 206, open Stardew once, then go to **Files → On My iPad (o
 - In builds with SD-203, select a farm marked **可修复** to preview a missing `SaveGameInfo` reconstructed from the Steam save. Check the date and gold before confirming each farm. Only the missing file is uploaded. After verifying both files from Steam, the app downloads a local copy if the slot is empty.
 - Steam transfers only the main farm save and `SaveGameInfo`. For modded farms, tap **Mod 管理** to install the required mods or select them in the desktop builder. The switch on the same row controls whether selected mods load next time. Check mod versions, settings and enabled mods on both devices before loading the farm.
 
-See the [sync and recovery guide in Chinese](docs/STEAM-CLOUD.md). Public build 2.5.0 supports manual import below.
+See the [sync and recovery guide in Chinese](docs/STEAM-CLOUD.md). You can also import a farm manually as described below.
 
 ### Import a Steam or App Store farm through the Save Center
 
