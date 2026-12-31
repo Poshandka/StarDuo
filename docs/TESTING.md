@@ -37,6 +37,15 @@ python3 tools/regress.py --with-local-inputs --out "$out/full"
 
 [图像专项](../tests/ImageOverlayChecks/README.md)用真实程序集和内存像素对照，GPU 仍需真机验证。[Mod 矩阵](../tests/ModCompatibilityMatrix/README.md)另跑。上表的 core 不会启动游戏、自动安装、修改设备或发布。
 
+## SD-171 PC Mod 一键处理
+
+功能提交 `e924072`。在隔离目录使用 [Bush Bloom Mod 作者源码](https://github.com/ncarigon/StardewValleyMods/tree/618be3d685c8793d3f0939fcdfa9f3687ebd6b31) 编译 1.3.1（Nexus 15792），保留原始目录结构和三个示例。测试用包根据源码还原，未核对 Nexus 原始压缩包。游戏、Mod、配置与验证记录均留在仓库外。
+
+1. 分别放入文件夹、ZIP、两者共存、只带一个示例和带配置的版本。扫描和暂存主包应成功。对照无示例版本逐文件核对 10 个主文件，另核对有配置时的 `config.json`。原件摘要保持一致。改一个示例文件或增加文件，重扫及暂存都应拦截。
+2. 换用其他 Mod。仅对符合路径、名称、ID、框架和内容限制的内嵌示例自动处理。独立 Mod 和同目录普通文件要保留。`sample`、`samples`、真实前置、带代码或配置的子包和主内容直接引用的目录应保留提醒。坏子包不能挡住同 ZIP 内独立的正常 Mod。
+3. 根据反馈构造 68 项测试清单，包含 15792、两个 SMAPI 组件和共用缺失贴图前置的两项 East Scarp 测试数据。应选中 64 项，自动跳过 2 项。「一键处理」只列一个缺失前置 `Lumisteria.TilesheetsOutdoor`，影响 2 项，下载入口对应 Nexus 10448。加入测试前置并点「补齐后重扫」后应选中 67／69 项。另测手动取消和版本变更。
+4. 本地 105 项 Python 测试、5 组 .NET 检查均通过。对比安装包内脚本与功能提交，双端共 19 组输入 × 4 种目标的 76 份扫描与暂存结果通过。Windows 11 x64 虚拟机实测图形助手按钮、内置 Python 与 67 项暂存。Apple Silicon 上验证原生 SwiftUI 选择逻辑及渲染、Mac 助手离线打包。两类 Steam 输入的 IPA 和桌面 ZIP 都已在 Mac 上检查，Windows 输入用本地编译的跨平台打包程序。未在 Windows 上跑完整游戏打包，未实测 Intel Mac、在线下载、设备安装或进游戏读档。
+
 ## SD-170 只同步 Steam 农场，保留本机 Mod
 
 1. 用 337 独立版在隔离环境中开启两个旧开关，导入测试 Mod，记录启用状态和配置文件摘要。放入一个测试农场和旧快照样本。用相同应用标识升级到 338，核对原有数据。不要删除旧应用后再装。
