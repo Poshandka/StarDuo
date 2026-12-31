@@ -268,7 +268,7 @@ internal sealed partial class Packager : Form
     private readonly BackgroundWorker worker = new BackgroundWorker { WorkerReportsProgress = true };
     private readonly TextBox game = new TextBox(), target = new TextBox();
     private readonly Label status = new Label(), note = new Label(), credit = new Label();
-    private readonly LinkLabel about = new LinkLabel();
+    private readonly PixelButton githubLink = new PixelButton(), redbookLink = new PixelButton();
     private readonly PixelButton adjust = new PixelButton();
     private readonly Label saveCount = new Label(), modCount = new Label(), frameworkSummary = new Label();
     private readonly Label modWarning = new Label(), saveWarning = new Label();
@@ -389,8 +389,8 @@ internal sealed partial class Packager : Form
         ReadVersion();
         Put(status, "", 56, 565, 396, 28).Font = heading;
         Put(credit, "by Poshanka", 84, 583, 130, 28).Font = heading;
-        Put(about, "关于", 224, 583, 80, 28).LinkColor = Color.FromArgb(35, 94, 43);
-        about.LinkClicked += (s, e) => ShowAbout();
+        AddWebsite(githubLink, "GitHub", "github", 204, "https://github.com/Poshandka/StarDuo");
+        AddWebsite(redbookLink, "小红书", "redbook", 250, "https://xhslink.com/o/3VwQf1aEJ3h");
         Put(progress, "", 56, 604, 360, 10).Style = ProgressBarStyle.Marquee;
         Put(reveal, "再次生成", 56, 595, 172, 26).LinkColor = Color.FromArgb(30, 94, 49);
         reveal.LinkClicked += (sender, e) => Begin(Work.Build);
@@ -526,29 +526,15 @@ internal sealed partial class Packager : Form
         button.AccessibleName = button.Text + title;
     }
 
-    private void ShowAbout()
+    private void AddWebsite(PixelButton button, string title, string icon, int x, string address)
     {
-        using (var dialog = new Form { Text = "关于 StarDuo 打包助手", BackColor = Paper, ForeColor = Ink, Font = body,
-            StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog,
-            MaximizeBox = false, MinimizeBox = false, ClientSize = new Size(Px(366), Px(134)) })
-        {
-            dialog.Controls.Add(new Label { Text = "StarDuo  v" + release.VersionText + "  ·  by Poshanka",
-                Font = heading, Bounds = Box(24, 24, 320, 32) });
-            AddWebsite(dialog, "GitHub", "github", 24, "https://github.com/Poshandka/StarDuo");
-            AddWebsite(dialog, "小红书", "redbook", 142, "https://xhslink.com/o/3VwQf1aEJ3h");
-            dialog.ShowDialog(this);
-        }
-    }
-
-    private void AddWebsite(Form dialog, string title, string icon, int x, string address)
-    {
-        var button = new PixelButton { Text = title + " ↗", Bounds = Box(x, 68, 108, 38), Skin = images["wood"] };
-        dialog.Controls.Add(button);
+        Put(button, title, x, 575, 44, 44);
+        button.IconOnly = true;
         button.Font = small;
         button.Glyph = images[icon];
-        button.GlyphSize = Px(17);
+        button.GlyphSize = Px(34);
         button.AccessibleName = "打开" + title;
-        tips.SetToolTip(button, address);
+        tips.SetToolTip(button, title);
         button.Click += (s, e) =>
         {
             try { Process.Start(new ProcessStartInfo(address) { UseShellExecute = true }); }
@@ -808,8 +794,8 @@ internal sealed partial class Packager : Form
         reveal.Visible = product != null && !busy;
         progress.Visible = busy;
         bool idle = !busy && product == null && String.IsNullOrEmpty(status.Text);
-        credit.Visible = about.Visible = idle;
-        about.Enabled = reveal.Enabled = !busy;
+        credit.Visible = githubLink.Visible = redbookLink.Visible = idle;
+        reveal.Enabled = !busy;
         status.Visible = !idle;
         status.Bounds = busy || product != null ? Box(56, 565, 396, 28) : Box(56, 583, 396, 28);
         Invalidate(Box(56, 510, 22, 100));
@@ -1106,7 +1092,7 @@ internal sealed partial class Packager : Form
     {
         internal Image Skin, Glyph, Mark;
         internal int GlyphSize;
-        internal bool Selected;
+        internal bool Selected, IconOnly;
         internal string VersionText;
         internal PixelButton()
         {
@@ -1121,6 +1107,21 @@ internal sealed partial class Packager : Form
             Graphics g = e.Graphics;
             bool over = Enabled && ClientRectangle.Contains(PointToClient(MousePosition));
             int press = over && Capture ? 2 : 0;
+            if (IconOnly)
+            {
+                g.Clear(Paper);
+                if (Glyph != null)
+                {
+                    int lift = over && !Capture ? 2 : 0;
+                    PaintTile(g, Glyph, new Rectangle((Width - GlyphSize) / 2,
+                        (Height - GlyphSize) / 2 + press - lift, GlyphSize, GlyphSize), Color.Transparent);
+                }
+                else TextRenderer.DrawText(g, Text, Font, ClientRectangle, Ink,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                if (Focused && ShowFocusCues)
+                    ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(ClientRectangle, -1, -1), Ink, Paper);
+                return;
+            }
             var fallback = ForeColor == Color.White ? Color.FromArgb(61, 126, 52)
                 : Selected ? Color.FromArgb(255, 212, 103) : Color.FromArgb(227, 163, 85);
             PaintTile(g, Skin, ClientRectangle, fallback);

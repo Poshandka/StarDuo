@@ -639,13 +639,14 @@ private struct FrameworkPicker: View {
 private struct Panel: View {
     @ObservedObject var model: Builder
     private enum Sheet: Int, Identifiable {
-        case cache, log, environment, about
+        case cache, log, environment
         var id: Int { rawValue }
     }
     @State private var sheet: Sheet?
     @State private var dragging = false
     @State private var stopping = false
     @State private var pickingFrameworks = false
+    @State private var hoveredSite: String?
     @State private var pickingMods = false
     @State private var showModReport = false
     @State private var pickingSaves = false
@@ -832,13 +833,15 @@ private struct Panel: View {
 
     private func website(_ title: String, icon: String, url: String) -> some View {
         Link(destination: URL(string: url)!) {
-            HStack(spacing: 4) {
-                Farm.sprite(icon, 17, 17)
-                Text(title).font(.system(size: 13, weight: .bold))
-                Image(systemName: "arrow.up.right").font(.system(size: 8, weight: .bold))
-            }.fixedSize().foregroundStyle(Farm.ink)
-        }.buttonStyle(PixelButton(texture: "wood", width: 96, height: 36))
-            .accessibilityLabel("打开" + title).help(url)
+            Farm.sprite(icon, 34, 34)
+                .offset(y: hoveredSite == icon ? -2 : 0)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+            .help(title).accessibilityLabel("打开" + title)
+            .onHover { inside in
+                if inside || hoveredSite == icon { hoveredSite = inside ? icon : nil }
+            }
     }
 
     private var footer: some View {
@@ -854,6 +857,10 @@ private struct Panel: View {
                     HStack(spacing: 6) {
                         Farm.sprite("sprout", 22, 22)
                         Text("by Poshanka").font(.system(size: 16, weight: .bold))
+                        HStack(spacing: 2) {
+                            website("GitHub", icon: "github", url: "https://github.com/Poshandka/StarDuo")
+                            website("小红书", icon: "redbook", url: "https://xhslink.com/o/3VwQf1aEJ3h")
+                        }.padding(.leading, 8)
                     }
                 } else {
                     Text(model.message).foregroundStyle(model.failed ? Farm.error : Farm.success)
@@ -868,11 +875,6 @@ private struct Panel: View {
                     }
                 }.buttonStyle(ActionLink()).foregroundStyle(Farm.caption).font(.system(size: 13, weight: .medium))
             }.font(.system(size: 15)).frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
-            if !model.running && model.message.isEmpty && model.details.isEmpty && model.result == nil {
-                HStack(spacing: 8) {
-                    Button("关于") { sheet = .about }.buttonStyle(ActionLink())
-                }.padding(.trailing, 32)
-            }
             if model.running {
                 Button("停止") { stopping = true }.disabled(model.cancelling)
                     .buttonStyle(PixelButton(texture: "wood", width: 96, height: 40))
@@ -955,16 +957,9 @@ private struct Panel: View {
         }
         .sheet(item: $sheet) { page in
             VStack(alignment: .leading, spacing: 16) {
-                Text(page == .about ? "关于 StarDuo 打包助手" : page == .cache ? "构建缓存" : page == .environment ? "环境详情" : "构建记录").font(.system(size: 20, weight: .bold))
+                Text(page == .cache ? "构建缓存" : page == .environment ? "环境详情" : "构建记录").font(.system(size: 20, weight: .bold))
                 DividerLine()
                 if page == .environment { environmentDetails }
-                else if page == .about {
-                    Text("StarDuo v" + version + "  ·  by Poshanka")
-                    HStack {
-                        website("GitHub", icon: "github", url: "https://github.com/Poshandka/StarDuo")
-                        website("小红书", icon: "redbook", url: "https://xhslink.com/o/3VwQf1aEJ3h")
-                    }
-                }
                 else if page == .cache {
                     FolderRow(title: "工具与依赖", icon: "chest", url: model.cache) { model.choose("Cache") }
                     Text("打包工具在这里临时展开，退出助手后会清理。下载过的前置 Mod 会保留在缓存里。")
