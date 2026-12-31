@@ -434,6 +434,7 @@ internal sealed class MobileCheckpoint(MobileWorld world, Func<bool>? coveredSta
             if(record.Tool>=0&&record.Tool<player.Items.Count)player.CurrentToolIndex=record.Tool;
             Game1.timeOfDay=record.Time;Game1.gameTimeInterval=record.Interval;Game1.forceSnapOnNextViewportUpdate=true;
             if(directSpawn&&Game1.fadeIn&&Game1.fadeToBlackAlpha>.20f)Game1.fadeToBlackAlpha=.20f;
+            MapRepairBackup.NoteCheckpoint(player,restoringRoot!);
             world.Cancel();restoring=null;restoringLocation=null;SaveRootOverride=null;Status=2;
             ResumeOutcome=new {location=record.Location,previous=usingPrevious,directSpawn,time=record.Time};
             Timed("mapAndPlayer",mapStarted);

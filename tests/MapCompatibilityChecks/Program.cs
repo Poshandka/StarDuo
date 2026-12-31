@@ -112,6 +112,8 @@ internal static class Checks
             "Chinese summary needs all three categories, counts and a sample per category");
         Expect(MapCompatibility.Format(combined, false).Contains("Building ×5 Barn (20,0)"),
             "Missing building example in English fallback");
+        Expect(MapCompatibility.Format(combined, true, ask: true).Split('^').Length == 4,
+            "The game question strips regular newlines");
 
         var deferred = new DeferredLocation();
         Place(deferred, "Shed", 20, 20);
@@ -122,7 +124,36 @@ internal static class Checks
         deferred.map = new Map();
         Scan(deferred);
         CheckLoads(player, home, farm, lot);
-        Console.WriteLine($"PASS {count} map compatibility checks.");
+        CheckNearest();
+        BackupChecks.Run();
+        CharacterChecks.Run();
+        BuildingChecks.Run();
+        Console.WriteLine($"PASS {count} map and search checks plus backup, character and building suites.");
+    }
+
+    private static void CheckNearest()
+    {
+        // Compare every visited tile to an exhaustive sort, including ties and the
+        // extreme coordinates that can occur in a damaged save.
+        foreach (int x in new[] { int.MinValue, -3, 0, 2, 6, int.MaxValue })
+        foreach (int y in new[] { int.MinValue, -1, 0, 3, 5, int.MaxValue })
+        {
+            decimal Distance(Point p)
+            {
+                decimal dx = (decimal)p.X - x, dy = (decimal)p.Y - y;
+                return dx * dx + dy * dy;
+            }
+            var expected = (from row in Enumerable.Range(0, 5)
+                            from col in Enumerable.Range(0, 6)
+                            select new Point(col, row)).OrderBy(Distance).ToArray();
+            var seen = new List<Point>();
+            var none = MapRepair.Nearest(6, 5, x, y, p => { seen.Add(p); return false; });
+            Expect(none == null && seen.SequenceEqual(expected), $"Incomplete or unordered search from {x},{y}");
+            int calls = 0;
+            var selected = MapRepair.Nearest(6, 5, x, y, p => ++calls == 6);
+            Expect(selected == expected[5] && calls == 6, "Continued after first available tile");
+        }
+        Expect(MapRepair.Nearest(0, 4, 0, 0, _ => throw new Exception("Empty map")) == null, "Empty map");
     }
 
     private static void CheckLoads(Farmer player, FarmHouse home, Farm farm, GameLocation lot)

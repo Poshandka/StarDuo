@@ -4,9 +4,13 @@ using StardewValley.Buildings;
 using StardewValley.Characters;
 using StardewValley.Locations;
 
-// A single load's findings. Keep at most one example per category and no game objects.
+// Findings live only until the player dismisses the question or the current load ends.
 internal sealed class MapBounds
 {
+    internal readonly List<(GameLocation Location, Building Building, bool House)> Structures = [];
+    internal readonly List<(GameLocation Location, Character Actor)> Actors = [];
+    internal int Total => Farmhouses + Characters + Buildings;
+    internal bool CanMove => Structures.Count > 0 || Actors.Count > 0;
     internal sealed record Example(string? Location, string? Subject, long X, long Y, int Width, int Height);
     internal int Farmhouses { get; private set; }
     internal int Characters { get; private set; }
@@ -55,6 +59,7 @@ internal sealed class MapBounds
         int x = (int)Math.Floor(feet.X / (double)Game1.tileSize);
         int y = (int)Math.Floor(feet.Y / (double)Game1.tileSize);
         if (!grid.Outside(x, y)) return;
+        Actors.Add((location, actor));
         Characters++;
         Person ??= new(location.Name, actor is Farmer ? null : actor.Name, x, y, grid.Width, grid.Height);
     }
@@ -72,6 +77,7 @@ internal sealed class MapBounds
                     || building.GetIndoorsName() == "FarmHouse";
                 hasHouse |= house;
                 if (Outside(building, grid, house) is not { } tile) continue;
+                Structures.Add((location, building, house));
                 if (house)
                     ReportHouse(location, grid, tile.X, tile.Y);
                 else
