@@ -222,6 +222,12 @@ Each backup has its own folder under `MapRepairBackups` beside `Saves`. On iPhon
 
 Multiplayer sessions only show warnings. Map-defined entrances without a movable building and buildings under construction or upgrade need separate attention. The check does not test path connectivity or change map mods or NPC schedules.
 
+### Safe arrivals after a map change (development branch SD-216)
+
+In single-player, if you arrive outside the map, the game moves you to the nearest safe tile with at least one open step and brings the camera back to you. When leaving the farmhouse, it also checks for water, walls and blocked exits. This works even if you chose **Leave unchanged** on load or there was no room to move the house.
+
+This adjusts only your current position. It leaves buildings, villagers and save files untouched and creates no extra backup on each trip. To relocate the farmhouse, use **Back up and repair** on load. Multiplayer sessions only show warnings. If no safe tile exists, check the farm type and map mod settings before saving overnight.
+
 ## Pairing a second screen or playing co-op
 
 **Use an iPhone as a second screen.** Connect both devices to the same local network. Enter the game on the iPad, or press **F8** in the Mac or Windows game to display the pairing code. On the iPhone, open Stardew, choose **Second screen**, select the host and enter the six-digit code when prompted. Choose the saved host on later visits. Both screens control the same farmer.
