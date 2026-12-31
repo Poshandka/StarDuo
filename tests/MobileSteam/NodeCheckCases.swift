@@ -23,7 +23,7 @@ import Foundation
             default:preconditionFailure("unexpected endpoint")
             }
         })
-        precondition(list.probed==6 && list.selected.count==3 && list.tlsFailures==1)
+        precondition(list.count==13 && list.probed==6 && list.selected.count==3 && list.tlsFailures==1)
         precondition(report.directoryError == -1001 && report.failedQueries==1 && report.receivedDirectory && !report.knownOnly)
         let rows=report.rows
         precondition(rows.map(\.ms)==[34,58,0,0,11,0] && rows[1].host==local)
