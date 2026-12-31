@@ -128,6 +128,29 @@ def package(platform,game,content,runtime,work,stock,catalog,*,icon,frameworks,s
         self.assertEqual(previous.read_text(), 'previous')
         self.assertFalse(list(self.cache.glob('offline-run-*')))
 
+    def test_automatic_scan_matches_windows_inventory_and_stages_only_required_framework(self):
+        for helper in ('pc_mods.py', 'pc_saves.py'):
+            shutil.copyfile(ROOT/'scripts'/helper, self.root/helper)
+        mods = self.game/'MacOS/Mods'
+        pack = mods/'Garden'
+        write(pack/'manifest.json', json.dumps(dict(Name='Garden', Version='1.0', UniqueID='Test.Garden',
+            ContentPackFor=dict(UniqueID=NAMES['cp']),
+            Dependencies=[dict(UniqueID=NAMES['gmcm'], IsRequired=False)])))
+        write(pack/'content.json', '{}')
+        scan = self.call('--scan-pc', self.game, 'mac', 'auto', self.root/'Saves')
+        inventory = subprocess.run([sys.executable, '-IB', self.root/'pc_mods.py', 'inventory',
+            mods, 'windows', 'auto', '--confirmed'], input=b'[]', capture_output=True, check=True)
+        self.assertEqual(json.loads(inventory.stdout), dict(mods=scan['mods'], issues=[]))
+        row, = scan['mods']
+        self.assertEqual(row['frameworks'], ['cp'])
+        self.assertFalse(self.cache.exists())
+        plan = self.root/'selection.json'
+        write(plan, json.dumps([row['key']]))
+        self.prepare_cache()
+        result = self.call(self.game, self.root, self.cache, 'mac', '--pc-mods', plan,
+                           '--frameworks', ','.join(row['frameworks']))
+        self.assertEqual(Path(result['complete']).read_text(), NAMES['cp'] + '.zip Test.Garden.zip')
+
     def test_confirm_only_the_reviewed_example(self):
         for helper in ('pc_mods.py', 'pc_saves.py'):
             shutil.copyfile(ROOT/'scripts'/helper, self.root/helper)

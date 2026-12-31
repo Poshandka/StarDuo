@@ -3,15 +3,15 @@ import SwiftUI
 struct PCMod: Decodable {
     let id, key, name, version, path, note: String
     let needs: [String]
+    let frameworks: [String]?
     let blocked, config: Bool
     let skipped, retry, waiting: Bool?
     let review: String?
 
     var status: String {
-        if review != nil || waiting == true { return "待确认 · " }
-        if skipped == true { return "自动跳过 · " }
-        if retry == true { return "待补前置 · " }
-        return blocked ? "需处理 · " : ""
+        if review != nil || waiting == true { return "待确认" }
+        if retry == true { return "缺少前置" }
+        return blocked ? "需检查" : ""
     }
 }
 
@@ -34,6 +34,10 @@ struct PCIssue: Decodable {
 struct ModSelection {
     private(set) var keys = Set<String>()
 
+    func frameworks(in rows: [PCMod]) -> Set<String> {
+        Set(rows.filter { !$0.blocked && keys.contains($0.key) }.flatMap { $0.frameworks ?? [] })
+    }
+
     mutating func toggle(_ row: PCMod, on: Bool, rows: [PCMod]) {
         guard !row.blocked else { return }
         if on {
@@ -55,10 +59,11 @@ struct ModSelection {
         keys = Set(rows.filter { !$0.blocked }.map(\.key))
     }
 
-    mutating func restoreDependencies(previous: [PCMod], rows: [PCMod]) {
+    mutating func restoreDependencies(previous: [PCMod], rows: [PCMod], deselected: Set<String> = []) {
         let pending = Set(previous.filter { $0.retry == true }.map(\.key))
-        let excluded = Set(previous.filter { !$0.blocked }.map(\.key)).subtracting(keys)
-        for row in rows where !row.blocked && pending.contains(row.key) && excluded.isDisjoint(with: row.needs) {
+        let excluded = Set(previous.filter { !$0.blocked }.map(\.key)).subtracting(keys).union(deselected)
+        for row in rows where !row.blocked && pending.contains(row.key)
+            && !excluded.contains(row.key) && excluded.isDisjoint(with: row.needs) {
             toggle(row, on: true, rows: rows)
         }
     }
@@ -83,26 +88,25 @@ struct PCModPicker: View {
     var choose: (() -> Void)?
     private var saves: Bool { saveRoot != nil }
     @State private var search = ""
+    @State private var filter = 0
+    @State private var expanded: String?
+    private var listed: [PCMod] { rows.filter { $0.skipped != true } }
+    private var pending: Int { listed.filter(\.blocked).count }
     @Environment(\.dismiss) var dismiss
 
     private var visible: [PCMod] {
-        rows.filter { row in
-            search.isEmpty || [row.name, row.id, row.path, row.note].contains {
+        listed.filter { row in
+            if filter == 1 && !draft.keys.contains(row.key) { return false }
+            if filter == 2 && !row.blocked { return false }
+            return search.isEmpty || [row.name, row.id, row.path, row.note].contains {
                 $0.localizedCaseInsensitiveContains(search)
             }
         }
     }
 
     private var summary: String {
-        let selected = "已选 \(draft.keys.count) / \(rows.count)"
-        if saves { return selected + "   ·   需处理 \(rows.filter(\.blocked).count) 项" }
-        let counts = [
-            ("待确认", issues.filter { $0.kind == "review" }.count),
-            ("缺前置", issues.filter { $0.kind == "missing" }.count),
-            ("需检查", issues.filter { $0.kind == "error" }.count),
-            ("跳过整包", rows.filter { $0.skipped == true }.count)
-        ]
-        return selected + counts.filter { $0.1 > 0 }.map { "   ·   \($0.0) \($0.1)" }.joined()
+        let selected = "已选 \(draft.keys.count) 个"
+        return pending == 0 ? selected : selected + "   ·   需处理 \(pending) 个"
     }
 
     private var recordsOnly: Bool {
@@ -147,7 +151,7 @@ struct PCModPicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(saves ? "随包带入存档" : assisting ? (recordsOnly ? "处理记录" : "处理结果") : "电脑上的 Mod").font(.title3.bold())
+                Text(saves ? "随包带入存档" : assisting ? (recordsOnly ? "处理记录" : "处理结果") : "Mod 管理").font(.title3.bold())
                 Spacer()
                 Text(summary).foregroundStyle(Farm.caption).lineLimit(1).minimumScaleFactor(0.8)
             }
@@ -171,6 +175,13 @@ struct PCModPicker: View {
                     Button(assisting ? "补齐后重扫" : "重新扫描") { dismiss(); scan(draft, assisting) }
                 }
             }
+            if !saves && !assisting {
+                Picker("筛选 Mod", selection: $filter) {
+                    Text("全部 \(listed.count)").tag(0)
+                    Text("已选择 \(draft.keys.count)").tag(1)
+                    Text("需处理 \(pending)").tag(2)
+                }.pickerStyle(.segmented).labelsHidden()
+            }
             ScrollView {
                 if assisting {
                     report
@@ -182,7 +193,7 @@ struct PCModPicker: View {
                  : recordsOnly ? "已自动处理，无需逐项确认。原文件保持不变，按当前勾选打包。代码 Mod 仍需在游戏中验证。"
                  : assisting && issues.contains(where: { $0.kind == "review" }) ? "逐项核对疑似示例。确认后会重新扫描并勾选主包及所需前置。未经确认的主包不会带入。"
                  : assisting ? "重扫会勾选补齐后可用的项目和所需前置。也可只带入已选项。若存档依赖缺失的 Mod，请补齐后再读档。"
-                 : "自动勾选必需前置。静态检查不能保证运行。配置随新 Mod 导入，已有同 ID 不覆盖。安装后在游戏「Mod 管理」中启用。成品可能含个人配置，请勿公开。")
+                 : "自动勾选必需前置。已有配置不覆盖。请在游戏「Mod 管理」中启用并验证。")
                 .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
             HStack {
                 if !saves && !issues.isEmpty {
@@ -205,29 +216,44 @@ struct PCModPicker: View {
     private var modList: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
             if visible.isEmpty {
-                Text(!problem.isEmpty ? problem : rows.isEmpty ?
+                Text(!problem.isEmpty ? problem : listed.isEmpty ?
                      saves ? "未找到过夜存档。请选择包含各角色文件夹的 Saves 目录。" :
-                     "未找到已安装的 Mod。把 ZIP 或解压的 Mod 文件夹放进游戏的 Mods 目录，再点重新扫描。" : "没有匹配项。")
+                     "未找到已安装的 Mod。把 ZIP 或解压的 Mod 文件夹放进游戏的 Mods 目录，再点重新扫描。" : filter == 2 && pending == 0 ? "没有需要处理的 Mod。" : "没有匹配项。")
                     .padding().fixedSize(horizontal: false, vertical: true)
             }
             ForEach(visible, id: \.key) { row in
-                Toggle(isOn: Binding(get: { draft.keys.contains(row.key) },
-                                     set: { draft.toggle(row, on: $0, rows: rows) })) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
+                HStack(spacing: 8) {
+                    Toggle(row.name, isOn: Binding(get: { draft.keys.contains(row.key) },
+                                                   set: { draft.toggle(row, on: $0, rows: rows) }))
+                        .toggleStyle(.checkbox).labelsHidden().disabled(row.blocked)
+                    Button {
+                        expanded = expanded == row.key ? nil : row.key
+                    } label: {
+                        HStack(spacing: 12) {
                             Text(row.name).font(.system(size: 14, weight: .semibold))
-                            Text(row.version).foregroundStyle(Farm.caption)
-                            Spacer()
-                            if row.config && !saves { Text("含配置").foregroundStyle(Farm.success) }
+                                .lineLimit(1).truncationMode(.tail)
+                            Spacer(minLength: 4)
+                            if row.blocked {
+                                Text(row.status).foregroundStyle(row.retry == true ? Farm.caption : Farm.error)
+                            }
+                            Text(row.version).foregroundStyle(Farm.caption).lineLimit(1)
+                            Image(systemName: expanded == row.key ? "chevron.up" : "chevron.down")
+                                .font(.caption.bold()).foregroundStyle(Farm.caption)
+                        }.frame(height: 36).contentShape(Rectangle())
+                    }.buttonStyle(.plain).help("查看详情 · " + row.name)
+                }.padding(.horizontal, 12)
+                if saves || expanded == row.key {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(row.note + (row.config && !saves ? " · 含配置" : ""))
+                            .foregroundStyle(row.blocked ? Farm.error : Farm.caption)
+                        Text(row.id + "  ·  " + row.path).font(.caption)
+                        if let keys = row.frameworks, !keys.isEmpty {
+                            Text("自动匹配 · " + keys.compactMap { FrameworkChoice(rawValue: $0)?.title }.joined(separator: "、"))
                         }
-                        Text(row.status + row.note)
-                            .foregroundStyle(row.blocked && row.skipped != true && row.retry != true ? Farm.error : Farm.caption)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text(row.id + "  ·  " + row.path)
-                            .font(.caption).lineLimit(1).truncationMode(.middle).help(row.path)
-                    }.contentShape(Rectangle())
+                    }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true).padding(.leading, 36)
+                        .padding(.trailing, 10).padding(.bottom, 10)
                 }
-                .toggleStyle(.checkbox).disabled(row.blocked).padding(10)
                 Divider()
             }
         }
