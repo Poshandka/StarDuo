@@ -57,3 +57,10 @@ are available from their authors' CurseForge releases. The source repository
 and Windows kits carry the download pins and MIT notices. Personal app builds
 can include the verified archives. See licenses/ContentPatcher.txt and
 licenses/SpacechaseFrameworks.txt, also retained in ThirdPartyNotices.
+
+The desktop builder link buttons use the GitHub and Xiaohongshu marks
+from Simple Icons 14.0.0 (CC0 1.0), rendered in white on dark and red
+tiles. The trademarks belong to their respective owners.
+https://github.com/simple-icons/simple-icons/blob/14.0.0/icons/github.svg
+https://github.com/simple-icons/simple-icons/blob/14.0.0/icons/xiaohongshu.svg
+https://github.com/simple-icons/simple-icons/blob/14.0.0/LICENSE.md

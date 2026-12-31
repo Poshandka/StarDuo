@@ -833,10 +833,17 @@ private struct Panel: View {
 
     private func website(_ title: String, icon: String, url: String) -> some View {
         Link(destination: URL(string: url)!) {
-            Farm.sprite(icon, 34, 34)
-                .offset(y: hoveredSite == icon ? -2 : 0)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
+            Group {
+                if let mark = Farm.art[icon] {
+                    Image(nsImage: mark).resizable().interpolation(.high)
+                        .scaledToFit().frame(width: 36, height: 36)
+                } else {
+                    Text(title).font(.caption.bold()).foregroundStyle(Farm.ink)
+                }
+            }
+            .offset(y: hoveredSite == icon ? -2 : 0)
+            .frame(width: 46, height: 46)
+            .contentShape(Rectangle())
         }.buttonStyle(.plain)
             .help(title).accessibilityLabel("打开" + title)
             .onHover { inside in
@@ -854,26 +861,31 @@ private struct Panel: View {
                         Text(model.start, style: .timer).monospacedDigit().foregroundStyle(Farm.caption)
                     }
                 } else if model.message.isEmpty {
-                    HStack(spacing: 6) {
-                        Farm.sprite("sprout", 22, 22)
-                        Text("by Poshanka").font(.system(size: 16, weight: .bold))
+                    HStack(spacing: 18) {
+                        HStack(spacing: 6) {
+                            Farm.sprite("sprout", 22, 22)
+                            Text("by Poshanka").font(.system(size: 16, weight: .bold))
+                        }.frame(width: 134, alignment: .leading)
+                        Rectangle().fill(Farm.line.opacity(0.65)).frame(width: 2, height: 24)
                         HStack(spacing: 2) {
                             website("GitHub", icon: "github", url: "https://github.com/Poshandka/StarDuo")
                             website("小红书", icon: "redbook", url: "https://xhslink.com/o/3VwQf1aEJ3h")
-                        }.padding(.leading, 8)
+                        }
                     }
                 } else {
                     Text(model.message).foregroundStyle(model.failed ? Farm.error : Farm.success)
                         .fontWeight(.semibold).lineLimit(2).help(model.message)
                 }
-                HStack(spacing: 12) {
-                    if model.result != nil {
-                        Button("再次生成") { Task { await model.build() } }
-                    }
-                    if !model.details.isEmpty {
-                        Button("查看构建记录") { sheet = .log }
-                    }
-                }.buttonStyle(ActionLink()).foregroundStyle(Farm.caption).font(.system(size: 13, weight: .medium))
+                if model.result != nil || !model.details.isEmpty {
+                    HStack(spacing: 12) {
+                        if model.result != nil {
+                            Button("再次生成") { Task { await model.build() } }
+                        }
+                        if !model.details.isEmpty {
+                            Button("查看构建记录") { sheet = .log }
+                        }
+                    }.buttonStyle(ActionLink()).foregroundStyle(Farm.caption).font(.system(size: 13, weight: .medium))
+                }
             }.font(.system(size: 15)).frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
             if model.running {
                 Button("停止") { stopping = true }.disabled(model.cancelling)

@@ -267,6 +267,7 @@ internal sealed partial class Packager : Form
     private readonly string kit = AppDomain.CurrentDomain.BaseDirectory;
     private readonly BackgroundWorker worker = new BackgroundWorker { WorkerReportsProgress = true };
     private readonly TextBox game = new TextBox(), target = new TextBox();
+    private readonly Label gameSummary = new Label();
     private readonly Label status = new Label(), note = new Label(), credit = new Label();
     private readonly PixelButton githubLink = new PixelButton(), redbookLink = new PixelButton();
     private readonly PixelButton adjust = new PixelButton();
@@ -389,8 +390,8 @@ internal sealed partial class Packager : Form
         ReadVersion();
         Put(status, "", 56, 565, 396, 28).Font = heading;
         Put(credit, "by Poshanka", 84, 583, 130, 28).Font = heading;
-        AddWebsite(githubLink, "GitHub", "github", 204, "https://github.com/Poshandka/StarDuo");
-        AddWebsite(redbookLink, "小红书", "redbook", 250, "https://xhslink.com/o/3VwQf1aEJ3h");
+        AddWebsite(githubLink, "GitHub", "github", 228, "https://github.com/Poshandka/StarDuo");
+        AddWebsite(redbookLink, "小红书", "redbook", 276, "https://xhslink.com/o/3VwQf1aEJ3h");
         Put(progress, "", 56, 604, 360, 10).Style = ProgressBarStyle.Marquee;
         Put(reveal, "再次生成", 56, 595, 172, 26).LinkColor = Color.FromArgb(30, 94, 49);
         reveal.LinkClicked += (sender, e) => Begin(Work.Build);
@@ -461,8 +462,19 @@ internal sealed partial class Packager : Form
         input.ForeColor = Ink;
         input.AccessibleName = label;
         Put(input, "", 195, y + 10, 350, 24);
-        var summary = Put(new Label(), "", 194, y + 5, 352, 30);
+        var summary = Put(input == game ? gameSummary : new Label(), "", 194, y + 5, 352, 30);
         summary.BackColor = Field;
+        if (input == game)
+        {
+            // Paint inside the summary so the tick disappears while editing the full path.
+            summary.Padding = new Padding(0, 0, Px(26), 0);
+            summary.Paint += (sender, e) => {
+                if (!gameFound) return;
+                int side = Px(18);
+                PaintTile(e.Graphics, images["check"], new Rectangle(summary.ClientSize.Width - side - Px(2),
+                    (summary.ClientSize.Height - side) / 2, side, side), Color.Transparent);
+            };
+        }
         summary.Cursor = Cursors.IBeam;
         summary.BringToFront();
         Action showName = () => {
@@ -528,11 +540,11 @@ internal sealed partial class Packager : Form
 
     private void AddWebsite(PixelButton button, string title, string icon, int x, string address)
     {
-        Put(button, title, x, 575, 44, 44);
+        Put(button, title, x, 574, 46, 46);
         button.IconOnly = true;
         button.Font = small;
         button.Glyph = images[icon];
-        button.GlyphSize = Px(34);
+        button.GlyphSize = Px(36);
         button.AccessibleName = "打开" + title;
         tips.SetToolTip(button, title);
         button.Click += (s, e) =>
@@ -750,6 +762,7 @@ internal sealed partial class Packager : Form
         tips.SetToolTip(frameworkSummary, frameworkSummary.Text);
         adjust.Enabled = ready && !busy && !modScanning;
         SetPcButton();
+        gameSummary.Invalidate();
         release.Enabled = !busy && !String.IsNullOrEmpty(release.VersionText);
         bool invalid = initialized && !busy && !modScanning && ready && !String.IsNullOrWhiteSpace(game.Text) && !gameFound;
         note.ForeColor = invalid ? Color.DarkRed : Ink;
@@ -798,7 +811,7 @@ internal sealed partial class Packager : Form
         reveal.Enabled = !busy;
         status.Visible = !idle;
         status.Bounds = busy || product != null ? Box(56, 565, 396, 28) : Box(56, 583, 396, 28);
-        Invalidate(Box(56, 510, 22, 100));
+        Invalidate(Box(56, 510, 156, 106));
         build.Text = busy ? current == Work.Check || current == Work.RecheckContent ? "正在检测…" : current == Work.Prepare ? "正在补齐…" : "正在打包…"
                           : product != null ? "打开所在文件夹" : desktop ? "生成桌面版" : "生成完整 IPA";
         build.Glyph = product == null ? null : images["check"];
@@ -1005,8 +1018,19 @@ internal sealed partial class Packager : Form
             ControlPaint.DrawBorder(g, box, Ink, ButtonBorderStyle.Solid);
             return;
         }
-        g.InterpolationMode = InterpolationMode.NearestNeighbor;
         g.PixelOffsetMode = PixelOffsetMode.Half;
+        if (box.Width < tile.Width || box.Height < tile.Height)
+        {
+            // Keep fine strokes when downscaling and sample the edges without a transparent fringe.
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            using (var attributes = new System.Drawing.Imaging.ImageAttributes())
+            {
+                attributes.SetWrapMode(WrapMode.TileFlipXY);
+                g.DrawImage(tile, box, 0, 0, tile.Width, tile.Height, GraphicsUnit.Pixel, attributes);
+            }
+            return;
+        }
+        g.InterpolationMode = InterpolationMode.NearestNeighbor;
         g.DrawImage(tile, box, 0, 0, tile.Width, tile.Height, GraphicsUnit.Pixel);
     }
 
@@ -1030,6 +1054,7 @@ internal sealed partial class Packager : Form
         using (var rule = new SolidBrush(Color.FromArgb(210, 140, 65)))
         using (var field = new SolidBrush(Field))
         {
+            if (credit.Visible) g.FillRectangle(rule, Box(208, 585, 2, 24));
             foreach (int y in new[] { 254, 362, 524 })
                 g.FillRectangle(rule, Box(56, y, 608, 2));
             foreach (int y in new[] { 264, 312 })
@@ -1150,8 +1175,8 @@ internal sealed partial class Packager : Form
             TextRenderer.DrawText(g, Text, Font, label, ForeColor, center);
             if (Selected && Mark != null)
             {
-                int markSize = GlyphSize * 3 / 5;
-                PaintTile(g, Mark, new Rectangle(Width - GlyphSize, (Height - markSize) / 2 + press,
+                int markSize = GlyphSize * 3 / 4;
+                PaintTile(g, Mark, new Rectangle(Width - markSize - GlyphSize / 2, (Height - markSize) / 2 + press,
                     markSize, markSize), Color.Transparent);
             }
             if (Focused && ShowFocusCues)
