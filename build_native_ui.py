@@ -250,18 +250,10 @@ changes = {
         }''',
     '@State private var showSecondScreen=false':
         '@State private var showSecondScreen = pcUITestSavedHost != nil || pcRemoteTestEnvironment["STARDUO_UI_TEST_OPEN_COMPANION"] == "1"',
-    '@State private var showTouchControls=false':
-        '@State private var showTouchControls=false\n    @State private var showControllerMapping=false\n    @State private var showKeyboardMapping=false',
+    '    @State private var showTouchControls=false\n': '',
     'Button{showTouchControls=true}label:{Label(companionText("Touch controls"),systemImage:"gamecontroller")}':
-        '''Button{showTouchControls=true}label:{Label(companionText("Touch controls"),systemImage:"gamecontroller")}
-                        Button { showKeyboardMapping = true } label: {
-                            Label(UIDevice.current.userInterfaceIdiom == .pad ? "键盘与鼠标" : "键盘映射", systemImage: "keyboard")
-                        }.accessibilityIdentifier("launcher.keyboardMapping")
-                        Button { showControllerMapping = true } label: {
-                            Label("手柄按键映射", systemImage: "arrow.left.arrow.right")
-                        }.accessibilityIdentifier("launcher.controllerMapping")''',
-    '.sheet(isPresented:$showTouchControls){TouchControlsEditor()}':
-        '.sheet(isPresented:$showTouchControls){TouchControlsEditor()}\n        .sheet(isPresented: $showControllerMapping) { ControllerMappingEditor() }\n        .sheet(isPresented: $showKeyboardMapping) { KeyboardMappingEditor() }',
+        'PcInputMenu()',
+    '        .sheet(isPresented:$showTouchControls){TouchControlsEditor()}\n': '',
     '.font(.title.weight(.bold)).multilineTextAlignment(.center)':
         '.font(.title.weight(.bold)).multilineTextAlignment(.center).lineLimit(1).minimumScaleFactor(0.6)',
     '.font(.callout).foregroundStyle(.secondary)\n                    playButton':
