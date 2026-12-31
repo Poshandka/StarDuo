@@ -41,6 +41,11 @@ internal static class Checks
         public override void updateMap() => throw new Exception("Diagnostic forced a map reload");
     }
 
+    private sealed class Porch : Building
+    {
+        public override bool isTilePassable(Vector2 tile) => !occupiesTile(tile, false) || tile.Y == 2 && tile.X >= 5;
+    }
+
     private static int count;
     private static void Expect(bool value, string reason)
     {
@@ -240,6 +245,22 @@ internal static class Checks
         Tick();
         Expect(player.TilePoint == new Point(8, 0) && Game1.hudMessages.Count == 1,
             "No-floor map moved the player or repeated a warning");
+
+        var edge = new Farm { Map = Outdoors() };
+        edge.name.Value = "Farm";
+        var porch = new Porch();
+        porch.tileX.Value = 4;
+        porch.tileY.Value = 1;
+        porch.tilesWide.Value = 6;
+        porch.tilesHigh.Value = 3;
+        edge.buildings.Add(porch);
+        Arrive(home, 1, 1);
+        Arrive(edge, 7, 2);
+        Expect(player.TilePoint == new Point(7, 0), "Walkable porch with its stairs outside stranded the player");
+        porch.tilesWide.Value = 3;
+        Arrive(home, 1, 1);
+        Arrive(edge, 5, 2);
+        Expect(player.TilePoint == new Point(5, 2), "Moved a player who could walk off the porch");
         Game1.hudMessages.Clear();
         Game1.multiplayerMode = 2;
         Arrive(farm, 11, 2);

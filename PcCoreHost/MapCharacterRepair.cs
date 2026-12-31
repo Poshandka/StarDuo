@@ -24,8 +24,38 @@ internal static class MapCharacterRepair
         CanStand(location, x - 1, y) || CanStand(location, x + 1, y) ||
         CanStand(location, x, y - 1) || CanStand(location, x, y + 1);
 
-    internal static bool SafeExit(GameLocation location, int x, int y) =>
-        CanStand(location, x, y) && CanLeave(location, x, y);
+    private static readonly Point[] Steps = [new(-1, 0), new(1, 0), new(0, -1), new(0, 1)];
+
+    internal static bool SafeExit(GameLocation location, int x, int y)
+    {
+        if (!CanStand(location, x, y)) return false;
+        foreach (var building in location.buildings)
+        {
+            // A warp can be nudged back inside the map onto a truncated porch.
+            // Neighbouring porch tiles are walkable even if the stairs are gone.
+            // Only flood the footprint containing the player, stopping at open ground.
+            bool Inside(Point p) => p.X >= building.tileX.Value && p.Y >= building.tileY.Value &&
+                (long)p.X - building.tileX.Value < building.tilesWide.Value &&
+                (long)p.Y - building.tileY.Value < building.tilesHigh.Value;
+            var start = new Point(x, y);
+            if (!Inside(start)) continue;
+            var visited = new HashSet<Point> { start };
+            var queue = new Queue<Point>();
+            queue.Enqueue(start);
+            while (queue.TryDequeue(out var tile))
+            {
+                foreach (var step in Steps)
+                {
+                    var next = tile + step;
+                    if (!visited.Add(next) || !CanStand(location, next.X, next.Y)) continue;
+                    if (!Inside(next)) return true;
+                    queue.Enqueue(next);
+                }
+            }
+            return false;
+        }
+        return CanLeave(location, x, y);
+    }
 
     internal static bool TryMove(GameLocation location, Character actor, bool landing = false)
     {
