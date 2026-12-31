@@ -40,7 +40,8 @@ try
     BabyPigChecks.Run(work.FullName, Check);
     UpdateChecks.Run(work.FullName, Check, Package);
     string library = Path.Combine(work.FullName, "Library");
-    var mods = new ModLibrary(library, Path.Combine(work.FullName,"Mods"), new ImportLimits(50,4096,512));
+    ModLibrary OpenLibrary() => new(library, Path.Combine(work.FullName, "Mods"), new ImportLimits(50,4096,512));
+    var mods = OpenLibrary();
     var combined = Package(
         ("StardewValley/cinderbox-internal/manifest.json", "android"),
         ("StardewValley/smapi-internal/manifest.json", "loader"),
@@ -53,13 +54,17 @@ try
         ("StardewValley/desktop/Mods/Group/Two/manifest.json", Mod("Test.Two")));
     var imported = mods.ImportZip(combined);
     Check(imported.Select(p => p.UniqueID).Order().SequenceEqual(["Test.One","Test.Two"]), "desktop only");
-    Check(File.Exists(Path.Combine(library,"Packages",imported.Single(p=>p.UniqueID=="Test.One").Key,"config.json")),
-        "preserve mod settings");
+    string config = Path.Combine(library, "Packages", imported.Single(p => p.UniqueID == "Test.One").Key, "config.json");
+    Check(File.ReadAllText(config) == "{}", "preserve mod settings");
     mods.SetEnabled("Test.One", false);
+    const string edited = """{"zoom":125}""";
+    File.WriteAllText(config, edited);
+    mods = OpenLibrary();
     var skipped = new List<ModPackage>();
     combined.Position=0;
     Check(mods.ImportMissing(combined, skipped).Count == 0 && skipped.Count == 2 &&
         !skipped.Single(p => p.UniqueID=="Test.One").Enabled, "repeat import keeps versions and choices");
+    Check(File.ReadAllText(config) == edited, "reopening and reimporting preserves local config");
 
     var duplicates = new List<ModImportDuplicate>();
     string before = File.ReadAllText(Path.Combine(library, "catalog.json"));

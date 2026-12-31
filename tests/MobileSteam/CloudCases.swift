@@ -138,6 +138,15 @@ private func wire(_ files: [String: Data], revision: UInt64 = 1, delta: Bool = f
         await reject(.transport) { try CloudHTTP.validate([chunk, chunk], count: 8) }
         await reject(.transport) { try CloudHTTP.validate([chunk], count: 3) }
 
+        // Upgrading from 337 can leave a local Mod, a config and a snapshot next to Saves.
+        // A download and a subsequent overnight upload must leave all three alone.
+        let localOnly = ["Mods/Example/manifest.json", "Mods/Example/config.json", "Mod同步备份/StarDuo-test.sdsync"]
+        for name in localOnly {
+            let url = root.appendingPathComponent(name)
+            try manager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(name.utf8).write(to: url)
+        }
+
         // Only one complete farm is eligible. A partial second farm and history must be left alone.
         server.put(a)
         server.files[paths(other)[0]] = try pair(4, slot: other).body[0]
@@ -187,6 +196,10 @@ private func wire(_ files: [String: Data], revision: UInt64 = 1, delta: Bool = f
         check(try server.files[names[0]] == pair(4).body[0])
         check(server.files[names[0] + "_old"] == sentinel[names[0] + "_old"])
         check(server.files[paths(other)[0]] == sentinel[paths(other)[0]])
+        check(Set(server.files.keys) == Set(sentinel.keys))
+        for name in localOnly {
+            check(try Data(contentsOf: root.appendingPathComponent(name)) == Data(name.utf8))
+        }
         check(try Data(contentsOf: checkpoint.appendingPathComponent("untouched")) == a.body[0])
 
         try store.install(pair(5, 555), replacing: pair(4).digest)
