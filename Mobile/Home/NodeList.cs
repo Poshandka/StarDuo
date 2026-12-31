@@ -48,9 +48,8 @@ public sealed partial class MobileHome {
         headline.AccessibilityTraits=UIAccessibilityTrait.Header;
         AddNodeView(headline,42);
         string link=connected?"Steam 握手成功":error==0?"Steam 握手未完成":$"Steam 连接失败（{error}）";
-        var detail=rows.Length==0
-            ?!received?$"下载目录请求失败（{code}），尚未检测节点。请稍后重试。"
-                :"Steam 已返回列表，没有符合安全要求的下载节点。请稍后重试。"
+        var detail=!received?$"目录请求失败（{code}）。以下节点仅供检测，下载需要重新获取列表。"
+            :rows.Length==0?"Steam 已返回列表，没有符合安全要求的下载节点。请稍后重试。"
             :ready==0?"所有节点都没有连通，请稍后或换个网络重测。":"下载时优先使用大陆节点。延迟越低，响应越快。";
         if(received && report.GetProperty("failedQueries").GetInt32()>0)
             link+=$"  ·  部分目录请求失败（{code}）";
@@ -60,7 +59,8 @@ public sealed partial class MobileHome {
             var group=rows.Where(x=>x.GetProperty("backup").GetBoolean()==backup).ToArray();
             if(group.Length==0)continue;
             int passed=group.Count(x=>x.GetProperty("state").GetString()=="ok");
-            var heading=Art.Caption($"   {(backup?"备用节点":"大陆节点")}    {passed} / {group.Length} 可连通");
+            var region=!received?"已知大陆节点":backup?"备用节点":"大陆节点";
+            var heading=Art.Caption($"   {region}    {passed} / {group.Length} 可连通");
             heading.TextAlignment=UITextAlignment.Left;
             heading.BackgroundColor=Art.Color(0xeab86d);
             heading.AccessibilityTraits=UIAccessibilityTrait.Header;
@@ -68,14 +68,14 @@ public sealed partial class MobileHome {
             foreach(var row in group){
                 string host=row.GetProperty("host").GetString()!;
                 string text=row.GetProperty("state").GetString() switch {
-                    "ok"=>$"{row.GetProperty("ms").GetInt32()} ms","tls"=>"证书异常",
+                    "ok"=>$"{row.GetProperty("ms").GetInt32()} ms","tls"=>"安全连接失败",
                     "timeout"=>"超时",_=>"未连通"
                 };
                 bool ok=row.GetProperty("state").GetString()=="ok";
                 AddNodeView(new NodeRow(host,text,ok,ok?green:red),45);
             }
         }
-        if(rows.Length>0)AddNodeView(Art.Caption("仅检测 HTTPS 连通性，登录后会重新选择节点。",2,Art.Muted),54);
+        if(received && rows.Length>0)AddNodeView(Art.Caption("仅检测 HTTPS 连通性，登录后会重新选择节点。",2,Art.Muted),54);
         View!.SetNeedsLayout();
     }
 

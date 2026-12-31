@@ -38,8 +38,15 @@ import Foundation
         let content=URL(string:"https://"+remote+"/depot/413151/chunk/"+String(repeating:"a",count:40))!
         precondition(!routes.approved(content))
 
-        let (_,timeout)=try await NodeCheck.run(fetch:{ _ in throw URLError(.timedOut) },probe:{_ in preconditionFailure()})
-        precondition(!timeout.receivedDirectory && timeout.rows.isEmpty && timeout.directoryError == -1001)
+        let (offline,timeout)=try await NodeCheck.run(fetch:{ _ in throw URLError(.timedOut) },probe:{ url in
+            precondition(Mainland.partnerHosts.contains(String(url.dropFirst(8))))
+            return url=="https://"+local ? .ok(0.03) : .tls
+        })
+        precondition(!timeout.receivedDirectory && timeout.directoryError == -1001)
+        precondition(Set(timeout.rows.map(\.host))==Mainland.partnerHosts && timeout.rows.first?.ms==30)
+        precondition(offline.count==0 && offline.probed==0 && offline.selected.isEmpty)
+        routes.configured(offline,forDownload:false)
+        precondition(routes.snapshot().0.candidates==0 && routes.snapshot().0.offered==0)
         let (_,empty)=try await NodeCheck.run(fetch:{_ in []},probe:{_ in preconditionFailure()})
         precondition(empty.receivedDirectory && empty.rows.isEmpty && empty.directoryError==0)
         let (bad,blocked)=try await NodeCheck.run(fetch:{ _ in [server(local)] },probe:{ _ in .tls })

@@ -101,23 +101,23 @@ final class SteamHost {
         if testOnly {
             // Report the public directory independently. A working CM connection
             // does not constitute a successful content server selection.
-            let (list,report)=try await NodeCheck.run()
+            async let check=NodeCheck.run()
+            var connectionError:Error?
+            do {
+                try await CMServerList().refreshServerList()
+                try Task.checkCancellation()
+                stage=13
+                state=7
+                let cm=SteamConnection()
+                do {try await cm.connect()} catch {connectionError=error}
+                await cm.disconnect()
+            } catch {connectionError=error}
+            try Task.checkCancellation()
+            let (list,report)=try await check
             nodeReport=try JSONEncoder().encode(report)
             LabRoutes.shared.configured(list,forDownload:false)
-            try Task.checkCancellation()
-            try await CMServerList().refreshServerList()
-            try Task.checkCancellation()
-            stage=13
-            state=7
-            let cm = SteamConnection()
-            do {
-                try await cm.connect()
-                await cm.disconnect()
-                return 11
-            } catch {
-                await cm.disconnect()
-                throw error
-            }
+            if let error=connectionError {throw error}
+            return 11
         }
         #if targetEnvironment(simulator)
         return -12

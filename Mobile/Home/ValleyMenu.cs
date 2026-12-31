@@ -312,7 +312,8 @@ public sealed partial class MobileHome {
             return;
         }
         var link=n is 1 or 7;
-        Working(Message(n,percent),"请保持应用在前台。",n==6?percent/100d:null,
+        Working(link && !transfer?"正在检测 Steam 节点":Message(n,percent),
+            link && !transfer?"正在检查下载节点和 Steam 连接，请保持应用在前台。":"请保持应用在前台。",null,
             link?Sprite.Planet:Sprite.Cloud,link?"检测网络":"从 Steam 下载");
     }
     void ShowVerificationStep(string s){
