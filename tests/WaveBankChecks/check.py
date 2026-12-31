@@ -39,4 +39,5 @@ subprocess.run([args.dotnet, 'build', HERE / 'WaveBankChecks.csproj', '-c', 'Rel
 cmd = [args.dotnet, out / 'bin/WaveBankChecks/release/WaveBankChecks.dll']
 if args.bundle:
     cmd.append(args.bundle.resolve())
-subprocess.run(cmd, check=True)
+# Put disposable clones next to the build on external development disks.
+subprocess.run(cmd, check=True, env={**os.environ, 'TMPDIR': str(out)})

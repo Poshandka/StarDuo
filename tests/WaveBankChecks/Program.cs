@@ -97,9 +97,50 @@ static void Synthetic(string bundle)
     Check(final.Mapped.IsClosed, "disposed voice leaked a reference");
 }
 
-static unsafe void CheckBank(string bundle, string name)
+static void Snapshot(string tmp)
 {
-    Foundation.NSBundle.MainBundle.BundlePath = bundle;
+    string dir = Path.Combine(tmp, "可写资源", "XACT");
+    Directory.CreateDirectory(dir);
+    string path = Path.Combine(dir, "Wave Bank.xwb");
+    string old = path + ".before";
+    string scratch = Directory.CreateDirectory(Path.Combine(tmp, "暂存")).FullName;
+    string absent = Path.Combine(tmp, "standalone");
+    var data = new byte[HostedWaveBank.MinimumBytes + 23];
+    new Random(83).NextBytes(data);
+    File.WriteAllBytes(path, data);
+    using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+    input.Position = 73;
+    Check(HostedWaveBank.OpenSnapshot(input, Path.Combine(scratch, "missing")) == null, "failed clone");
+    Environment.SetEnvironmentVariable("STARDUO_XWB_COPY", "1");
+    try { Check(HostedWaveBank.TryOpen(input, absent) == null, "opt out of standalone mapping"); }
+    finally { Environment.SetEnvironmentVariable("STARDUO_XWB_COPY", null); }
+    File.Move(path, old);
+    File.WriteAllBytes(path, new byte[data.Length]);
+    using var view = HostedWaveBank.OpenSnapshot(input, scratch);
+    if (view == null)
+    {
+        Console.WriteLine("No Darwin clone support on the test volume; snapshot comparison skipped.");
+        return;
+    }
+    Check(!Directory.EnumerateFileSystemEntries(scratch).Any(), "clone left a named file");
+    using var other = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+    using var second = HostedWaveBank.TryOpen(other, absent);
+    Check(second != null && input.Position == 73 && other.Position == 0, "standalone cursor");
+    File.WriteAllBytes(old, []);
+    File.WriteAllBytes(path, []);
+    var actual = new byte[data.Length];
+    view.ReadArray(0, actual, 0, actual.Length);
+    Check(actual.SequenceEqual(data), "descriptor snapshot changed after rename or truncation");
+    second.ReadArray(0, actual, 0, actual.Length);
+    Check(actual.All(x => x == 0), "replacement bank mixed with earlier version");
+    using var tiny = File.OpenRead(path);
+    Check(HostedWaveBank.TryOpen(tiny, absent) == null, "short file");
+    Console.WriteLine("Private snapshots, rename, truncation and unlinked lifetime passed.");
+}
+
+static unsafe void CheckBank(string bundle, string name, string installed)
+{
+    Foundation.NSBundle.MainBundle.BundlePath = installed;
     var path = Path.Combine(bundle, "GameRuntime", "Content", "XACT", name);
     int mapped = 0;
     long bytes = 0;
@@ -135,11 +176,16 @@ static unsafe void CheckBank(string bundle, string name)
 var tmp = Directory.CreateTempSubdirectory("starduo-audio-");
 try
 {
+    Snapshot(tmp.FullName);
     Synthetic(tmp.FullName);
     Console.WriteLine("Fallback, bounds, lifetime, replacement and decoder checks passed.");
     if (args.Length == 1)
         foreach (var name in new[] { "Wave Bank.xwb", "Wave Bank(1.4).xwb" })
-            CheckBank(args[0], name);
+        {
+            CheckBank(args[0], name, args[0]);
+            if (OperatingSystem.IsMacOS())
+                CheckBank(args[0], name, Path.Combine(tmp.FullName, "standalone"));
+        }
 }
 finally
 {
