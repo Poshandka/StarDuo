@@ -79,9 +79,10 @@ final class Builder: ObservableObject {
     @Published var saveRows: [PCMod] = []
     @Published var saveSelected = ModSelection()
     @Published var pcRows: [PCMod] = []
+    @Published var pcIssues: [PCIssue] = []
     private var allMods = true
     private var allSaves = true
-    private struct Inventory: Decodable { let mods, saves: [PCMod] }
+    private struct Inventory: Decodable { let mods, saves: [PCMod]; let issues: [PCIssue] }
     @Published var pcSelected = ModSelection()
     @Published var pcProblem = ""
     private var gameDirectory: URL?
@@ -122,7 +123,7 @@ final class Builder: ObservableObject {
         checking = false
     }
 
-    func refresh() {
+    func refresh(afterRepair: (() -> Void)? = nil) {
         guard !running else { return }
         endProbe()
         environment = nil
@@ -134,7 +135,14 @@ final class Builder: ObservableObject {
                 let report = try await inspect(prepare: false)
                 if token == self.revision {
                     self.environment = report
-                    if let directory = gameDirectory, valid { try await inspectMods(directory, token) }
+                    if let directory = gameDirectory, valid {
+                        let previous = pcRows
+                        try await inspectMods(directory, token)
+                        if token == revision, pcProblem.isEmpty, let afterRepair {
+                            pcSelected.restoreDependencies(previous: previous, rows: pcRows)
+                            afterRepair()
+                        }
+                    }
                 }
             } catch {
                 if token == self.revision {
@@ -162,6 +170,7 @@ final class Builder: ObservableObject {
             return
         }
         pcRows = list.mods
+        pcIssues = list.issues
         saveRows = list.saves
         pcProblem = ""
         let removed = pcSelected.refresh(pcRows) + saveSelected.refresh(saveRows)
@@ -322,6 +331,7 @@ final class Builder: ObservableObject {
         endProbe()
         gameDirectory = nil
         pcRows = []
+        pcIssues = []
         pcProblem = ""
         pcSelected = ModSelection()
         allMods = true
@@ -582,6 +592,7 @@ private struct Panel: View {
     @State private var dragging = false
     @State private var stopping = false
     @State private var pickingMods = false
+    @State private var showModReport = false
     @State private var pickingSaves = false
     @State private var updateHovered = false
 
@@ -823,6 +834,7 @@ private struct Panel: View {
                             .help("选择随包带入的农场。已有存档不会被覆盖。")
                         Button(model.checking ? "正在扫描…" : model.pcProblem.isEmpty ?
                                "PC Mod  \(model.pcSelected.keys.count)/\(model.pcRows.count)" : "PC Mod · 检查") {
+                            showModReport = false
                             pickingMods = true
                         }.buttonStyle(PixelButton(texture: "wood", width: 148, height: 32))
                             .disabled(!model.valid || model.checking)
@@ -860,11 +872,19 @@ private struct Panel: View {
         } message: { Text("已生成的安装包和游戏目录不会被删除。") }
         .sheet(isPresented: $pickingMods) {
             PCModPicker(rows: model.pcRows, problem: model.pcProblem, draft: model.pcSelected,
-                        apply: { model.apply($0, saves: false) }, scan: { model.refresh() })
+                        apply: { model.apply($0, saves: false) }, scan: { draft, repairing in
+                            if draft.keys != model.pcSelected.keys { model.apply(draft, saves: false) }
+                            if repairing {
+                                model.refresh(afterRepair: {
+                                    showModReport = true
+                                    pickingMods = true
+                                })
+                            } else { model.refresh() }
+                        }, issues: model.pcIssues, assisting: showModReport)
         }
         .sheet(isPresented: $pickingSaves) {
             PCModPicker(rows: model.saveRows, problem: model.pcProblem, draft: model.saveSelected,
-                        apply: { model.apply($0, saves: true) }, scan: { model.refresh() },
+                        apply: { model.apply($0, saves: true) }, scan: { _, _ in model.refresh() },
                         saveRoot: model.saveRoot, choose: { model.chooseSaves() })
         }
         .sheet(item: $sheet) { page in
