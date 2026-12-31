@@ -60,6 +60,16 @@ struct CloudCatalog: Equatable, Sendable {
         let writable: Bool
     }
 
+    func issue(for slot: FarmSlot) -> String? {
+        do { _ = try target(slot) }
+        catch CloudFailure.cloudMain { return "云端缺少可用的主存档" }
+        catch CloudFailure.cloudInfo { return "云端缺少可用的 SaveGameInfo" }
+        catch CloudFailure.cloudPair { return "云端两份存档文件均不可用" }
+        catch CloudFailure.ambiguous { return "农场编号或目录冲突" }
+        catch { return "云端文件信息异常" }
+        return nil
+    }
+
     func target(_ slot: FarmSlot) throws -> Target {
         try cloudCheck(!collisions.contains(slot.id) && !slots.contains { $0.id == slot.id && $0 != slot }, .ambiguous)
         guard let folder = folders[slot] else {
@@ -69,13 +79,18 @@ struct CloudCatalog: Equatable, Sendable {
             return Target(paths: slot.names.map { root + slot.name + "/" + $0 }, entries: [], writable: true)
         }
         guard folder.count == 1, let root = folder.first else { throw CloudFailure.ambiguous }
-        let entries = try slot.names.map { leaf -> SteamCloudFile in
+        // Steam may still list deleted or unavailable entries. Keep them in the
+        // snapshot, never treat a partial pair as permission to create a new farm.
+        let pair = try slot.names.map { leaf -> SteamCloudFile? in
             let path = root + slot.name + "/" + leaf
-            guard let file = files[Self.canonical(path)], file.persistState == 0 else { throw CloudFailure.partial }
+            guard let file = files[Self.canonical(path)], file.persistState == 0 else { return nil }
             try cloudCheck(file.path.replacingOccurrences(of: "\\", with: "/") == path, .ambiguous)
             try cloudCheck(file.sha.count == 20 && file.size > 0 && file.size <= CloudFarm.limit, .unsafe)
             return file
         }
+        guard let main = pair[0] else { throw pair[1] == nil ? CloudFailure.cloudPair : .cloudMain }
+        guard let info = pair[1] else { throw CloudFailure.cloudInfo }
+        let entries = [main, info]
         return Target(paths: entries.map(\.path), entries: entries, writable: Self.windows.contains(root.lowercased()))
     }
 

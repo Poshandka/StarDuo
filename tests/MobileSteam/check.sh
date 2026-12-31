@@ -19,6 +19,10 @@ if [ -n "${STARDUO_MADEIRA_SOURCE:-}" ]; then
         git -C "$STARDUO_MADEIRA_SOURCE" show "$rev:app/Madeira/SwiftSteam/$file" > "$out/${file##*/}"
     done
     check DirectoryChecks Mobile/Steam/{Directory,PublicDirectory}.swift "$out/SteamError.swift"
+    git -C "$STARDUO_MADEIRA_SOURCE" show "$rev:app/Madeira/SwiftSteam/Core/CMServerList.swift" > "$out/CMSource.swift"
+    test "$(grep -cF 'URLSession.shared.data(for: request)' "$out/CMSource.swift")" = 1
+    sed 's/URLSession.shared.data(for: request)/Fixture.directory(request)/' "$out/CMSource.swift" > "$out/CMServerList.swift"
+    check CloudServerCases Mobile/Steam/{Module,CloudRetry,Directory,PublicDirectory}.swift "$out"/{CMServerList,SteamError}.swift
     common=(Mobile/Steam/{Routes,Mainland,Directory,PublicDirectory}.swift "$out"/{SteamProtoMessages,SteamError}.swift)
     check RouteCases "${common[@]}"
     check FallbackCases "${common[@]}"
@@ -32,7 +36,7 @@ if [ -n "${STARDUO_MADEIRA_SOURCE:-}" ]; then
     python3 -B Mobile/adapt-steam.py "$out/SteamCloud.swift" "$out/CloudMessages.swift"
     cloud=(Mobile/Steam/Cloud{Catalog,Farm,Store,Sync}.swift "$out"/{CloudMessages,SteamProtoMessages,SteamError,SteamKeyValues}.swift)
     check CloudCases Mobile/Steam/CloudHTTP.swift "${cloud[@]}"
-    check CloudServiceCases Mobile/Steam/{Gate,CloudService}.swift "$out/SteamProtocol.swift" "${cloud[@]}"
+    check CloudServiceCases Mobile/Steam/{Gate,CloudService,CloudRetry,Directory,PublicDirectory}.swift "$out/SteamProtocol.swift" "${cloud[@]}"
 else
     echo "SKIP directory, routing, transfer and cloud tests (set STARDUO_MADEIRA_SOURCE)"
 fi

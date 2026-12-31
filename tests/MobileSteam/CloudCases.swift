@@ -121,7 +121,17 @@ private func wire(_ files: [String: Data], revision: UInt64 = 1, delta: Bool = f
         await reject(.listing) { _ = try CloudCatalog(wire: wire([:], delta: true)) }
         await reject { _ = try CloudCatalog(wire: wire(["a": Data()], badPrefix: true)) }
         await reject(.listing) { _ = try CloudCatalog(wire: wire(["A": Data(), "a": Data()])) }
-        await reject(.partial) {
+        let infoOnly = try CloudCatalog(wire: wire([names[1]: a.body[1]]))
+        let oldOnly = try CloudCatalog(wire: wire([names[0] + "_old": a.body[0]]))
+        let mainOnly = try CloudCatalog(wire: wire([names[0]: a.body[0]]))
+        let duplicate = try CloudCatalog(wire: wire([names[0]: a.body[0], CloudCatalog.defaultRoot + "River_12345/SaveGameInfo": a.body[1]]))
+        check(infoOnly.issue(for: farm) == "云端缺少可用的主存档")
+        check(mainOnly.issue(for: farm) == "云端缺少可用的 SaveGameInfo")
+        check(oldOnly.issue(for: farm) == "云端两份存档文件均不可用")
+        check(duplicate.issue(for: farm) == "农场编号或目录冲突")
+        await reject(.cloudMain) { _ = try infoOnly.target(farm) }
+        await reject(.cloudPair) { _ = try oldOnly.target(farm) }
+        await reject(.cloudInfo) {
             _ = try CloudCatalog(wire: wire([names[0]: a.body[0], names[1]: a.body[1]], deleted: names[1])).target(farm)
         }
         await reject(.ambiguous) {
@@ -155,7 +165,7 @@ private func wire(_ files: [String: Data], revision: UInt64 = 1, delta: Bool = f
         server.files[paths(other)[0]] = try pair(4, slot: other).body[0]
         server.files[names[0] + "_old"] = Data("old".utf8)
         let sentinel = server.files
-        await reject(.partial) { _ = try await sync.compare(other) }
+        await reject(.cloudInfo) { _ = try await sync.compare(other) }
         server.corrupt = true
         await reject(.integrity) { _ = try await sync.compare(farm) }
         server.corrupt = false

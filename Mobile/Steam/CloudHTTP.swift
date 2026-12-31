@@ -49,7 +49,9 @@ final class CloudHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         let req = try request(info.url, info.headers)
         let (temp, response) = try await session.download(for: req)
         defer { try? FileManager.default.removeItem(at: temp) }
-        try cloudCheck((response as? HTTPURLResponse)?.statusCode == 200 && response.url == req.url, .transport)
+        guard let http = response as? HTTPURLResponse, http.url == req.url else { throw CloudFailure.transport }
+        if [502, 503, 504].contains(http.statusCode) { throw SteamError.contentHTTP(http.statusCode) }
+        try cloudCheck(http.statusCode == 200, .transport)
         let size = try temp.resourceValues(forKeys: [.fileSizeKey]).fileSize
         try cloudCheck((size ?? Int.max) <= CloudFarm.limit, .integrity)
         let wire = try Data(contentsOf: temp)

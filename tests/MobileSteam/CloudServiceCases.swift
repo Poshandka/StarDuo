@@ -24,9 +24,21 @@ typealias LabAuth = (refreshToken: String, accessToken: String, accountName: Str
     var deny = false
     var afterStaging: (() -> Void)?
     init() { Self.active = self }
-    func connectAndLogin() async throws { connectionState = .authenticated }
-    func ensureConnected() async throws {}
-    func suspend() async { connectionState = .disconnected }
+    var attempts = 0, suspends = 0
+    var failLogin = false, redirect = false, failGET = false
+    var failRequest: SteamServiceMethod?
+    var changeAccount = false
+    func connectAndLogin() async throws {
+        attempts += 1
+        if failLogin { failLogin = false; throw URLError(.timedOut) }
+        if changeAccount { steamID += 1 }
+        connectionState = .authenticated
+    }
+    func ensureConnected() async throws {
+        if connectionState != .authenticated { try await connectAndLogin() }
+    }
+    func suspend() async { suspends += 1; connectionState = .disconnected }
+    func resume() {}
     func logoff() { steamID = 0 }
 
     func callServiceMethodWithResult(method: SteamServiceMethod, body: Data, timeout: Double) async throws -> (eresult: Int32, body: Data) {
@@ -39,6 +51,8 @@ typealias LabAuth = (refreshToken: String, accessToken: String, accountName: Str
         }
         calls.append(method)
         if deny { return (15, Data()) }
+        if redirect { redirect = false; return (48, Data()) }
+        if failRequest == method { failRequest = nil; throw SteamError.connectionTimeout }
         var result = ProtobufEncoder()
         let id = method == .cloudClientCommitFileUpload ? fields[2] : fields[1]
         precondition(id == 413150)
@@ -93,6 +107,7 @@ typealias LabAuth = (refreshToken: String, accessToken: String, accountName: Str
     static func download(_ info: SteamCloudDownloadInfo, _ entry: SteamCloudFile) async throws -> Data {
         let session = SteamSession.active!
         precondition(info.rawSize == entry.size && session.path == entry.path)
+        if session.failGET { session.failGET = false; throw SteamError.contentHTTP(503) }
         return session.data[entry.path]!
     }
     static func upload(_ data: Data, blocks: [SteamCloudUploadBlock]) async throws {
@@ -125,6 +140,73 @@ typealias LabAuth = (refreshToken: String, accessToken: String, accountName: Str
     static func reject(_ reason: CloudFailure, _ action: () async throws -> Void) async {
         do { try await action(); fatalError("missing refusal") }
         catch { precondition(error as? CloudFailure == reason) }
+    }
+    static func retryChecks(_ auth: LabAuth, _ farm: CloudFarm) async throws {
+        for error: Error in [URLError(.cancelled), URLError(.serverCertificateUntrusted),
+                             SteamError.rateLimited, SteamError.invalidCredentials, SteamError.logonDenied(15),
+                             CloudFailure.account, CloudFailure.integrity, CloudFailure.partial, CloudFailure.uncertain] {
+            precondition(!CloudRetry.transient(error))
+        }
+        var attempts = 0
+        do {
+            try await CloudRetry.run(notice: { precondition($0 == attempts) }) {
+                attempts += 1
+                throw SteamError.disconnected
+            }
+            fatalError("limit")
+        } catch SteamError.disconnected { precondition(attempts == 3) }
+        let cancelled = Task { @MainActor in
+            try await CloudRetry.run(notice: { _ in withUnsafeCurrentTask { $0?.cancel() } },
+                                     prepare: { fatalError("reconnected after cancellation") }) {
+                throw URLError(.timedOut)
+            }
+        }
+        do { try await cancelled.value; fatalError("cancel") } catch is CancellationError {}
+
+        let service = CloudService()
+        let session = SteamSession.active!
+        var notices = [Int]()
+        service.onRetry = { notices.append($0) }
+        session.failLogin = true
+        try await service.login(auth)
+        precondition(session.attempts == 2 && notices == [1] && SteamSignIn.transient == nil)
+        let paths = try await service.catalog().target(farm.slot).paths
+        session.data = Dictionary(uniqueKeysWithValues: zip(paths, farm.body))
+        session.failRequest = .cloudGetAppFileChangelist
+        session.redirect = true
+        let target = try await service.catalog().target(farm.slot)
+        precondition(session.suspends == 3 && notices == [1, 1, 2])
+        session.failGET = true
+        let received = try await service.download(target.entries[0])
+        precondition(received == farm.body[0] && session.suspends == 4)
+        precondition(session.calls.filter { $0 == .cloudClientFileDownload }.count == 2)
+
+        // The pre-commit check must stop the batch. A lost commit must never be replayed.
+        for method in [SteamServiceMethod.cloudGetAppFileChangelist, .cloudCompleteAppUploadBatch] {
+            session.failRequest = method
+            let before = session.calls.count
+            do {
+                try await service.upload(farm, paths: paths) { phase in
+                    if phase == .commit { _ = try await service.catalog() }
+                }
+                fatalError("write replay")
+            } catch SteamError.connectionTimeout {}
+            let calls = session.calls.dropFirst(before)
+            precondition(calls.filter { $0 == method }.count == 1 && session.suspends == 4)
+            precondition(calls.filter { $0 == .cloudBeginAppUploadBatch }.count == 1)
+        }
+        session.deny = true
+        await reject(.transport) { _ = try await service.catalog() }
+        precondition(session.suspends == 4)
+        session.deny = false
+        session.failRequest = .cloudGetAppFileChangelist
+        session.changeAccount = true
+        let count = session.calls.count
+        await reject(.account) { _ = try await service.catalog() }
+        precondition(session.calls.count == count + 1)
+        await service.close()
+        await reject(.account) { _ = try await service.catalog() }
+        print("PASS: retry cap, cancellation, login, redirect, read retry, fresh ticket, no write replay and account binding")
     }
     static func main() async throws {
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -196,6 +278,7 @@ typealias LabAuth = (refreshToken: String, accessToken: String, accountName: Str
         await reject(.account) { _ = try await service.catalog() }
         await service.close()
         precondition(service.account == 0 && SteamSignIn.transient == nil)
+        try await retryChecks(auth, farm)
         print("PASS: cloud permissions, ownership, batch fields, commits, readback, duplicates, abort, competing save, cancellation, refusal and account change")
     }
 }

@@ -5,14 +5,48 @@ import Foundation
     private let app = EntitlementGate.app
     private let machine = UInt64.random(in: 1...UInt64(Int64.max))
     private(set) var account: UInt64 = 0
+    private var staging = false
+    private var closed = false
+    var onRetry: ((Int) -> Void)?
+
+    // Keep the same SteamSession. Its CMServerList remembers successful and failed
+    // attempts, so reconnecting prefers an untried official endpoint. suspend() also
+    // cancels background reconnects, but keeps the session's in-memory sign-in.
+    private func read<Value>(_ operation: () async throws -> Value) async throws -> Value {
+        guard !staging else { return try await operation() }
+        let owner = account
+        return try await CloudRetry.run(notice: { onRetry?($0) }, prepare: {
+            try cloudCheck(!closed && !staging && account == owner &&
+                           (link.steamID == 0 || owner == 0 || link.steamID == owner), .account)
+            await link.suspend()
+            try cloudCheck(!closed && account == owner, .account)
+            link.resume()
+        }, operation: operation)
+    }
 
     func login(_ auth: LabAuth) async throws {
         try cloudCheck(!auth.accountName.isEmpty && !auth.refreshToken.isEmpty, .account)
+        try cloudCheck(!closed && account == 0, .account)
+        var expected: UInt64?
+        account = try await read {
+            try await signIn(auth)
+            let id = link.steamID
+            try cloudCheck(expected == nil || expected == id, .account)
+            expected = id
+            try await verify(id)
+            return id
+        }
+    }
+
+    private func signIn(_ auth: LabAuth) async throws {
         SteamSignIn.transient = (auth.accountName, auth.refreshToken)
         defer { SteamSignIn.transient = nil }
         try await link.connectAndLogin()
-        try cloudCheck(link.connectionState == .authenticated && link.steamID != 0, .account)
-        let id = link.steamID
+        try Task.checkCancellation()
+        try cloudCheck(!closed && link.connectionState == .authenticated && link.steamID != 0, .account)
+    }
+
+    private func verify(_ id: UInt64) async throws {
         let library = SteamLibraryFetcher(session: link)
         try cloudCheck(try await library.ownedAppIDs().contains(app), .ownership)
         guard let game = try await library.fetchInstallInfo(appID: app),
@@ -26,11 +60,12 @@ import Foundation
                          ["*", "*.*", ""].contains(rule.pattern)
               }) else { throw CloudFailure.rules }
         try Task.checkCancellation()
-        try cloudCheck(link.steamID == id, .account)
-        account = id
+        try cloudCheck(!closed && link.steamID == id, .account)
     }
 
     func close() async {
+        closed = true
+        onRetry = nil
         account = 0
         SteamSignIn.transient = nil
         await link.suspend()
@@ -40,10 +75,15 @@ import Foundation
     private func rpc(_ method: SteamServiceMethod, _ message: ProtobufEncoder,
                      duplicateOK: Bool = false) async throws -> (Int32, Data) {
         try Task.checkCancellation()
+        try cloudCheck(!closed && account != 0, .account)
         try await link.ensureConnected()
+        try Task.checkCancellation()
         try cloudCheck(link.connectionState == .authenticated && account == link.steamID && account != 0, .account)
         let response = try await link.callServiceMethodWithResult(method: method, body: message.data, timeout: 30)
         try cloudCheck(account == link.steamID && account != 0, .account)
+        if response.eresult == 48 && (method == .cloudGetAppFileChangelist || method == .cloudClientFileDownload) {
+            throw SteamError.connectionFailed("TryAnotherCM")
+        }
         try cloudCheck([0, 1].contains(response.eresult) || (duplicateOK && response.eresult == 29), .transport)
         return (response.eresult, response.body)
     }
@@ -51,7 +91,7 @@ import Foundation
     func catalog() async throws -> CloudCatalog {
         var request = ProtobufEncoder()
         request.writeUInt32(fieldNumber: 1, value: app)
-        let (_, data) = try await rpc(.cloudGetAppFileChangelist, request)
+        let (_, data) = try await read { try await rpc(.cloudGetAppFileChangelist, request) }
         return try CloudCatalog(wire: data)
     }
 
@@ -59,8 +99,13 @@ import Foundation
         var request = ProtobufEncoder()
         request.writeUInt32(fieldNumber: 1, value: app)
         request.writeString(fieldNumber: 2, value: entry.path)
-        let (_, data) = try await rpc(.cloudClientFileDownload, request)
-        return try await CloudHTTP.download(SteamCloudDownloadInfo.parse(data), entry)
+        // A signed file URL belongs to one response. Request a fresh ticket on retry.
+        return try await read {
+            let (_, data) = try await rpc(.cloudClientFileDownload, request)
+            let bytes = try await CloudHTTP.download(SteamCloudDownloadInfo.parse(data), entry)
+            try cloudCheck(account != 0 && account == link.steamID, .account)
+            return bytes
+        }
     }
 
     private func acknowledgement(_ bytes: Data) throws -> UInt64 {
@@ -116,6 +161,10 @@ import Foundation
 
     func upload(_ farm: CloudFarm, paths: [String], valid: (CloudUploadPhase) async throws -> Void) async throws {
         try cloudCheck(paths.count == 2, .rules)
+        // This includes the manifest read between staging and final submission.
+        try cloudCheck(!staging, .changed)
+        staging = true
+        defer { staging = false }
         let owner = account
         var start = ProtobufEncoder()
         start.writeUInt32(fieldNumber: 1, value: app)

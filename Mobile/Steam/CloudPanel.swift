@@ -29,7 +29,7 @@ import UIKit
     func location(_ slot: FarmSlot) -> String {
         let here = local.contains(slot)
         if let snapshot, snapshot.slots.contains(slot) {
-            guard (try? snapshot.target(slot)) != nil else { return "云端缺件或目录冲突" }
+            if let issue = snapshot.issue(for: slot) { return issue }
             return here ? "本机和 Steam" : "仅 Steam"
         }
         return "仅本机"
@@ -65,6 +65,10 @@ import UIKit
                 else if (error as NSError).domain == NSCocoaErrorDomain { self.message = CloudFailure.write.rawValue }
                 else {
                     switch LabNetwork.diagnostic(error) {
+                    case -1001: self.message = "Steam 请求超时，请稍后重试。"
+                    case -1009: self.message = "网络已断开，请恢复连接后重试。"
+                    case -1206 ... -1200: self.message = "无法与 Steam 建立安全连接，请检查设备时间和网络。"
+                    case 429: self.message = "Steam 请求过于频繁，请稍后再试。"
                     case 603: self.message = "二维码已过期，请重新登录。"
                     case 610, 611, 612: self.message = CloudFailure.account.rawValue
                     default: self.message = "连接未完成，请检查网络后重试。"
@@ -104,7 +108,9 @@ import UIKit
                     self.qr = next
                     self.link = url
                 }
-                let first = try await sign.beginQRAuth()
+                let first = try await CloudRetry.run(notice: { attempt in
+                    message = "正在重新请求 Steam 二维码（\(attempt)/\(CloudRetry.limit)）…"
+                }) { try await sign.beginQRAuth() }
                 guard case .showingQR(_, let value) = sign.authState,
                       let url = EntitlementGate.allowedLink(value) else { throw CloudFailure.account }
                 qr = first
@@ -121,6 +127,9 @@ import UIKit
             try Task.checkCancellation()
             let api = CloudService()
             service = api
+            api.onRetry = { [weak self] attempt in
+                self?.message = "正在重连 Steam，优先尝试备用服务器（\(attempt)/\(CloudRetry.limit)）…"
+            }
             message = "正在核对游戏授权与存档范围…"
             try await api.login(auth)
             let files = FileManager.default
