@@ -218,10 +218,9 @@ static int Run(string[] arguments)
         {
             string folder = Path.GetFullPath(mods);
             using var archive = ZipFile.Open(Path.Combine(app, "ModSeed.zip"), ZipArchiveMode.Create);
-            foreach (string file in LocalFiles(folder).Order(StringComparer.Ordinal))
+            foreach (string file in LocalFiles(folder, modAssets: true).Order(StringComparer.Ordinal))
             {
                 string relative = Path.GetRelativePath(folder, file).Replace('\\', '/');
-                if (relative.Split('/').Any(p => p.StartsWith('.'))) continue;
                 SafeEntry(relative);
                 if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException("Mod links are not accepted.");
                 archive.CreateEntryFromFile(file, relative, CompressionLevel.Optimal);
@@ -358,15 +357,18 @@ static void Tool(string[] arguments, string log)
     finally { Console.SetOut(old); }
 }
 static string Hash(string path) { using var stream = File.OpenRead(path); return Convert.ToHexStringLower(SHA256.HashData(stream)); }
-static IEnumerable<string> LocalFiles(string root)
+static IEnumerable<string> LocalFiles(string root, bool modAssets = false)
 {
     foreach (var entry in new DirectoryInfo(root).EnumerateFileSystemInfos())
     {
-        if (entry.Name.StartsWith('.')) continue;
+        // The map in Visible Fish uses a dot-prefixed sheet. Do not admit
+        // hidden directories, metadata, or hidden files in the Steam inputs.
+        if (entry.Name.StartsWith('.') && !(modAssets && entry is FileInfo && entry.Name == ".VFStatue.png" &&
+            Path.GetFileName(root) == "assets" && File.Exists(Path.Combine(root, "statue.tmx")))) continue;
         if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
             throw new InvalidDataException("Links inside local input directories are not accepted: " + entry.Name);
         if (entry is DirectoryInfo directory)
-        { foreach (string file in LocalFiles(directory.FullName)) yield return file; }
+        { foreach (string file in LocalFiles(directory.FullName, modAssets)) yield return file; }
         else yield return entry.FullName;
     }
 }

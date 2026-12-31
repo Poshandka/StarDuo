@@ -65,6 +65,24 @@ internal static class HostedHarmonyCompatibility
         if (external)
         {
             Include("UIInfoSuite2.UIElements.LocationOfTownsfolk", "GetMapCoordinatesForNPC", "DrawNPC");
+            // Menus opened after UpdateTicked may render once before the Mod
+            // creates the per-screen button. Defer only this button for that
+            // frame. The normal menu hook owns creation, resize and disposal.
+            var draw = module.GetType("UIInfoSuite2.Options.ModOptionsPageHandler")?.Methods
+                .SingleOrDefault(m => m.Name == "DrawButton" && m.HasBody && m.Parameters.Count == 1);
+            if (draw?.Body.Instructions is { Count: > 5 } code &&
+                code[0].OpCode == OpCodes.Ldarg_0 && code[1].OpCode == OpCodes.Ldfld &&
+                code[1].Operand is FieldReference { Name: "_modOptionsPageButton" } &&
+                code[2].OpCode == OpCodes.Callvirt && code[2].Operand is MethodReference { Name: "get_Value" } &&
+                code[3].OpCode == OpCodes.Stloc_0 && code[4].OpCode == OpCodes.Ldloc_0 &&
+                code[5].OpCode == OpCodes.Ldarg_1 && draw.ReturnType.MetadataType == MetadataType.Void)
+            {
+                var il = draw.Body.GetILProcessor();
+                var ready = code[4];
+                il.InsertBefore(ready, il.Create(OpCodes.Ldloc_0));
+                il.InsertBefore(ready, il.Create(OpCodes.Brtrue_S, ready));
+                il.InsertBefore(ready, il.Create(OpCodes.Ret));
+            }
             // Only the tooltip on this verified tab shares the host label.
             // Preserve UI Info Suite's own settings page and its translations.
             var rendered = module.GetType("UIInfoSuite2.Options.ModOptionsPageHandler")?.Methods

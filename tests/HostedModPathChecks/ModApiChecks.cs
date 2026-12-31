@@ -34,10 +34,17 @@ internal static class ModApiChecks
                     .Single(m => m.Name == "OnRenderedMenu").Body.Instructions;
                 int Hooks() => body.Count(i => i.Operand is MethodReference
                     { DeclaringType.FullName: "StardewModdingAPI.Framework.ModLoading.HostedModTab" });
+                var draw = suite.GetType("UIInfoSuite2.Options.ModOptionsPageHandler").Methods
+                    .Single(m => m.Name == "DrawButton").Body.Instructions;
+                var firstUse = draw[4];
                 HostedHarmonyCompatibility.Prepare(suite,"Annosz.UiInfoSuite2","2.3.8");
+                check(draw[4] == firstUse, "unverified version keeps its own button drawing");
                 check(Hooks()==0,"suite version guard");
                 HostedHarmonyCompatibility.Prepare(suite,"Annosz.UiInfoSuite2","2.3.7");
                 check(Hooks()==1,"one shared label hook");
+                check(draw[4].OpCode == OpCodes.Ldloc_0 && draw[5].OpCode == OpCodes.Brtrue_S &&
+                    draw[5].Operand == firstUse && draw[6].OpCode == OpCodes.Ret && draw[7] == firstUse,
+                    "defer missing suite button, keep original drawing for initialized tab");
                 var guard=body.Last(i=>i.Offset<body.Single(c=>c.Operand is MethodReference
                     { Name:"OptionsTabTooltip" }).Offset && i.OpCode.FlowControl==FlowControl.Cond_Branch);
                 check(guard.OpCode==OpCodes.Brfalse && guard.Operand is Instruction destination && destination.Offset>guard.Offset+127,
