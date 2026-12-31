@@ -5,14 +5,20 @@ using xTile.Display;
 
 public sealed partial class CoreSceneDelegate
 {
-    private OvernightMaps<GameLocation, Map>? nightMaps;
+    // UIKit registers this class before the game assembly resolver exists.
+    // Only use game types inside the late, in-game callbacks.
+    private object? nightMaps;
     private int nightDraws;
 
     private bool StandardDisplay() => !Game1.IsMultiplayer && Game1.mapDisplayDevice is XnaDisplayDevice display &&
-        display.GetType() == smapiCore?.GetType().Assembly.GetType("StardewModdingAPI.Framework.Rendering.SDisplayDevice");
+        display.GetType().Assembly == smapiCore?.GetType().Assembly &&
+        display.GetType().FullName == "StardewModdingAPI.Framework.Rendering.SDisplayDevice";
 
     private void RememberOvernightMaps()
     {
+        // A Mod can defer an asset swap until the player visits the map.
+        // Check the same weak snapshot once more, then replace it.
+        if (nightMaps != null && nightDraws == 0) RetireOvernightMaps();
         nightMaps = null;
         nightDraws = 0;
         try
@@ -30,12 +36,10 @@ public sealed partial class CoreSceneDelegate
     {
         // Content Patcher may finish applying the new day's changes in a
         // subsequent update. Never walk the world on the save worker.
-        if (--nightDraws != 0) return;
-        var snapshot = nightMaps;
-        nightMaps = null;
         try
         {
-            if (snapshot == null || SaveGame.IsProcessing || !StandardDisplay()) return;
+            if (nightDraws > 0 && (SaveGame.IsProcessing || --nightDraws != 0)) return;
+            if (nightMaps is not OvernightMaps<GameLocation, Map> snapshot || !StandardDisplay()) return;
             var live = new HashSet<GameLocation>(Game1.locations, ReferenceEqualityComparer.Instance);
             if (Game1.currentLocation is { } current) live.Add(current);
             Utility.ForEachLocation(location => { live.Add(location); return true; }, true, true);
