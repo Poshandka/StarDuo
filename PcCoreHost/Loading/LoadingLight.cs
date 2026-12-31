@@ -74,7 +74,8 @@ internal sealed partial class LoadingScene
         {
             int x = (i * 167 + 31) % 565, y = (i * 91 + 32) % 349 - 38;
             if (y is > 55 and < 245 && x is > 146 and < 430) continue;
-            Shimmer(Region(208 + i % 2 * 86, 48 + i / 2 % 2 * 44, 86, 44), x, y, 86, 44, 0, .87);
+            // The last landing pose occupies columns 176–215 on the lower row.
+            Shimmer(Region(216 + i % 2 * 84, 48 + i / 2 % 2 * 44, 84, 44), x, y, 84, 44, 0, .87);
         }
         (int x, int y)[] stars = [(178,146), (120,83), (419,48), (369,291), (457,149), (538,253),
             (217,253), (72,197), (452,225), (206,70), (569,115), (290,31), (54,41),
