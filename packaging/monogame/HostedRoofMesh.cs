@@ -92,6 +92,12 @@ namespace Microsoft.Xna.Framework.Graphics
         [ThreadStatic] private static object definitions;
         [ThreadStatic] private static Tile[] tiles;
 
+        public static void ReleaseMapRoofs()
+        {
+            definitions = null;
+            tiles = null;
+        }
+
         private static Tile GetTile(List<(float[] Line, float Rate, bool SortFacade, float? Anchor)> roofs,
             int roof, int x, int y, Vector2 tl, Vector2 tr, Vector2 bl, Vector2 br)
         {

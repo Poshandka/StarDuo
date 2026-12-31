@@ -14,6 +14,26 @@ internal static class ColdLevelChecks
         check(pressure.ShouldCollect(1, heap, 330L << 20, false) && !pressure.ShouldCollect(30000, heap, null, true) &&
             pressure.ShouldCollect(30001, heap, null, true), "warning and transition share the cooldown");
 
+        const long m = 1L << 20;
+        var samples = new MapMemoryPressure();
+        check(samples.Sample(0, false) && !samples.Sample(1, false) && samples.Sample(5, true)
+            && !samples.Sample(2_004, false) && samples.Sample(2_005, false), "periodic and immediate edge samples");
+        check(!samples.Trim(0, null, false) && !samples.Trim(0, 0, false) && !samples.Trim(0, 513*m, false)
+            && samples.Trim(0, 512*m, false) && !samples.Trim(9_999, 64*m, false)
+            && samples.Trim(10_000, 64*m, false) && samples.Trim(10_001, null, true), "trim cooldown and explicit warning");
+        check(!samples.ShouldCollect(0, 100*m, 150*m, false)
+            && samples.ShouldCollect(0, 256*m, 150*m, false), "low headroom works without a map change");
+        var growth = new MapMemoryPressure();
+        check(!growth.ShouldCollect(0, 700*m, 0, false, true, 2)
+            && !growth.ShouldCollect(1, 796*m, 0, false, true, 3)
+            && !growth.ShouldCollect(2, 891*m, 0, false, true, 3)
+            && !growth.ShouldCollect(3, 892*m, 0, false)
+            && !growth.ShouldCollect(4, 892*m, 1400*m, false, true, 3)
+            && growth.ShouldCollect(5, 892*m, 0, false, true, 3)
+            && !growth.ShouldCollect(6, 900*m, 200*m, false, true, 3), "require growth between warps in one GC cycle");
+        check(!growth.ShouldCollect(31_000, 635*m, null, false, true, 4)
+            && !growth.ShouldCollect(32_000, 767*m, null, false, true, 4)
+            && growth.ShouldCollect(32_001, 768*m, 810*m, false, true, 4), "large heap guard and moderate headroom");
         const int width = 257, height = 527, stride = width * 4;
         check(!HostedColdLevel.Eligible(127, 128) && HostedColdLevel.Eligible(128, 128) &&
             !HostedColdLevel.Eligible(4096, 4097), "reject tiny and oversized sheets");

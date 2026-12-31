@@ -258,6 +258,21 @@ internal static class LightingSheetChecks
         interrupted.DuringRead = null;
         Read(interrupted);
         check(interrupted.Reads == 2, "a read cannot repopulate a retired cache");
+        HostedDynamicShader.ReleaseLightingSheets();
+        var fixedSheet = new Texture2D();
+        var rewritten = new Texture2D();
+        Read(fixedSheet);
+        for (int i = 0; i < 40; i++)
+        {
+            var old = rewritten.HostedSheetToken;
+            rewritten.Upload(i);
+            HostedDynamicShader.ObserveSheetUpload(rewritten, 0, 0, 2, 1, rewritten.Pixels, 0, 2, old);
+        }
+        Read(rewritten);
+        check(rewritten.Reads == 0 && output[0].Value == 39, "latest full replacement retained");
+        Read(fixedSheet);
+        check(fixedSheet.Reads == 1 && output[0].Value == 1, "old generations do not evict a live sibling");
+        HostedDynamicShader.ReleaseLightingSheets();
         if (string.IsNullOrEmpty(library)) return;
 
         // The compressed data exceeds one workspace. Two raw copies cannot

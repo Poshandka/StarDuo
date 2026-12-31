@@ -41,6 +41,11 @@ internal static class TileRowChecks
         worker.Start();
         worker.Join();
         check(isolated && Read(resolver, 9, null!, 16) == 0, "per-thread ownership");
+        Host.ReleaseMapRows();
+        Store(resolver, 4, sheetA, 44);
+        check(Read(resolver, 4, sheetA, -1) == -1 && Read(resolver, 9, null!, -1) == -1,
+            "explicit retirement clears the previous rules and rejects late writes");
+        Store(resolver, 4, sheetA, 10);
         check(Read(second, 4, sheetA, -1) == -1, "map transition clears all entries");
         Store(resolver, 4, sheetA, 33);
         check(Read(second, 4, sheetA, -1) == -1 && Read(resolver, 4, sheetA, -1) == -1, "a stale writer cannot repopulate either map");

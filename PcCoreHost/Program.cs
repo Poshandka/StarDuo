@@ -1231,13 +1231,16 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
         {
             draws++;
 #if PRECOMPILED_PC_CORE
-            owner.ObserveTravel();
-            // Sample only the edge of a warp or the first post-save refresh.
-            if (pressure.Entering(StardewValley.Game1.locationRequest != null ||
+            bool warp = owner.ObserveTravel(out bool arrived);
+            if (warp) ReleaseMapCaches();
+            bool entering = pressure.Entering(StardewValley.Game1.locationRequest != null ||
                 StardewValley.Game1.fadeToBlack ||
-                (owner.diagnostics?.CreatingFarm == true && Volatile.Read(ref owner.farmPhase) >= 4)))
+                (owner.diagnostics?.CreatingFarm == true && Volatile.Read(ref owner.farmPhase) >= 4));
+            if (warp || arrived || entering || StardewValley.Game1.gameMode == 3)
             {
-                if (RelievePressure(warning: false)) owner.NoteTravel("gc");
+                long now = Environment.TickCount64;
+                if (pressure.Sample(now, warp || arrived || entering) && CheckPressure(now, false, warp))
+                    owner.NoteTravel("gc");
             }
 #endif
             if (owner.diagnostics?.CreatingFarm == true || owner.farmOverlay != null)

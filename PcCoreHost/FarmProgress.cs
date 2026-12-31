@@ -15,30 +15,54 @@ public sealed partial class CoreSceneDelegate
 
     private static readonly MapMemoryPressure pressure = new();
 
-    internal static bool RelievePressure(bool warning)
+#if PRECOMPILED_PC_CORE
+    private static void ReleaseMapCaches()
+    {
+        // Retire only host-owned products. Leave the game's map, content
+        // managers, shared tilesheets and Mod texture handles intact.
+        Microsoft.Xna.Framework.Graphics.HostedDynamicShader.ReleaseMapRows();
+        Microsoft.Xna.Framework.Graphics.HostedRoofMesh.ReleaseMapRoofs();
+        MobileCamera.ReleaseSpare();
+    }
+
+    internal static bool RelievePressure(bool warning) =>
+        CheckPressure(Environment.TickCount64, warning, false);
+
+    private static bool CheckPressure(long now, bool warning, bool warp)
     {
         long? left = null;
         if (!warning)
         {
             try { left = (long)FarmAvailableBytes(); }
-            catch (EntryPointNotFoundException) { return false; }
-            if (left <= 0 || left > (512L << 20)) return false;
+            catch (EntryPointNotFoundException) { }
         }
+        if (pressure.Trim(now, left, warning))
+        {
+            if (!warp) ReleaseMapCaches();
+            if (!warning)
+            {
+                // UIApplication already does both on an explicit warning.
+                Microsoft.Xna.Framework.Graphics.HostedWorldBudget.MemoryWarning();
+                Microsoft.Xna.Framework.Graphics.HostedDynamicShader.ReleaseLightingSheets();
+            }
+        }
+        if (!warning && !warp && !MapMemoryPressure.Low(left)) return false;
 
         // Request a non-blocking major cycle. No finalizer wait, compacting
         // collection, content invalidation or work on a save worker.
-        if (!pressure.ShouldCollect(Environment.TickCount64, GC.GetTotalMemory(false), left, warning)) return false;
+        if (!pressure.ShouldCollect(now, GC.GetTotalMemory(false), left, warning,
+            warp, GC.CollectionCount(GC.MaxGeneration))) return false;
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false, compacting: false);
         return true;
     }
 
-#if PRECOMPILED_PC_CORE
     private string? lastDrawnMap, pendingMap;
 
     // Keep only names, never the locations or their content managers.
-    private void ObserveTravel()
+    private bool ObserveTravel(out bool arrived)
     {
-        if (!MobileWorld.Ready) return;
+        arrived = false;
+        if (!MobileWorld.Ready) return false;
         var request = StardewValley.Game1.locationRequest;
         if (request != null)
         {
@@ -46,16 +70,21 @@ public sealed partial class CoreSceneDelegate
             {
                 pendingMap = request.Name;
                 NoteTravel("request");
+                return true;
             }
-            return;
+            return false;
         }
         if (StardewValley.Game1.fadeToBlack || StardewValley.Game1.fadeIn ||
-            StardewValley.Game1.fadeToBlackAlpha > .01f) return;
+            StardewValley.Game1.fadeToBlackAlpha > .01f) return false;
         string? here = StardewValley.Game1.currentLocation?.Name;
-        if (here == null || (here == lastDrawnMap && pendingMap == null)) return;
+        if (here == null || (here == lastDrawnMap && pendingMap == null)) return false;
+        // An instantaneous warp can finish between draws.
+        bool missedRequest = pendingMap == null && lastDrawnMap != null;
         pendingMap = null;
         lastDrawnMap = here;
+        arrived = true;
         NoteTravel("draw");
+        return missedRequest;
     }
 
     internal void NoteTravel(string kind)

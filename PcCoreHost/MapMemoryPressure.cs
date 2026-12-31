@@ -1,8 +1,10 @@
-// Accessed only from UIApplication's main-thread warning and the draw loop.
-// No map, texture or save reference is kept here.
+// Main thread only. Keep numbers here, never references to game or Mod objects.
 internal sealed class MapMemoryPressure
 {
-    private long nextRequest;
+    private const long MiB = 1L << 20;
+    private long nextRequest, nextTrim, nextSample;
+    private long heapFloor;
+    private int generation;
     private bool transitioning;
 
     internal bool Entering(bool loading)
@@ -12,13 +14,43 @@ internal sealed class MapMemoryPressure
         return first;
     }
 
-    internal bool ShouldCollect(long now, long heapBytes, long? availableBytes, bool warning)
+    internal bool Sample(long now, bool edge)
     {
-        // Devices can report zero when no headroom measurement is available.
-        // Avoid collecting for normal fades, small heaps or bursts of warnings.
-        if (now < nextRequest || heapBytes < (256L << 20) ||
-            (!warning && !(availableBytes > 0 && availableBytes <= (512L << 20))))
-            return false;
+        if (!edge && now < nextSample) return false;
+        nextSample = now + 2_000;
+        return true;
+    }
+
+    internal static bool Low(long? bytes) => bytes is > 0 and <= 512 * MiB;
+
+    // Trimming scratch buffers is useful even with a small managed heap.
+    internal bool Trim(long now, long? available, bool warning)
+    {
+        if (!warning && (!Low(available) || now < nextTrim)) return false;
+        nextTrim = now + 10_000;
+        return true;
+    }
+
+    internal bool ShouldCollect(long now, long heapBytes, long? availableBytes, bool warning,
+        bool warp = false, int collections = 0)
+    {
+        bool growing = false;
+        if (warp)
+        {
+            // Some platforms report zero (unknown). A large heap alone isn't
+            // evidence of garbage. Require growth across warps in the same
+            // major cycle, and leave plenty of headroom to the runtime.
+            if (heapFloor == 0 || collections != generation || heapBytes < heapFloor)
+            {
+                heapFloor = heapBytes;
+                generation = collections;
+            }
+            growing = heapBytes >= 768 * MiB && heapBytes - heapFloor >= 96 * MiB &&
+                !(availableBytes > 1024 * MiB);
+        }
+        if (now < nextRequest || heapBytes < 256 * MiB ||
+            (!warning && !Low(availableBytes) && !growing)) return false;
+        heapFloor = 0;
         nextRequest = now + 30_000;
         return true;
     }
