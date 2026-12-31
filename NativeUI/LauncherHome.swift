@@ -30,7 +30,7 @@ struct PcLauncherHome<Status: View, Rows: View>: View {
                 List {
                     if compact {
                         launchArea(compact: true, short: false)
-                            .padding(.vertical, 8)
+                            .padding(.top, 2)
                             .frame(maxWidth: .infinity)
                             .listRowInsets(EdgeInsets())
                             .listRowBackground(Color.clear)
@@ -39,10 +39,10 @@ struct PcLauncherHome<Status: View, Rows: View>: View {
                     Group { rows() }.disabled(startRequested)
                 }
                 .listStyle(.insetGrouped)
-                .listSectionSpacing(short ? 12 : 18)
+                .listSectionSpacing(short ? 5 : (compact ? 4 : 8))
                 .environment(\.defaultMinListRowHeight, compact || short ? 48 : 52)
                 .contentMargins(.horizontal, compact ? 15 : (short ? 14 : min(36, space.size.width * 0.03)), for: .scrollContent)
-                .contentMargins(.top, compact ? 2 : (short ? 8 : 20), for: .scrollContent)
+                .contentMargins(.top, compact ? 0 : (short ? 8 : 20), for: .scrollContent)
                 .scrollContentBackground(.hidden)
                 .backgroundPreferenceValue(LaunchAreaBounds.self) { bounds in
                     if let bounds {
@@ -84,7 +84,7 @@ struct PcLauncherHome<Status: View, Rows: View>: View {
                     }
                 }
             }
-            VStack(spacing: short ? 8 : (compact ? 10 : 14)) {
+            VStack(spacing: short ? 6 : (compact ? 9 : 14)) {
                 LaunchActions(compact: inline, play: play)
                     .disabled(startRequested)
                 if startRequested { status() }
@@ -109,15 +109,17 @@ private struct LaunchActions: View {
     var body: some View {
         Group {
             Button { play(.title) } label: {
-                Label(starduo_launcher_has_running_game() ? "返回游戏" : saveSettingsText("Start now"),
-                      systemImage: "play.fill")
-                    .font(compact ? .headline : .title3.weight(.semibold))
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, minHeight: compact ? 48 : 55)
-                    .background(LinearGradient(colors: [Color(red: 0.13, green: 0.62, blue: 1),
-                                                       Color(red: 0.05, green: 0.52, blue: 0.97)],
-                                               startPoint: .top, endPoint: .bottom), in: Capsule())
-                    .contentShape(Capsule())
+                HStack(spacing: 8) {
+                    Image(systemName: "play.fill").imageScale(.small).accessibilityHidden(true)
+                    Text(starduo_launcher_has_running_game() ? "返回游戏" : saveSettingsText("Start now"))
+                }
+                .font(compact ? .headline : .title3.weight(.semibold))
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, minHeight: compact ? 48 : 55)
+                .background(LinearGradient(colors: [Color(red: 0.13, green: 0.62, blue: 1),
+                                                   Color(red: 0.05, green: 0.52, blue: 0.97)],
+                                           startPoint: .top, endPoint: .bottom), in: Capsule())
+                .contentShape(Capsule())
             }
             .accessibilityIdentifier("launcher.start")
             if starduo_launcher_can_resume() {
@@ -140,10 +142,13 @@ private struct LaunchActions: View {
             }
             if starduo_launcher_can_restore_previous() {
                 Button { play(.previous) } label: {
-                    Label("恢复上一份可用进度", systemImage: "clock.arrow.circlepath")
-                        .font(.subheadline).foregroundStyle(.white.opacity(0.76))
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .contentShape(Rectangle())
+                    HStack(spacing: 6) {
+                        Image(systemName: "clock.arrow.circlepath").accessibilityHidden(true)
+                        Text("恢复上一份可用进度")
+                    }
+                    .font(.subheadline).foregroundStyle(.white.opacity(0.76))
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 .accessibilityIdentifier("launcher.resume.previous")
             }
@@ -176,22 +181,27 @@ private struct ValleyBackground: View {
             let height = space.size.height
             let width = space.size.width
             let dark = Color(red: 0.04, green: 0.12, blue: 0.10)
-            let scene = compact ? "ValleyWide" : "ValleyTall"
-            ZStack {
+            let scene = UIImage(named: compact ? "ValleyWide" : "ValleyTall")
+            ZStack(alignment: .bottom) {
                 LinearGradient(colors: [Color(red: 0.11, green: 0.26, blue: 0.22), dark],
                                startPoint: .top, endPoint: .bottom)
-                Image(scene).resizable().interpolation(.none)
-                    .aspectRatio(contentMode: compact ? .fill : .fit)
-                    .frame(width: width, height: height, alignment: .bottom)
-                    .offset(y: compact ? 0 : height * 0.09)
-                    .mask {
-                        LinearGradient(stops: compact
-                            ? [.init(color: .clear, location: 0), .init(color: .white, location: 0.4),
-                               .init(color: .clear, location: 0.94)]
-                            : [.init(color: .clear, location: 0.60), .init(color: .white, location: 0.94)],
-                                       startPoint: .top, endPoint: .bottom)
-                    }
-                    .opacity(compact ? 0.32 : 0.45)
+                if let scene {
+                    // Fade the illustration within its own bounds so its top edge
+                    // stays invisible in long, narrow iPad sidebars.
+                    let imageHeight = compact ? height : min(height, width * scene.size.height / scene.size.width)
+                    Image(uiImage: scene).resizable().interpolation(.none).scaledToFill()
+                        .frame(width: width, height: imageHeight, alignment: .bottom)
+                        .clipped()
+                        .mask {
+                            LinearGradient(stops: compact
+                                ? [.init(color: .clear, location: 0), .init(color: .white, location: 0.4),
+                                   .init(color: .clear, location: 0.94)]
+                                : [.init(color: .clear, location: 0.39), .init(color: .white, location: 0.82)],
+                                           startPoint: .top, endPoint: .bottom)
+                        }
+                        .offset(y: compact ? 0 : imageHeight * 0.11)
+                        .opacity(compact ? 0.32 : 0.45)
+                }
                 if compact {
                     LinearGradient(colors: [.clear, Color(red: 0.035, green: 0.043, blue: 0.051)],
                                    startPoint: UnitPoint(x: 0.5, y: 0.55), endPoint: .bottom)
