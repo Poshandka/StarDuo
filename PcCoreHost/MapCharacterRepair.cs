@@ -5,7 +5,29 @@ using StardewValley.Characters;
 
 internal static class MapCharacterRepair
 {
-    internal static bool TryMove(GameLocation location, Character actor)
+    // A normal farmhouse exit can be on a passable part of the building. Only
+    // apply the stricter door/warp clearance rules when choosing a NEW tile.
+    private static bool CanStand(GameLocation location, int x, int y)
+    {
+        if (x < 0 || y < 0 || location.map?.Layers is not { Count: > 0 } layers ||
+            x >= layers[0].LayerWidth || y >= layers[0].LayerHeight ||
+            location.map.GetLayer("Back") is not { } back || x >= back.LayerWidth || y >= back.LayerHeight ||
+            location.map.GetLayer("Buildings") is not { } walls || x >= walls.LayerWidth || y >= walls.LayerHeight ||
+            back.Tiles[x, y] is not { } floor || floor.Properties.ContainsKey("Passable") ||
+            location.isWaterTile(x, y)) return false;
+        return !location.IsTileBlockedBy(new Vector2(x, y), CollisionMask.All & ~CollisionMask.Farmers,
+            CollisionMask.All, false);
+    }
+
+    // A free square completely enclosed by cliffs or buildings is still a trap.
+    private static bool CanLeave(GameLocation location, int x, int y) =>
+        CanStand(location, x - 1, y) || CanStand(location, x + 1, y) ||
+        CanStand(location, x, y - 1) || CanStand(location, x, y + 1);
+
+    internal static bool SafeExit(GameLocation location, int x, int y) =>
+        CanStand(location, x, y) && CanLeave(location, x, y);
+
+    internal static bool TryMove(GameLocation location, Character actor, bool landing = false)
     {
         if (Game1.multiplayerMode != Game1.singlePlayer || Game1.IsMultiplayer ||
             location.map?.Layers is not { Count: > 0 } layers ||
@@ -22,10 +44,10 @@ internal static class MapCharacterRepair
 
         // Recheck the live anchor. The player or a schedule may have moved since the warning.
         int width = layers[0].LayerWidth, height = layers[0].LayerHeight;
-        var feet = actor.StandingPixel;
-        int x = (int)Math.Floor(feet.X / (double)Game1.tileSize);
-        int y = (int)Math.Floor(feet.Y / (double)Game1.tileSize);
-        if (x >= 0 && y >= 0 && x < width && y < height) return false;
+        var origin = MapBounds.StandingTile(actor);
+        int x = origin.X, y = origin.Y;
+        if (x >= 0 && y >= 0 && x < width && y < height &&
+            (!landing || actor is not Farmer || SafeExit(location, x, y))) return false;
 
         var box = actor.GetBoundingBox();
         if (box.Width is <= 0 or > Game1.tileSize || box.Height is <= 0 or > Game1.tileSize) return false;
@@ -48,6 +70,7 @@ internal static class MapCharacterRepair
                 if (door.X >= 0 && door.Y >= 0 && dx == door.X && dy == (long)door.Y + 1) return false;
                 foreach (var extra in building.GetAdditionalPlacementTiles())
                 {
+                    if (extra == null) continue;
                     var area = extra.TileArea;
                     if (dx >= area.X && dx - area.X < area.Width && dy >= area.Y && dy - area.Y < area.Height)
                         return false;
@@ -66,7 +89,8 @@ internal static class MapCharacterRepair
                     if (animal.GetBoundingBox().Intersects(cell)) return false;
                 mask &= ~CollisionMask.Characters;
             }
-            return !location.IsTileBlockedBy(tile, mask, CollisionMask.Flooring, false);
+            if (location.IsTileBlockedBy(tile, mask, CollisionMask.Flooring, false)) return false;
+            return !landing || CanLeave(location, point.X, point.Y);
         }
 
         if (MapRepair.Nearest(width, height, x, y, Available) is not { } target) return false;

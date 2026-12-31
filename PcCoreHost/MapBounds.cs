@@ -1,4 +1,5 @@
 #if PRECOMPILED_PC_CORE
+using Microsoft.Xna.Framework;
 using StardewValley;
 using StardewValley.Buildings;
 using StardewValley.Characters;
@@ -51,13 +52,19 @@ internal sealed class MapBounds
         catch (Exception) { Skipped++; }
     }
 
-    private void CheckCharacter(Character actor, GameLocation location, Grid grid)
+    internal static Point StandingTile(Character actor)
     {
         // TilePoint truncates negative pixels towards zero. The standing point
         // is the game's anchor, even when a sprite extends beyond the map.
         var feet = actor.StandingPixel;
-        int x = (int)Math.Floor(feet.X / (double)Game1.tileSize);
-        int y = (int)Math.Floor(feet.Y / (double)Game1.tileSize);
+        return new((int)Math.Floor(feet.X / (double)Game1.tileSize),
+            (int)Math.Floor(feet.Y / (double)Game1.tileSize));
+    }
+
+    private void CheckCharacter(Character actor, GameLocation location, Grid grid)
+    {
+        var tile = StandingTile(actor);
+        int x = tile.X, y = tile.Y;
         if (!grid.Outside(x, y)) return;
         Actors.Add((location, actor));
         Characters++;

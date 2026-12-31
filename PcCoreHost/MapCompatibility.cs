@@ -1,15 +1,17 @@
 #if PRECOMPILED_PC_CORE
 using Microsoft.Xna.Framework;
 using StardewValley;
+using StardewValley.Locations;
 
-// Registered after checkpoint restoration, with or without SMAPI. Never retain a world
-// across loads, or rescan it on warps, menu changes and the overnight save.
+// Registered after checkpoint restoration, with or without SMAPI. Inspect the
+// world once per load. After a warp only the local player's landing needs checking.
 internal sealed class MapCompatibility(Game game, Func<bool> ready) : GameComponent(game)
 {
     // The phone HUD can inset this multiline notice without moving pickups or other mods' messages.
     internal sealed class Warning(string text) : HUDMessage(text, 12000f, false) { }
 
-    private bool checkedLoad;
+    private WeakReference<GameLocation>? lastLocation;
+    private bool pendingLanding;
     private MapBounds? findings;
     private MapRepair? repair;
 
@@ -24,15 +26,29 @@ internal sealed class MapCompatibility(Game game, Func<bool> ready) : GameCompon
     {
         if (Game1.gameMode is Game1.titleScreenGameMode or Game1.loadingMode || Game1.currentLoader != null)
         {
-            checkedLoad = false;
+            lastLocation = null;
+            pendingLanding = false;
             Clear();
             return;
         }
-        if (checkedLoad && findings == null && repair == null) return;
         try
         {
+            var here = Game1.currentLocation;
+            bool warping = Game1.locationRequest != null || Game1.isWarping;
+            GameLocation? previous = null;
+            if (lastLocation != null)
+            {
+                // A request also catches same-map warps. Comparing instances covers
+                // instant transfers (including maps with the same name) between updates.
+                if (warping || (here != null && (!lastLocation.TryGetTarget(out previous) || here != previous)))
+                {
+                    pendingLanding = true;
+                    if (repair != null) Clear();
+                }
+                if (!pendingLanding && findings == null && repair == null) return;
+            }
             if (Game1.gameMode != Game1.playingGameMode || Game1.player == null ||
-                Game1.currentLocation?.map == null || SaveGame.IsProcessing || Game1.locationRequest != null ||
+                here?.map == null || SaveGame.IsProcessing || warping ||
                 Game1.fadeToBlack || Game1.eventUp || Game1.currentMinigame != null || !ready())
             {
                 if (repair != null) Clear();
@@ -44,15 +60,33 @@ internal sealed class MapCompatibility(Game game, Func<bool> ready) : GameCompon
                 if (!repair.Update()) Clear();
                 return;
             }
-            if (!checkedLoad)
+            if (lastLocation == null)
             {
-                checkedLoad = true;
+                lastLocation = new(here);
                 var bounds = Inspect();
                 if (bounds.Skipped > 0)
                     Console.WriteLine($"[StarDuo map] skipped {bounds.Skipped} unavailable entries");
                 if (bounds.Total == 0) return;
                 Console.WriteLine($"[StarDuo map] outside map: farmhouse={bounds.Farmhouses}, characters={bounds.Characters}, buildings={bounds.Buildings}");
                 findings = bounds;
+            }
+            else if (pendingLanding)
+            {
+                // The game can adjust a warp's destination even after the Warped event.
+                // Read the final standing point after fade-in and any scripted movement.
+                if (Game1.fadeToBlackAlpha > .01f || Game1.freezeControls || Game1.dialogueUp ||
+                    Game1.activeClickableMenu != null || Game1.player.UsingTool || Game1.player.isEating ||
+                    here.map.Layers.Count == 0) return;
+
+                lastLocation.SetTarget(here);
+                pendingLanding = false;
+                CheckLanding(here, previous is FarmHouse && here is Farm);
+                // A load warning queued behind a menu may describe the previous position.
+                if (findings != null)
+                {
+                    findings = Inspect();
+                    if (findings.Total == 0) findings = null;
+                }
             }
             if (findings != null && Game1.displayHUD && Game1.activeClickableMenu == null && !Game1.dialogueUp)
             {
@@ -70,10 +104,35 @@ internal sealed class MapCompatibility(Game game, Func<bool> ready) : GameCompon
         }
         catch (Exception error)
         {
-            checkedLoad = true;
             Clear();
             Console.WriteLine("[StarDuo map] check failed: " + error.GetType().Name);
         }
+    }
+
+    private static void CheckLanding(GameLocation here, bool leavingHouse)
+    {
+        var player = Game1.player;
+        var from = MapBounds.StandingTile(player);
+        var grid = here.map.Layers[0];
+        if ((uint)from.X < grid.LayerWidth && (uint)from.Y < grid.LayerHeight &&
+            (!leavingHouse || MapCharacterRepair.SafeExit(here, from.X, from.Y))) return;
+
+        // Adjust only the live landing. No save, checkpoint, building, NPC or
+        // permanent warp edits, even if the player declined the load-time repair.
+        bool zh = LocalizedContentManager.CurrentLanguageCode == LocalizedContentManager.LanguageCode.zh;
+        string report;
+        if (Game1.multiplayerMode != Game1.singlePlayer || Game1.IsMultiplayer)
+            report = zh ? "切图落点异常，请联系房主检查地图。" : "Unsafe landing. Ask the host to check the map.";
+        else if (MapCharacterRepair.TryMove(here, player, landing: true))
+        {
+            var to = MapBounds.StandingTile(player);
+            report = zh ? $"落点异常，已移至安全位置 ({to.X},{to.Y})。" :
+                $"Unsafe landing. Moved to a safe tile ({to.X},{to.Y}).";
+        }
+        else report = zh ? "无法安全落地，请检查地图 Mod 和障碍物。" :
+            "No safe landing. Check the map mod and obstacles.";
+        Console.WriteLine($"[StarDuo map] landing ({from.X},{from.Y}): {report}");
+        Game1.addHUDMessage(new Warning(report) { noIcon = true, timeLeft = 4500f });
     }
 
     internal static MapBounds Inspect()
