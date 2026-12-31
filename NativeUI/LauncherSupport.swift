@@ -97,6 +97,8 @@ struct PcModRow: View {
                 .accessibilityHint("下次进入游戏时加载 SMAPI 和已勾选的 Mod。")
                 .accessibilityIdentifier("launcher.loadMods")
         }
+        // The button already provides the full 44 pt tap target inside the list row.
+        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
         .accessibilityElement(children: .contain)
     }
 }

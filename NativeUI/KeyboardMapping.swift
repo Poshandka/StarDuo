@@ -14,12 +14,9 @@ struct PcKeyboardOptions: View {
 
     var body: some View {
         Button { showing = true } label: {
-            HStack {
-                Label("键鼠选项", systemImage: "keyboard")
-                Spacer()
-                Text(model.values["DM_KBM"] == "0" ? "已关闭" : "已开启")
-                    .font(.subheadline).foregroundStyle(.secondary)
-            }.contentShape(Rectangle())
+            Label("键鼠选项", systemImage: "keyboard")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
         }
         .accessibilityIdentifier("launcher.keyboardOptions")
         .sheet(isPresented: $showing) {
