@@ -195,7 +195,7 @@ def main():
         mods = pc_mods.scan(pc_root(Path(sys.argv[2])), sys.argv[3], sys.argv[4])
         if len(sys.argv) == 6:
             import pc_saves
-            print(json.dumps(dict(mods=mods, saves=pc_saves.scan(Path(sys.argv[5])))))
+            print(json.dumps(dict(mods=mods, issues=pc_mods.assistance(mods), saves=pc_saves.scan(Path(sys.argv[5])))))
         else:
             print(json.dumps(mods))
         return

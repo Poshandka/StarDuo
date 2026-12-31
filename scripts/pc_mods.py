@@ -25,6 +25,26 @@ GAME = '1.6.15.24356'
 SVE = ('FlashShifter.StardewValleyExpandedCP', 'FlashShifter.SVECode', 'FlashShifter.SVE-FTM')
 RSV = ('Rafseazz.RSVCP', 'Rafseazz.RidgesideVillage', 'Rafseazz.RSVCC', 'Rafseazz.RSVFTM')
 IGNORE = {'__macosx', 'saves', 'save-backups', 'errorlogs', 'logs', 'crashdumps', 'smapi-internal'}
+# Nexus 15792. Only the embedded, unedited example packs from ncarigon/StardewValleyMods
+# 618be3d685c8793d3f0939fcdfa9f3687ebd6b31. Never ignore a directory by name alone.
+EXAMPLE_PACKS = {
+    ('ncarigon.bushbloommod', '1.3.1'): {
+        'examples/[BBM] Bush Bloom Example': '394a920b02ff3bc41bbd1fb865a4789909ea592fac1919e4f47dd40bcc32cb6b',
+        'examples/[CP] Advanced Bush Bloom Example': '8d208d232096efc1ce778e41fe5f64d87af4171e3eef1952fb84ca4cc5922d5d',
+        'examples/[CP] Basic Bush Bloom Example': '19f174b1af0d269351d8e91028f3a47d256bd274f8c1f68f2d39776bbe37a3e1',
+    },
+}
+# The assistants construct a fixed Nexus URL from a known numeric ID. Never open
+# addresses or update keys supplied by a third-party manifest.
+DEPENDENCY_PAGES = {
+    'lumisteria.tilesheetsoutdoor': ('Lumisteria 室外贴图包', 10448),
+    'lumisteria.lumitilesheetsindoor': ('Lumisteria 室内贴图包', 9599),
+    'esca.farmtypemanager': ('农场类型管理器（FTM）', 3231),
+    'pathoschild.contentpatcher': ('内容补丁框架（Content Patcher）', 1915),
+    'spacechase0.spacecore': ('SpaceCore 框架', 1348),
+    'spacechase0.genericmodconfigmenu': ('通用 Mod 配置菜单（GMCM）', 5098),
+    'ncarigon.bushbloommod': ('灌木开花框架（Bush Bloom Mod）', 15792),
+}
 ID = re.compile(r'[A-Za-z0-9_.-]{1,200}')
 # Allow SMAPI JSON comments and trailing commas without changing quoted text.
 TOKENS = re.compile(r'"(?:[^"\\]|\\.)*"|//[^\r\n]*|/\*.*?\*/', re.S)
@@ -211,14 +231,16 @@ def zip_packages(archive):
         members.append((parts, ZipMember(archive, info)))
     if not roots:
         raise ValueError('ZIP 内没有 manifest.json，请使用原始 SMAPI Mod 包')
+    # Keep nested manifests under the outermost package, just like discover().
+    # package_files validates them before either selection or writing. A bad
+    # package doesn't hide an unrelated sibling in a multi-Mod archive.
     for parts, member in members:
-        parents = [i for i in range(len(parts)) if tuple(parts[:i]) in roots]
-        if len(parents) > 1:
-            raise ValueError('嵌套了另一份清单，请拆分 Mod 目录')
-        if parents:
-            i = parents[0]
-            roots[tuple(parts[:i])]['/'.join(parts[i:])] = member
-    return {'/'.join(prefix): files for prefix, files in roots.items()}
+        for i in range(len(parts)):
+            prefix = tuple(parts[:i])
+            if prefix in roots:
+                roots[prefix]['/'.join(parts[i:])] = member
+                break
+    return {'/'.join(prefix): files for prefix, files in roots.items() if files}
 
 
 def payload(folder, *, ftm=False):
@@ -242,12 +264,108 @@ def payload(folder, *, ftm=False):
             info = check_path(file)
             if omitted(name, ftm):
                 continue
-            if file.name.lower() == 'manifest.json' and parent != folder:
-                raise ValueError('嵌套了另一份清单，请拆分 Mod 目录')
             size += info.st_size
             if info.st_size > 128 * 1024**2 or size > 2 * 1024**3:
                 raise ValueError('超过单文件 128 MiB 或单包 2 GiB 限制')
             yield file, name
+
+
+def example_digest(files, prefix):
+    """Fingerprint the whole example, including assets and any added files."""
+    digest = hashlib.sha256()
+    total = 0
+    for name in sorted(files):
+        file = files[name]
+        total += file_size(file)
+        if total > 1024 * 1024:
+            return None
+        data = file.read_bytes()
+        if name.lower().endswith('.json'):
+            data = data.removeprefix(b'\xef\xbb\xbf').replace(b'\r\n', b'\n')
+        digest.update(name[len(prefix):].encode() + b'\0' + hashlib.sha256(data).digest())
+    return digest.hexdigest()
+
+
+def is_example_pack(files, prefix, parent, required, known):
+    """Fail closed on ambiguous folders, real dependencies and edited known packs."""
+    if len(prefix.split('/')) > 3 or prefix.split('/')[0].lower() not in ('example', 'examples'):
+        return False
+    manifests = [file for name, file in files.items() if name.lower().endswith('/manifest.json')]
+    if len(manifests) != 1:
+        return False
+    child, _ = read_manifest(manifests[0])
+    uid = child.get('uniqueid')
+    if (not isinstance(uid, str) or not ID.fullmatch(uid) or uid.lower() in required
+            or child.get('entrydll') or not child.get('contentpackfor')):
+        return False
+    if known is not None:
+        expected = known.get(prefix[:-1])
+        return bool(expected and example_digest(files, prefix) == expected)
+    # An unknown author's example needs explicit evidence in both the pack
+    # identity and the human-readable name, and must only contain content.
+    title = child.get('name')
+    provider, _, _ = dependency(child['contentpackfor'])
+    if (provider.lower() not in (parent, 'pathoschild.contentpatcher')
+            or not isinstance(title, str) or not re.search(r'\bexamples?\b|示例|範例|范例', title, re.I)
+            or not re.search(r'(^|[._-])(?i:examples?)([._-]|$|[A-Z])', uid)
+            or not child.get('version')):
+        return False
+    version(child['version'])
+    names = {n[len(prefix):].lower() for n in files}
+    return ('content.json' in names and not any(n.endswith('config.json') for n in names)
+            and all(n.endswith(('.json', '.png', '.txt', '.md', '.tmx', '.tsx')) for n in names))
+
+
+def package_files(row, folder, members=None):
+    """Apply the same bounded file checks and exclusions to scans and staged copies."""
+    uid = row['id'].lower()
+    ftm = uid == 'esca.farmtypemanager'
+    source = payload(folder, ftm=ftm) if members is None else (
+        (file, name) for name, file in members.items() if not omitted(name, ftm))
+    files, nested = {}, []
+    for file, name in source:
+        if len(files) >= 30000:
+            raise ValueError('单个 Mod 超过 30,000 个文件')
+        files[name] = file
+        if name.lower().endswith('/manifest.json'):
+            nested.append(name.rsplit('/', 1)[0])
+    if not nested:
+        return files
+    if len(nested) > 32:
+        raise ValueError('嵌套清单过多，请拆分 Mod 目录')
+    main = next((f for n, f in files.items() if n.lower() == 'manifest.json'), None)
+    if main is None:
+        raise ValueError('主清单已变化，请重新扫描')
+    manifest, digest = read_manifest(main)
+    if digest != row['key']:
+        raise ValueError('清单已变化，请重新扫描')
+    required = {uid}
+    for item in (manifest.get('dependencies') or []):
+        name, _, needed = dependency(item)
+        if needed:
+            required.add(name.lower())
+    if manifest.get('contentpackfor'):
+        required.add(dependency(manifest['contentpackfor'])[0].lower())
+    known = EXAMPLE_PACKS.get((uid, row['version']))
+    if known is None and any(mod == uid for mod, _ in EXAMPLE_PACKS):
+        known = {}  # Don't fall back to name matching on an unverified version.
+    # A content pack may load files directly from its own example directory.
+    # Keep it blocked if the entry file refers to that directory or is too
+    # large to check. Ordinary Mods without nested manifests never pay this cost.
+    if manifest.get('contentpackfor'):
+        for name, file in files.items():
+            if name.lower() == 'content.json' and (file_size(file) > 1024 * 1024 or
+                    re.search(rb'examples?[/\\]', file.read_bytes(), re.I)):
+                raise ValueError('内容包可能引用嵌套目录，不能自动排除，请核对原文件')
+    for folder_name in nested:
+        prefix = folder_name + '/'
+        sample = {k: v for k, v in files.items() if k.startswith(prefix)}
+        if not is_example_pack(sample, prefix, uid, required, known):
+            raise ValueError('嵌套了另一份清单，无法确认是原装示例，请核对并拆分 · ' + folder_name)
+        for name in sample:
+            del files[name]
+    row['examples'] = nested
+    return files
 
 
 def legacy_kit():
@@ -314,14 +432,7 @@ def inspect_mod(row, path, mobile, members=None):
     if dll is not None and (not isinstance(dll, str) or not dll.strip()):
         raise ValueError('EntryDll 应为文件名')
     entry = dll.replace('\\', '/') if dll else None
-    files = {}
-    ftm = uid.lower() == 'esca.farmtypemanager'
-    source = payload(path.parent, ftm=ftm) if members is None else (
-        (file, name) for name, file in members.items() if not omitted(name, ftm))
-    for file, name in source:
-        if len(files) >= 30000:
-            raise ValueError('单个 Mod 超过 30,000 个文件')
-        files[name] = file
+    files = package_files(row, path.parent if members is None else None, members)
     row['config'] = any(n.lower() == 'config.json' for n in files)
     if entry:
         # A Windows install can have EntryDll and the actual filename in different
@@ -336,6 +447,7 @@ def inspect_mod(row, path, mobile, members=None):
         if not managed_dll(files[entry]):
             raise ValueError('入口不是有效的 .NET 程序集')
     if uid.lower() in ('smapi.consolecommands', 'smapi.savebackup', 'smapi.errorhandler', 'starduo.companion'):
+        row['skipped'] = True
         raise ValueError('系统组件，不从电脑迁移')
     if mobile and uid.lower() == 'peacefulend.alternativetextures' and m['version'] == '8.0.0' and legacy_kit():
         raise ValueError('本版 iOS 模板不支持 8.0.0 绘制补丁，请改用 Alternative Textures 8.1.1')
@@ -354,6 +466,8 @@ def inspect_mod(row, path, mobile, members=None):
         row['note'] = '需同版主包、SpaceCore、Custom Companions 和 Farm Type Manager'
     if mobile and any(n.lower().endswith(('.so', '.dylib', '.exe')) for n in files):
         row['note'] = '含桌面原生组件，iOS 可能无法运行'
+    if row.get('examples'):
+        row['note'] = f"已排除 {len(row['examples'])} 个示例 · " + row['note']
 
 
 def scan(root, target, frameworks):
@@ -365,6 +479,15 @@ def scan(root, target, frameworks):
     pins = {FRAMEWORKS[k][0].lower(): FRAMEWORKS[k] for k in frameworks.split(',') if k and k != 'none'}
     by_id, rows = {}, []
     archives = []
+    zip_hashes = {}
+
+    def archive_digest(relative):
+        if relative not in zip_hashes:
+            path = root / relative
+            check_path(path)
+            with path.open('rb') as stream:
+                zip_hashes[relative] = hashlib.file_digest(stream, 'sha256').digest()
+        return zip_hashes[relative]
 
     def inspect(folder, manifest, error, prefix='', members=None):
         relative = folder.relative_to(root).as_posix()
@@ -385,15 +508,26 @@ def scan(root, target, frameworks):
             row['note'] = str(exc)
         if row['id']:
             key = row['id'].lower()
-            if key in by_id and members is not None and 'archive' not in by_id[key]:
-                row.update(blocked=True, note='已安装同 ID 文件夹，优先使用解压版及其配置')
-            elif key in by_id:
-                for item in (by_id[key], row):
-                    item.update(blocked=True, note='UniqueID 重复，请仅保留一个版本')
+            if row.get('skipped'):
+                by_id.setdefault(key, row)
+                return
+            previous = by_id.get(key)
+            if key in pins and not row['blocked']:
+                row.update(blocked=True, skipped=True, note='已选内置前置。要保留电脑配置，请先取消对应的内置勾选')
+            elif previous and members is not None and 'archive' not in previous:
+                if not row['blocked']:
+                    row.update(blocked=True, skipped=True, note='已安装同 ID 文件夹，优先使用解压版及其配置')
+            elif previous:
+                if (members is not None and not row['blocked'] and not previous['blocked']
+                        and previous['prefix'] == prefix and previous['archive'] != relative
+                        and archive_digest(previous['archive']) == archive_digest(relative)):
+                    row.update(blocked=True, skipped=True, note='重复 ZIP，已保留 ' + previous['archive'])
+                    return
+                for item in (previous, row):
+                    if not item['blocked']:
+                        item.update(blocked=True, note='UniqueID 重复，请仅保留一个版本')
             else:
                 by_id[key] = row
-            if key in pins:
-                row.update(blocked=True, note='已选内置前置。要保留电脑配置，请先取消对应的内置勾选')
 
     for folder, manifest, error in discover(root, archives=archives):
         inspect(folder, manifest, error)
@@ -409,6 +543,11 @@ def scan(root, target, frameworks):
     for row in rows:
         if not row['key'] or row['blocked']:
             row['key'] = '!' + row['path']
+
+    def merge_missing(target, source):
+        for key, (name, minimum) in source.items():
+            if key not in target or minimum and version(minimum) > version(target[key][1] or '0'):
+                target[key] = (name, minimum)
 
     def resolve(row, trail):
         if row.get('_done') or row['blocked']:
@@ -437,25 +576,40 @@ def scan(root, target, frameworks):
                     if group == SVE and any(by_id.get(k.lower(), {}).get('version', row['version']) != row['version']
                                             for k in group[1:]):
                         raise ValueError('SVE 三个组件版本不一致，请整套更新到 1.15.11')
-        needs = set()
+        needs, missing, errors = set(), {}, []
         for name, minimum, required in deps:
             if not required:
                 continue
             key = name.lower()
             dep, pin = by_id.get(key), pins.get(key)
             if not pin and not dep:
-                action = next(('，可勾选前置 ' + t for i, _, t in FRAMEWORKS.values() if i.lower() == key), '')
-                raise ValueError('缺少 ' + name + (' ≥ ' + minimum if minimum else '') + action)
+                merge_missing(missing, {key: (name, minimum)})
+                continue
             if pin:
                 actual = pin[1]
             else:
-                resolve(dep, trail | {uid})
+                try:
+                    resolve(dep, trail | {uid})
+                except ValueError as exc:
+                    dep.update(blocked=True, note=str(exc))
                 if dep['blocked']:
-                    raise ValueError('前置不可用 ' + name + ' · ' + dep['note'][:170])
+                    merge_missing(missing, dep.get('missing', {}))
+                    if not dep.get('retry'):
+                        errors.append('前置不可用 ' + name + ' · ' + dep['note'][:170])
+                    continue
                 actual = dep['version']
                 needs.update([dep['key'], *dep['needs']])
             if minimum and version(actual) < version(minimum):
-                raise ValueError(f'{name} 需 ≥ {minimum}，已有 {actual}')
+                errors.append(f'{name} 需 ≥ {minimum}，已有 {actual}')
+        if missing:
+            row['missing'] = missing
+            row['retry'] = not errors
+            for key, (name, minimum) in missing.items():
+                action = next(('，可勾选前置 ' + t for i, _, t in FRAMEWORKS.values() if i.lower() == key), '')
+                errors.append('缺少 ' + name + (' ≥ ' + minimum if minimum else '') + action)
+        if errors:
+            row.update(blocked=True, note=' · '.join(errors))
+            return
         row.update(needs=sorted(needs), _done=True)
 
     for row in rows:
@@ -489,7 +643,40 @@ def scan(root, target, frameworks):
             row['needs'] = sorted(all_keys - {row['key']})
         row.pop('_deps')
         row.pop('_done', None)
-    return sorted(rows, key=lambda r: (r['blocked'], r['name'].casefold(), r['path']))
+    return sorted(rows, key=lambda r: (r['blocked'], r.get('skipped', False), r['name'].casefold(), r['path']))
+
+
+def assistance(rows):
+    """Group actual missing IDs, never infer a cause from translated error text."""
+    missing, manual, handled, skipped = {}, [], [], {}
+    builtins = {uid.lower(): name for uid, _, name in FRAMEWORKS.values()}
+    for row in rows:
+        if row.get('skipped'):
+            skipped.setdefault(row['note'], []).append(row['name'])
+            continue
+        if not row['blocked']:
+            if row.get('examples'):
+                handled.append(dict(kind='example', title=row['name'],
+                                    detail=row['note'] + '\n' + '\n'.join(row['examples']), nexus=0))
+            continue
+        for key, (name, minimum) in row.get('missing', {}).items():
+            item = missing.setdefault(key, dict(id=name, minimum=minimum, names=[]))
+            if minimum and version(minimum) > version(item['minimum'] or '0'):
+                item['minimum'] = minimum
+            item['names'].append(row['name'])
+        if not row.get('retry'):
+            manual.append(dict(kind='error', title=row['name'], detail=row['note'] + '\n' + row['path'], nexus=0))
+    dependencies = []
+    for key, item in missing.items():
+        label, nexus = DEPENDENCY_PAGES.get(key, (item['id'], 0))
+        need = ' ≥ ' + item['minimum'] if item['minimum'] else ''
+        hint = '可在主窗口勾选 ' + builtins[key] if key in builtins else '请将前置放入 Mods 后重新扫描'
+        detail = (item['id'] + need + ' · ' + hint +
+                  f"\n影响 {len(item['names'])} 项 · " + '、'.join(item['names']))
+        dependencies.append(dict(kind='missing', title=label + need, detail=detail, nexus=nexus))
+    for note, names in skipped.items():
+        handled.append(dict(kind='skip', title=note, detail='、'.join(names), nexus=0))
+    return dependencies + manual + handled
 
 
 def stage(root, target, frameworks, selection, out):
@@ -513,28 +700,27 @@ def stage(root, target, frameworks, selection, out):
         grouped = {}
         for key in sorted(chosen):
             row = rows[key]
-            ftm = row['id'].lower() == 'esca.farmtypemanager'
             if 'archive' not in row:
-                yield row, payload(root / row['path'], ftm=ftm)
+                yield row, package_files(row, root / row['path'])
             else:
-                grouped.setdefault(row['archive'], []).append((row, ftm))
+                grouped.setdefault(row['archive'], []).append(row)
         for relative, packages in grouped.items():
             path = root / relative
             check_path(path)
             with zipfile.ZipFile(path) as archive:
                 contents = zip_packages(archive)
-                for row, ftm in packages:
+                for row in packages:
                     files = contents.get(row['prefix'])
                     if not files:
                         raise ValueError('ZIP 已变化，请重新扫描')
-                    yield row, ((file, name) for name, file in files.items() if not omitted(name, ftm))
+                    yield row, package_files(row, None, files)
 
     for r, members in selected_files():
         # Keep each mod in its own archive. Existing 2.3.3+ installers import
         # only absent IDs, preserving the phone's catalog, configs and saves.
         archive = out / (r['id'] + '.zip')
         with zipfile.ZipFile(archive, 'x', zipfile.ZIP_DEFLATED, compresslevel=3, strict_timestamps=False) as z:
-            for path, rel in members:
+            for rel, path in members.items():
                 if 'entryCase' in r and rel == r['entryCase'][0]:
                     rel = r['entryCase'][1]
                 name = r['id'] + '/' + rel
@@ -594,7 +780,10 @@ def attach(archive, target, staged, selection=None):
 if __name__ == '__main__':
     try:
         action, path, platform, keys, *extra = sys.argv[1:]
-        if action == 'scan':
+        if action == 'inventory':
+            rows = scan(Path(path), platform, keys)
+            print(json.dumps(dict(mods=rows, issues=assistance(rows)), ensure_ascii=False))
+        elif action == 'scan':
             print(json.dumps(scan(Path(path), platform, keys), ensure_ascii=False))
         elif action == 'stage':
             stage(Path(path), platform, keys, json.load(sys.stdin), Path(extra[0]))

@@ -138,6 +138,14 @@ def package(platform,game,content,runtime,work,stock,catalog,*,icon,frameworks,s
                 write(saves/slot/'SaveGameInfo', '<Farmer><name>Star</name></Farmer>')
         scan = self.call('--scan-pc', self.game, 'mac', 'none', saves)
         self.assertEqual(scan['mods'], [])
+        self.assertEqual(scan['issues'], [])
+        example = self.game/'MacOS/Mods/Locations/manifest.json'
+        write(example, json.dumps(dict(Name='Locations', UniqueID='Test.Locations', Version='1.0',
+                                       ContentPackFor=dict(UniqueID='Lumisteria.TilesheetsOutdoor'))))
+        report = self.call('--scan-pc', self.game, 'ipa', 'none', saves)
+        self.assertEqual(report['issues'][0]['nexus'], 10448)
+        self.assertTrue(report['mods'][0]['retry'])
+        self.assertEqual(report['saves'], scan['saves'])
         usable = {r['id']: r['key'] for r in scan['saves'] if not r['blocked']}
         self.assertEqual(set(usable), {'阿星_10', 'Summer_20'})
         plan = self.root/'save-choices.json'

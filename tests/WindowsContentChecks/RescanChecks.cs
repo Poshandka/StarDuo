@@ -49,6 +49,22 @@ static class RescanChecks
         Step(full, ["one", "base", "two"], []);
         picked.Remove("two");
         Step(full, ["one", "base"], []);
+
+        var repair = app.GetType("PcMods", throwOnError: true)
+            .GetMethod("RestoreDependencies", BindingFlags.Static | BindingFlags.NonPublic)
+            ?? throw new MissingMethodException("PcMods.RestoreDependencies");
+        var pending = Snapshot(("Pack", "one", true), ("Map", "two", false));
+        row.GetProperty("retry").SetValue(pending.GetValue(0), true);
+        picked.Clear();
+        repair.Invoke(null, [pending, full, picked]);
+        if (!picked.SetEquals(["one", "base"])) throw new Exception("Missing repaired pack or unexpected extra.");
+        var excluded = Snapshot(("Pack", "one", true), ("Core", "base", false));
+        row.GetProperty("retry").SetValue(excluded.GetValue(0), true);
+        picked.Clear();
+        repair.Invoke(null, [excluded, full, picked]);
+        if (picked.Count != 0) throw new Exception("Manual exclusion ignored.");
+        repair.Invoke(null, [pending, Snapshot(("Pack", "different", false)), picked]);
+        if (picked.Count != 0) throw new Exception("Changed manifest silently selected.");
         Console.WriteLine("Windows assistant rescan checks passed.");
     }
 }

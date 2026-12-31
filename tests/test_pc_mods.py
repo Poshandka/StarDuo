@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -43,6 +44,129 @@ class PcMods(unittest.TestCase):
 
     def rows(self, target='ipa', frameworks='none'):
         return {r['id']: r for r in pc.scan(self.root, target, frameworks)}
+
+    def nested(self, parent, path='examples/Guide', uid='Test.Example', title='Example content pack'):
+        child = parent/path
+        child.mkdir(parents=True, exist_ok=True)
+        (child/'manifest.json').write_text(json.dumps(dict(Name=title, UniqueID=uid, Version='1.0.0',
+            ContentPackFor=dict(UniqueID='Pathoschild.ContentPatcher'))))
+        (child/'content.json').write_bytes(b'{}')
+        return child
+
+    def test_verified_embedded_examples_and_modified_copy(self):
+        uid = 'NCarigon.BushBloomMod'
+        base = self.add(uid, '1.3.1')
+        (base/'config.json').write_bytes(b'{"mine":true}')
+        child = self.nested(base)
+        self.assertTrue(self.rows()[uid]['blocked'])  # never use a heuristic for 15792
+        prefix = 'examples/Guide/'
+        files = {prefix+p.name: p for p in child.iterdir()}
+        pin = pc.example_digest(files, prefix)
+        with patch.dict(pc.EXAMPLE_PACKS, {(uid.lower(), '1.3.1'): {prefix[:-1]: pin}}):
+            row = self.rows()[uid]
+            self.assertFalse(row['blocked'])
+            self.assertEqual(row['examples'], [prefix[:-1]])
+            self.assertEqual(pc.assistance([row])[0]['kind'], 'example')
+            pc.stage(self.root, 'ipa', 'none', [row['key']], self.stage)
+            with zipfile.ZipFile(self.stage/(uid+'.zip')) as z:
+                self.assertEqual(z.read(uid+'/config.json'), b'{"mine":true}')
+                self.assertEqual(len(z.namelist()), 3)
+            (child/'content.json').write_bytes(b'[]')
+            self.assertTrue(self.rows()[uid]['blocked'])
+            with self.assertRaisesRegex(ValueError, '不可用'):
+                pc.stage(self.root, 'ipa', 'none', [row['key']], self.home/'retry')
+            (child/'content.json').write_bytes(b'{}')
+            (child/'extra.png').write_bytes(b'custom')
+            self.assertTrue(self.rows()[uid]['blocked'])
+
+    def test_examples_folder_zip_independent_and_unrelated_files(self):
+        base = self.add('Test.Parent')
+        self.nested(base, 'ExAmPlEs/Guide')
+        self.nested(base, 'example', 'Test.ExampleTwo')
+        (base/'ExAmPlEs/keep.txt').write_bytes(b'notes')
+        self.add('Example.Standalone', provider='Test.Parent', folder='examples/Standalone')
+        for mode in ('ipa', 'windows', 'mac'):
+            with self.subTest(mode=mode):
+                rows = self.rows(mode)
+                self.assertEqual(set(rows), {'Test.Parent', 'Example.Standalone'})
+                self.assertEqual(len(rows['Test.Parent']['examples']), 2)
+                self.assertFalse(any(row['blocked'] for row in rows.values()))
+                dest = self.home/mode
+                pc.stage(self.root, mode, 'none', [row['key'] for row in rows.values()], dest)
+                with zipfile.ZipFile(dest/'Test.Parent.zip') as z:
+                    self.assertEqual(z.read('Test.Parent/ExAmPlEs/keep.txt'), b'notes')
+                    self.assertEqual(len(z.namelist()), 3)
+                if mode == 'ipa':
+                    with zipfile.ZipFile(self.root/'pack.zip', 'w') as z:
+                        for path in base.rglob('*'):
+                            if path.is_file():
+                                z.write(path, 'Nested/Parent/'+path.relative_to(base).as_posix())
+                    base.rename(self.home/'original')
+
+    def test_real_nested_packs_must_not_disappear(self):
+        cases = ['sample', 'samples', 'data', 'name', 'id', 'dll', 'config', 'deeper', 'dependency', 'reference']
+        for kind in cases:
+            extras = dict(Dependencies=[dict(UniqueID='Test.Example')]) if kind == 'dependency' else {}
+            base = self.add('Mod.'+kind, provider='Pathoschild.ContentPatcher', **extras)
+            child = self.nested(base, kind if kind in ('sample','samples','data') else 'examples/Guide',
+                                'Test.Pack' if kind == 'id' else 'Test.Example',
+                                'Real pack' if kind == 'name' else 'Example pack')
+            if kind in ('dll','config'):
+                (child/('plugin.dll' if kind=='dll' else 'config.json')).write_bytes(b'private')
+            if kind == 'deeper':
+                self.nested(child, 'Extra')
+            if kind == 'reference':
+                (base/'content.json').write_bytes(b'{"FromFile":"examples/Guide/asset.png"}')
+        rows = self.rows(frameworks='cp')
+        for kind in cases:
+            self.assertIn('嵌套', rows['Mod.'+kind]['note'], kind)
+        self.assertTrue(all(row['blocked'] and not row.get('skipped') for row in rows.values()))
+
+    def test_zip_isolates_bad_nested_pack_without_hiding_sibling(self):
+        self.archive('two.zip', [('A/', 'Broken'), ('A/examples/nested/', 'Regular'), ('B/', 'Good')])
+        rows = self.rows(frameworks='cp')
+        self.assertEqual(set(rows), {'Broken', 'Good'})
+        self.assertIn('嵌套',rows['Broken']['note'])
+        pc.stage(self.root,'ipa','cp',[rows['Good']['key']],self.stage)
+        self.assertEqual([p.name for p in self.stage.iterdir()], ['Good.zip'])
+
+    def test_assistance_merges_all_required_roots_and_keeps_manual_checks(self):
+        tiles = 'Lumisteria.TilesheetsOutdoor'
+        self.add('Npc', provider='Map', Dependencies=[dict(UniqueID=tiles.lower(), MinimumVersion='1.4')])
+        self.add('Map', provider=tiles, Dependencies=[dict(UniqueID='Other.Needed'),
+                 dict(UniqueID='Optional',IsRequired=False)])
+        self.add('Third', provider='Map')
+        self.add('Bad').joinpath('plugin.dll').unlink()
+        self.add('SMAPI.ConsoleCommands')
+        self.add('SMAPI.SaveBackup')
+        rows = self.rows()
+        report = pc.assistance(rows.values())
+        self.assertEqual([i['kind'] for i in report], ['missing','missing','error','skip'])
+        page = next(i for i in report if i['nexus'])
+        self.assertEqual(page['nexus'],10448)
+        self.assertIn('≥ 1.4',page['title'])
+        self.assertTrue(all(name in page['detail'] for name in ('Npc','Map','Third','影响 3 项')))
+        self.assertNotIn('Optional',str(report))
+        self.assertTrue(all(rows[uid].get('retry') for uid in ('Map','Third','Npc')))
+        self.add(tiles, '1.4')
+        self.add('Other.Needed')
+        fixed = self.rows()
+        self.assertEqual([i['kind'] for i in pc.assistance(fixed.values())],['error','skip'])
+        self.assertTrue(all(rows[k]['key']==fixed[k]['key'] and not fixed[k]['blocked'] for k in ('Map','Third','Npc')))
+        pc.stage(self.root,'ipa','none',[fixed['Npc']['key'],*fixed['Npc']['needs']],self.stage)
+        self.assertEqual({p.stem for p in self.stage.iterdir()}, {'Npc','Map',tiles,'Other.Needed'})
+
+    def test_identical_zip_skipped_but_changed_duplicate_requires_review(self):
+        first = self.archive('one.zip',[('Pack/','Test.Pack')])
+        shutil.copyfile(first,self.root/'two.zip')
+        rows = pc.scan(self.root,'ipa','cp')
+        self.assertFalse(rows[0]['blocked'])
+        self.assertTrue(rows[1]['skipped'])
+        self.assertEqual(pc.assistance(rows)[0]['kind'],'skip')
+        with zipfile.ZipFile(self.root/'two.zip','a') as z:
+            z.writestr('Pack/extra.png',b'custom')
+        rows = pc.scan(self.root,'ipa','cp')
+        self.assertTrue(all(r['blocked'] and not r.get('skipped') for r in rows))
 
     def test_nested_group_with_config_and_disabled_file(self):
         parent = self.add('Test.Base', folder='Group/Base')
