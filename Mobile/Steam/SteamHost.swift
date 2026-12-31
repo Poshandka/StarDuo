@@ -27,6 +27,7 @@ final class SteamHost {
     var percent: Int32 = 0
     var diagnostic: Int32 = 0
     var meter=TransferMeter()
+    fileprivate var nodeReport=Data()
     private var account: AccountSheet?
     private var work: Task<Void,Never>?
     private var challenge: SteamQRAuth?
@@ -68,6 +69,7 @@ final class SteamHost {
         image = view
         percent = 0
         diagnostic = 0
+        nodeReport=Data()
         meter=TransferMeter();LabRoutes.shared.reset()
         state = 1
         work = Task { @MainActor in
@@ -99,7 +101,9 @@ final class SteamHost {
         if testOnly {
             // Report the public directory independently. A working CM connection
             // does not constitute a successful content server selection.
-            _ = try? await LabRoutes.probe()
+            let (list,report)=try await NodeCheck.run()
+            nodeReport=try JSONEncoder().encode(report)
+            LabRoutes.shared.configured(list,forDownload:false)
             try Task.checkCancellation()
             try await CMServerList().refreshServerList()
             try Task.checkCancellation()
@@ -214,7 +218,15 @@ final class SteamHost {
 }
 
 #if !STARDUO_CLOUD_ONLY
-// The C ABI is called on UIKit's main thread. No token, URL or name crosses it.
+// Only public, allowlisted host labels and measurements cross this boundary.
+@_cdecl("sd_lab_nodes")
+@MainActor public func readNodeReport(_ to:UnsafeMutablePointer<UInt8>?,_ capacity:Int32)->Int32 {
+    let data=SteamHost.shared.nodeReport
+    if let to, Int(capacity)>=data.count {data.copyBytes(to:to,count:data.count)}
+    return Int32(data.count)
+}
+
+// No credential, request URL or account name crosses the C ABI.
 @_cdecl("sd_lab_begin")
 @MainActor public func begin(_ view: UnsafeMutableRawPointer?, _ directory: UnsafePointer<CChar>, _ probe: Int32) {
     SteamHost.shared.start(view.map { Unmanaged<UIImageView>.fromOpaque($0).takeUnretainedValue() },
