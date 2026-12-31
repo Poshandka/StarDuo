@@ -26,6 +26,7 @@ struct PCIssue: Decodable {
         case "missing": return "缺少前置"
         case "review": return "疑似示例"
         case "example": return "已排除示例"
+        case "bundle": return "已自动拆分"
         case "skip": return "自动跳过"
         default: return "需检查"
         }
@@ -108,6 +109,12 @@ struct PCModPicker: View {
         return selected + counts.filter { $0.1 > 0 }.map { "   ·   \($0.0) \($0.1)" }.joined()
     }
 
+    private var recordsOnly: Bool {
+        problem.isEmpty && !issues.isEmpty && issues.allSatisfy {
+            $0.kind == "example" || $0.kind == "bundle" || $0.kind == "skip"
+        }
+    }
+
     private var report: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
             if !issues.contains(where: { $0.kind == "missing" || $0.kind == "error" || $0.kind == "review" }) {
@@ -120,7 +127,7 @@ struct PCModPicker: View {
                     HStack {
                         Text(item.label).font(.callout.bold())
                             .foregroundStyle(item.kind == "error" ? Farm.error :
-                                                item.kind == "example" ? Farm.success : Farm.caption)
+                                                (item.kind == "example" || item.kind == "bundle") ? Farm.success : Farm.caption)
                         Text(item.title).font(.system(size: 14, weight: .semibold))
                         Spacer()
                         if item.kind == "review", item.review != nil {
@@ -144,7 +151,7 @@ struct PCModPicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(saves ? "随包带入存档" : assisting ? "处理结果" : "电脑上的 Mod").font(.title3.bold())
+                Text(saves ? "随包带入存档" : assisting ? (recordsOnly ? "处理记录" : "处理结果") : "电脑上的 Mod").font(.title3.bold())
                 Spacer()
                 Text(summary).foregroundStyle(Farm.caption).lineLimit(1).minimumScaleFactor(0.8)
             }
@@ -164,7 +171,9 @@ struct PCModPicker: View {
                     Button("全选可用") { draft.includeAll(rows) }
                     Button("清空") { draft = ModSelection() }
                 }
-                Button(assisting ? "补齐后重扫" : "重新扫描") { dismiss(); scan(draft, assisting) }
+                if !assisting || !recordsOnly {
+                    Button(assisting ? "补齐后重扫" : "重新扫描") { dismiss(); scan(draft, assisting) }
+                }
             }
             ScrollView {
                 if assisting {
@@ -174,20 +183,21 @@ struct PCModPicker: View {
                 }
             }.frame(height: 326).background(Farm.field)
             Text(saves ? "默认带入全部完整的过夜存档。启动游戏时只导入本机没有的农场，已有进度不会被覆盖。成品含个人数据，请勿分发。"
+                 : recordsOnly ? "已自动处理，无需逐项确认。原文件保持不变，按当前勾选打包。代码 Mod 仍需在游戏中验证。"
                  : assisting && issues.contains(where: { $0.kind == "review" }) ? "逐项核对疑似示例。确认后会重新扫描并勾选主包及所需前置。未经确认的主包不会带入。"
                  : assisting ? "重扫会勾选补齐后可用的项目和所需前置。也可只带入已选项。若存档依赖缺失的 Mod，请补齐后再读档。"
                  : "自动勾选必需前置。静态检查不能保证运行。配置随新 Mod 导入，已有同 ID 不覆盖。安装后在游戏「Mod 管理」中启用。成品可能含个人配置，请勿公开。")
                 .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
             HStack {
                 if !saves {
-                    Button(assisting ? "返回列表" : "一键处理") {
-                        if assisting { assisting = false }
+                    Button(assisting ? "返回列表" : recordsOnly ? "处理记录" : "一键处理") {
+                        if assisting || recordsOnly { assisting.toggle() }
                         else { dismiss(); scan(draft, true) }
                     }.disabled(!problem.isEmpty)
                 }
                 Spacer()
                 Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(assisting ? "仅带入已选的 \(draft.keys.count) 项" : "确定") {
+                Button(assisting && !recordsOnly ? "仅带入已选的 \(draft.keys.count) 项" : "确定") {
                     apply(draft); dismiss()
                 }.keyboardShortcut(.defaultAction).disabled(!problem.isEmpty)
             }

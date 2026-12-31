@@ -37,7 +37,8 @@ internal sealed class PcIssue
     [DataMember] public string detail { get; set; }
     [DataMember] public int nexus { get; set; }
     public string Label { get { return kind == "missing" ? "缺少前置" : kind == "skip" ? "自动跳过" :
-        kind == "review" ? "疑似示例" : kind == "example" ? "已排除示例" : "需检查"; } }
+        kind == "review" ? "疑似示例" : kind == "example" ? "已排除示例" :
+        kind == "bundle" ? "已自动拆分" : "需检查"; } }
 }
 
 [DataContract]
@@ -317,6 +318,8 @@ internal sealed partial class Packager
             dialog.CancelButton = cancel;
             done.Enabled = scanFailure.Length == 0;
             bool rendering = false;
+            bool recordsOnly = !saves && scanFailure.Length == 0 && missing.Count == 0 && issues.Length > 0 &&
+                issues.All(i => i.kind == "example" || i.kind == "bundle" || i.kind == "skip");
             int reviews = issues.Count(i => i.kind == "review");
             int examples = rows.Where(r => !r.blocked && r.examples != null).Sum(r => r.examples.Length);
             Func<string, int, string> stat = (label, value) => value == 0 ? "" : "    " + label + " " + value;
@@ -324,7 +327,7 @@ internal sealed partial class Packager
                 stat("待确认", reviews) + stat("缺前置", issues.Count(i => i.kind == "missing")) +
                 stat("需检查", issues.Count(i => i.kind == "error")) + stat("跳过整包", rows.Count(r => r.skipped)) +
                 stat("已排除示例", examples);
-            Action count = () => title.Text = (saves ? "存档" : assisting ? "处理结果" : "PC Mod") +
+            Action count = () => title.Text = (saves ? "存档" : assisting ? (recordsOnly ? "处理记录" : "处理结果") : "PC Mod") +
                 "    已选 " + chosen.Count + " / " + rows.Length + stats;
             Action render = () => {
                 rendering = true;
@@ -386,7 +389,7 @@ internal sealed partial class Packager
                 {
                     report.Items.Add(new ListViewItem(new[] { issue.Label, issue.title }) {
                         Tag = issue, ToolTipText = issue.detail, ForeColor = issue.kind == "error" ?
-                            System.Drawing.Color.DarkRed : issue.kind == "example" ? System.Drawing.Color.DarkGreen : Ink });
+                            System.Drawing.Color.DarkRed : (issue.kind == "example" || issue.kind == "bundle") ? System.Drawing.Color.DarkGreen : Ink });
                 }
                 dialog.Controls.AddRange(new Control[] { assist, download, confirm, summary, report });
                 var originalHint = hint.Text;
@@ -416,10 +419,13 @@ internal sealed partial class Packager
                     searchLabel.Visible = search.Visible = all.Visible = none.Visible = list.Visible = !assisting;
                     summary.Visible = report.Visible = assisting;
                     detail.Bounds = assisting ? Box(22, 305, 660, 105) : Box(22, 360, 660, 53);
-                    assist.Text = assisting ? "返回列表" : "一键处理";
+                    assist.Text = assisting ? "返回列表" : recordsOnly ? "处理记录" : "一键处理";
+                    again.Visible = !assisting || !recordsOnly;
                     again.Text = assisting ? "补齐后重扫" : "重新扫描";
-                    done.Text = assisting ? "带入已选项" : "确定";
-                    hint.Text = assisting && reviews > 0 ?
+                    done.Text = assisting && !recordsOnly ? "带入已选项" : "确定";
+                    hint.Text = recordsOnly ?
+                        "已自动处理，无需逐项确认。原文件保持不变，按当前勾选打包。\r\n代码 Mod 仍需在游戏中验证。" :
+                        assisting && reviews > 0 ?
                         "逐项核对疑似示例。确认后会重新扫描并勾选主包及所需前置。\r\n未经确认的主包不会带入。" :
                         assisting ? "重扫会勾选补齐后可用的项目和所需前置。也可只带入已选项。\r\n若存档依赖缺失的 Mod，请补齐后再读档。" : originalHint;
                     if (assisting)
@@ -431,7 +437,7 @@ internal sealed partial class Packager
                     else { confirm.Visible = download.Visible = false; render(); }
                 };
                 assist.Click += (s, e) => {
-                    if (assisting) { assisting = false; showMode(); }
+                    if (assisting || recordsOnly) { assisting = !assisting; showMode(); }
                     else { assisting = true; dialog.DialogResult = DialogResult.Retry; }
                 };
                 dialog.Shown += (s, e) => showMode();
