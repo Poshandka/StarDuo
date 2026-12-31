@@ -834,9 +834,9 @@ private struct Panel: View {
     private func website(_ title: String, icon: String, url: String) -> some View {
         Link(destination: URL(string: url)!) {
             Group {
-                if let mark = Farm.art[icon] {
-                    Image(nsImage: mark).resizable().interpolation(.high)
-                        .scaledToFit().frame(width: 36, height: 36)
+                if Farm.art[icon] != nil {
+                    // Rasterize at the displayed size so AppKit keeps the hard pixel edges.
+                    Farm.sprite(icon, 36, 36).drawingGroup()
                 } else {
                     Text(title).font(.caption.bold()).foregroundStyle(Farm.ink)
                 }
