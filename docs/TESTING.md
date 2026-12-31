@@ -37,6 +37,13 @@ python3 tools/regress.py --with-local-inputs --out "$out/full"
 
 [图像专项](../tests/ImageOverlayChecks/README.md)用真实程序集和内存像素对照，GPU 仍需真机验证。[Mod 矩阵](../tests/ModCompatibilityMatrix/README.md)另跑。上表的 core 不会启动游戏、自动安装、修改设备或发布。
 
+## SD-170 只同步 Steam 农场，保留本机 Mod
+
+1. 用 337 独立版在隔离环境中开启两个旧开关，导入测试 Mod，记录启用状态和配置文件摘要。放入一个测试农场和旧快照样本。用相同应用标识升级到 338，核对原有数据。不要删除旧应用后再装。
+2. 从独立版首页「云存档」及两种应用的启动设置打开 Steam 页面。确认出现登录选项，退出后能打开「日志与反馈」和「Mod管理 → 导入/更新」。旧版两个开关、快照列表和引导文字均应消失。另测手动导入与电脑打包带入选中的 Mod、配置和农场。
+3. 执行核心回归与 `bash tests/MobileSteam/check.sh`。为后者设置包含固定提交的 `STARDUO_MADEIRA_SOURCE`。下载和过夜回传后核对本机 Mod、配置和旧快照的内容，服务端只更新选中的农场文件。真实账号联测仍须使用[独立测试档](STEAM-CLOUD.md#两种-ios-应用的真机复测)。
+4. 在受支持的 Mac 上用 README 入口分别编译独立版、离线模板和完整 IPA。完整 IPA 需走复制 Content 的流程，核对后续编译使用固定的 Madeira 目录，并检查成品内的 Steam 许可。只编译模板无法覆盖该分支。
+
 ## SD-167 Harmony
 
 **复现**　StarDuo 2.4.0（322，`b3c6494`）的本机导入模式，游戏 1.6.15.24356、SMAPI 4.5.2、iPad Air 5 模拟器 iOS 27.0。使用作者发布的 Custom Bush 1.5.2，单独启动三次，加上 Generic Mod Config Menu 1.16.0 两次，都在 `Object.placementAction` 的 Harmony 替换方法创建委托时进入 Mono 原生崩溃处理，控制台出现 `SIGSEGV`。GMCM 单开两次均进标题。只去掉该补丁的诊断副本能启动，但无法保证种植后的身份标记。
