@@ -366,7 +366,8 @@ namespace Microsoft.Xna.Framework.Graphics
         internal bool HostedWaiting;
         private HostedColdLevel cold;
 
-        public static string HostedColdReport() => HostedColdLevel.Report();
+        public static string HostedColdReport() => HostedColdLevel.Report() +
+            " lzxHits=" + global::MonoGame.Framework.Utilities.HostedLzxBuffer.Hits;
 
         private bool HostedDelayStorage(int width, int height, bool mipmap, SurfaceFormat format, SurfaceType type, bool shared)
         {

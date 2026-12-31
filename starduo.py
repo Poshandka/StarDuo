@@ -57,6 +57,7 @@ def prepare_sources(downloads, deps, env):
     for name, directory in [('stb-read', 'StbImageSharp'), ('stb-write','StbImageWriteSharp'), ('nvorbis','NVorbis')]:
         unzip(downloads[name],framework/'ThirdParty'/directory)
     apply_patch(framework, 'monogame-ios.patch', env)
+    apply_patch(framework, 'monogame-lzx-scratch.patch', env)
     apply_patch(framework, 'monogame-performance.patch', env)
     apply_patch(framework, 'monogame-audio-voices.patch', env)
     apply_patch(framework, 'monogame-audio-reuse.patch', env)
@@ -78,6 +79,7 @@ def prepare_sources(downloads, deps, env):
     shutil.copyfile(ROOT/'packaging/monogame/HostedWorldBudget.cs', framework/'MonoGame.Framework/Graphics/HostedWorldBudget.cs')
     shutil.copyfile(ROOT/'packaging/monogame/HostedDynamicShader.cs', framework/'MonoGame.Framework/Graphics/HostedDynamicShader.cs')
     shutil.copyfile(ROOT/'packaging/monogame/HostedSheetPixels.cs', framework/'MonoGame.Framework/Graphics/HostedSheetPixels.cs')
+    shutil.copyfile(ROOT/'packaging/monogame/HostedLzxBuffer.cs', framework/'MonoGame.Framework/Graphics/HostedLzxBuffer.cs')
     shutil.copyfile(ROOT/'packaging/monogame/HostedColdTextures.cs', framework/'MonoGame.Framework/Graphics/HostedColdTextures.cs')
     shutil.copyfile(ROOT/'packaging/monogame/HostedTextureSlices.cs', framework/'MonoGame.Framework/Graphics/HostedTextureSlices.cs')
     shutil.copyfile(ROOT/'packaging/monogame/HostedFarmUploads.cs', framework/'MonoGame.Framework/Graphics/HostedFarmUploads.cs')

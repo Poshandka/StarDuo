@@ -6,6 +6,27 @@ using Microsoft.Xna.Framework.Content;
 using Microsoft.Xna.Framework.Graphics;
 using MonoGame.Framework.Utilities;
 
+// Repeated locale-specific outdoor sheets must decode afresh, even on reuse.
+string winter = Path.Combine(args[0], "Maps/winter_outdoorsTileSheet.zh-CN.xnb");
+var expected = Read(winter, new BaselineReader()).Bytes;
+int hits = HostedLzxBuffer.Hits;
+for (int i = 0; i < 42; i++)
+    if (!Read(winter, new Texture2DReader()).Bytes.AsSpan().SequenceEqual(expected))
+        throw new Exception("Outdoor sheet pixels changed");
+if (HostedLzxBuffer.Hits != hits + 41) throw new Exception("Expected 41 exclusive buffer reuses");
+using (var first = HostedLzxBuffer.Open(192 * 1024, out int stamp))
+using (var nested = HostedLzxBuffer.Open(192 * 1024, out _))
+{
+    if (ReferenceEquals(first.GetBuffer(), nested.GetBuffer()) || first.Length != 0)
+        throw new Exception("Active readers shared bytes");
+    HostedDynamicShader.ReleaseLightingSheets();
+    HostedLzxBuffer.Return(first, stamp);
+    using var fresh = HostedLzxBuffer.Open(192 * 1024, out int current);
+    if (current != -1 || ReferenceEquals(fresh.GetBuffer(), first.GetBuffer()))
+        throw new Exception("Reintroduced pre-warning buffer");
+}
+Console.WriteLine("PASS 42 outdoor decodes, nested readers and pressure trim");
+
 foreach (string path in new[] { "Characters/Abigail.xnb", "LooseSprites/Cursors.zh-CN.xnb" })
 {
     string file = Path.Combine(args[0], path);
