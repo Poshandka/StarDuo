@@ -138,20 +138,16 @@ enum FarmImportStatus {
 
 struct FarmPickerRequest: Identifiable {
     let id = UUID()
-    let files: Bool
 }
 
 struct FarmImportPicker: UIViewControllerRepresentable {
-    let request: FarmPickerRequest
     let completion: ([URL]?) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(completion) }
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        // Individual files are delivered as app-local copies. For a directory
-        // only the two farm files need to be copied under its temporary grant.
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: request.files ? [.data] : [.folder],
-                                                   asCopy: request.files)
-        picker.allowsMultipleSelection = request.files
+        // Read only the two overnight save files under the folder's temporary grant.
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
+        picker.allowsMultipleSelection = false
         picker.delegate = context.coordinator
         starduo_watch_import_picker(picker)
         return picker
@@ -172,24 +168,17 @@ struct FarmImportSection: View {
     var body: some View {
         Section {
             Button {
-                model.chooseFarm(files: false)
+                model.chooseFarmFolder()
             } label: {
-                Label("导入农场文件夹", systemImage: "folder.badge.plus")
+                Label("导入存档", systemImage: "folder.badge.plus")
             }
             .accessibilityIdentifier("save-center.import-farm")
-            .disabled(model.busy || model.waitingForPlay)
-            Button {
-                model.chooseFarm(files: true)
-            } label: {
-                Label("从存档文件导入", systemImage: "doc.on.doc")
-            }
-            .accessibilityIdentifier("save-center.import-files")
             .disabled(model.busy || model.waitingForPlay)
             switch model.farmImportStatus {
             case .idle:
                 EmptyView()
             case .choosing:
-                Text("正在等待「文件」返回所选存档…")
+                Text("正在等待选择存档文件夹…")
             case .reading:
                 ProgressView("正在读取并校验原版存档…")
                     .accessibilityIdentifier("save-center.import-progress")
@@ -198,18 +187,18 @@ struct FarmImportSection: View {
                     .accessibilityIdentifier("save-center.import-result")
             }
         } footer: {
-            Text("也可以在「文件 → Stardew → Saves」粘贴整个「角色名_数字」文件夹，再到游戏标题页点「加载」。Steam 和 App Store 版过夜存档都支持。只有单独文件时，请同时选择主存档和 SaveGameInfo。存档 ZIP 请先解压。")
+            Text("请选择「角色名_数字」存档文件夹。ZIP 请先解压。")
         }
     }
 }
 
 extension CloudSaveModel {
     private static var missingFarmSelection: String {
-        "文件窗口已关闭，Stardew 没有收到所选存档。可先将存档下载到本机再选，或把整个角色文件夹粘贴到「Stardew → Saves」。"
+        "未收到存档文件夹。请将整个文件夹下载到本机后重试。"
     }
 
-    func chooseFarm(files: Bool) {
-        let request = FarmPickerRequest(files: files)
+    func chooseFarmFolder() {
+        let request = FarmPickerRequest()
         latestFarmPickerID = request.id
         farmImportStatus = .choosing
         farmPicker = request
@@ -224,10 +213,10 @@ extension CloudSaveModel {
         defer { if farmPicker?.id == request.id { farmPicker = nil } }
         guard let urls else {
             latestFarmPickerID = nil
-            farmImportStatus = .finished("文件窗口已取消，本次没有导入存档。")
+            farmImportStatus = .finished("已取消导入。")
             return
         }
-        guard let first = urls.first else {
+        guard urls.count == 1, let folder = urls.first else {
             farmImportStatus = .finished(Self.missingFarmSelection)
             return
         }
@@ -245,13 +234,12 @@ extension CloudSaveModel {
         busy = true
         message = "正在导入农场…"
         farmImportStatus = .reading
-        let granted = !request.files && first.startAccessingSecurityScopedResource()
+        let granted = folder.startAccessingSecurityScopedResource()
         Task {
-            defer { if granted { first.stopAccessingSecurityScopedResource() } }
+            defer { if granted { folder.stopAccessingSecurityScopedResource() } }
             do {
                 let slot = try await Task.detached(priority: .userInitiated) {
-                    if request.files { return try FarmSaveImport.copy(files: urls, to: saves, gameVersion: version) }
-                    return try FarmSaveImport.copy(from: first, to: saves, gameVersion: version)
+                    try FarmSaveImport.copy(from: folder, to: saves, gameVersion: version)
                 }.value
                 farmImportStatus = .finished("已导入「\(slot)」。请到游戏标题页点「加载」选择这个农场。")
                 busy = false
@@ -259,7 +247,7 @@ extension CloudSaveModel {
             } catch {
                 busy = false
                 refreshStatus()
-                farmImportStatus = .finished(FarmSaveImport.failureMessage(error, selection: first))
+                farmImportStatus = .finished(FarmSaveImport.failureMessage(error, selection: folder))
             }
         }
     }
