@@ -198,7 +198,7 @@ See the [sync and recovery guide in Chinese](docs/STEAM-CLOUD.md). Public build 
 ### Import a Steam or App Store farm through the Save Center
 
 1. Sleep in the original game to save overnight. For Steam, copy the farmer folder ending in an underscore and a number into Files on your iPhone or iPad. Extract it first if you received a ZIP. App Store farms are under **On My iPhone** or **On My iPad → Stardew Valley**.
-2. Open **Stardew → 存档中心 (Save Center)**, choose **导入农场文件夹** (labeled **导入原版存档** in build 204 and earlier), enter the farmer folder and tap **Open**. From build 204, you can also choose **从存档文件导入 (Import save files)** and select both the main file (named after the folder) and `SaveGameInfo` from the same save.
+2. Go to **Stardew → 存档中心 (Save Center)** and tap **导入存档 (Import Save)**, labeled **导入农场文件夹** in the public 2.4.0 release. Enter one farmer folder and tap **Open**. The folder should contain the main save file, named after the folder, and `SaveGameInfo`.
 3. Return to the Stardew home screen, choose **立即开始 (Start)**, then **Load** on the game title screen and select your farm.
 
 The import copies your last overnight save. The original stays in place. If the destination already has a farm with the same folder name, it keeps that farm and shows a message. The importer accepts compatible saves through game content version 1.6.15.
