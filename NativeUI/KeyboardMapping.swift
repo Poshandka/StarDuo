@@ -1,11 +1,69 @@
 import SwiftUI
 
+struct PcKeyboardOptions: View {
+    private static let keys = ["DM_KBM", "DM_KBM_HIDE_TOUCH", "DM_ESC_ALT"]
+    private static let mouse = ["DM_POINTER_HIDE", "DM_SCROLL_DIRECTION", "DM_SCROLL_GAIN"]
+    static func contains(_ setting: Setting) -> Bool {
+        keys.contains(setting.env) || mouse.contains(setting.env)
+    }
+
+    @ObservedObject var model: LauncherModel
+    @AppStorage("Stardew.SwapMouseButtons") private var swapMouse = false
+    @State private var showing = false
+    @State private var editing = false
+
+    var body: some View {
+        Button { showing = true } label: {
+            HStack {
+                Label("键鼠选项", systemImage: "keyboard")
+                Spacer()
+                Text(model.values["DM_KBM"] == "0" ? "已关闭" : "已开启")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }.contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("launcher.keyboardOptions")
+        .sheet(isPresented: $showing) {
+            NavigationStack {
+                List {
+                    Section("外接键盘") {
+                        Button { editing = true } label: {
+                            Label("键盘映射", systemImage: "keyboard")
+                        }.accessibilityIdentifier("launcher.keyboardMapping")
+                        ForEach(model.settings.filter { Self.keys.contains($0.env) }) {
+                            SettingRow(s: $0, m: model)
+                        }
+                    }
+                    if UIDevice.current.userInterfaceIdiom == .pad {
+                        Section {
+                            Toggle("互换鼠标左右键", isOn: $swapMouse)
+                            ForEach(model.settings.filter { Self.mouse.contains($0.env) }) {
+                                SettingRow(s: $0, m: model)
+                            }
+                        } header: {
+                            Text("鼠标与触控板")
+                        } footer: {
+                            Text("互换左右键仅作用于游戏画面。副屏和系统菜单保持原来的操作。")
+                        }
+                    }
+                }
+                .navigationTitle("键鼠选项")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") { showing = false }.accessibilityIdentifier("keyboard.options.done")
+                    }
+                }
+                .sheet(isPresented: $editing) { KeyboardMappingEditor() }
+            }
+        }
+    }
+}
+
 // Use the USB keyboard usages consumed by HostedInputDevices. Entries exchange
 // physical sources so an existing action never loses its only key.
 struct KeyboardMappingEditor: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("Stardew.KeyboardLayout.v1") private var saved = ""
-    @AppStorage("Stardew.SwapMouseButtons") private var swapMouse = false
     @State private var physical = [Int:Int]()
     @State private var path = [Int]()
     @State private var confirm = false
@@ -71,13 +129,6 @@ struct KeyboardMappingEditor: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
-                if UIDevice.current.userInterfaceIdiom == .pad {
-                    Section {
-                        Toggle("互换鼠标左右键", isOn: $swapMouse)
-                    } footer: {
-                        Text("仅作用于游戏画面。副屏和系统菜单保持原来的操作。")
-                    }
-                }
                 Section {
                     rows(Self.movement)
                 } header: { Text("移动") } footer: {
@@ -88,8 +139,13 @@ struct KeyboardMappingEditor: View {
                 Section { DisclosureGroup("其他按键") { rows(Self.other) } }
                 Button("恢复默认键位", role: .destructive) { confirm = true }
             }
-            .navigationTitle("键盘与鼠标").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+            .navigationTitle("键盘映射").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }.accessibilityIdentifier("keyboard.mapping.done")
+                }
+            }
+
             .navigationDestination(for: Int.self) { target in
                 List(Self.keys, id: \.self) { source in
                     Button { bind(target, to: source) } label: {
@@ -105,8 +161,8 @@ struct KeyboardMappingEditor: View {
                     }
                 }.navigationTitle(action(target))
             }
-            .confirmationDialog("恢复键盘和鼠标的默认设置？", isPresented: $confirm, titleVisibility: .visible) {
-                Button("恢复默认", role: .destructive) { physical = [:]; saved = ""; swapMouse = false }
+            .confirmationDialog("恢复默认键位？", isPresented: $confirm, titleVisibility: .visible) {
+                Button("恢复默认", role: .destructive) { physical = [:]; saved = "" }
             }
         }.onAppear { load() }
     }

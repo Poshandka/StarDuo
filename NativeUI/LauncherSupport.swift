@@ -77,44 +77,6 @@ struct PcLauncherLayout<Header: View, Rows: View>: View {
     }
 }
 
-struct PcInputMenu: View {
-    private enum Editor: Identifiable {
-        case touch, keyboard, controller
-        var id: Self { self }
-    }
-    @State private var editor: Editor?
-
-    var body: some View {
-        Menu {
-            Button { editor = .touch } label: {
-                Label("触屏按键布局", systemImage: "hand.tap")
-            }.accessibilityIdentifier("launcher.touchControls")
-            Button { editor = .keyboard } label: {
-                Label(UIDevice.current.userInterfaceIdiom == .pad ? "键盘与鼠标" : "键盘映射", systemImage: "keyboard")
-            }.accessibilityIdentifier("launcher.keyboardMapping")
-            Button { editor = .controller } label: {
-                Label("手柄按键映射", systemImage: "gamecontroller")
-            }.accessibilityIdentifier("launcher.controllerMapping")
-        } label: {
-            HStack {
-                Label("按键设置", systemImage: "gamecontroller")
-                Spacer()
-                Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary).accessibilityHidden(true)
-            }.contentShape(Rectangle())
-        }
-        .menuOrder(.fixed)
-        .accessibilityIdentifier("launcher.inputSettings")
-        .sheet(item: $editor) { selection in
-            switch selection {
-            case .touch: TouchControlsEditor()
-            case .keyboard: KeyboardMappingEditor()
-            case .controller: ControllerMappingEditor()
-            }
-        }
-    }
-}
-
 struct PcModStartupToggle: View {
     @AppStorage("StarDuo.LoadMods") private var enabled = false
     private let title = "启用Mod"

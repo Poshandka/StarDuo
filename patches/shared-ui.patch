@@ -1843,3 +1843,131 @@ diff --git a/dm/ios/Sources/zh-Hans.lproj/SaveSync.strings b/dm/ios/Sources/zh-H
 +"Checkpoints are .nxsave and .nxmeta files in the checkpoint folder. Original main.dat files are not overwritten." = "备份文件以 .nxsave 和 .nxmeta 格式保存在上方的快照子文件夹中。";
  "Complete checkpoint verified in the selected folder. iCloud upload is confirmed separately." = "完整快照已写入并校验同步文件夹；iCloud 上传状态需单独确认。";
  "Local save matches a verified folder checkpoint. iCloud upload status is shown separately." = "本机存档与文件夹内的完整快照一致；iCloud 上传状态请看下方。";
+diff --git a/dm/ios/Sources/TouchControls.swift b/dm/ios/Sources/TouchControls.swift
+--- a/dm/ios/Sources/TouchControls.swift
++++ b/dm/ios/Sources/TouchControls.swift
+@@ -62,13 +62,32 @@
+     @State private var portrait: Bool
+     @State private var portraitProfile=TouchControlProfile.load(true)
+     @State private var landscapeProfile=TouchControlProfile.load(false)
+-    @State private var handles:[TouchControlHandle]=[]
+-    @State private var dragOrigins:[String:TouchControlOffset]=[:]
+     private let onClose: (() -> Void)?
+     init(portrait: Bool? = nil, onClose: (() -> Void)? = nil) {
+         _portrait = State(initialValue: portrait ?? DMCompanion.shared().supported)
+         self.onClose = onClose
+     }
++    var body:some View {
++        NavigationStack {
++            TouchLayoutForm(portrait: $portrait, portraitProfile: $portraitProfile, landscapeProfile: $landscapeProfile)
++            .navigationTitle(companionText("Touch controls"))
++            .toolbar {
++                ToolbarItem(placement:.cancellationAction){Button(companionText("Cancel"), action: close)}
++                ToolbarItem(placement:.confirmationAction){Button(companionText("Save")){portraitProfile.save(true);landscapeProfile.save(false);close()}.accessibilityIdentifier("controls.save")}
++            }
++        }.presentationDetents([.large])
++    }
++    private func close() {
++        if let onClose { onClose() } else { dismiss() }
++    }
++}
++
++struct TouchLayoutForm: View {
++    @Binding var portrait: Bool
++    @Binding var portraitProfile: TouchControlProfile
++    @Binding var landscapeProfile: TouchControlProfile
++    @State private var handles:[TouchControlHandle]=[]
++    @State private var dragOrigins:[String:TouchControlOffset]=[:]
+     private var profile:Binding<TouchControlProfile> {portrait ? $portraitProfile:$landscapeProfile}
+     private var walkRadius: Binding<Double> {
+         Binding(get: {
+@@ -77,53 +96,43 @@
+         }, set: { profile.wrappedValue.slowWalkRadius = $0 })
+     }
+     var body:some View {
+-        NavigationStack {
+-            ScrollView {
+-                VStack(spacing:16) {
+-                    Picker(companionText("Layout"),selection:$portrait){
+-                        Text(companionText("Landscape")).tag(false)
+-                        if DMCompanion.shared().supported{Text(companionText("Portrait controls")).tag(true)}
+-                    }.pickerStyle(.segmented)
+-                    if dm_touch_controls_default_walk_radius(profile.wrappedValue.deadZone) > 0 {
+-                        slider("Slow walk range", walkRadius, TouchControlProfile.slowWalkRange)
+-                        Text(companionText("A larger range makes you push the left stick farther to run."))
+-                            .font(.footnote).foregroundStyle(.secondary)
++        ScrollView {
++            VStack(spacing:16) {
++                Picker(companionText("Layout"),selection:$portrait){
++                    Text(companionText("Landscape")).tag(false)
++                    if DMCompanion.shared().supported{Text(companionText("Portrait controls")).tag(true)}
++                }.pickerStyle(.segmented)
++                if dm_touch_controls_default_walk_radius(profile.wrappedValue.deadZone) > 0 {
++                    slider("Slow walk range", walkRadius, TouchControlProfile.slowWalkRange)
++                    Text(companionText("A larger range makes you push the left stick farther to run."))
++                        .font(.footnote).foregroundStyle(.secondary)
++                }
++                GeometryReader { geometry in
++                    TouchControlPreview(portrait:portrait,profile:profile.wrappedValue,handles:$handles)
++                        .allowsHitTesting(false)
++                    ForEach(handles){h in
++                        Text(h.title).font(.caption.bold()).padding(7).background(.ultraThinMaterial,in:Capsule())
++                            .position(x:h.x*geometry.size.width,y:h.y*geometry.size.height)
++                            .gesture(DragGesture(minimumDistance:1).onChanged{g in
++                                if dragOrigins[h.id]==nil{dragOrigins[h.id]=profile.wrappedValue.offsets[h.id] ?? TouchControlOffset()}
++                                let original=dragOrigins[h.id]!
++                                profile.wrappedValue.offsets[h.id]=TouchControlOffset(x:original.x+g.translation.width/geometry.size.width,y:original.y+g.translation.height/geometry.size.height)
++                                profile.wrappedValue.validate()
++                            }.onEnded{_ in dragOrigins.removeValue(forKey:h.id)})
++                            .accessibilityIdentifier("controls.handle."+h.id)
+                     }
+-                    GeometryReader { geometry in
+-                        TouchControlPreview(portrait:portrait,profile:profile.wrappedValue,handles:$handles)
+-                            .allowsHitTesting(false)
+-                        ForEach(handles){h in
+-                            Text(h.title).font(.caption.bold()).padding(7).background(.ultraThinMaterial,in:Capsule())
+-                                .position(x:h.x*geometry.size.width,y:h.y*geometry.size.height)
+-                                .gesture(DragGesture(minimumDistance:1).onChanged{g in
+-                                    if dragOrigins[h.id]==nil{dragOrigins[h.id]=profile.wrappedValue.offsets[h.id] ?? TouchControlOffset()}
+-                                    let original=dragOrigins[h.id]!
+-                                    profile.wrappedValue.offsets[h.id]=TouchControlOffset(x:original.x+g.translation.width/geometry.size.width,y:original.y+g.translation.height/geometry.size.height)
+-                                    profile.wrappedValue.validate()
+-                                }.onEnded{_ in dragOrigins.removeValue(forKey:h.id)})
+-                                .accessibilityIdentifier("controls.handle."+h.id)
+-                        }
+-                    }
+-                    .frame(height:portrait ? 440:300)
+-                    .background(Color(red:0.12,green:0.21,blue:0.19),in:RoundedRectangle(cornerRadius:16))
+-                    Text(companionText("Drag the labels to move control groups. Portrait excludes the bottom navigation bar."))
+-                        .font(.footnote).foregroundStyle(.secondary)
+-                    slider("Button size",profile.scale,0.65...1.35)
+-                    slider("Button opacity",profile.opacity,0.25...1)
+-                    slider("Stick dead zone",profile.deadZone,0...0.3)
+-                    Button(companionText("Reset this layout")){profile.wrappedValue=TouchControlProfile();dragOrigins=[:]}
+-                }.padding()
+-            }
+-            .navigationTitle(companionText("Touch controls"))
+-            .toolbar {
+-                ToolbarItem(placement:.cancellationAction){Button(companionText("Cancel"), action: close)}
+-                ToolbarItem(placement:.confirmationAction){Button(companionText("Save")){portraitProfile.save(true);landscapeProfile.save(false);close()}.accessibilityIdentifier("controls.save")}
+-            }
+-            .onChange(of:portrait){_ in handles=[];dragOrigins=[:]}
+-        }.presentationDetents([.large])
+-    }
+-    private func close() {
+-        if let onClose { onClose() } else { dismiss() }
++                }
++                .frame(height:portrait ? 440:300)
++                .background(Color(red:0.12,green:0.21,blue:0.19),in:RoundedRectangle(cornerRadius:16))
++                Text(companionText("Drag the labels to move control groups. Portrait excludes the bottom navigation bar."))
++                    .font(.footnote).foregroundStyle(.secondary)
++                slider("Button size",profile.scale,0.65...1.35)
++                slider("Button opacity",profile.opacity,0.25...1)
++                slider("Stick dead zone",profile.deadZone,0...0.3)
++                Button(companionText("Reset this layout")){profile.wrappedValue=TouchControlProfile();dragOrigins=[:]}
++            }.padding()
++        }
++        .onChange(of: portrait) { _, _ in handles = []; dragOrigins = [:] }
+     }
+     private func slider(_ title:String,_ value:Binding<Double>,_ range:ClosedRange<Double>)->some View {
+         VStack {
