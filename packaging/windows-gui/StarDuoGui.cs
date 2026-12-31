@@ -461,7 +461,7 @@ internal sealed partial class Packager : Form
         input.ForeColor = Ink;
         input.AccessibleName = label;
         Put(input, "", 195, y + 10, 350, 24);
-        var summary = Put(new Label(), "", 194, y + 5, 350, 30);
+        var summary = Put(new Label(), "", 194, y + 5, 352, 30);
         summary.BackColor = Field;
         summary.Cursor = Cursors.IBeam;
         summary.BringToFront();
