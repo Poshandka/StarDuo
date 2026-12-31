@@ -605,7 +605,9 @@ def scan(root, target, frameworks, confirmed=()):
         root.lstat()
     except FileNotFoundError:
         return []
-    pins = {FRAMEWORKS[k][0].lower(): FRAMEWORKS[k] for k in frameworks.split(',') if k and k != 'none'}
+    automatic = frameworks == 'auto'
+    pins = {} if automatic else {
+        FRAMEWORKS[k][0].lower(): FRAMEWORKS[k] for k in frameworks.split(',') if k and k != 'none'}
     by_id, rows = {}, []
     archives = []
     zip_hashes = {}
@@ -696,6 +698,15 @@ def scan(root, target, frameworks, confirmed=()):
                 references.setdefault(name.lower(), row['name'])
         for name in row.pop('_references', []):
             references.setdefault(name.lower(), row['name'])
+    # Wait until all local IDs and embedded packs are known. Never shadow a
+    # local configuration or silently replace an incompatible installation.
+    matches = {}
+    if automatic:
+        for code, pin in FRAMEWORKS.items():
+            uid = pin[0].lower()
+            if uid not in by_id and uid not in embedded:
+                pins[uid] = pin
+                matches[uid] = code
     approved = set(confirmed)
     for row in rows:
         children = row.pop('_children', {})
@@ -752,6 +763,7 @@ def scan(root, target, frameworks, confirmed=()):
                                             for k in group[1:]):
                         raise ValueError('SVE 三个组件版本不一致，请整套更新到 1.15.11')
         needs, missing, errors, waiting = set(), {}, [], []
+        matched = set()
         for name, minimum, required in deps:
             if not required:
                 continue
@@ -765,6 +777,8 @@ def scan(root, target, frameworks, confirmed=()):
                 continue
             if pin:
                 actual = pin[1]
+                if automatic:
+                    matched.add(matches[key])
             else:
                 try:
                     resolve(dep, trail | {uid})
@@ -780,12 +794,13 @@ def scan(root, target, frameworks, confirmed=()):
                 actual = dep['version']
                 needs.update([dep['key'], *dep['needs']])
             if minimum and version(actual) < version(minimum):
-                errors.append(f'{name} 需 ≥ {minimum}，已有 {actual}')
+                found = f'内置版本为 {actual}，请安装符合要求的本地版本' if automatic and pin else f'已有 {actual}'
+                errors.append(f'{name} 需 ≥ {minimum}，{found}')
         if missing:
             row['missing'] = missing
             row['retry'] = not errors
             for key, (name, minimum) in missing.items():
-                action = next(('，可勾选前置 ' + t for i, _, t in FRAMEWORKS.values() if i.lower() == key), '')
+                action = next(('，可在「前置框架」中选择 ' + t for i, _, t in FRAMEWORKS.values() if i.lower() == key), '')
                 errors.append('缺少 ' + name + (' ≥ ' + minimum if minimum else '') + action)
         if errors:
             row.update(blocked=True, note=' · '.join(errors))
@@ -798,6 +813,8 @@ def scan(root, target, frameworks, confirmed=()):
             row.update(blocked=True, review=row['_review'],
                        note=f"嵌套了 {len(row['suspected'])} 个疑似示例，请在「一键处理」中确认")
             return
+        if matched:
+            row['frameworks'] = sorted(matched)
         row.update(needs=sorted(needs), _done=True)
 
     for row in rows:
@@ -829,6 +846,8 @@ def scan(root, target, frameworks, confirmed=()):
             if any(index[k]['blocked'] for k in all_keys):
                 row.update(blocked=True, note='需要完整可用的扩展和配套前置')
             row['needs'] = sorted(all_keys - {row['key']})
+        if row['blocked']:
+            row.pop('frameworks', None)
         row.pop('_deps')
         row.pop('_done', None)
         row.pop('_review', None)
@@ -865,7 +884,7 @@ def assistance(rows):
     for key, item in missing.items():
         label, nexus = DEPENDENCY_PAGES.get(key, (item['id'], 0))
         need = ' ≥ ' + item['minimum'] if item['minimum'] else ''
-        hint = '可在主窗口勾选 ' + builtins[key] if key in builtins else '请将前置放入 Mods 后重新扫描'
+        hint = '可在主窗口「前置框架」中选择 ' + builtins[key] if key in builtins else '请将前置放入 Mods 后重新扫描'
         detail = (item['id'] + need + ' · ' + hint +
                   f"\n影响 {len(item['names'])} 项 · " + '、'.join(item['names']))
         dependencies.append(dict(kind='missing', title=label + need, detail=detail, nexus=nexus))
@@ -875,6 +894,8 @@ def assistance(rows):
 
 
 def stage(root, target, frameworks, selection, out):
+    if frameworks == 'auto':
+        raise ValueError('打包前请先确定所选 Mod 需要的框架')
     if not isinstance(selection, list) or not all(isinstance(s, str) for s in selection):
         raise ValueError('无效的 Mod 选择')
     if not selection:

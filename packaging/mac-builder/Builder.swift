@@ -69,7 +69,8 @@ final class Builder: ObservableObject {
 
     private let kit = OfflineKit()
     private var toolRoot: URL?
-    @Published var selected = Set(prefs.stringArray(forKey: "BundledModKeys") ?? [])
+    @Published private(set) var automaticFrameworks = prefs.stringArray(forKey: "BundledModKeys") == nil
+    @Published private(set) var manualFrameworks = Set(prefs.stringArray(forKey: "BundledModKeys") ?? [])
     @Published var saveRoot: URL = {
         let xdg = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"] ?? ""
         let config = xdg.hasPrefix("/") ? URL(fileURLWithPath: xdg) :
@@ -81,6 +82,7 @@ final class Builder: ObservableObject {
     @Published var pcRows: [PCMod] = []
     @Published var pcIssues: [PCIssue] = []
     private var allMods = true
+    private var deselectedMods = Set<String>()
     private var allSaves = true
     private struct Inventory: Decodable { let mods, saves: [PCMod]; let issues: [PCIssue] }
     @Published var pcSelected = ModSelection()
@@ -94,7 +96,15 @@ final class Builder: ObservableObject {
     private var probe: Process?
     private var revision = 0
 
+    var selected: Set<String> {
+        automaticFrameworks ? pcSelected.frameworks(in: pcRows) : manualFrameworks
+    }
     var keys: String { FrameworkChoice.keys(selected) }
+    var frameworkSummary: String {
+        let names = FrameworkChoice.allCases.filter { selected.contains($0.rawValue) }.map(\.title)
+        let mode = automaticFrameworks ? "自动匹配" : "手动选择"
+        return mode + (names.isEmpty ? (automaticFrameworks ? "" : " · 不带入") : " · " + names.joined(separator: "、"))
+    }
     var environmentText: String {
         if preparing { return cancelling ? "正在停止…" : "正在补齐依赖…" }
         if checking { return toolRoot == nil ? "正在准备打包工具…" : "正在检测环境…" }
@@ -107,12 +117,14 @@ final class Builder: ObservableObject {
         toolRoot = nil
     }
 
-    func toggle(_ choice: FrameworkChoice) {
-        guard !running else { return }
-        if !selected.insert(choice.rawValue).inserted { selected.remove(choice.rawValue) }
-        prefs.set(selected.sorted(), forKey: "BundledModKeys")
+    func configureFrameworks(automatic: Bool, choices: Set<String>) {
+        guard !running, automatic != automaticFrameworks || (!automatic && choices != manualFrameworks) else { return }
+        automaticFrameworks = automatic
+        manualFrameworks = choices
+        if automatic { prefs.removeObject(forKey: "BundledModKeys") }
+        else { prefs.set(choices.sorted(), forKey: "BundledModKeys") }
         clear()
-        refresh()
+        refresh(restore: true)
     }
 
     private func endProbe() {
@@ -123,7 +135,7 @@ final class Builder: ObservableObject {
         checking = false
     }
 
-    func refresh(afterRepair: (() -> Void)? = nil) {
+    func refresh(onlyEnvironment: Bool = false, restore: Bool = false, afterRepair: (() -> Void)? = nil) {
         guard !running else { return }
         endProbe()
         environment = nil
@@ -132,17 +144,20 @@ final class Builder: ObservableObject {
         scan = Task {
             do {
                 try await Task.sleep(for: .milliseconds(240))
-                let report = try await inspect(prepare: false)
-                if token == self.revision {
-                    self.environment = report
-                    if let directory = gameDirectory, valid {
-                        let previous = pcRows
-                        try await inspectMods(directory, token)
-                        if token == revision, pcProblem.isEmpty, let afterRepair {
-                            pcSelected.restoreDependencies(previous: previous, rows: pcRows)
-                            afterRepair()
-                        }
+                try checkCache()
+                if !onlyEnvironment, let directory = gameDirectory, valid {
+                    let previous = pcRows
+                    try await inspectMods(directory, token)
+                    guard token == revision else { return }
+                    if pcProblem.isEmpty && (restore || afterRepair != nil) {
+                        pcSelected.restoreDependencies(previous: previous, rows: pcRows, deselected: deselectedMods)
                     }
+                }
+                // Probe the concrete selection after resolving local dependencies.
+                let report = try await inspect(prepare: false)
+                if token == revision {
+                    environment = report
+                    if valid && pcProblem.isEmpty { afterRepair?() }
                 }
             } catch {
                 if token == self.revision {
@@ -157,7 +172,7 @@ final class Builder: ObservableObject {
         let tool = try await runtime()
         try Task.checkCancellation()
         let approvals = pcSelected.keys.filter { $0.contains(":") }
-        let (task, pipe) = try command(tool, ["--scan-pc", directory.path, product.rawValue, keys, saveRoot.path] + approvals)
+        let (task, pipe) = try command(tool, ["--scan-pc", directory.path, product.rawValue, automaticFrameworks ? "auto" : keys, saveRoot.path] + approvals)
         probe = task
         let data = await Task.detached {
             let bytes = pipe.fileHandleForReading.readDataToEndOfFile()
@@ -180,15 +195,19 @@ final class Builder: ObservableObject {
         if removed > 0 && result == nil { message = "有 \(removed) 项变化，请复核存档和 PC Mod。" }
     }
 
-    func apply(_ selection: ModSelection, saves: Bool) {
+    func apply(_ selection: ModSelection, saves: Bool, recheck: Bool = true) {
+        let old = keys
         if saves {
             saveSelected = selection
             allSaves = false
         } else {
+            deselectedMods.formUnion(pcRows.filter { !$0.blocked }.map(\.key))
+            deselectedMods.subtract(selection.keys)
             pcSelected = selection
             allMods = false
         }
         clear()
+        if recheck && old != keys { refresh(onlyEnvironment: true) }
     }
 
     func chooseSaves() {
@@ -335,6 +354,7 @@ final class Builder: ObservableObject {
         pcIssues = []
         pcProblem = ""
         pcSelected = ModSelection()
+        deselectedMods.removeAll()
         allMods = true
         generation += 1
         let request = generation
@@ -549,49 +569,83 @@ private struct FolderRow: View {
     let action: () -> Void
 
     var body: some View {
-        VStack(spacing: 6) {
+        HStack(spacing: 12) {
             HStack(spacing: 8) {
                 Farm.sprite(icon, 26, 26)
                 Text(title).font(.system(size: 16, weight: .bold))
-                Spacer(minLength: 4)
-                if !note.isEmpty {
-                    HStack(spacing: 4) {
-                        if valid { Farm.sprite("check", 18, 18) }
-                        Text(note).font(.system(size: 13, weight: .medium))
-                            .lineLimit(1).minimumScaleFactor(0.86).help(note)
-                    }
-                    .foregroundStyle(valid ? Farm.success : url == nil ? Farm.caption : Farm.error)
-                }
-            }
-            HStack(spacing: 12) {
-                Button(action: action) {
-                    Text(url?.path ?? "将 Stardew Valley 文件夹拖到这里")
+            }.frame(width: 116, alignment: .leading)
+            Button(action: action) {
+                HStack(spacing: 8) {
+                    Text(url?.lastPathComponent ?? "选择或拖入 Steam 游戏文件夹")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(url == nil ? Farm.caption : Farm.ink)
                         .lineLimit(1).truncationMode(.middle)
-                        .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
-                        .background(Farm.field)
-                        .overlay(alignment: .top) { Farm.line.opacity(0.18).frame(height: 4) }
-                        .overlay(Rectangle().strokeBorder(Farm.line.opacity(0.75), lineWidth: 2))
-                        .contentShape(Rectangle())
-                }.buttonStyle(.plain).help(url?.path ?? "点击选择文件夹")
-                Button(url == nil ? "选择" : "更改", action: action)
-                    .buttonStyle(PixelButton(texture: "wood", width: 96, height: 40))
-                    .accessibilityLabel("选择" + title)
-            }
+                    Spacer(minLength: 0)
+                    if valid { Farm.sprite("check", 18, 18) }
+                }.padding(.horizontal, 12).frame(height: 38)
+                    .background(Farm.field)
+                    .overlay(Rectangle().strokeBorder(Farm.line.opacity(0.75), lineWidth: 2))
+                    .contentShape(Rectangle())
+            }.buttonStyle(.plain).help([url?.path, note.isEmpty ? nil : note].compactMap { $0 }.joined(separator: "\n"))
+            Button(url == nil ? "选择" : "更改", action: action)
+                .buttonStyle(PixelButton(texture: "wood", width: 96, height: 40))
+                .accessibilityLabel("选择" + title)
         }
+    }
+}
+
+private struct FrameworkPicker: View {
+    @ObservedObject var model: Builder
+    @State var automatic: Bool
+    @State var choices: Set<String>
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("前置框架").font(.title3.bold())
+            Picker("匹配方式", selection: $automatic) {
+                Text("自动匹配").tag(true)
+                Text("手动选择").tag(false)
+            }.labelsHidden().pickerStyle(.segmented)
+            Text(automatic ? "优先使用电脑上的框架。仅为已选 Mod 匹配缺少的必需框架。" :
+                    "勾选后使用内置版本。电脑上同名框架及其配置不会随包带入。")
+                .font(.callout).foregroundStyle(Farm.caption).fixedSize(horizontal: false, vertical: true)
+            if automatic && !model.automaticFrameworks {
+                Text("确定后将重新扫描，匹配结果会显示在主窗口。")
+                    .frame(height: 90).foregroundStyle(Farm.caption)
+            } else {
+                ForEach(FrameworkChoice.allCases, id: \.self) { choice in
+                    Toggle(choice.note, isOn: Binding(get: {
+                        (automatic ? model.selected : choices).contains(choice.rawValue)
+                    }, set: { on in
+                        if on { choices.insert(choice.rawValue) } else { choices.remove(choice.rawValue) }
+                    })).disabled(automatic)
+                }
+            }
+            DividerLine()
+            HStack {
+                Spacer()
+                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("确定") {
+                    model.configureFrameworks(automatic: automatic, choices: choices)
+                    dismiss()
+                }.keyboardShortcut(.defaultAction)
+            }
+        }.padding(24).frame(width: 484).background(Farm.parchment).foregroundStyle(Farm.ink)
+            .overlay(Rectangle().strokeBorder(Farm.line, lineWidth: 4)).preferredColorScheme(.light)
     }
 }
 
 private struct Panel: View {
     @ObservedObject var model: Builder
     private enum Sheet: Int, Identifiable {
-        case cache, log, environment
+        case cache, log, environment, about
         var id: Int { rawValue }
     }
     @State private var sheet: Sheet?
     @State private var dragging = false
     @State private var stopping = false
+    @State private var pickingFrameworks = false
     @State private var pickingMods = false
     @State private var showModReport = false
     @State private var pickingSaves = false
@@ -684,22 +738,44 @@ private struct Panel: View {
         }.accessibilityElement(children: .contain).accessibilityLabel("生成类型")
     }
 
-    private var frameworks: some View {
-        HStack(spacing: 0) {
-            Text("前置 Mod").font(.system(size: 16, weight: .bold))
-            ForEach(FrameworkChoice.allCases, id: \.self) { choice in
-                let on = model.selected.contains(choice.rawValue)
-                Spacer()
-                Toggle(isOn: Binding(get: { on }, set: { _ in model.toggle(choice) })) {
-                    HStack(spacing: 7) {
-                        Rectangle().fill(Farm.field).frame(width: 20, height: 20)
-                            .overlay(Rectangle().strokeBorder(Farm.line.opacity(0.8), lineWidth: 2))
-                            .overlay { if on { Farm.sprite("check", 18, 18) } }
-                        Text(choice.title).font(.system(size: 14, weight: .medium))
-                    }.frame(height: 34).contentShape(Rectangle())
-                }.toggleStyle(.button).buttonStyle(.plain).help(choice.note)
+    private func contentRow(_ title: String, _ value: String, warning: String = "",
+                            button: String = "管理", action: @escaping () -> Void) -> some View {
+        HStack(spacing: 12) {
+            Text(title).font(.system(size: 15, weight: .semibold)).frame(width: 116, alignment: .leading)
+            Text(value).font(.system(size: 14)).foregroundStyle(Farm.caption)
+                .lineLimit(1).minimumScaleFactor(0.88).help(value)
+            Spacer(minLength: 0)
+            if !warning.isEmpty {
+                Text(warning).font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color(red: 0.56, green: 0.25, blue: 0.04))
             }
-        }.frame(height: 38)
+            Button(button, action: action).buttonStyle(PixelButton(texture: "wood", width: 96, height: 34))
+                .accessibilityLabel(button + title)
+                .disabled(model.checking || (!model.valid && button == "管理"))
+        }.frame(height: 40)
+    }
+
+    private var contents: some View {
+        let pending = model.pcRows.filter { $0.blocked && $0.skipped != true }.count
+        let placeholder = model.checking ? "正在检查…" : !model.valid ? "等待选择游戏目录" :
+            !model.pcProblem.isEmpty ? "扫描失败，请重新扫描" : ""
+        return VStack(spacing: 0) {
+            HStack {
+                Text("本次打包内容").font(.system(size: 17, weight: .bold))
+                Spacer()
+                Text("可能含个人数据，仅供自用").foregroundStyle(Farm.caption).font(.system(size: 13))
+            }.frame(height: 34)
+            contentRow("存档", placeholder.isEmpty ? "已选 \(model.saveSelected.keys.count) 个" : placeholder,
+                       warning: placeholder.isEmpty && model.saveRows.contains(where: \.blocked) ? "有存档需检查" : "") {
+                pickingSaves = true
+            }
+            contentRow("Mod", placeholder.isEmpty ? "已选 \(model.pcSelected.keys.count) 个" : placeholder,
+                       warning: pending > 0 && placeholder.isEmpty ? "\(pending) 个需处理" : "") {
+                showModReport = false
+                pickingMods = true
+            }
+            contentRow("前置框架", model.frameworkSummary, button: "调整") { pickingFrameworks = true }
+        }
     }
 
     private func prepare() {
@@ -784,8 +860,8 @@ private struct Panel: View {
                         .fontWeight(.semibold).lineLimit(2).help(model.message)
                 }
                 HStack(spacing: 12) {
-                    if let file = model.result {
-                        Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+                    if model.result != nil {
+                        Button("再次生成") { Task { await model.build() } }
                     }
                     if !model.details.isEmpty {
                         Button("查看构建记录") { sheet = .log }
@@ -794,8 +870,7 @@ private struct Panel: View {
             }.font(.system(size: 15)).frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
             if !model.running && model.message.isEmpty && model.details.isEmpty && model.result == nil {
                 HStack(spacing: 8) {
-                    website("GitHub", icon: "github", url: "https://github.com/Poshandka/StarDuo")
-                    website("小红书", icon: "redbook", url: "https://xhslink.com/o/3VwQf1aEJ3h")
+                    Button("关于") { sheet = .about }.buttonStyle(ActionLink())
                 }.padding(.trailing, 32)
             }
             if model.running {
@@ -803,9 +878,10 @@ private struct Panel: View {
                     .buttonStyle(PixelButton(texture: "wood", width: 96, height: 40))
             } else {
                 Button {
-                    Task { await model.build() }
+                    if let file = model.result { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+                    else { Task { await model.build() } }
                 } label: {
-                    Text(model.result == nil ? "生成" + model.product.title : "再次生成")
+                    Text(model.result == nil ? "生成" + model.product.title : "打开所在文件夹")
                 }.buttonStyle(PixelButton(texture: "go", width: 200, height: 52))
                     .keyboardShortcut(.defaultAction).disabled(!model.valid || model.checking || !model.pcProblem.isEmpty || model.environment?.manual != nil || model.environment?.ready != true)
             }
@@ -823,34 +899,20 @@ private struct Panel: View {
             VStack(spacing: 0) {
                 Group {
                     choices
-                    HStack {
-                        Text(model.valid ? "默认带入可用存档和 Mod，仅供自用" : model.product.note)
-                            .foregroundStyle(Farm.caption).lineLimit(1).minimumScaleFactor(0.88)
-                        Spacer()
-                        Button(model.checking ? "正在扫描…" : model.pcProblem.isEmpty ?
-                               "存档  \(model.saveSelected.keys.count)/\(model.saveRows.count)" : "存档 · 检查") {
-                            pickingSaves = true
-                        }.buttonStyle(PixelButton(texture: "wood", width: 134, height: 32))
-                            .disabled(!model.valid || model.checking)
-                            .help("选择随包带入的农场。已有存档不会被覆盖。")
-                        Button(model.checking ? "正在扫描…" : model.pcProblem.isEmpty ?
-                               "PC Mod  \(model.pcSelected.keys.count)/\(model.pcRows.count)" : "PC Mod · 检查") {
-                            showModReport = false
-                            pickingMods = true
-                        }.buttonStyle(PixelButton(texture: "wood", width: 148, height: 32))
-                            .disabled(!model.valid || model.checking)
-                    }.font(.system(size: 14, weight: .medium)).frame(height: 38)
+                    Text(model.game != nil && !model.valid ? model.gameNote : model.product.note)
+                        .font(.system(size: 14, weight: .medium)).lineLimit(1).minimumScaleFactor(0.85)
+                        .foregroundStyle(model.game != nil && !model.valid ? Farm.error : Farm.caption)
+                        .frame(height: 32)
                     DividerLine()
-                    FolderRow(title: "Steam 游戏文件夹", icon: "folder", url: model.game,
-                              note: model.gameNote, valid: model.valid) { model.choose("Game") }
-                        .padding(.top, 14)
+                    FolderRow(title: "游戏目录", icon: "folder", url: model.game,
+                              note: model.gameNote, valid: model.valid) { model.choose("Game") }.padding(.top, 6)
                     FolderRow(title: "保存到", icon: "chest", url: model.destination) { model.choose("Destination") }
-                        .padding(.top, 14)
-                    DividerLine().padding(.top, 14)
-                    frameworks.padding(.top, 8)
-                    health.padding(.top, 2)
+                        .padding(.top, 8)
+                    DividerLine().padding(.top, 9)
+                    contents.padding(.vertical, 1)
+                    DividerLine()
+                    health
                 }.disabled(model.running)
-                DividerLine().padding(.vertical, 10)
                 footer
             }.frame(width: 608).padding(.top, 174).padding(.leading, 56)
             if dragging {
@@ -871,10 +933,13 @@ private struct Panel: View {
             Button("继续", role: .cancel) {}
             Button("停止", role: .destructive) { model.cancel() }
         } message: { Text("已生成的安装包和游戏目录不会被删除。") }
+        .sheet(isPresented: $pickingFrameworks) {
+            FrameworkPicker(model: model, automatic: model.automaticFrameworks, choices: model.selected)
+        }
         .sheet(isPresented: $pickingMods) {
             PCModPicker(rows: model.pcRows, problem: model.pcProblem, draft: model.pcSelected,
                         apply: { model.apply($0, saves: false) }, scan: { draft, repairing in
-                            if draft.keys != model.pcSelected.keys { model.apply(draft, saves: false) }
+                            if draft.keys != model.pcSelected.keys { model.apply(draft, saves: false, recheck: false) }
                             if repairing {
                                 model.refresh(afterRepair: {
                                     showModReport = !model.pcIssues.isEmpty
@@ -890,9 +955,16 @@ private struct Panel: View {
         }
         .sheet(item: $sheet) { page in
             VStack(alignment: .leading, spacing: 16) {
-                Text(page == .cache ? "构建缓存" : page == .environment ? "环境详情" : "构建记录").font(.system(size: 20, weight: .bold))
+                Text(page == .about ? "关于 StarDuo 打包助手" : page == .cache ? "构建缓存" : page == .environment ? "环境详情" : "构建记录").font(.system(size: 20, weight: .bold))
                 DividerLine()
                 if page == .environment { environmentDetails }
+                else if page == .about {
+                    Text("StarDuo v" + version + "  ·  by Poshanka")
+                    HStack {
+                        website("GitHub", icon: "github", url: "https://github.com/Poshandka/StarDuo")
+                        website("小红书", icon: "redbook", url: "https://xhslink.com/o/3VwQf1aEJ3h")
+                    }
+                }
                 else if page == .cache {
                     FolderRow(title: "工具与依赖", icon: "chest", url: model.cache) { model.choose("Cache") }
                     Text("打包工具在这里临时展开，退出助手后会清理。下载过的前置 Mod 会保留在缓存里。")
