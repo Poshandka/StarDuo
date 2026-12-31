@@ -105,6 +105,7 @@ public sealed partial class MatrixProbe : Mod
         helper.Events.GameLoop.Saved += (_,_) => { saved = saving; Log("Saved"); };
         helper.Events.GameLoop.DayStarted += (_,_) => { if (saved) newDays++; Log("DayStarted"); };
         helper.Events.Display.Rendered += (_,_) => frames++;
+        if (Travel) helper.Events.Display.RenderingWorld += (_,_) => OpenLate();
         var gcSample = IsolatedPauseSample.Create(helper);
         helper.Events.GameLoop.UpdateTicked += (_,_) =>
         {
@@ -124,6 +125,7 @@ public sealed partial class MatrixProbe : Mod
                     || Context.IsMultiplayer || SaveGame.IsProcessing || Game1.currentLoader != null) return;
                 if (++ticks % 240 == 0)
                     Log($"progress menu={Game1.activeClickableMenu?.GetType().Name} move={Context.CanPlayerMove} day={Game1.Date.TotalDays}");
+                if (Travel && MenuStep()) return;
                 if (ticks < 60 || frames < 2 || Game1.activeClickableMenu != null || !Context.CanPlayerMove) return;
                 if (!sleeping && gcSample?.Waiting() == true) return;
                 if (ChildScenario && ticks < 155) return;
@@ -137,6 +139,11 @@ public sealed partial class MatrixProbe : Mod
                 CheckRoots();
                 Require(Constants.CurrentSavePath == Path.Combine(root,slot), "wrong save folder");
                 if (sleeping && (!saved || newDays == 0)) return;
+                if (Travel)
+                {
+                    if (!sleeping && !reloading && !Visit()) return;
+                    if (HasRings && (sleeping || reloading)) CheckEquipment(null);
+                }
                 if (token == "trialfashion" && !CheckFashionOutfit()) return;
                 if (!sleeping)
                 {
