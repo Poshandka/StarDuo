@@ -8,45 +8,52 @@ using UIKit;
 // code owns the main thread. Only actual loader notifications move the bar.
 internal sealed class StartupLoadingController : UIViewController
 {
-    private readonly CAGradientLayer sky = new();
-    private readonly SproutScene scene = new();
-    private readonly UILabel message = Label(22, UIFontWeight.Bold);
+    private readonly bool pond = Random.Shared.Next(2) == 1;
+    private LoadingScene? scene;
+    private readonly UILabel message = Label(18, UIFontWeight.Bold);
     private readonly UILabel phase = Label(15, UIFontWeight.Medium);
     private readonly UILabel hint = Label(14, UIFontWeight.Regular);
     private readonly UIProgressView progress = new(UIProgressViewStyle.Default);
     private readonly UIView clock = new();
     private readonly List<(UIView strip, CAKeyFrameAnimation animation)> digits = [];
     private readonly Dictionary<string, string> names = new(StringComparer.OrdinalIgnoreCase);
-    private int entries, callbacks;
+    private StartupTrail? trail;
+    private bool copying;
+    internal string Theme => scene is null ? "plain" : pond ? "pond" : "sky";
+    private UIColor Ink => pond ? UIColor.FromRGB(16, 60, 80) : UIColor.FromRGB(237, 236, 255);
 
     private static UILabel Label(int size, UIFontWeight weight) => new() {
         TextAlignment = UITextAlignment.Center, TextColor = UIColor.FromRGB(194, 225, 222),
-        Font = UIFont.SystemFontOfSize(size, weight) ?? UIFont.PreferredBody, AdjustsFontSizeToFitWidth = true, MinimumScaleFactor = .7f
+        Font = UIFont.SystemFontOfSize(size, weight) ?? UIFont.PreferredBody!, AdjustsFontSizeToFitWidth = true, MinimumScaleFactor = .7f
     };
 
     public override void ViewDidLoad()
     {
         base.ViewDidLoad();
-        sky.Colors = [UIColor.FromRGB(13, 23, 55).CGColor, UIColor.FromRGB(26, 70, 86).CGColor];
-        View!.Layer.AddSublayer(sky);
+        View!.BackgroundColor = pond ? UIColor.FromRGB(119, 216, 225) : UIColor.FromRGB(17, 18, 53);
         message.AccessibilityIdentifier = "StarDuoLoadingMessage";
-        message.TextColor = UIColor.FromRGB(255, 241, 203);
+        message.TextColor = pond ? Ink : UIColor.FromRGB(255, 241, 203);
+        phase.TextColor = Ink;
         message.Lines = 2;
         phase.AccessibilityIdentifier = "StarDuoLoadingPhase";
         hint.AccessibilityIdentifier = "StarDuoLoadingWait";
-        hint.TextColor = UIColor.FromRGB(255, 214, 147);
+        hint.TextColor = UIColor.FromRGB(255, 225, 167);
+        hint.BackgroundColor = UIColor.FromRGBA(19, 27, 53, 230);
+        hint.Layer.CornerRadius = 8;
+        hint.ClipsToBounds = true;
         hint.Lines = 2;
         hint.Text = $"这一步已等待 {ModDiagnostics.StartupWaitSeconds} 秒，可以继续等候。\n若一直无进展，重开后在「日志与反馈」导出报告。";
         hint.Alpha = 0;
         progress.ProgressTintColor = UIColor.FromRGB(142, 229, 167);
         progress.TrackTintColor = UIColor.FromRGB(55, 95, 111);
         progress.Hidden = true;
-        View.AddSubviews(scene, message, phase, progress, clock, hint);
+        View.AddSubviews(message, phase, progress, clock, hint);
         clock.ClipsToBounds = true;
         clock.AccessibilityElementsHidden = true;
         var separator = Label(15, UIFontWeight.Semibold);
         separator.Frame = new CGRect(24, 0, 8, 22);
         separator.Text = ":";
+        separator.TextColor = Ink;
         clock.AddSubview(separator);
         AddDigit(0, 10, 600);
         AddDigit(12, 10, 60);
@@ -61,6 +68,7 @@ internal sealed class StartupLoadingController : UIViewController
         {
             var digit = Label(15, UIFontWeight.Semibold);
             digit.Text = i.ToString();
+            digit.TextColor = Ink;
             digit.Frame = new CGRect(0, i * 22, 12, 22);
             strip.AddSubview(digit);
         }
@@ -77,16 +85,64 @@ internal sealed class StartupLoadingController : UIViewController
     {
         base.ViewDidLayoutSubviews();
         var area = View!.SafeAreaLayoutGuide.LayoutFrame;
-        var width = (System.Runtime.InteropServices.NFloat)Math.Min(440, Math.Max(0, (double)area.Width - 24));
-        var x = area.GetMidX() - width / 2;
-        var y = area.GetMidY();
-        sky.Frame = View.Bounds;
-        scene.Center = new CGPoint(area.GetMidX(), y - 79);
-        message.Frame = new CGRect(x, y - 20, width, 54);
-        phase.Frame = new CGRect(x, y + 38, width, 22);
-        progress.Frame = new CGRect(x + width * .12f, y + 72, width * .76f, 4);
-        clock.Frame = new CGRect(area.GetMidX() - 28, y + 82, 56, 22);
-        hint.Frame = new CGRect(x, y + 108, width, 44);
+        scene?.Layout(View.Bounds);
+        double width = Math.Max(0, Math.Min(480, area.Width - 24d));
+        double center = area.GetMidX();
+        double x = center - width / 2;
+        double y = Math.Min(area.GetMaxY() - 126d, View.Bounds.GetMidY() + Math.Clamp(area.Height * .088, 24, 64));
+        message.Frame = new CGRect(x, y, width, 44);
+        LayoutPhase();
+        progress.Frame = new CGRect(x + width * .15, y + 71, width * .7, 3);
+        hint.Frame = new CGRect(x, y + 80, width, 44);
+    }
+
+    private void LayoutPhase()
+    {
+        var row = message.Frame;
+        double label = Math.Min(Math.Max(0, row.Width - 70d), Math.Ceiling(phase.IntrinsicContentSize.Width) + 2);
+        double left = row.GetMidX() - (label + 70) / 2;
+        phase.Frame = new CGRect(left, row.GetMaxY(), label, 22);
+        clock.Frame = new CGRect(left + label + 14, row.GetMaxY(), 56, 22);
+    }
+
+    // The same controller may back the native launcher before "play".
+    // Don't load artwork until the user starts the game.
+    internal void BeginLaunch()
+    {
+        if (trail != null) return;
+        trail = new StartupTrail(pond);
+        scene = LoadingScene.Open(View!.Layer, pond);
+        scene?.Layout(View.Bounds);
+        copying = false;
+    }
+
+    public override void DidReceiveMemoryWarning()
+    {
+        base.DidReceiveMemoryWarning();
+        ReleaseArtwork();
+    }
+
+    private void ReleaseArtwork()
+    {
+        scene?.Dispose();
+        scene = null;
+    }
+
+    internal void Activated() { trail?.Activated(); Move(); }
+    internal void Verified() { trail?.Verified(); Move(); }
+    internal void CoreLoaded(bool withMods) { trail?.CoreLoaded(withMods); Move(); }
+    internal void Initialized() { trail?.Initialized(); Move(); }
+    internal void FirstDraw()
+    {
+        if (trail == null) return;
+        trail.FirstDraw();
+        // The game can dismiss the window in this very frame.
+        scene?.Advance(trail.Position, animated: false);
+    }
+
+    private void Move()
+    {
+        if (trail != null) scene?.Advance(trail.Position);
     }
 
     internal void Remember(string id, string name)
@@ -97,37 +153,44 @@ internal sealed class StartupLoadingController : UIViewController
 
     internal void BeginItem(LaunchWork work, ModLaunchRecord record)
     {
+        if (trail == null) return;
         string label = names.GetValueOrDefault(work.Id, work.Id);
-        var mods = record.Mods;
+        trail.Begin(work.Stage, record.Mods);
         if (work.Stage == "launched")
         {
-            Show(label, null, $"正在执行启动回调  ·  第 {++callbacks} 项");
+            Show(label, null, $"正在执行启动回调  ·  第 {trail.Count + 1} 项");
             return;
         }
-        bool assembly = work.Stage == "assembly";
-        if (!assembly && entries == 0) entries = mods.Count(m => m.State == "assembly-loaded");
-        int total = assembly ? mods.Count(m => m.State is "found" or "assembly-loaded" or "content-pack") : entries;
-        int left = mods.Count(m => m.State == (assembly ? "found" : "assembly-loaded"));
-        string action = assembly ? "正在加载" : "正在初始化";
-        if (left > 0 && left <= total)
-            Show(label, (double)(total - left) / total, $"{action}  ·  {total - left + 1} / {total}");
+        string action = work.Stage == "assembly" ? "正在加载" : "正在初始化";
+        if (trail.Count < trail.Total)
+            Show(label, (double)trail.Count / trail.Total, $"{action}  ·  {trail.Count + 1} / {trail.Total}");
         else Show(label, null, action);
+    }
+
+    internal void EndItem(LaunchWork work)
+    {
+        trail?.End(work.Stage);
+        Show(work.Stage == "launched" ? "正在准备游戏画面…" : "正在准备模组…");
     }
 
     public void Show(string text, double? fraction = null, string? detail = null)
     {
         _ = View;
-        // Resource-copy callbacks can arrive in bursts on the main queue.
-        // The bar changes, but the phase and elapsed clock are identical.
-        if (fraction.HasValue && detail == null && message.Text == text && !progress.Hidden)
+        bool files = fraction.HasValue && detail == null;
+        bool update = files && copying && message.Text == text;
+        copying = files;
+        if (files) trail?.Files(fraction!.Value);
+        Move();
+        progress.Hidden = fraction is null;
+        if (fraction.HasValue)
         {
             progress.Progress = (float)Math.Clamp(fraction.Value, 0, 1);
-            return;
+            if (files) detail = $"资源文件  ·  {(int)(100 * progress.Progress)}%";
         }
+        phase.Text = detail ?? "已等待";
+        LayoutPhase();
+        if (update) return; // A burst of file copies must not reset the timer.
         message.Text = text;
-        phase.Text = detail ?? "";
-        progress.Hidden = fraction is null;
-        if (fraction.HasValue) progress.Progress = (float)Math.Clamp(fraction.Value, 0, 1);
         if (View!.Window != null)
         {
             RestartClock();
@@ -155,7 +218,9 @@ internal sealed class StartupLoadingController : UIViewController
         names.Clear();
         foreach (var (strip, _) in digits) strip.Layer.RemoveAnimation("elapsed");
         hint.Layer.RemoveAnimation("slow");
-        scene.Pause();
+        ReleaseArtwork();
+        trail = null;
+        copying = false;
     }
 
     private void RestartClock()
