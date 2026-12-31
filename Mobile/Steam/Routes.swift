@@ -28,13 +28,15 @@ final class LabRoutes: @unchecked Sendable {
         lock.lock();defer{lock.unlock()}
         stats=Counters();ranks=[:];visited=[];unavailable=[];leader=nil;sequence=0;window=[];started=nil;lastSuccess=nil
     }
-    func configured(_ list:Mainland.List) {
+    func configured(_ list:Mainland.List, forDownload:Bool=true) {
         lock.lock();defer{lock.unlock()}
         stats.candidates=list.selected.count
         stats.offered=list.count;stats.noTLS=list.noTLS;stats.other=list.other;stats.unclassified=list.unclassified
         stats.probes=list.probed;stats.tlsFailures=list.tlsFailures;stats.firstMs=0
         ranks=[:];unavailable=[];leader=nil;sequence=0
-        for host in list.selected {ranks[host]=Host(cost:list.initial[host] ?? 1)}
+        if forDownload {
+            for host in list.selected {ranks[host]=Host(cost:list.initial[host] ?? 1)}
+        }
         if let best=list.selected.first,let delay=list.initial[best]{stats.firstMs=Int(1000*delay)}
     }
     func approved(_ url:URL)->Bool {
@@ -161,10 +163,6 @@ final class LabRoutes: @unchecked Sendable {
 
 #if !LAB_ROUTE_TEST
 extension LabRoutes {
-    static func probe() async throws -> Mainland.List {
-        guard let rows=await Mainland.directories() else{throw DirectoryFailure(code:621)}
-        return try await shared.select(rows)
-    }
     @MainActor private static func directory(_ steam:SteamCMSession,cell:UInt32) async -> [Mainland.Server]? {
         async let web = cell==Mainland.alternateCell
             ? try? await Mainland.web(StrictContentTransport.session,cell:cell)
