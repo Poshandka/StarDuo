@@ -21,6 +21,7 @@ public sealed partial class MobileHome {
     readonly WoodButton play=new("从 Steam 下载",SurfaceKind.Honey,Sprite.Cloud,true);
     readonly WoodButton open=new("本地校验",SurfaceKind.Pine,Sprite.Chest,true);
     readonly WoodButton internet=new("检测网络",SurfaceKind.Pine,Sprite.Planet,true);
+    readonly WoodButton files=new("游戏文件",SurfaceKind.Pine,Sprite.Folder,true);
     readonly WoodButton cloud=new("云存档",SurfaceKind.Small,Sprite.Cloud);
     readonly WoodButton help=new("",SurfaceKind.Small,Sprite.Help);
     readonly WoodButton github=new("GitHub",SurfaceKind.Small,Sprite.GitHub);
@@ -50,11 +51,12 @@ public sealed partial class MobileHome {
         View!.BackgroundColor=Art.Color(0x36b8fc);
         View.AddSubviews(meadow,titleArt,home,shade,sheet);
         shade.BackgroundColor=UIColor.FromRGBA(23,34,52,76);
-        home.AddSubviews(sign,play,open,internet,history,github,redBook,cloud,help);
+        home.AddSubviews(sign,play,open,internet,files,history,github,redBook,cloud,help);
         cloud.AccessibilityIdentifier="StarDuo.Home.SteamCloud";
         cloud.AccessibilityLabel="Steam 云存档";
         cloud.AccessibilityHint="登录 Steam 比较和同步过夜存档";
         cloud.TouchUpInside+=(_,_)=>OpenCloud();
+        files.TouchUpInside+=(_,_)=>FilesMenu();
         github.AccessibilityIdentifier="StarDuo.Home.GitHub";
         redBook.AccessibilityIdentifier="StarDuo.Home.RedBook";
         github.AccessibilityHint="打开 StarDuo 项目主页";
@@ -147,7 +149,6 @@ public sealed partial class MobileHome {
         if(previous!=null) {
             play.Caption="开始游戏";play.SetGlyph(Sprite.Sprout);
             open.Caption="设置与模组";
-            internet.Caption="游戏文件";internet.SetGlyph(Sprite.Folder);
         }
         if(FailedLaunchSettings!=null){
             play.Caption="请重开应用";
@@ -155,7 +156,9 @@ public sealed partial class MobileHome {
             open.Caption="设置与模组";
         }
         home.Hidden=false;sheet.Hidden=shade.Hidden=true;
-        cloud.Hidden=previous==null || FailedLaunchSettings!=null;
+        internet.Hidden=previous!=null;
+        files.Hidden=previous==null;
+        cloud.Hidden=files.Hidden || FailedLaunchSettings!=null;
         history.Hidden=previous==null;titleArt.Hidden=false;
         View!.SetNeedsLayout();
     }
@@ -378,7 +381,7 @@ public sealed partial class MobileHome {
             sign.Frame=Frame(cx-sw/2,logoY+logoW*.282,sw,plateH);
             play.Frame=Frame(cx-row/2,y,row,rh);
             open.Frame=Frame(cx-row/2,y+rh+gap,row,rh);
-            internet.Frame=Frame(cx-row/2,y+2*(rh+gap),row,rh);
+            files.Frame=internet.Frame=Frame(cx-row/2,y+2*(rh+gap),row,rh);
             LayoutFooter(safe.Left,aw,by,small,pad);
             var positions=new(double x,double y,double d)[]{(-.467,.88,16),(-.365,.072,10),(.368,.158,14),(.514,.41,10)};
             for(int i=0;i<sparks.Length;i++){
