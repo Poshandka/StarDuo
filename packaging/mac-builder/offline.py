@@ -192,8 +192,8 @@ def main():
     if sys.argv[1:2] == ['--scan-pc']:
         sys.path.insert(0, str(HERE))
         import pc_mods
-        mods = pc_mods.scan(pc_root(Path(sys.argv[2])), sys.argv[3], sys.argv[4])
-        if len(sys.argv) == 6:
+        mods = pc_mods.scan(pc_root(Path(sys.argv[2])), sys.argv[3], sys.argv[4], sys.argv[6:])
+        if len(sys.argv) >= 6:
             import pc_saves
             print(json.dumps(dict(mods=mods, issues=pc_mods.assistance(mods), saves=pc_saves.scan(Path(sys.argv[5])))))
         else:

@@ -18,22 +18,26 @@ internal sealed class PcMod
     [DataMember] public string version { get; set; }
     [DataMember] public string path { get; set; }
     [DataMember] public string note { get; set; }
+    [DataMember] public string review { get; set; }
     [DataMember] public bool blocked { get; set; }
     [DataMember] public bool skipped { get; set; }
+    [DataMember] public bool waiting { get; set; }
     [DataMember] public bool retry { get; set; }
     [DataMember] public bool config { get; set; }
+    [DataMember] public string[] examples { get; set; }
     [DataMember] public string[] needs { get; set; }
 }
 
 [DataContract]
 internal sealed class PcIssue
 {
+    [DataMember] public string review { get; set; }
     [DataMember] public string kind { get; set; }
     [DataMember] public string title { get; set; }
     [DataMember] public string detail { get; set; }
     [DataMember] public int nexus { get; set; }
     public string Label { get { return kind == "missing" ? "缺少前置" : kind == "skip" ? "自动跳过" :
-        kind == "example" ? "已排除示例" : "需检查"; } }
+        kind == "review" ? "疑似示例" : kind == "example" ? "已排除示例" : "需检查"; } }
 }
 
 [DataContract]
@@ -55,6 +59,7 @@ internal static class PcMods
         var args = "-I -B -X utf8 " + PackageJob.Quote(script) + " " + action + " " +
             PackageJob.Quote(input) + (desktop ? " windows " : " ipa ") + keys;
         if (work != null) args += " " + PackageJob.Quote(work);
+        if (action == "inventory" && choices != null) args += " --confirmed";
         if (action == "attach" && choices != null) args += " --verify-selected";
         var start = new ProcessStartInfo(tool, args) {
             WorkingDirectory = kit, UseShellExecute = false, CreateNoWindow = true,
@@ -73,11 +78,11 @@ internal static class PcMods
         }
     }
 
-    internal static PcInventory Inventory(string kit, string game, bool desktop, string keys)
+    internal static PcInventory Inventory(string kit, string game, bool desktop, string keys, string[] approvals)
     {
         if (String.IsNullOrWhiteSpace(game) || !PackageJob.HasGame(PackageJob.Folder(game)))
             return new PcInventory { mods = new PcMod[0], issues = new PcIssue[0] };
-        var json = Call(kit, "inventory", Path.Combine(PackageJob.Folder(game), "Mods"), desktop, keys);
+        var json = Call(kit, "inventory", Path.Combine(PackageJob.Folder(game), "Mods"), desktop, keys, choices: approvals);
         using (var input = new MemoryStream(Encoding.UTF8.GetBytes(json)))
             return (PcInventory)new DataContractJsonSerializer(typeof(PcInventory)).ReadObject(input);
     }
@@ -219,7 +224,8 @@ internal sealed partial class Packager
         {
             await System.Threading.Tasks.Task.Delay(255);
             if (token != modGeneration || IsDisposed) return;
-            var inventory = await System.Threading.Tasks.Task.Run(() => PcMods.Inventory(kit, path, win, keys));
+            var approvals = picked.Where(k => k.Contains(":")).ToArray();
+            var inventory = await System.Threading.Tasks.Task.Run(() => PcMods.Inventory(kit, path, win, keys, approvals));
             if (token != modGeneration || IsDisposed) return;
             var rows = inventory.mods;
             var slots = await System.Threading.Tasks.Task.Run(() => PcMods.ScanSaves(kit, path, win, keys, saves));
@@ -311,10 +317,13 @@ internal sealed partial class Packager
             dialog.CancelButton = cancel;
             done.Enabled = scanFailure.Length == 0;
             bool rendering = false;
+            int reviews = issues.Count(i => i.kind == "review");
+            int examples = rows.Where(r => !r.blocked && r.examples != null).Sum(r => r.examples.Length);
+            Func<string, int, string> stat = (label, value) => value == 0 ? "" : "    " + label + " " + value;
             string stats = saves ? "      需处理 " + rows.Count(r => r.blocked) + " 项" :
-                "     缺前置 " + issues.Count(i => i.kind == "missing") +
-                "     需检查 " + issues.Count(i => i.kind == "error") +
-                "     自动跳过 " + rows.Count(r => r.skipped);
+                stat("待确认", reviews) + stat("缺前置", issues.Count(i => i.kind == "missing")) +
+                stat("需检查", issues.Count(i => i.kind == "error")) + stat("跳过整包", rows.Count(r => r.skipped)) +
+                stat("已排除示例", examples);
             Action count = () => title.Text = (saves ? "存档" : assisting ? "处理结果" : "PC Mod") +
                 "    已选 " + chosen.Count + " / " + rows.Length + stats;
             Action render = () => {
@@ -326,7 +335,7 @@ internal sealed partial class Packager
                     var info = row.id + "  ·  " + row.path + "\r\n" + row.note;
                     if ((row.name + " " + info).IndexOf(search.Text, StringComparison.OrdinalIgnoreCase) < 0) continue;
                     var item = new ListViewItem(new[] { row.name, row.version, row.config ? "有" : "—",
-                        (row.skipped ? "自动跳过 · " : row.retry ? "待补前置 · " : row.blocked ? "需处理 · " : "") + row.note }) {
+                        (row.review != null || row.waiting ? "待确认 · " : row.skipped ? "自动跳过 · " : row.retry ? "待补前置 · " : row.blocked ? "需处理 · " : "") + row.note }) {
                         Tag = row, ToolTipText = info, Checked = !row.blocked && chosen.Contains(row.key),
                         ForeColor = row.skipped ? System.Drawing.Color.DimGray : row.retry ?
                             System.Drawing.Color.SaddleBrown : row.blocked ? System.Drawing.Color.DarkRed : Ink };
@@ -366,6 +375,7 @@ internal sealed partial class Packager
             {
                 var assist = new Button { Text = "一键处理", Bounds = Box(20, 472, 127, 38), Enabled = scanFailure.Length == 0 };
                 var download = new Button { Text = "前往下载 ↗", Bounds = Box(403, 48, 130, 37), Visible = false };
+                var confirm = new Button { Text = "确认跳过示例", Bounds = Box(379, 48, 154, 37), Visible = false };
                 var summary = new Label { Text = "已保留原有勾选，未修改电脑文件。", Bounds = Box(20, 55, 376, 30) };
                 var report = new ListView { Bounds = Box(20, 96, 664, 200), View = View.Details,
                     FullRowSelect = true, MultiSelect = false, HideSelection = false, BackColor = Field, ForeColor = Ink,
@@ -378,15 +388,23 @@ internal sealed partial class Packager
                         Tag = issue, ToolTipText = issue.detail, ForeColor = issue.kind == "error" ?
                             System.Drawing.Color.DarkRed : issue.kind == "example" ? System.Drawing.Color.DarkGreen : Ink });
                 }
-                dialog.Controls.AddRange(new Control[] { assist, download, summary, report });
+                dialog.Controls.AddRange(new Control[] { assist, download, confirm, summary, report });
                 var originalHint = hint.Text;
                 Func<PcIssue> current = () => report.SelectedItems.Count == 0 ? null : (PcIssue)report.SelectedItems[0].Tag;
                 Action showIssue = () => {
                     var issue = current();
                     download.Visible = assisting && issue != null && issue.nexus > 0;
+                    confirm.Visible = assisting && issue != null && issue.kind == "review" && issue.review != null;
                     detail.Text = issue == null ? "没有待处理问题。" : issue.detail.Replace("\n", "\r\n");
                 };
                 report.SelectedIndexChanged += (s, e) => { if (assisting) showIssue(); };
+                confirm.Click += (s, e) => {
+                    var issue = current();
+                    if (!assisting || issue == null || issue.kind != "review" || issue.review == null ||
+                        !rows.Any(r => r.blocked && r.review == issue.review)) return;
+                    chosen.Add(issue.review);
+                    dialog.DialogResult = DialogResult.Retry;
+                };
                 download.Click += (s, e) => {
                     var issue = current();
                     if (issue == null || issue.nexus <= 0) return;
@@ -401,14 +419,16 @@ internal sealed partial class Packager
                     assist.Text = assisting ? "返回列表" : "一键处理";
                     again.Text = assisting ? "补齐后重扫" : "重新扫描";
                     done.Text = assisting ? "带入已选项" : "确定";
-                    hint.Text = assisting ? "重扫会勾选补齐后可用的项目和所需前置。也可只带入已选项。\r\n若存档依赖缺失的 Mod，请补齐后再读档。" : originalHint;
+                    hint.Text = assisting && reviews > 0 ?
+                        "逐项核对疑似示例。确认后会重新扫描并勾选主包及所需前置。\r\n未经确认的主包不会带入。" :
+                        assisting ? "重扫会勾选补齐后可用的项目和所需前置。也可只带入已选项。\r\n若存档依赖缺失的 Mod，请补齐后再读档。" : originalHint;
                     if (assisting)
                     {
                         if (report.Items.Count > 0) report.Items[0].Selected = true;
                         showIssue();
                         count();
                     }
-                    else { download.Visible = false; render(); }
+                    else { confirm.Visible = download.Visible = false; render(); }
                 };
                 assist.Click += (s, e) => {
                     if (assisting) { assisting = false; showMode(); }
