@@ -31,11 +31,28 @@ internal sealed class MapMemoryPressure
         return true;
     }
 
+    private long beforeSave;
+    private int saveGeneration;
+
+    internal void Saving(long heapBytes, int collections)
+    {
+        beforeSave = heapBytes;
+        saveGeneration = collections;
+    }
+
     internal bool ShouldCollect(long now, long heapBytes, long? availableBytes, bool warning,
-        bool warp = false, int collections = 0)
+        bool warp = false, int collections = 0, bool saved = false)
     {
         bool growing = false;
-        if (warp)
+        if (saved)
+        {
+            // One opportunity after the save worker has finished, before Mods
+            // rebuild assets. A collection during serialization cancels it.
+            growing = beforeSave > 0 && collections == saveGeneration && heapBytes >= 768 * MiB &&
+                heapBytes - beforeSave >= 64 * MiB && !(availableBytes > 1024 * MiB);
+            beforeSave = 0;
+        }
+        else if (warp)
         {
             // Some platforms report zero (unknown). A large heap alone isn't
             // evidence of garbage. Require growth across warps in the same

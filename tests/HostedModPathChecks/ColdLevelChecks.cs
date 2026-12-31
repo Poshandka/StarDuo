@@ -34,6 +34,17 @@ internal static class ColdLevelChecks
         check(!growth.ShouldCollect(31_000, 635*m, null, false, true, 4)
             && !growth.ShouldCollect(32_000, 767*m, null, false, true, 4)
             && growth.ShouldCollect(32_001, 768*m, 810*m, false, true, 4), "large heap guard and moderate headroom");
+        var night = new MapMemoryPressure();
+        bool Saved(long size, int gen = 1, long? left = null)
+            => night.ShouldCollect(1, size * m, left, false, collections: gen, saved: true);
+        night.Saving(740*m, 1);
+        check(!Saved(803) && !Saved(900), "small save and single-use snapshot");
+        night.Saving(740*m, 1);
+        check(!Saved(920, 2), "major collection during serialization");
+        night.Saving(740*m, 1);
+        check(!Saved(900, left: 1025*m), "room to refresh without collecting");
+        night.Saving(740*m, 1);
+        check(Saved(804) && !night.ShouldCollect(30_000, 810*m, 64*m, true), "overnight and warp share cooldown");
         const int width = 257, height = 527, stride = width * 4;
         check(!HostedColdLevel.Eligible(127, 128) && HostedColdLevel.Eligible(128, 128) &&
             !HostedColdLevel.Eligible(4096, 4097), "reject tiny and oversized sheets");

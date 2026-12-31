@@ -1081,6 +1081,19 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
             return diagnostics?.AwaitingFarmReady == true && Volatile.Read(ref farmPhase) == 4
                 ? FarmRefresh.Open(diagnostics) : null;
         }
+#if PRECOMPILED_PC_CORE
+        if (stage == "night-save")
+        {
+            ReleaseMapCaches();
+            pressure.Saving(GC.GetTotalMemory(false), GC.CollectionCount(GC.MaxGeneration));
+            return null;
+        }
+        if (stage == "night-refresh")
+        {
+            CheckPressure(Environment.TickCount64, false, false, saved: true);
+            return FarmRefresh.Open(null);
+        }
+#endif
         if (stage == "farm-event") return FarmRefresh.Handler(id);
         return new StartupWorkScope(Maintenance ? null : diagnostics,
             new LaunchWork(stage, id, startupClock.ElapsedMilliseconds), report);
