@@ -14,7 +14,7 @@
 
 **[下载独立版 IPA（未签名）](https://github.com/Poshandka/StarDuo/releases/download/v2.5.0/StarDuo-2.5.0-Standalone.ipa)** · [SHA-256](RELEASES/standalone/2.5.0.json) · [Mac 源码构建](docs/UNIFIED-322.md)
 
-支持 iOS 和 iPadOS 18 及以上。请自行签名安装，桌面显示为 Stardew。独立下载包使用项目图标，包含 SMAPI，不含游戏本体、由游戏文件生成的离线百科或预装 Mod。需要 Content Patcher、GMCM 或 SpaceCore 时请单独导入。首次使用请准备已购买 Steam PC 版游戏的账号，或自己的 Windows Steam 游戏目录。
+支持 iOS 和 iPadOS 18 及以上。请自行签名安装，桌面显示为 Stardew。独立下载包与打包助手生成的 IPA 使用同一款星空标题图标，包含 SMAPI，不含游戏本体、由游戏文件生成的离线百科或预装 Mod。需要 Content Patcher、GMCM 或 SpaceCore 时请单独导入。首次使用请准备已购买 Steam PC 版游戏的账号，或自己的 Windows Steam 游戏目录。
 
 ## 图形打包助手
 
