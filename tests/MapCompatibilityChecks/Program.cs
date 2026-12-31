@@ -41,6 +41,11 @@ internal static class Checks
         public override void updateMap() => throw new Exception("Diagnostic forced a map reload");
     }
 
+    private sealed class Porch : Building
+    {
+        public override bool isTilePassable(Vector2 tile) => !occupiesTile(tile, false) || tile.Y == 2 && tile.X >= 5;
+    }
+
     private static int count;
     private static void Expect(bool value, string reason)
     {
@@ -86,6 +91,7 @@ internal static class Checks
         Game1.content = new TestContent();
         Game1.netWorldState = new(new());
         Game1.buildingData = new Dictionary<string, BuildingData>();
+        Game1.floorPathData = new Dictionary<string, StardewValley.GameData.FloorsAndPaths.FloorPathData>();
         Game1.characterData = new Dictionary<string, CharacterData>();
         Game1.bigCraftableData = new Dictionary<string, StardewValley.GameData.BigCraftables.BigCraftableData>();
         Game1.bigCraftableData["130"] = new() { Name = "Chest", DisplayName = "Chest", Description = "Test", SpriteIndex = 130 };
@@ -128,7 +134,139 @@ internal static class Checks
         BackupChecks.Run();
         CharacterChecks.Run();
         BuildingChecks.Run();
+        CheckLandings(player, home);
         Console.WriteLine($"PASS {count} map and search checks plus backup, character and building suites.");
+    }
+
+    private static void CheckLandings(Farmer player, FarmHouse home)
+    {
+        // Use a small destination with a real Back and Buildings layer. A house
+        // wider than the whole map must not prevent the player from leaving it.
+        static Map Outdoors()
+        {
+            var map = Grid(8, 5);
+            var floor = map.Layers[0];
+            map.AddLayer(new Layer("Buildings", map, new(8, 5), new(64, 64)));
+            var sheet = new xTile.Tiles.TileSheet("Test", map, "Test", new(1, 1), new(16, 16));
+            map.AddTileSheet(sheet);
+            for (int x = 0; x < 8; x++)
+            for (int y = 0; y < 5; y++)
+                floor.Tiles[x, y] = new xTile.Tiles.StaticTile(floor, sheet, xTile.Tiles.BlendMode.Alpha, 0);
+            return map;
+        }
+
+        var runner = (GameRunner)RuntimeHelpers.GetUninitializedObject(typeof(GameRunner));
+        GC.SuppressFinalize(runner);
+        bool ready = true;
+        var component = new MapCompatibility(runner, () => ready);
+        void Tick() => component.Update(new GameTime());
+        void Arrive(GameLocation at, int x, int y)
+        {
+            Game1.game1.instanceGameLocation = at;
+            player.currentLocation = at;
+            player.setTileLocation(new Vector2(x, y));
+            Tick();
+        }
+        var farm = new Farm { Map = Outdoors() };
+        farm.name.Value = "Farm";
+        var house = Place(farm, "Farmhouse", 10, 0, 9, 5);
+        var outsider = new NPC { Name = "Other", Position = new(-128, 0), Sprite = new AnimatedSprite() };
+        farm.characters.Add(outsider);
+        var back = farm.map.Layers[0];
+        back.Tiles[7, 2].Properties["Water"] = "T";
+        farm.warps.Add(new Warp(7, 1, "Town", 0, 0, false));
+        farm.objects.Add(new(7, 3), new StardewValley.Object());
+        Game1.hudMessages.Clear();
+        Game1.fadeToBlackAlpha = 0;
+        Game1.forceSnapOnNextViewportUpdate = false;
+        Arrive(home, 1, 1);
+        Expect(Game1.hudMessages.Count == 0, "Unexpected initial finding");
+        ready = false;
+        Arrive(farm, 11, 2);
+        ready = true;
+        Game1.fadeToBlackAlpha = .4f;
+        Tick();
+        Game1.fadeToBlackAlpha = 0;
+        Game1.freezeControls = true;
+        Tick();
+        Game1.freezeControls = false;
+        Game1.dialogueUp = true;
+        Tick();
+        Expect(player.TilePoint == new Point(11, 2) && Game1.hudMessages.Count == 0, "Moved before warp settled");
+        Game1.dialogueUp = false;
+        Tick();
+        Expect(player.TilePoint == new Point(7, 0) && Game1.forceSnapOnNextViewportUpdate,
+            "Missed nearest walkable square or viewport snap");
+        Expect(house.tileX.Value == 10 && outsider.Position.X == -128 && farm.objects.Count() == 1,
+            "Warp rescue touched buildings, NPCs or items");
+        Tick();
+        Expect(Game1.hudMessages.Single() is MapCompatibility.Warning { noIcon: true }, "Repeated landing notice");
+        Game1.hudMessages.Clear();
+        Arrive(home, 1, 1);
+        Arrive(farm, 11, 2);
+        Expect(player.TilePoint == new Point(7, 0), "Second exit was left outside");
+        Game1.hudMessages.Clear();
+        Arrive(home, 1, 1);
+        Arrive(farm, 7, 2);
+        Expect(player.TilePoint == new Point(6, 2), "Exit on water was left unsafe");
+        Game1.hudMessages.Clear();
+        Arrive(home, 1, 1);
+        Arrive(farm, 4, 2);
+        Expect(player.TilePoint == new Point(4, 2) && Game1.hudMessages.Count == 0, "Moved a normal landing");
+        Arrive(home, 1, 1);
+        foreach (var p in new[] { new Vector2(3, 2), new Vector2(5, 2), new Vector2(4, 1), new Vector2(4, 3) })
+            farm.objects.Add(p, new StardewValley.Object { ItemId = "390" });
+        Arrive(farm, 4, 2);
+        Expect(player.TilePoint == new Point(3, 1), "A walkable but completely surrounded exit trapped the player");
+        player.Position = new(-33, 64);
+        Tick();
+        Expect(player.Position.X == -33, "Checked ordinary movement as a warp");
+        Game1.locationRequest = new LocationRequest("Farm", false, farm);
+        Tick();
+        Expect(player.Position.X == -33, "Moved while warping");
+        Game1.locationRequest = null;
+        Tick();
+        Expect(player.TilePoint == new Point(0, 1), "Missed same-map warp at a negative pixel");
+
+        var other = new GameLocation { Map = Outdoors() };
+        other.name.Value = "Farm";
+        var wall = other.map.Layers[1];
+        foreach (var p in new[] { new Point(1, 2), new Point(0, 1), new Point(0, 3) })
+            wall.Tiles[p.X, p.Y] = new xTile.Tiles.StaticTile(wall, other.map.TileSheets[0], xTile.Tiles.BlendMode.Alpha, 0);
+        Arrive(other, -1, 2);
+        Expect(player.TilePoint == new Point(0, 0), "Missed same-name transfer or chose an enclosed square");
+
+        Game1.hudMessages.Clear();
+        var empty = new GameLocation { Map = Outdoors() };
+        empty.name.Value = "ModRoom";
+        for (int x = 0; x < 8; x++)
+        for (int y = 0; y < 5; y++) empty.map.Layers[0].Tiles[x, y] = null;
+        Arrive(empty, 8, 0);
+        Tick();
+        Expect(player.TilePoint == new Point(8, 0) && Game1.hudMessages.Count == 1,
+            "No-floor map moved the player or repeated a warning");
+
+        var edge = new Farm { Map = Outdoors() };
+        edge.name.Value = "Farm";
+        var porch = new Porch();
+        porch.tileX.Value = 4;
+        porch.tileY.Value = 1;
+        porch.tilesWide.Value = 6;
+        porch.tilesHigh.Value = 3;
+        edge.buildings.Add(porch);
+        Arrive(home, 1, 1);
+        Arrive(edge, 7, 2);
+        Expect(player.TilePoint == new Point(7, 0), "Walkable porch with its stairs outside stranded the player");
+        porch.tilesWide.Value = 3;
+        Arrive(home, 1, 1);
+        Arrive(edge, 5, 2);
+        Expect(player.TilePoint == new Point(5, 2), "Moved a player who could walk off the porch");
+        Game1.hudMessages.Clear();
+        Game1.multiplayerMode = 2;
+        Arrive(farm, 11, 2);
+        Game1.multiplayerMode = Game1.singlePlayer;
+        Tick();
+        Expect(player.TilePoint == new Point(11, 2) && Game1.hudMessages.Count == 1, "Moved a multiplayer arrival");
     }
 
     private static void CheckNearest()
