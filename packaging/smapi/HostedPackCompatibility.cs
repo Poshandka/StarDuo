@@ -189,6 +189,24 @@ public static class HostedPackCompatibility
                 changed = true;
             }
         }
+        // These three platform checks choose between the desktop and
+        // Android method shapes. Keep the value reported by this SMAPI build.
+        foreach (string trigger in new[] { "BETAS.Triggers.ForgeUsed", "BETAS.Triggers.ItemSold" })
+        {
+            var type = m.GetType(trigger);
+            if (type == null) continue;
+            foreach (var method in type.Methods.Where(v => v.HasBody && v.Name is "TargetMethods" or "Transpiler"))
+            {
+                foreach (var call in method.Body.Instructions)
+                {
+                    if (call.OpCode != OpCodes.Call || call.Operand is not MethodReference {
+                        FullName: "StardewModdingAPI.Toolkit.Utilities.Platform StardewModdingAPI.Constants::get_Platform()" }
+                        || call.Next?.OpCode.Code is not (Code.Brtrue or Code.Brtrue_S)) continue;
+                    call.Operand = Helper(m, nameof(ReadPlatform));
+                    changed = true;
+                }
+            }
+        }
         // SCore.Instance itself is internal. Replace the complete two-instruction
         // read, without exposing SCore or widening any SMAPI field.
         var entry = m.GetType("BETAS.BETAS").Methods.FirstOrDefault(v => v.Name == "Entry" && v.HasBody);
@@ -211,6 +229,10 @@ public static class HostedPackCompatibility
     private static object? Field(object instance, string name) => instance.GetType().GetField(name,
         System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public |
         System.Reflection.BindingFlags.Instance)!.GetValue(instance);
+    public static int ReadPlatform() => Convert.ToInt32(typeof(Constants).GetProperty("Platform",
+        System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic |
+        System.Reflection.BindingFlags.Static)!.GetValue(null), CultureInfo.InvariantCulture);
+
     public static object? ReadRegistry()
     {
         var core = typeof(Mod).Assembly.GetType("StardewModdingAPI.Framework.SCore", throwOnError: true)!;

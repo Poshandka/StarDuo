@@ -32,6 +32,11 @@ internal static class StartupPatchChecks
             var entry = m.GetType("BETAS.BETAS").Methods.Single(a => a.Name == "Entry").Body.Instructions;
             if (entry.Any(i => i.Operand is MemberReference { DeclaringType.FullName: "StardewModdingAPI.Framework.SCore" }))
                 throw new Exception("Remaining inaccessible core access");
+            var branches = new[] { "BETAS.Triggers.ForgeUsed", "BETAS.Triggers.ItemSold" }
+                .SelectMany(t => m.GetType(t).Methods.Where(v => v.HasBody))
+                .SelectMany(v => v.Body.Instructions)
+                .Count(i => i.Operand is MethodReference { Name: nameof(C.ReadPlatform) });
+            if (branches != 3) throw new Exception("Missing platform check");
             var transpiler = m.GetType("BETAS.Triggers.MonsterKilled").Methods.Single(a => a.Name == "Transpiler");
             if (transpiler.Body.Instructions.Count(i => i.Operand is MethodReference { Name: nameof(C.AppendDeathTrigger) }) != 1)
                 throw new Exception("Missing trigger fix");
