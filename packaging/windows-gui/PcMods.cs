@@ -24,6 +24,7 @@ internal sealed class PcMod
     [DataMember] public bool waiting { get; set; }
     [DataMember] public bool retry { get; set; }
     [DataMember] public bool config { get; set; }
+    [DataMember] public string[] frameworks { get; set; }
     [DataMember] public string[] needs { get; set; }
 }
 
@@ -42,6 +43,7 @@ internal sealed class PcIssue
 [DataContract]
 internal sealed class PcInventory
 {
+    internal bool gameFound;
     [DataMember] public PcMod[] mods { get; set; }
     [DataMember] public PcIssue[] issues { get; set; }
 }
@@ -83,7 +85,11 @@ internal static class PcMods
             return new PcInventory { mods = new PcMod[0], issues = new PcIssue[0] };
         var json = Call(kit, "inventory", Path.Combine(PackageJob.Folder(game), "Mods"), desktop, keys, choices: approvals);
         using (var input = new MemoryStream(Encoding.UTF8.GetBytes(json)))
-            return (PcInventory)new DataContractJsonSerializer(typeof(PcInventory)).ReadObject(input);
+        {
+            var inventory = (PcInventory)new DataContractJsonSerializer(typeof(PcInventory)).ReadObject(input);
+            inventory.gameFound = true;
+            return inventory;
+        }
     }
 
     internal static PcMod[] ScanSaves(string kit, string game, bool desktop, string keys, string saves)
@@ -94,11 +100,14 @@ internal static class PcMods
             return (PcMod[])new DataContractJsonSerializer(typeof(PcMod[])).ReadObject(input);
     }
 
-    internal static void RestoreDependencies(PcMod[] previous, PcMod[] rows, HashSet<string> picked)
+    internal static void RestoreDependencies(PcMod[] previous, PcMod[] rows, HashSet<string> picked,
+        HashSet<string> deselected)
     {
         var pending = new HashSet<string>(previous.Where(r => r.retry).Select(r => r.key));
         var excluded = new HashSet<string>(previous.Where(r => !r.blocked && !picked.Contains(r.key)).Select(r => r.key));
-        foreach (var row in rows.Where(r => !r.blocked && pending.Contains(r.key) && !excluded.Overlaps(r.needs)))
+        excluded.UnionWith(deselected);
+        foreach (var row in rows.Where(r => !r.blocked && pending.Contains(r.key)
+            && !excluded.Contains(r.key) && !excluded.Overlaps(r.needs)))
         {
             picked.Add(row.key);
             picked.UnionWith(row.needs);
@@ -187,34 +196,40 @@ internal sealed partial class Packager
     private PcMod[] localRows = new PcMod[0];
     private PcIssue[] issues = new PcIssue[0];
     private HashSet<string> picked = new HashSet<string>();
+    private readonly HashSet<string> deselectedMods = new HashSet<string>();
     // Keep the original fingerprint through a transient failed rescan. An
     // updated manifest needs fresh consent, even if the ID is unchanged.
     private readonly Dictionary<string, string> unavailable = new Dictionary<string, string>();
     private string scanFailure = "";
     private int modGeneration;
-    private bool modScanning;
+    private bool modScanning, gameFound;
 
     private void SetPcButton()
     {
-        pcButton.Text = modScanning ? "正在扫描…" : scanFailure.Length > 0 || unavailable.Count > 0 ? "PC Mod · 检查" :
-            "PC Mod  " + picked.Count + "/" + localRows.Length;
-        saveButton.Text = modScanning ? "正在扫描…" : scanFailure.Length > 0 || missingFarms.Count > 0 ? "存档 · 检查" :
-            "存档  " + saveSelection.Count + "/" + farms.Length;
+        bool checking = modScanning || (worker.IsBusy && current == Work.Check);
+        string pending = checking ? "正在检查…" : scanFailure.Length > 0 ? "扫描失败，请重新扫描" :
+            !gameFound ? "等待选择游戏目录" : "";
+        modCount.Text = pending.Length != 0 ? pending : "已选 " + picked.Count + " 个";
+        saveCount.Text = pending.Length != 0 ? pending : "已选 " + saveSelection.Count + " 个";
+        int blocked = localRows.Count(r => r.blocked && !r.skipped);
+        modWarning.Text = pending.Length != 0 ? "" : unavailable.Count > 0 ? "请复核选择" :
+            blocked == 0 ? "" : blocked + " 个需处理";
+        saveWarning.Text = pending.Length == 0 && (missingFarms.Count > 0 || farms.Any(r => r.blocked)) ? "有存档需检查" : "";
         tips.SetToolTip(saveButton, "默认带入完整的过夜存档，已有进度不覆盖。可更改 Saves 目录。");
-        saveButton.Enabled = pcButton.Enabled = !worker.IsBusy && !modScanning && frameworkState != null && damaged.Length == 0;
+        saveButton.Enabled = pcButton.Enabled = (gameFound || scanFailure.Length > 0) && !worker.IsBusy && !modScanning && frameworkState != null && damaged.Length == 0;
         tips.SetToolTip(pcButton, "选择游戏目录 Mods 中的 ZIP 或文件夹，查看兼容性与配置");
     }
 
-    private async void ScanMods(bool changedFolder, bool afterRepair = false)
+    private async void ScanMods(bool changedFolder, bool afterRepair = false, bool restore = false)
     {
         int token = ++modGeneration;
-        if (changedFolder) { allMods = true; unavailable.Clear(); picked.Clear(); localRows = new PcMod[0]; issues = new PcIssue[0]; }
+        if (changedFolder) { gameFound = false; allMods = true; unavailable.Clear(); picked.Clear(); deselectedMods.Clear(); localRows = new PcMod[0]; issues = new PcIssue[0]; }
         if (!initialized || worker.IsBusy || frameworkState == null || damaged.Length != 0)
         {
             modScanning = false;
             return;
         }
-        string path = game.Text, keys = SelectedKeys(), saves = saveRoot;
+        string path = game.Text, keys = automaticFrameworks ? "auto" : SelectedKeys(), saves = saveRoot;
         bool win = desktop;
         modScanning = true;
         scanFailure = "";
@@ -230,7 +245,8 @@ internal sealed partial class Packager
             var slots = await System.Threading.Tasks.Task.Run(() => PcMods.ScanSaves(kit, path, win, keys, saves));
             if (token != modGeneration || IsDisposed) return;
             PcMods.Reconcile(localRows, rows, picked, unavailable);
-            if (afterRepair) PcMods.RestoreDependencies(localRows, rows, picked);
+            gameFound = inventory.gameFound;
+            if (afterRepair || restore) PcMods.RestoreDependencies(localRows, rows, picked, deselectedMods);
             PcMods.Reconcile(farms, slots, saveSelection, missingFarms);
             localRows = rows;
             issues = inventory.issues;
@@ -263,13 +279,21 @@ internal sealed partial class Packager
             "。请检查版本和前置，可修复后重新扫描。";
     }
 
+    private void ApplyMods(HashSet<string> chosen)
+    {
+        deselectedMods.UnionWith(localRows.Where(r => !r.blocked).Select(r => r.key));
+        deselectedMods.ExceptWith(chosen);
+        picked = chosen;
+        allMods = false;
+    }
+
     private void ChooseLocal(bool saves, bool assisting = false)
     {
         var rows = saves ? farms : localRows;
         var missing = saves ? missingFarms : unavailable;
         var chosen = new HashSet<string>(saves ? saveSelection : picked);
         using (var dialog = new Form {
-            Text = saves ? "随包带入存档" : "电脑上的 Mod", BackColor = Paper, ForeColor = Ink, Font = body,
+            Text = saves ? "随包带入存档" : "Mod 管理", BackColor = Paper, ForeColor = Ink, Font = body,
             FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
             MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false,
             AutoScaleMode = AutoScaleMode.None, ClientSize = new System.Drawing.Size(Px(704), Px(528))
@@ -278,16 +302,18 @@ internal sealed partial class Packager
             var title = new Label { Bounds = Box(20, 12, 664, 34), Font = heading };
             var searchLabel = new Label { Text = "搜索", Bounds = Box(20, 55, 48, 30) };
             var search = new TextBox { Bounds = Box(68, 55, 237, 30), AccessibleName = saves ? "搜索存档" : "搜索 Mod" };
-            var list = new ListView { Bounds = Box(20, 96, 664, 256), CheckBoxes = true,
+            var list = new ListView { Bounds = Box(20, saves ? 96 : 136, 664, saves ? 256 : 216), CheckBoxes = true,
                 View = View.Details, FullRowSelect = true, MultiSelect = false, HideSelection = false,
                 BackColor = Field, ForeColor = Ink, ShowItemToolTips = true, HeaderStyle = ColumnHeaderStyle.Nonclickable };
-            list.Columns.Add("名称", Px(216)); list.Columns.Add("版本", Px(80));
-            list.Columns.Add(saves ? "附加" : "配置", Px(54)); list.Columns.Add("检查结果", Px(286));
+            list.Columns.Add("名称", Px(saves ? 216 : 354));
+            list.Columns.Add("版本", Px(saves ? 80 : 122));
+            if (saves) list.Columns.Add("附加", Px(54));
+            list.Columns.Add(saves ? "检查结果" : "状态", Px(saves ? 286 : 156));
             var detail = new TextBox { Bounds = Box(22, 360, 660, 53), ReadOnly = true, Multiline = true,
                 ScrollBars = ScrollBars.Vertical, BackColor = Paper, ForeColor = Ink, BorderStyle = BorderStyle.None };
             var hint = new Label { Bounds = Box(20, 416, 670, 46),
                 Text = saves ? "默认带入全部完整的过夜存档，启动时只导入本机没有的农场，已有进度不覆盖。\r\n成品含个人存档，请勿分发。"
-                        : "自动勾选必需前置。静态检查不能保证运行。配置随新 Mod 导入，已有同 ID 不覆盖。\r\n安装后在游戏「Mod 管理」中启用。成品可能含个人配置，请勿公开。" };
+                        : "自动勾选必需前置。已有配置不覆盖。请在游戏「Mod 管理」中启用并验证。" };
             var all = new Button { Text = "全选可用", Bounds = Box(318, 48, 112, 37) };
             var none = new Button { Text = "清空", Bounds = Box(438, 48, 92, 37) };
             var again = new Button { Text = "重新扫描", Bounds = Box(544, 48, 140, 37), DialogResult = DialogResult.Retry };
@@ -319,34 +345,63 @@ internal sealed partial class Packager
             bool recordsOnly = !saves && scanFailure.Length == 0 && missing.Count == 0 && issues.Length > 0 &&
                 issues.All(i => i.kind == "bundle" || i.kind == "skip");
             int reviews = issues.Count(i => i.kind == "review");
-            Func<string, int, string> stat = (label, value) => value == 0 ? "" : "    " + label + " " + value;
-            string stats = saves ? "      需处理 " + rows.Count(r => r.blocked) + " 项" :
-                stat("待确认", reviews) + stat("缺前置", issues.Count(i => i.kind == "missing")) +
-                stat("需检查", issues.Count(i => i.kind == "error")) + stat("跳过整包", rows.Count(r => r.skipped));
-            Action count = () => title.Text = (saves ? "存档" : assisting ? (recordsOnly ? "处理记录" : "处理结果") : "PC Mod") +
-                "    已选 " + chosen.Count + " / " + rows.Length + stats;
+            int pending = rows.Count(r => r.blocked && !r.skipped);
+            int filter = 0;
+            var filters = new Button[saves ? 0 : 3];
+            for (int i = 0; i < filters.Length; i++)
+            {
+                filters[i] = new Button { Bounds = Box(20 + i * 222, 94, 220, 33),
+                    FlatStyle = FlatStyle.Flat, TabStop = true };
+                filters[i].FlatAppearance.BorderColor = System.Drawing.Color.Peru;
+                dialog.Controls.Add(filters[i]);
+            }
+            Action count = () => {
+                title.Text = (saves ? "存档" : assisting ? (recordsOnly ? "处理记录" : "处理结果") : "Mod 管理") +
+                    "    已选 " + chosen.Count + " 个" + (pending > 0 ? "    需处理 " + pending + " 个" : "");
+                if (saves) return;
+                filters[0].Text = "全部 " + rows.Count(r => !r.skipped);
+                filters[1].Text = "已选择 " + chosen.Count;
+                filters[2].Text = "需处理 " + pending;
+                for (int i = 0; i < filters.Length; i++)
+                {
+                    filters[i].BackColor = i == filter ? System.Drawing.Color.FromArgb(255, 201, 99) : Field;
+                    filters[i].Font = i == filter ? heading : body;
+                }
+            };
             Action render = () => {
                 rendering = true;
                 list.BeginUpdate();
                 list.Items.Clear();
                 foreach (var row in rows)
                 {
+                    if (row.skipped || (filter == 1 && !chosen.Contains(row.key)) || (filter == 2 && !row.blocked)) continue;
                     var info = row.id + "  ·  " + row.path + "\r\n" + row.note;
+                    if (!saves && row.config) info += " · 含配置";
+                    if (row.frameworks != null)
+                        info += " · 自动匹配 " + String.Join("、", frameworkNames.Where((n, i) => row.frameworks.Contains(PackageJob.Keys[i])));
                     if ((row.name + " " + info).IndexOf(search.Text, StringComparison.OrdinalIgnoreCase) < 0) continue;
-                    var item = new ListViewItem(new[] { row.name, row.version, row.config ? "有" : "—",
-                        (row.review != null || row.waiting ? "待确认 · " : row.skipped ? "自动跳过 · " : row.retry ? "待补前置 · " : row.blocked ? "需处理 · " : "") + row.note }) {
+                    string state = row.review != null || row.waiting ? "待确认" : row.retry ? "缺少前置" : row.blocked ? "需检查" : "";
+                    var item = new ListViewItem(saves ?
+                        new[] { row.name, row.version, row.config ? "有" : "—", row.note } :
+                        new[] { row.name, row.version, state }) {
                         Tag = row, ToolTipText = info, Checked = !row.blocked && chosen.Contains(row.key),
                         ForeColor = row.skipped ? System.Drawing.Color.DimGray : row.retry ?
                             System.Drawing.Color.SaddleBrown : row.blocked ? System.Drawing.Color.DarkRed : Ink };
                     list.Items.Add(item);
                 }
-                detail.Text = scanFailure.Length > 0 ? scanFailure : missing.Count > 0 ? UnavailableMessage(missing) : saves ? saveRoot + (rows.Length == 0 ? "\r\n未找到过夜存档，请选择包含角色文件夹的 Saves 目录。" : "") : rows.Length == 0 ?
+                detail.Text = scanFailure.Length > 0 ? scanFailure : missing.Count > 0 ? UnavailableMessage(missing) : saves ? saveRoot + (rows.Length == 0 ? "\r\n未找到过夜存档，请选择包含角色文件夹的 Saves 目录。" : "") : rows.All(r => r.skipped) ?
                     "请将 Mod 的 ZIP 或解压文件夹放进游戏目录的 Mods 文件夹，再点重新扫描。" :
-                    "点选一行可查看路径和检查原因。";
+                    list.Items.Count == 0 ? (filter == 2 && pending == 0 ? "没有需要处理的 Mod。" : "没有匹配项。") :
+                    "点选一行可查看路径、配置和检查结果。";
                 list.EndUpdate();
                 rendering = false;
                 count();
             };
+            for (int i = 0; i < filters.Length; i++)
+            {
+                int index = i;
+                filters[i].Click += (s, e) => { filter = index; render(); };
+            }
             list.SelectedIndexChanged += (s, e) => {
                 if (list.SelectedItems.Count > 0) detail.Text = list.SelectedItems[0].ToolTipText;
             };
@@ -366,6 +421,8 @@ internal sealed partial class Packager
                     if (item.Index != e.Index) item.Checked = chosen.Contains(((PcMod)item.Tag).key);
                 rendering = false;
                 count();
+                if (filter == 1)
+                    list.BeginInvoke(new Action(() => { if (!dialog.IsDisposed && !list.IsDisposed) render(); }));
             };
             all.Click += (s, e) => { chosen = new HashSet<string>(rows.Where(r => !r.blocked).Select(r => r.key)); render(); };
             none.Click += (s, e) => { chosen.Clear(); render(); };
@@ -413,6 +470,7 @@ internal sealed partial class Packager
                 };
                 Action showMode = () => {
                     searchLabel.Visible = search.Visible = all.Visible = none.Visible = list.Visible = !assisting;
+                    foreach (var button in filters) button.Visible = !assisting;
                     summary.Visible = report.Visible = assisting;
                     detail.Bounds = assisting ? Box(22, 305, 660, 105) : Box(22, 360, 660, 53);
                     assist.Text = assisting ? "返回列表" : recordsOnly ? "处理记录" : "一键处理";
@@ -444,7 +502,7 @@ internal sealed partial class Packager
             if (result == DialogResult.Retry)
             {
                 if (saves && rows == farms && !chosen.SetEquals(saveSelection)) { saveSelection = chosen; allSaves = false; }
-                if (!saves && !chosen.SetEquals(picked)) { picked = chosen; allMods = false; }
+                if (!saves && !chosen.SetEquals(picked)) ApplyMods(chosen);
                 ResetResult();
                 ScanMods(false, assisting);
             }
@@ -456,7 +514,7 @@ internal sealed partial class Packager
                     != DialogResult.Yes) return;
                 missing.Clear();
                 if (saves) { saveSelection = chosen; allSaves = false; }
-                else { picked = chosen; allMods = false; }
+                else ApplyMods(chosen);
                 ResetResult();
             }
         }
