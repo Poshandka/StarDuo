@@ -35,7 +35,7 @@
 
 ## 带上电脑里已安装的 Mod
 
-**本地开发 SD-177（未发布）**　Windows 和 Mac 操作相同。打开「PC Mod」，核对勾选后直接点「确定」。已适配的项目会自动处理，可随时查看「处理记录」。电脑原件保持不变。
+**本地开发 SD-178（未发布）**　Windows 和 Mac 操作相同。打开「PC Mod」，核对勾选后直接点「确定」。已跳过的示例不会出现在列表或处理记录中，电脑原件保持不变。
 
 - Bush Bloom Mod 1.3.1（15792）等已核对的示例会自动跳过。Alternative Textures、Dynamic Reflections 和 Fashion Sense Buffs 的原版示例目录中也有可选扩展。需要使用时，请在 `Mods` 下独立安装扩展。主包和已有配置照常带入。
 - BusLocations Continued 2.0.0 和 2.1.0 原版随附的沙漠站点会和主包分开列出，默认都勾选。取消站点可只带主包。
