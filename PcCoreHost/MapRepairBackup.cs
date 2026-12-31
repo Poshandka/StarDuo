@@ -8,7 +8,7 @@ using StardewValley;
 // Capture on the game thread. Only paths and scalar IDs cross into the backup worker.
 internal sealed record MapRepairBackup(string Saves, string Slot, ulong FarmId, string? Documents = null, string? Checkpoint = null)
 {
-    // SaveRootOverride is cleared before the player can choose repair. Remember the exact
+    // SaveRootOverride is cleared before the load check. Remember the exact
     // generation that was restored, including when the player chose an earlier checkpoint.
     private static (WeakReference<Farmer> Player, int Day, string Folder)? resumed;
 

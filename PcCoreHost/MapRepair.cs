@@ -1,63 +1,28 @@
 #if PRECOMPILED_PC_CORE
 using Microsoft.Xna.Framework;
 using StardewValley;
-using StardewValley.Menus;
 
-// One question belongs to one loaded save. No game objects are accessed on the backup worker.
-internal sealed class MapRepair(MapBounds offered, bool zh)
+// Capture the backup inputs on the game thread. Never move a live object
+// until the worker has verified and published the complete backup.
+internal sealed class MapRepair(MapBounds offered, bool zh, Func<MapRepairBackup> capture)
 {
     private readonly Farmer player = Game1.player;
-    private readonly GameLocation location = Game1.currentLocation;
     private readonly ulong farmId = Game1.uniqueIDForThisGame;
     private readonly int day = Game1.Date.TotalDays;
-    private DialogueBox? question;
     private Task<bool>? backup;
-    private bool accepted;
-    private HUDMessage? progress;
 
-    internal void Ask(string text)
-    {
-        location.createQuestionDialogue(text,
-            [new Response("StarDuoMapRepair", zh ? "备份并一键修复" : "Back up and repair"),
-             new Response("No", zh ? "暂不修复" : "Leave unchanged")], Answer);
-        question = Game1.activeClickableMenu as DialogueBox;
-    }
-
-    private void Answer(Farmer who, string choice)
-    {
-        accepted = choice == "StarDuoMapRepair" && who == player &&
-            question != null && question == Game1.activeClickableMenu;
-    }
-
-    internal void Cancel()
-    {
-        if (location.afterQuestion == Answer) location.afterQuestion = null;
-        if (progress != null) progress.timeLeft = 0;
-        question = null;
-        accepted = false;
-    }
-
-    // The original dialogue owns its closing animation. Don't replace another menu,
-    // repair during a warp, or apply a completed backup to a new day or another save.
     internal bool Update()
     {
         if (Game1.multiplayerMode != Game1.singlePlayer || Game1.IsMultiplayer ||
-            Game1.player != player || Game1.currentLocation != location ||
-            Game1.uniqueIDForThisGame != farmId || Game1.Date.TotalDays != day) return false;
-        if (question != null && Game1.activeClickableMenu == question) return true;
-        if (!accepted) return false;
-        // A menu can temporarily cover a background backup. Keep the request until
-        // it closes, then recheck both the saved world above and the live targets below.
-        if (Game1.activeClickableMenu != null || Game1.dialogueUp) return true;
+            Game1.player != player || Game1.uniqueIDForThisGame != farmId ||
+            Game1.Date.TotalDays != day) return false;
 
         if (backup == null)
         {
             try
             {
-                var files = MapRepairBackup.Capture();
+                var files = capture();
                 backup = Task.Run(() => Copy(files));
-                progress = new MapCompatibility.Warning(zh ? "正在备份存档…" : "Backing up save…") { noIcon = true };
-                Game1.addHUDMessage(progress);
                 return true;
             }
             catch (Exception error)
@@ -69,21 +34,15 @@ internal sealed class MapRepair(MapBounds offered, bool zh)
         if (!backup.IsCompleted) return true;
         if (!backup.IsCompletedSuccessfully || !backup.Result) return BackupFailed();
 
-        // Recheck after the dialogue and asynchronous copy. Mod callbacks and NPC schedules
+        // Recheck after the asynchronous copy. Mod callbacks and NPC schedules
         // can change the world. Only move objects present in both scans on the same map.
         int moved = Apply(offered, MapCompatibility.Inspect());
         var remaining = MapCompatibility.Inspect();
         Console.WriteLine($"[StarDuo map] moved={moved}, remaining={remaining.Total}, skipped={remaining.Skipped}");
-        string report = zh ? "已备份到 MapRepairBackups。" : "Backup saved in MapRepairBackups.";
-        report += zh ? $"\n已修复 {moved} 处越界。" : $"\nRepaired {moved}.";
-        if (remaining.Total != 0)
-            report += zh ? $"还有 {remaining.Total} 处，请检查地图或空地。" :
-                $" Still out of bounds: {remaining.Total}. Check the map.";
-        if (remaining.Skipped != 0)
-            report += zh ? "\n有对象无法检查。" : "\nSome objects could not be checked.";
-        if (moved > 0)
-            report += zh ? "\n确认位置后正常保存即可。" : "\nCheck the new positions, then save normally.";
-        Game1.addHUDMessage(new MapCompatibility.Warning(report) { noIcon = true });
+        if (remaining.Total > 0)
+            Game1.addHUDMessage(new MapCompatibility.Warning(MapCompatibility.Format(remaining, zh)) { noIcon = true });
+        else if (remaining.Skipped > 0)
+            Game1.addHUDMessage(new MapCompatibility.Warning(zh ? "有对象无法检查。" : "Some objects could not be checked.") { noIcon = true });
         return false;
     }
 

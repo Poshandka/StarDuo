@@ -75,6 +75,8 @@ internal static class MapCharacterRepair
         // Recheck the live anchor. The player or a schedule may have moved since the warning.
         int width = layers[0].LayerWidth, height = layers[0].LayerHeight;
         var origin = MapBounds.StandingTile(actor);
+        // A schedule or a building callback may have hidden this NPC since the scan.
+        if (actor is NPC villager && MapBounds.IsHiddenHome(villager, location, origin)) return false;
         int x = origin.X, y = origin.Y;
         if (x >= 0 && y >= 0 && x < width && y < height &&
             (!landing || actor is not Farmer || SafeExit(location, x, y))) return false;

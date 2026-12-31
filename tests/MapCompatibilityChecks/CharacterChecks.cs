@@ -2,6 +2,7 @@ using Microsoft.Xna.Framework;
 using StardewValley;
 using StardewValley.Buildings;
 using StardewValley.Characters;
+using StardewValley.GameData.Characters;
 using xTile;
 using xTile.Layers;
 using xTile.Tiles;
@@ -13,13 +14,72 @@ internal static class CharacterChecks
         public override void Halt() => throw new InvalidOperationException("Movement callback failed");
     }
 
-    internal static void Run()
+    private static void Check(bool ok, string reason)
     {
-        static void Check(bool ok, string reason)
+        if (!ok) throw new Exception(reason);
+    }
+
+    private static void CheckHiddenHomes(Map map)
+    {
+        var guild = new GameLocation { Map = map };
+        guild.name.Value = "AdventureGuild";
+        MapBounds Scan()
         {
-            if (!ok) throw new Exception(reason);
+            var bounds = new MapBounds();
+            bounds.CheckLocation(guild);
+            Check(bounds.Skipped == 0, "An exception masked a character finding");
+            return bounds;
         }
 
+        // SVE parks the original Marlon off-map without setting IsInvisible.
+        var marlon = new NPC { Name = "Marlon", Sprite = new AnimatedSprite(), Position = new(-50 * 64, -50 * 64) };
+        var other = new NPC { Name = "ModResident", Sprite = new AnimatedSprite(), Position = new(-8 * 64, -3 * 64) };
+        guild.characters.Add(marlon);
+        guild.characters.Add(other);
+        var original = Game1.characterData;
+        try
+        {
+            var home = new CharacterHomeData { Location = guild.Name, Tile = new(-8, -3) };
+            Game1.characterData = new Dictionary<string, CharacterData>
+            {
+                [marlon.Name] = new()
+                {
+                    Calendar = CalendarBehavior.HiddenAlways, SocialTab = SocialTabBehavior.HiddenAlways,
+                    CanSocialize = "false", CanReceiveGifts = false,
+                    Home = [new() { Location = guild.Name, Tile = new(-50, -50) }]
+                },
+                [other.Name] = new() { Home = [home] }
+            };
+            Check(Scan() is { Total: 0, CanMove: false }, "Reported an intentionally hidden NPC");
+            Check(!MapCharacterRepair.TryMove(guild, marlon) && !MapCharacterRepair.TryMove(guild, other),
+                "Direct repair moved an intentionally hidden NPC");
+
+            home.Location = "Town";
+            var offered = Scan();
+            Check(offered.Characters == 1 && offered.Actors.Single().Actor == other, "Home on another map masked an NPC");
+            home.Location = guild.Name; // Content changed during backup.
+            Check(MapRepair.Apply(offered, Scan()) == 0 && MapBounds.StandingTile(other) == home.Tile,
+                "Moved a resident hidden during backup");
+
+            Game1.characterData[other.Name].Home.Insert(0, new() { Location = guild.Name, Tile = new(4, 0) });
+            Check(Scan().Characters == 1, "Inactive fallback home masked a real overrun");
+            Game1.characterData[other.Name].Home.RemoveAt(0);
+            other.Position += new Vector2(64, 0);
+            Check(Scan().Characters == 1 && MapCharacterRepair.TryMove(guild, other), "Ignored a different negative tile");
+            home.Tile = new(12, 0);
+            other.Position = home.Tile.ToVector2() * 64;
+            Check(Scan().Characters == 1 && MapCharacterRepair.TryMove(guild, other), "A smaller map stranded a resident");
+
+            var child = new Child { Name = marlon.Name, Position = marlon.Position, Sprite = new AnimatedSprite() };
+            guild.characters.Add(child);
+            Check(Scan().Actors.Single().Actor == child && MapCharacterRepair.TryMove(guild, child),
+                "A child inherited a hidden NPC's home");
+        }
+        finally { Game1.characterData = original; }
+    }
+
+    internal static void Run()
+    {
         var map = new Map();
         var back = new Layer("Back", map, new(12, 1), new(64, 64));
         var walls = new Layer("Buildings", map, new(12, 1), new(64, 64));
@@ -28,6 +88,7 @@ internal static class CharacterChecks
         var sheet = new TileSheet("Test", map, "Test", new(1, 1), new(16, 16));
         map.AddTileSheet(sheet);
         for (int x = 1; x < 12; x++) back.Tiles[x, 0] = new StaticTile(back, sheet, BlendMode.Alpha, 0);
+        CheckHiddenHomes(map);
         var room = new GameLocation { Map = map };
         room.name.Value = "TestRoom";
         back.Tiles[1, 0].Properties["Water"] = "T";

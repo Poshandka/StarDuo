@@ -5,7 +5,7 @@ using StardewValley.Buildings;
 using StardewValley.Characters;
 using StardewValley.Locations;
 
-// Findings live only until the player dismisses the question or the current load ends.
+// Keep references only while the backup for this load is in flight.
 internal sealed class MapBounds
 {
     internal readonly List<(GameLocation Location, Building Building, bool House)> Structures = [];
@@ -61,11 +61,23 @@ internal sealed class MapBounds
             (int)Math.Floor(feet.Y / (double)Game1.tileSize));
     }
 
+    // Content packs can park a replaced villager outside the map. Use the
+    // game's active Home condition, not a name list or the cached save position.
+    // A positive home beyond a smaller replacement map still needs repair.
+    internal static bool IsHiddenHome(NPC npc, GameLocation location, Point tile)
+    {
+        if (npc is Child || (tile.X >= 0 && tile.Y >= 0) || npc.GetData() is not { } data)
+            return false;
+        return NPC.ReadNpcHomeData(data, location, out var map, out var home, out _) &&
+            home == tile && !string.IsNullOrEmpty(map) && (map == location.Name || map == location.NameOrUniqueName);
+    }
+
     private void CheckCharacter(Character actor, GameLocation location, Grid grid)
     {
         var tile = StandingTile(actor);
         int x = tile.X, y = tile.Y;
         if (!grid.Outside(x, y)) return;
+        if (actor is NPC npc && IsHiddenHome(npc, location, tile)) return;
         Actors.Add((location, actor));
         Characters++;
         Person ??= new(location.Name, actor is Farmer ? null : actor.Name, x, y, grid.Width, grid.Height);

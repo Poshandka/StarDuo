@@ -118,8 +118,6 @@ internal static class Checks
             "Chinese summary needs all three categories, counts and a sample per category");
         Expect(MapCompatibility.Format(combined, false).Contains("Building ×5 Barn (20,0)"),
             "Missing building example in English fallback");
-        Expect(MapCompatibility.Format(combined, true, ask: true).Split('^').Length == 4,
-            "The game question strips regular newlines");
 
         var deferred = new DeferredLocation();
         Place(deferred, "Shed", 20, 20);
@@ -200,7 +198,7 @@ internal static class Checks
         Expect(house.tileX.Value == 10 && outsider.Position.X == -128 && farm.objects.Count() == 1,
             "Warp rescue touched buildings, NPCs or items");
         Tick();
-        Expect(Game1.hudMessages.Single() is MapCompatibility.Warning { noIcon: true }, "Repeated landing notice");
+        Expect(Game1.hudMessages.Count == 0, "Successful landing should be silent");
         Game1.hudMessages.Clear();
         Arrive(home, 1, 1);
         Arrive(farm, 11, 2);
@@ -267,6 +265,114 @@ internal static class Checks
         Game1.multiplayerMode = Game1.singlePlayer;
         Tick();
         Expect(player.TilePoint == new Point(11, 2) && Game1.hudMessages.Count == 1, "Moved a multiplayer arrival");
+        CheckAutomatic(runner, player, Outdoors());
+    }
+
+    private static void CheckAutomatic(GameRunner runner, Farmer player, Map map)
+    {
+        string root = Directory.CreateTempSubdirectory("StarDuo-AutoRepair-").FullName;
+        var room = new GameLocation { Map = map };
+        room.name.Value = "Room";
+        Game1.game1._locations = [room];
+        Game1.game1.instanceGameLocation = player.currentLocation = room;
+        player.setTileLocation(new(1, 1));
+        var hidden = new NPC { Name = "HiddenResident", Sprite = new AnimatedSprite(), Position = new(-192, -192) };
+        Game1.characterData[hidden.Name] = new() { Home = [new() { Location = room.Name, Tile = new(-3, -3) }] };
+        room.characters.Add(hidden);
+        Game1.hudMessages.Clear();
+        int captures = 0;
+        string store = Path.Combine(root, "Saves");
+        string backups = Path.Combine(root, "MapRepairBackups");
+        const string slot = "Demo_321";
+        var backup = new MapRepairBackup(store, slot, 321);
+        MapCompatibility Start() => new(runner, () => true, () => { captures++; return backup; });
+        var check = Start();
+        void Tick() => check.Update(new GameTime());
+        bool Published(int n) => Directory.Exists(backups) && Directory.GetDirectories(backups)
+            .Count(f => !Path.GetFileName(f).StartsWith('.')) == n;
+        try
+        {
+            Tick();
+            Expect(captures == 0 && Game1.hudMessages.Count == 0, "Hidden NPC triggered a backup or notice");
+            var lost = new NPC { Name = "Stranded", Sprite = new AnimatedSprite(), Position = new(640, 64) };
+            room.characters.Add(lost);
+            check = Start();
+            Game1.dialogueUp = true;
+            Tick();
+            Game1.dialogueUp = false;
+            Expect(captures == 0, "Started under dialogue");
+            Tick();
+            Expect(captures == 1 && Game1.activeClickableMenu == null, "Did not back up automatically");
+            Expect(SpinWait.SpinUntil(() => { Tick(); return Game1.hudMessages.Count > 0; }, 5000),
+                "Missing save should fail the backup");
+            Tick();
+            Expect(Game1.hudMessages.Count == 1 && lost.Position.X == 640 && captures == 1, "Failure moved NPC or retried");
+            Game1.hudMessages.Clear();
+
+            const string farmer = "<name>Test</name><UniqueMultiplayerID>86</UniqueMultiplayerID>";
+            var source = Directory.CreateDirectory(Path.Combine(store, slot)).FullName;
+            File.WriteAllText(Path.Combine(source, slot), $"<SaveGame><player>{farmer}</player><uniqueIDForThisGame>321</uniqueIDForThisGame></SaveGame>");
+            File.WriteAllText(Path.Combine(source, "SaveGameInfo"), $"<Farmer>{farmer}</Farmer>");
+            check = Start();
+            Game1.displayHUD = false;
+            Tick();
+            Expect(captures == 2 && lost.Position.X == 640 && Game1.hudMessages.Count == 0, "Moved before backup or required HUD");
+            Game1.freezeControls = true;
+            Expect(SpinWait.SpinUntil(() => Published(1), 5000), "No verified backup");
+            Tick();
+            Expect(lost.Position.X == 640, "Movement during freeze");
+            Game1.freezeControls = false;
+            Expect(SpinWait.SpinUntil(() => { Tick(); return lost.TilePoint.X == 7; }, 5000), "Did not repair on completion");
+            Tick();
+            Expect(hidden.Position == new Vector2(-192, -192) && Game1.hudMessages.Count == 0 &&
+                Game1.activeClickableMenu == null && captures == 2, "Hidden NPC changed, repeated backup or UI on success");
+
+            lost.Position = new(640, 64);
+            check = Start();
+            Tick();
+            Expect(SpinWait.SpinUntil(() => Published(2), 5000), "Missing second load backup");
+            Game1.multiplayerMode = 2;
+            Tick();
+            Game1.multiplayerMode = Game1.singlePlayer;
+            Tick();
+            Expect(lost.Position.X == 640 && captures == 3, "Applied stale repair after switching to multiplayer");
+
+            check = Start();
+            Tick();
+            Expect(SpinWait.SpinUntil(() => Published(3), 5000), "Missing backup before swapping saves");
+            var mode = typeof(Game1).GetField("_gameMode", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)!;
+            mode.SetValue(null, (byte)Game1.loadingMode);
+            Tick();
+            mode.SetValue(null, (byte)Game1.playingGameMode);
+            room.characters.Remove(lost);
+            Tick();
+            Expect(lost.Position.X == 640 && captures == 4 && Game1.hudMessages.Count == 0, "Repair leaked across loads");
+
+            room.characters.Add(lost);
+            check = Start();
+            Tick();
+            Expect(SpinWait.SpinUntil(() => Published(4), 5000), "Missing backup before warp");
+            Game1.locationRequest = new LocationRequest("Other", false, room);
+            Tick();
+            Expect(lost.Position.X == 640, "Moved during a warp");
+            Game1.locationRequest = null;
+            var other = new GameLocation { Map = map };
+            other.name.Value = "Other";
+            Game1.game1.instanceGameLocation = player.currentLocation = other;
+            room.characters.Remove(lost);
+            other.characters.Add(lost);
+            Expect(SpinWait.SpinUntil(() => { Tick(); return Game1.hudMessages.Count > 0; }, 5000),
+                "Newly stranded NPC should still be reported");
+            Tick();
+            Expect(lost.Position.X == 640 && captures == 5 && Game1.hudMessages.Count == 1,
+                "Moved an NPC on a different map or repeated the repair");
+        }
+        finally
+        {
+            Game1.displayHUD = true;
+            Game1.characterData.Remove(hidden.Name);
+            Directory.Delete(root, true);
+        }
     }
 
     private static void CheckNearest()
@@ -316,6 +422,8 @@ internal static class Checks
             component.Update(new GameTime());
         }
 
+        Game1.multiplayerMode = 2; // Multiplayer remains warning-only.
+        Game1.fadeToBlackAlpha = 0;
         Tick(Game1.loadingMode);
         Tick();
         Expect(Game1.hudMessages.Count == 0, "Scanned before restoration");
@@ -340,9 +448,11 @@ internal static class Checks
         Expect(Game1.hudMessages.Count == 1, "No warning on next load of the same farm");
         Game1.hudMessages.Clear();
         Tick(Game1.loadingMode);
-        Game1.displayHUD = false;
+        Game1.multiplayerMode = Game1.singlePlayer;
+        Game1.freezeControls = true;
         Tick();
         Tick(Game1.titleScreenGameMode);
+        Game1.freezeControls = false;
         Game1.game1._locations.Remove(farm);
         Game1.game1._locations.Remove(lot);
         player.Position = new(64, 64);
