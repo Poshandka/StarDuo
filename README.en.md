@@ -197,6 +197,7 @@ Starting with build 206, open Stardew once, then go to **Files → On My iPad (o
 ### Steam Cloud saves in local test build 2.5.0 (338)
 
 - Open **存档中心 → Steam 云存档** in a newly packaged iOS app, or verify the game files in the standalone app and tap the cloud to the left of the question mark in the bottom-right corner. Close the game on your computer and wait for Steam to finish syncing. Compare one farm, confirm a transfer or enable uploads after overnight saves for this session.
+- In builds with SD-203, select a farm marked **可修复** to preview a missing `SaveGameInfo` reconstructed from the Steam save. Check the date and gold before confirming each farm. Only the missing file is uploaded. After verifying both files from Steam, the app downloads a local copy if the slot is empty.
 - Steam transfers only the main farm save and `SaveGameInfo`. For modded farms, tap **Mod 管理** to install the required mods or select them in the desktop builder. The switch on the same row controls whether selected mods load next time. Check mod versions, settings and enabled mods on both devices before loading the farm.
 
 See the [sync and recovery guide in Chinese](docs/STEAM-CLOUD.md). Public build 2.4.0 supports manual import below.
