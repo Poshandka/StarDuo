@@ -2,7 +2,7 @@ import Foundation
 
 @main struct NodeCheckCases {
     static let local="st.dl.eccdnx.com", remote="cache3-hkg1.steamcontent.com"
-    static let partner="dl.steam.clngaa.com"
+    static let rejected=["dl.steam.clngaa.com","xz.pphimalayanrt.com"]
     static func server(_ host:String) -> Mainland.Server {
         Mainland.Server(host:host,https:"mandatory",kind:"SteamCache")
     }
@@ -10,13 +10,13 @@ import Foundation
         let (list,report)=try await NodeCheck.run(fetch:{ cell in
             if cell==46 {throw URLError(.timedOut)}
             if cell==33 {return [server(remote),server(remote),server("cache7-tyo1.steamcontent.com")]}
-            return [server(local),server(partner),server("xz.pphimalayanrt.com"),
+            return [server(local),server("cache2-pek1.steamcontent.com"),server("cache3-pek1.steamcontent.com"),
                     server("cache1-pek1.steamcontent.com"),server("cache1-hkg1.steamcontent.com/path")]
         },probe:{ url in
             switch url {
             case "https://"+local:return .ok(0.058)
-            case "https://"+partner:return .tls
-            case "https://xz.pphimalayanrt.com":return .timeout
+            case "https://cache2-pek1.steamcontent.com":return .tls
+            case "https://cache3-pek1.steamcontent.com":return .timeout
             case "https://cache1-pek1.steamcontent.com":return .ok(0.034)
             case "https://"+remote:return .ok(0.011)
             case "https://cache7-tyo1.steamcontent.com":return .unreachable
@@ -26,18 +26,37 @@ import Foundation
         precondition(list.count==13 && list.probed==6 && list.selected.count==3 && list.tlsFailures==1)
         precondition(report.directoryError == -1001 && report.failedQueries==1 && report.receivedDirectory && !report.knownOnly)
         let rows=report.rows
-        precondition(rows.map(\.ms)==[34,58,0,0,11,0] && rows[1].host==local)
-        precondition(rows.map(\.state)==["ok","ok","tls","timeout","ok","failed"])
-        precondition(rows.filter(\.backup).count==2 && rows[4].host==remote)
+        precondition(rows.map(\.ms)==[34,58,11] && rows[1].host==local)
+        precondition(rows.filter(\.backup).count==1 && rows[2].host==remote)
+        precondition(Set(rows.map{"https://"+$0.host})==Set(list.selected))
         let json=try JSONSerialization.jsonObject(with:JSONEncoder().encode(report)) as! [String:Any]
         let decoded=json["rows"] as! [[String:Any]]
-        precondition(decoded.count==6 && decoded.allSatisfy{Set($0.keys)==["host","backup","state","ms"]})
+        precondition(decoded.count==3 && decoded.allSatisfy{Set($0.keys)==["host","backup","ms"]})
         let routes=LabRoutes()
         routes.configured(list,forDownload:false)
         precondition(routes.snapshot().0.candidates==3)
         let content=URL(string:"https://"+remote+"/depot/413151/chunk/"+String(repeating:"a",count:40))!
         precondition(!routes.approved(content))
 
+        // Even if an old partner advertises HTTPS or is supplied as a vhost,
+        // neither the UI nor the transfer path should probe that endpoint.
+        precondition(Mainland.partnerHosts==[local])
+        let removed=rejected.flatMap{host in
+            [server(host),Mainland.Server(host:local,vhost:host,https:"mandatory"),
+             Mainland.Server(host:host,vhost:local,https:"mandatory")]
+        }
+        let retired=Mainland.List(removed)
+        precondition(retired.candidates.isEmpty && retired.alternates.isEmpty)
+        let (mixed,usable)=try await NodeCheck.run(fetch:{_ in removed+[server(local),server(remote)]},probe:{url in
+            precondition(url=="https://"+local || url=="https://"+remote)
+            return url=="https://"+local ? .timeout : .ok(0.04)
+        })
+        precondition(mixed.probed==2 && usable.rows.map(\.host)==[remote] && !usable.knownOnly)
+        let transferred=try await routes.select(removed+[server(remote)],using:{url in
+            precondition(url=="https://"+remote)
+            return .ok(0.03)
+        })
+        precondition(transferred.selected==["https://"+remote])
         let (offline,timeout)=try await NodeCheck.run(fetch:{ _ in throw URLError(.timedOut) },probe:{ url in
             precondition(Mainland.partnerHosts.contains(String(url.dropFirst(8))))
             return url=="https://"+local ? .ok(0.03) : .tls
@@ -57,7 +76,7 @@ import Foundation
                 precondition(Mainland.partnerHosts.contains(String(url.dropFirst(8))))
                 return .ok(0.021)
             })
-            precondition(empty.receivedDirectory && empty.knownOnly && empty.rows.count==3)
+            precondition(empty.receivedDirectory && empty.knownOnly && empty.rows.map(\.host)==[local])
             precondition(empty.directoryError==(filtered ? -1001 : 0))
             precondition(live.count==(filtered ? 3 : 0) && live.selected.isEmpty && live.probed==0)
             routes.configured(live,forDownload:false)
@@ -66,9 +85,11 @@ import Foundation
         let (_,remoteOnly)=try await NodeCheck.run(fetch:{_ in [server(remote)]},probe:{_ in .ok(0.017)})
         precondition(!remoteOnly.knownOnly && remoteOnly.rows.map(\.host)==[remote])
         let (bad,blocked)=try await NodeCheck.run(fetch:{ _ in [server(local)] },probe:{ _ in .tls })
-        precondition(bad.selected.isEmpty && !blocked.knownOnly && blocked.rows.count==1 && blocked.rows[0].state=="tls")
+        precondition(bad.selected.isEmpty && !blocked.knownOnly && blocked.rows.isEmpty && bad.tlsFailures==1)
+        let (_,allOffline)=try await NodeCheck.run(fetch:{_ in throw URLError(.timedOut)},probe:{_ in .unreachable})
+        precondition(allOffline.knownOnly && allOffline.rows.isEmpty && !allOffline.receivedDirectory)
         let (_,fresh)=try await NodeCheck.run(fetch:{ _ in [server(local)] },probe:{ _ in .ok(0.0004) })
-        precondition(fresh.rows.count==1 && fresh.rows[0].state=="ok" && fresh.rows[0].ms==1)
+        precondition(fresh.rows.count==1 && fresh.rows[0].ms==1)
         let (many,more)=try await NodeCheck.run(fetch:{ _ in
             (1...10).map{server("cache\($0)-sha1.steamcontent.com")}
         },probe:{ _ in .ok(0.1) })
@@ -81,11 +102,11 @@ import Foundation
         }
         job.cancel()
         do {_ = try await job.value;preconditionFailure()}catch is CancellationError{}
-        print("PASS diagnostic list, grouping, timeout, TLS, cancellation, isolation and retry")
+        print("PASS reachable-only list, excluded partners, grouping, empty states, cancellation, isolation and retry")
         if CommandLine.arguments.contains("--live") {
             let (_,now)=try await NodeCheck.run()
             print("Live HTTPS",now.rows.count,"queries failed",now.failedQueries)
-            for r in now.rows {print(r.backup ? "backup" : "mainland",r.host,r.state,r.ms)}
+            for r in now.rows {print(r.backup ? "backup" : "mainland",r.host,r.ms)}
         }
     }
 }
