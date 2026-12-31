@@ -32,6 +32,15 @@ internal static class StartupPatchChecks
             var entry = m.GetType("BETAS.BETAS").Methods.Single(a => a.Name == "Entry").Body.Instructions;
             if (entry.Any(i => i.Operand is MemberReference { DeclaringType.FullName: "StardewModdingAPI.Framework.SCore" }))
                 throw new Exception("Remaining inaccessible core access");
+            var calls = m.GetTypes().SelectMany(t => t.Methods.Where(a => a.HasBody))
+                .SelectMany(a => a.Body.Instructions).Select(i => i.Operand).OfType<MethodReference>().ToArray();
+            if (calls.Any(a => a.DeclaringType.FullName is "StardewModdingAPI.Framework.ModRegistry"
+                or "StardewModdingAPI.Framework.IModMetadata" or "Pathoschild.Stardew.Common.Commands.GenericCommandHandler"))
+                throw new Exception("Remaining direct call on internal type");
+            foreach (string helper in new[] { nameof(C.FindMetadata), nameof(C.AllMetadata), nameof(C.ReadMod),
+                nameof(C.ReadMonitor), nameof(C.ReadPack), nameof(C.ReadJsonHelper), nameof(C.HandleCommand) })
+                if (!calls.Any(a => a.Name == helper && a.DeclaringType.FullName == typeof(C).FullName))
+                    throw new Exception("Missing BETAS accessor " + helper);
             var branches = new[] { "BETAS.Triggers.ForgeUsed", "BETAS.Triggers.ItemSold" }
                 .SelectMany(t => m.GetType(t).Methods.Where(v => v.HasBody))
                 .SelectMany(v => v.Body.Instructions)
