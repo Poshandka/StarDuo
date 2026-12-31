@@ -109,6 +109,7 @@ iPhone and iPad builds produced from source on Mac use concurrent major garbage 
 In the standalone app, open **设置与模组** (Settings and Mods) first. In the packaged app, use the launcher.
 
 - Open **按键设置** (Controls) to switch between **触控布局** (Touch layout) and **手柄映射** (Controller mapping). Switching tabs keeps both layout drafts until you save or discard them. Controller changes take effect immediately and survive discarding the touch layout.
+- Drag a group of buttons in the preview to move it. If groups overlap, use **选择按键** (Select buttons) to pick one. **复位** (Reset) restores only the selected group. **重置当前布局** (Reset this layout) restores all settings for the current orientation. In landscape, LS and RS now sit below the shoulder buttons by default. Custom positions are preserved.
 - Open **操作 → 键鼠选项 → 键盘映射** (Input → Keyboard and mouse → Keyboard mapping) to remap keys, even while keyboard support is off. On iPad the mouse button swap has its own switch and is unaffected by a keyboard reset.
 
 Use WASD to move, E or Esc to toggle the menu, and the number row through minus and equals to select a tool. On a keyboard without Esc, press Command and period. On iPad, left-click to use a tool, right-click to interact, hover to see details and scroll to change tools or move through menus. Touch the screen or use a controller to switch back. Keyboard and pointer settings are under 操作. Restart the game after changing them.
