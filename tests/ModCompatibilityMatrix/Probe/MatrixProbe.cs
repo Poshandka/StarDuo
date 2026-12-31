@@ -98,7 +98,12 @@ public sealed partial class MatrixProbe : Mod
         }
         if (SerializerCase)
             helper.Events.GameLoop.GameLaunched += (_, _) => RegisterTestType();
-        helper.Events.GameLoop.SaveLoaded += (_,_) => { loaded = true; LogEdge("SaveLoaded"); };
+        helper.Events.GameLoop.SaveLoaded += (_,_) =>
+        {
+            loaded = true;
+            LogEdge("SaveLoaded");
+            if (MeasureOvernight) InspectMaps(false, loading: true);
+        };
         if (ChildScenario && !reloading)
             helper.Events.GameLoop.SaveLoaded += (_,_) => PrepareChildFixture();
         helper.Events.GameLoop.Saving += (_,_) => { saving = sleeping; LogEdge("Saving"); };
@@ -118,6 +123,7 @@ public sealed partial class MatrixProbe : Mod
                     Prepare(results);
                     requested = true;
                     Game1.exitActiveMenu();
+                    if (MeasureOvernight) LogEdge("BeforeLoad");
                     SaveGame.Load(slot);
                     return;
                 }
@@ -125,6 +131,11 @@ public sealed partial class MatrixProbe : Mod
                     || Context.IsMultiplayer || SaveGame.IsProcessing || Game1.currentLoader != null) return;
                 if (++ticks % 240 == 0)
                     Log($"progress menu={Game1.activeClickableMenu?.GetType().Name} move={Context.CanPlayerMove} day={Game1.Date.TotalDays}");
+                if (ticks == 60 && MeasureOvernight)
+                {
+                    LogEdge("FirstHouse");
+                    InspectMaps(false);
+                }
                 if (Travel && MenuStep()) return;
                 if (MeasureOvernight && sleeping && saved && Game1.activeClickableMenu is DialogueBox dialog && ticks % 60 == 0)
                 {

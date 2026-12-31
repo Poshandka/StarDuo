@@ -38,23 +38,57 @@ internal sealed class MapMemoryPressure
 
     private long beforeSave;
     private int saveGeneration;
+    private long beforeRefresh;
+    private int refreshGeneration;
+    private bool includeSave;
+
+    internal bool RefreshPending => beforeRefresh != 0;
+
+    internal void Refreshing(long heapBytes, int collections)
+    {
+        beforeRefresh = heapBytes;
+        refreshGeneration = collections;
+        includeSave = false;
+    }
+
+    internal void CancelRefresh() => beforeRefresh = 0;
 
     internal void Saving(long heapBytes, int collections)
     {
+        CancelRefresh();
         beforeSave = heapBytes;
         saveGeneration = collections;
     }
 
     internal bool ShouldCollect(long now, long heapBytes, long? availableBytes, bool warning,
-        bool warp = false, int collections = 0, bool saved = false)
+        bool warp = false, int collections = 0, bool saved = false, bool refreshed = false)
     {
         bool growing = false;
-        if (saved)
+        if (refreshed)
+        {
+            // SaveLoaded/Saved and DayStarted can rebuild a whole set of
+            // sheets. Never request another cycle if the runtime caught up.
+            growing = RefreshPending && collections == refreshGeneration &&
+                heapBytes >= 768 * MiB && heapBytes - beforeRefresh >= (includeSave ? 64 : 96) * MiB &&
+                !(availableBytes > 1024 * MiB);
+            CancelRefresh();
+        }
+        else if (saved)
         {
             // One opportunity after the save worker has finished, before Mods
             // rebuild assets. A collection during serialization cancels it.
             growing = beforeSave > 0 && collections == saveGeneration && heapBytes >= 768 * MiB &&
                 heapBytes - beforeSave >= 64 * MiB && !(availableBytes > 1024 * MiB);
+            // Under moderate pressure combine the two windows. Wait until the
+            // replaced maps have been unbound, without deferring low-memory
+            // relief or carrying a large heap into the next day's rebuild.
+            if (growing && RefreshPending && !Low(availableBytes) && heapBytes < 1024 * MiB)
+            {
+                beforeRefresh = beforeSave;
+                refreshGeneration = saveGeneration;
+                includeSave = true;
+                growing = false;
+            }
             beforeSave = 0;
         }
         else if (warp)
@@ -81,6 +115,7 @@ internal sealed class MapMemoryPressure
         if (now < nextRequest || heapBytes < 256 * MiB ||
             (!warning && !Low(availableBytes) && !growing)) return false;
         heapFloor = 0;
+        CancelRefresh();
         nextRequest = now + 30_000;
         return true;
     }
