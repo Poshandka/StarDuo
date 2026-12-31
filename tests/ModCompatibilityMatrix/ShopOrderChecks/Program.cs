@@ -3,6 +3,12 @@ using Mono.Cecil;
 using Mono.Cecil.Cil;
 using C = StardewModdingAPI.Framework.ModLoading.HostedPackCompatibility;
 
+if (args is ["--startup", var disco, var betas])
+{
+    StartupPatchChecks.Run(disco, betas);
+    return;
+}
+
 if (args.Length is not (1 or 2 or 3)) throw new ArgumentException("Expected JojaExpress.dll 1.1.0 and optionally OneSprinklerOneScarecrow.dll 2.2.0, ContentPatcher.dll 2.9.1.");
 using var joja = ModuleDefinition.ReadModule(args[0]);
 const string id = "ofts.jojaExp", version = "1.1.0";
