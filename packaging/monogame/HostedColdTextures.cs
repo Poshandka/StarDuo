@@ -10,8 +10,8 @@ using MonoGame.OpenGL;
 
 namespace Microsoft.Xna.Framework.Graphics
 {
-    // Only the owner texture holds the compressed level. No asset-name cache,
-    // eviction or references to the caller's mutable SetData buffer.
+    // Textures may share an identical immutable base. Each owns its identity,
+    // edits and GL storage. The lookup table doesn't keep any base alive.
     internal sealed class HostedColdLevel
     {
         private const int BlockSize = 256 * 1024;
@@ -31,27 +31,44 @@ namespace Microsoft.Xna.Framework.Graphics
         private static long writeBudgetUsed;
         private static int mapDisabled;
 #endif
-        private byte[][] blocks;
-        private int[] offsets;
-        private MemoryMappedViewAccessor view;
+        private sealed class Storage
+        {
+            internal readonly int Stride, Height, Fingerprint;
+            internal int Owners = 1, Bytes;
+            internal byte[][] Blocks;
+            internal int[] Offsets;
+            internal MemoryMappedViewAccessor View;
+
+            internal Storage(int stride, int height, int rows, int fingerprint)
+            {
+                Stride = stride;
+                Height = height;
+                Fingerprint = fingerprint;
+                Blocks = new byte[(height + rows - 1) / rows][];
+            }
+        }
+
+        private static readonly WeakReference<Storage>[] recent = new WeakReference<Storage>[4096];
+        private static long shared;
+        private Storage storage;
         internal readonly int Rows, Stride, Height;
-        private int bytes, retired;
+        private int retired;
         // Keep small, ordered SetData rectangles with the level until it is
         // first bound. A single 16x16 edit must not force a whole atlas onto
         // the GPU. Only this level owns the bytes, never the caller's array.
         private List<(int X, int Y, int Pitch, byte[] Pixels)> edits;
         private int editBytes;
 
-        private HostedColdLevel(int width, int height)
+        private HostedColdLevel(int width, int height, Storage existing, int fingerprint)
         {
             Stride = width * 4;
             Height = height;
             Rows = BlockSize / Stride;
-            blocks = new byte[(height + Rows - 1) / Rows][];
+            storage = existing ?? new Storage(Stride, height, Rows, fingerprint);
         }
 
         internal static string Report() =>
-            $"waitingBytes={Interlocked.Read(ref logical)} storedBytes={Interlocked.Read(ref packed)} mappedBytes={Interlocked.Read(ref mappedBytes)}";
+            $"waitingBytes={Interlocked.Read(ref logical)} storedBytes={Interlocked.Read(ref packed)} mappedBytes={Interlocked.Read(ref mappedBytes)} sharedBytes={Interlocked.Read(ref shared)}";
 
         internal static bool Eligible(int width, int height) =>
             !unavailable && width > 0 && width <= BlockSize / 4 && height > 0 &&
@@ -61,17 +78,57 @@ namespace Microsoft.Xna.Framework.Graphics
             typeof(T) == typeof(byte) || typeof(T) == typeof(Color) ||
             typeof(T) == typeof(uint) || typeof(T) == typeof(int);
 
+        // A sparse fingerprint only selects one candidate. Compare every original
+        // byte before sharing, including transparent RGB and the short final block.
+        private static int Fingerprint(ReadOnlySpan<byte> data, int width, int height)
+        {
+            var words = MemoryMarshal.Cast<byte, int>(data);
+            int value = unchecked(width * 397 ^ height);
+            for (int i = 0; i < 32; i++)
+                value = unchecked(value * 16777619 ^ words[(words.Length - 1) * i / 31]);
+            return value ^ (int)((uint)value >> 16);
+        }
+
+        private static HostedColdLevel Reuse(ReadOnlySpan<byte> data, int width, int height, int fingerprint, int slot)
+        {
+            var weak = Volatile.Read(ref recent[slot]);
+            if (weak == null || !weak.TryGetTarget(out var candidate) || candidate.Fingerprint != fingerprint ||
+                candidate.Stride != width * 4 || candidate.Height != height) return null;
+
+            // Pin the immutable store against its last release or migration.
+            // Original decodes into thread-local scratch, never into a Mod buffer.
+            lock (candidate)
+            {
+                if (candidate.Owners == 0) return null;
+                var level = new HostedColdLevel(width, height, candidate, fingerprint);
+                for (int row = 0; row < height; row += level.Rows)
+                {
+                    var block = level.Original(row / level.Rows);
+                    if (!block.SequenceEqual(data.Slice(row * level.Stride, block.Length))) return null;
+                }
+                candidate.Owners++;
+                Interlocked.Add(ref shared, candidate.Bytes);
+                Interlocked.Add(ref logical, data.Length);
+                return level;
+            }
+        }
+
         internal static unsafe HostedColdLevel TryPack(ReadOnlySpan<byte> data, int width, int height)
         {
             if (!Eligible(width, height) || data.Length != width * height * 4) return null;
-            long budget = Math.Min(Limit - Interlocked.Read(ref packed), data.Length * 3 / 5);
-            if (budget <= 0) return null;
-            var sheet = new HostedColdLevel(width, height);
+            int fingerprint = Fingerprint(data, width, height);
+            int slot = fingerprint & (recent.Length - 1);
             // LZ4 bound for one block, including incompressible final rows.
             if (work == null) work = new byte[BlockSize + BlockSize / 255 + 16];
+            HostedColdLevel sheet;
             try
             {
-                for (int i = 0; i < sheet.blocks.Length; ++i)
+                var existing = Reuse(data, width, height, fingerprint, slot);
+                if (existing != null) return existing;
+                long budget = Math.Min(Limit - Interlocked.Read(ref packed), data.Length * 3 / 5);
+                if (budget <= 0) return null;
+                sheet = new HostedColdLevel(width, height, null, fingerprint);
+                for (int i = 0; i < sheet.storage.Blocks.Length; ++i)
                 {
                     int offset = i * sheet.Rows * sheet.Stride;
                     var src = data.Slice(offset, Math.Min(data.Length - offset, sheet.Rows * sheet.Stride));
@@ -79,9 +136,9 @@ namespace Microsoft.Xna.Framework.Graphics
                     fixed (byte* p = src)
                     fixed (byte* dst = work)
                         size = HostedDynamicShader.Pack(IntPtr.Zero, IntPtr.Zero, p, dst, src.Length, work.Length);
-                    if (size <= 0 || size > work.Length || sheet.bytes + size > budget) return null;
-                    sheet.blocks[i] = work.AsSpan(0, size).ToArray();
-                    sheet.bytes += size;
+                    if (size <= 0 || size > work.Length || sheet.storage.Bytes + size > budget) return null;
+                    sheet.storage.Blocks[i] = work.AsSpan(0, size).ToArray();
+                    sheet.storage.Bytes += size;
                     if (!verified)
                     {
                         // Verify both native entry points before surrendering the source.
@@ -95,20 +152,21 @@ namespace Microsoft.Xna.Framework.Graphics
                 unavailable = true;
                 return null;
             }
-            if (Interlocked.Add(ref packed, sheet.bytes) > Limit)
+            if (Interlocked.Add(ref packed, sheet.storage.Bytes) > Limit)
             {
-                Interlocked.Add(ref packed, -sheet.bytes);
+                Interlocked.Add(ref packed, -sheet.storage.Bytes);
                 return null;
             }
             Interlocked.Add(ref logical, data.Length);
 #if IOS
-            if (!RamOnly && sheet.bytes >= 32 * 1024 && Interlocked.Read(ref packed) >= (12L << 20) &&
+            if (!RamOnly && sheet.storage.Bytes >= 32 * 1024 && Interlocked.Read(ref packed) >= (12L << 20) &&
                 Volatile.Read(ref mapDisabled) == 0 && Interlocked.Read(ref writeBudgetUsed) < Limit * 2)
             {
-                if (Interlocked.Add(ref writeBudgetUsed, sheet.bytes) <= Limit * 2 && !sheet.TryMap())
+                if (Interlocked.Add(ref writeBudgetUsed, sheet.storage.Bytes) <= Limit * 2 && !sheet.TryMap())
                     Volatile.Write(ref mapDisabled, 1);
             }
 #endif
+            Volatile.Write(ref recent[slot], new WeakReference<Storage>(sheet.storage));
             return sheet;
         }
 
@@ -117,7 +175,18 @@ namespace Microsoft.Xna.Framework.Graphics
         // published view. A failed admission leaves the original blocks intact.
         internal bool TryMap(string directory = null, long reserve = 1L << 30)
         {
-            if (blocks == null || Volatile.Read(ref retired) != 0) return false;
+            lock (this)
+            {
+                if (retired != 0) return false;
+                lock (storage)
+                    return storage.Owners == 1 && storage.Blocks != null && MapStorage(directory, reserve);
+            }
+        }
+
+        private bool MapStorage(string directory, long reserve)
+        {
+            int bytes = storage.Bytes;
+            var blocks = storage.Blocks;
             MemoryMappedViewAccessor candidate = null;
             try
             {
@@ -140,10 +209,10 @@ namespace Microsoft.Xna.Framework.Graphics
                         MemoryMappedFileAccess.Read, HandleInheritability.None, leaveOpen: true))
                         candidate = map.CreateViewAccessor(0, bytes, MemoryMappedFileAccess.Read);
                 }
-                offsets = starts;
-                view = candidate;
+                storage.Offsets = starts;
+                storage.View = candidate;
                 candidate = null;
-                blocks = null;
+                storage.Blocks = null;
                 Interlocked.Add(ref mappedBytes, bytes);
                 return true;
             }
@@ -160,13 +229,22 @@ namespace Microsoft.Xna.Framework.Graphics
             if (Interlocked.Exchange(ref retired, 1) != 0) return;
             lock (this)
             {
-                if (view != null)
+                lock (storage)
                 {
-                    view.Dispose();
-                    Interlocked.Add(ref mappedBytes, -bytes);
+                    if (--storage.Owners == 0)
+                    {
+                        if (storage.View != null)
+                        {
+                            storage.View.Dispose();
+                            Interlocked.Add(ref mappedBytes, -storage.Bytes);
+                        }
+                        Interlocked.Add(ref packed, -storage.Bytes);
+                    }
+                    else Interlocked.Add(ref shared, -storage.Bytes);
                 }
+                storage = null;
                 edits = null;
-                Interlocked.Add(ref packed, -bytes - editBytes);
+                Interlocked.Add(ref packed, -editBytes);
                 Interlocked.Add(ref logical, -Stride * Height);
             }
         }
@@ -223,7 +301,10 @@ namespace Microsoft.Xna.Framework.Graphics
         private unsafe ReadOnlySpan<byte> Original(int index)
         {
             int count = Math.Min(Height - index * Rows, Rows) * Stride;
-            if (view == null) return Decode(blocks[index], count);
+            if (storage == null) throw new ObjectDisposedException(nameof(HostedColdLevel));
+            var view = storage.View;
+            if (view == null) return Decode(storage.Blocks[index], count);
+            var offsets = storage.Offsets;
             var handle = view.SafeMemoryMappedViewHandle;
             byte* address = null;
             handle.AcquirePointer(ref address);

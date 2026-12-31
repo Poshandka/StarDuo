@@ -46,7 +46,11 @@ internal sealed class MobileWorld
     private bool pendingQuiet,pendingHeld;
     private SObject? pendingTapItem;
     private (GameLocation Location, DialogueBox Menu, GameLocation.afterQuestionBehavior Answer)? foodQuestion;
-    private GameLocation? pressedLocation;
+    // A held touch must never trigger an action in the next location.
+    // Keep that guard without retaining the previous world after a warp.
+    private WeakReference<GameLocation>? pressedLocation;
+    private bool PressMatches => pressedLocation != null && pressedLocation.TryGetTarget(out var map)
+        && ReferenceEquals(map, Game1.currentLocation);
     private Point pressedTile;
     private bool showPress;
     private Target? tapDestination;
@@ -191,7 +195,7 @@ internal sealed class MobileWorld
             (name.StartsWith("world.",StringComparison.Ordinal)||name.StartsWith("camera.",StringComparison.Ordinal)))Trace(name+":"+argument);
         if(name=="world.preview")
         {
-            pressedLocation=Ready?Game1.currentLocation:null;
+            pressedLocation=Ready?new(Game1.currentLocation):null;
             showPress=CanNavigate&&Game1.fadeToBlackAlpha<=0 && GamePad.GetHostedManualState().ThumbSticks.Left.LengthSquared()<=.01f;
             if(showPress)pressedTile=TileAt(WorldPoint((ulong)argument));
             return true;
@@ -245,7 +249,7 @@ internal sealed class MobileWorld
         if(name is "world.tap" or "world.drag" or "world.hold")
         {
             showPress=false;
-            if(!CanNavigate||Game1.fadeToBlackAlpha>0||(pressedLocation!=null&&pressedLocation!=Game1.currentLocation))return true;
+            if(!CanNavigate||Game1.fadeToBlackAlpha>0||(pressedLocation!=null&&!PressMatches))return true;
             var manual=GamePad.GetHostedManualState();
             if(manual.ThumbSticks.Left.LengthSquared()>.01f)return true;
             var point=WorldPoint((ulong)argument);
@@ -282,7 +286,7 @@ internal sealed class MobileWorld
 #endif
     public void Cancel()
     {
-        pending=held=dragging=showPress=false;target=null;pendingTapItem=null;
+        pending=held=dragging=showPress=false;target=null;pendingTapItem=null;pendingLocation=null;
         ClearTapSearch();walkingSince=0;
         route.Clear();steeringNode=-1;next=0;stalled=0;GamePad.SetHostedAssistance(Vector2.Zero);
     }
@@ -339,6 +343,8 @@ internal sealed class MobileWorld
         if(!Ready)
         {
             Cancel();markerState=0;settingsApplied=zooming=zoomSettling=false;
+            location=markerLocation=swingLocation=null;
+            swing=null;swingTool=null;
 #if !MACOS_PC_CORE
             MobileCamera.Clear();
             MobileCamera.ReleaseSpare();
@@ -360,6 +366,7 @@ internal sealed class MobileWorld
                 markerUntil=Math.Max(markerUntil,clock+.35);
             else if(clock>=markerUntil)markerState=0;
         }
+        if(markerState==0)markerLocation=null;
         if(!settingsApplied)
         {
             float saved=(float)NSUserDefaults.StandardUserDefaults.DoubleForKey("StarDuo.PcZoom");
@@ -378,7 +385,7 @@ internal sealed class MobileWorld
             ApplyZoom();
         }
         if(swing!=null&&(!Game1.player.UsingTool||Game1.currentLocation!=swingLocation||Game1.player.CurrentTool!=swingTool))
-        {swing=null;swingTool=null;}
+        {swing=null;swingTool=null;swingLocation=null;}
         if(location!=null&&location!=Game1.currentLocation){Cancel();markerState=0;location=null;}
         var input=GamePad.GetHostedManualState();
         bool manual=input.ThumbSticks.Left.LengthSquared()>.01f||input.DPad.Up==ButtonState.Pressed||
@@ -392,12 +399,14 @@ internal sealed class MobileWorld
         }
 #endif
         if(!CanNavigate){
+            pendingLocation=null;pendingTapItem=null;
             combatTravelSeconds=0;
             if(Game1.eventUp && (target!=null || tapSearch!=null || pending || held || dragging))Cancel();
             else {ClearTapSearch();pending=showPress=false;GamePad.SetHostedAssistance(Vector2.Zero);}
             return;
         }
         if(pending && pendingLocation!=Game1.currentLocation)pending=false;
+        if(!pending){pendingLocation=null;pendingTapItem=null;}
         if(!pending && ((target?.Action==Intent.Place && !HoldsPlacement(target)) ||
            (tapDestination?.Action==Intent.Place && !HoldsPlacement(tapDestination))))
         {Cancel();markerState=0;}
@@ -419,7 +428,7 @@ internal sealed class MobileWorld
                 request=PlacementAt(pendingPoint,request,item);
             }
             if(pendingHeld&&request.Action==Intent.Walk)request=request with{Quiet=true};
-            pending=false;lastPlan=ticks;
+            pending=false;pendingLocation=null;lastPlan=ticks;
             if(requestTime!=0)
             {
                 request=ResolveTarget(request);
@@ -1324,7 +1333,7 @@ internal sealed class MobileWorld
     private void DrawMarker(SpriteBatch batch)
     {
         if(!CanNavigate||dragging||Game1.fadeToBlackAlpha>0)return;
-        bool preview=showPress&&pressedLocation==Game1.currentLocation;
+        bool preview=showPress&&PressMatches;
         bool planning=tapDestination!=null&&location==Game1.currentLocation;
         int state=markerState;
         var tile=preview?pressedTile:planning?tapDestination!.Tile:markerTile;

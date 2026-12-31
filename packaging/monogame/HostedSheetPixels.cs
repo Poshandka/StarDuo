@@ -338,6 +338,11 @@ namespace Microsoft.Xna.Framework.Graphics
             if (token == null) source.HostedSheetToken = token = new object();
             source.GetData(destination);
             if (source.HostedSheetToken != token || source.IsDisposed || !ReferenceEquals(slots, sheets)) return null;
+#if IOS
+            // Until first bind, GetData already reads our compressed backing.
+            // Never keep a second CPU copy for a level still in that state.
+            if (source.HostedWaiting) return token;
+#endif
             Remember(token, destination);
             return token;
         }
@@ -444,8 +449,23 @@ namespace Microsoft.Xna.Framework.Graphics
                 || source.IsDisposed || (typeof(T) != typeof(Color) && typeof(T) != typeof(byte))
                 || Array.IndexOf(sizes, ((long)width << 32) | (uint)height) < 0)
                 return;
+#if IOS
+            if (source.HostedWaiting) return;
+#endif
             var rgba = System.Runtime.InteropServices.MemoryMarshal.Cast<T, Color>(data.AsSpan(first, count));
             if (rgba.Length == 0 || rgba.Length > MaxPixels || rgba.Length != (long)width * height) return;
+            // An upload invalidates its previous generation even when the
+            // dimensions are unchanged. Don't fill the LRU with dead copies.
+            if (previous != null)
+            {
+                for (int i = 0; i < sheets.Length && sheets[i] != null; i++)
+                {
+                    if (sheets[i].Token != previous) continue;
+                    Array.Copy(sheets, i + 1, sheets, i, sheets.Length - i - 1);
+                    sheets[sheets.Length - 1] = null;
+                    break;
+                }
+            }
             var token = new object();
             source.HostedSheetToken = token;
             Remember(token, rgba);

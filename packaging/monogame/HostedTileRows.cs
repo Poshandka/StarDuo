@@ -78,6 +78,14 @@ namespace Microsoft.Xna.Framework.Graphics
         [ThreadStatic] private static object tileRowOwner;
         [ThreadStatic] private static TileRows[] tileRows;
 
+        // A disabled effect won't request another resolver and would otherwise
+        // keep the previous location's entire rule graph alive on this thread.
+        public static void ReleaseMapRows()
+        {
+            tileRowOwner = null;
+            if (tileRows != null) Array.Clear(tileRows, 0, tileRows.Length);
+        }
+
         private struct TileRows
         {
             public object Semantics;
@@ -103,7 +111,7 @@ namespace Microsoft.Xna.Framework.Graphics
             if (!ReferenceEquals(tileRowOwner, resolver))
             {
                 if (rows == null) rows = tileRows = new TileRows[TileRowCapacity];
-                else Array.Clear(rows, 0, rows.Length);
+                else if (tileRowOwner != null) Array.Clear(rows, 0, rows.Length);
                 tileRowOwner = resolver;
                 return -1;
             }
