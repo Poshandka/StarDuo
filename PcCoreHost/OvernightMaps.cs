@@ -1,0 +1,27 @@
+// Weak pairs are kept for one transition only. A missing owner or a lazily
+// unloaded map is not proof of replacement. Never use names as identity.
+internal sealed class OvernightMaps<TLocation, TMap>
+    where TLocation : class where TMap : class
+{
+    private readonly List<(WeakReference<TLocation> Owner, WeakReference<TMap> Map)> before = new();
+
+    internal void Remember(TLocation owner, TMap? map)
+    {
+        if (map != null) before.Add((new(owner), new(map)));
+    }
+
+    internal HashSet<TMap> Replaced(HashSet<TLocation> locations, Func<TLocation, TMap?> read)
+    {
+        var result = new HashSet<TMap>(ReferenceEqualityComparer.Instance);
+        foreach (var pair in before)
+        {
+            if (pair.Owner.TryGetTarget(out var owner) && locations.Contains(owner) &&
+                pair.Map.TryGetTarget(out var old) && read(owner) is { } next && !ReferenceEquals(old, next))
+                result.Add(old);
+        }
+        // Include shared maps, newly-added interiors and temporary locations.
+        foreach (var location in locations)
+            if (read(location) is { } map) result.Remove(map);
+        return result;
+    }
+}

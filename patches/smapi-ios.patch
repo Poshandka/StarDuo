@@ -485,7 +485,14 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
                  }
  
                  this.Monitor.Log("Game loader done.", Monitor.ContextLogLevel);
-@@ -836,10 +958,12 @@
+@@ -793,5 +915,6 @@
+                 {
+                     instance.IsBetweenSaveEvents = true;
++                    this.HostStartupScope?.Invoke("night-save", "")?.Dispose();
+                     this.Monitor.Log("Context: before save.", Monitor.ContextLogLevel);
+                     events.Saving.RaiseEmpty();
+                 }
+@@ -836,10 +959,12 @@
                  ** Save created/loaded events
                  *********/
 +                using var refresh = instance.IsBetweenCreateEvents
@@ -499,14 +506,18 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
 -                    events.SaveCreated.RaiseEmpty();
 +                    events.SaveCreated.RaiseForFarm(refresh == null ? null : this.HostStartupScope);
                  }
-@@ -850,6 +974,9 @@
+@@ -850,6 +975,11 @@
                      instance.IsBetweenSaveEvents = false;
                      this.Monitor.Log($"Context: after save, starting {Game1.currentSeason} {Game1.dayOfMonth} Y{Game1.year}.", Monitor.ContextLogLevel);
-                     events.Saved.RaiseEmpty();
+-                    events.Saved.RaiseEmpty();
++                    using var overnight = this.HostStartupScope?.Invoke("night-refresh", "");
++                    var overnightScope = overnight != null ? this.HostStartupScope : null;
++                    events.Saved.RaiseForFarm(overnightScope);
 +                    // The overnight bed lookup can send the player back to the old layout.
 +                    // Check after the save completes so the player's furniture stays untouched.
 +                    this.CheckHostedFarmhouseEntry();
-                     events.DayStarted.RaiseEmpty();
+-                    events.DayStarted.RaiseEmpty();
++                    events.DayStarted.RaiseForFarm(overnightScope);
                  }
 
 @@ -883,6 +1008,12 @@

@@ -1,0 +1,38 @@
+diff --git a/MonoGame.Framework/Utilities/LzxStream/LzxDecoderStream.cs b/MonoGame.Framework/Utilities/LzxStream/LzxDecoderStream.cs
+--- a/MonoGame.Framework/Utilities/LzxStream/LzxDecoderStream.cs
++++ b/MonoGame.Framework/Utilities/LzxStream/LzxDecoderStream.cs
+@@ -14,4 +14,8 @@
+         LzxDecoder dec;
+         MemoryStream decompressedStream;
++#if IOS
++        private int epoch;
++        private bool textureRead;
++#endif
+
+         public LzxDecoderStream(Stream input, int decompressedSize, int compressedSize)
+@@ -48,5 +52,9 @@
+             //thanks to ShinAli (https://bitbucket.org/alisci01/xnbdecompressor)
+             // default window size for XNB encoded files is 64Kb (need 16 bits to represent it)
++#if IOS
++            decompressedStream = HostedLzxBuffer.Open(decompressedSize, out epoch);
++#else
+             decompressedStream = new MemoryStream(decompressedSize);
++#endif
+             long startPos = stream.Position;
+             long pos = startPos;
+@@ -102,4 +110,9 @@
+         protected override void Dispose(bool disposing)
+         {
++#if IOS
++            // After the synchronous upload no other reader can see this stream.
++            if (decompressedStream == null) return;
++            if (disposing && textureRead) HostedLzxBuffer.Return(decompressedStream, epoch);
++#endif
+             base.Dispose(disposing);
+             if(disposing)
+@@ -128,4 +141,5 @@
+                 return false;
+
++            textureRead = true;
+             pixels = new ArraySegment<byte>(data.Array, data.Offset + (int)position, count);
+             decompressedStream.Position = decompressedStream.Length;

@@ -5,6 +5,7 @@ using Assembly = System.Reflection.Assembly;
 
 int checks = 0;
 ModConfigRowChecks.Run(Check);
+SceneDelegateChecks.Run(Check);
 SpritePairChecks.Run(Check);
 TranspiledLoopChecks.Run(Check);
 void Check(bool passed, string message)
@@ -321,6 +322,7 @@ try
     AssemblyReferenceChecks.Run(Check);
     ReferenceNameChecks.Run(Check);
     TitleSheetChecks.Run(Check);
+    SaveXmlChecks.Run(Check);
     LightingKernelChecks.Run(Check);
     LightingMapChecks.Run(Check);
     LightingSheetChecks.Run(Check);

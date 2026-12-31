@@ -1081,6 +1081,21 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
             return diagnostics?.AwaitingFarmReady == true && Volatile.Read(ref farmPhase) == 4
                 ? FarmRefresh.Open(diagnostics) : null;
         }
+#if PRECOMPILED_PC_CORE
+        if (stage == "night-save")
+        {
+            ReleaseMapCaches();
+            RememberOvernightMaps();
+            pressure.Saving(GC.GetTotalMemory(false), GC.CollectionCount(GC.MaxGeneration));
+            return null;
+        }
+        if (stage == "night-refresh")
+        {
+            CheckPressure(Environment.TickCount64, false, false, saved: true);
+            if (nightMaps != null) nightDraws = 8;
+            return FarmRefresh.Open(null);
+        }
+#endif
         if (stage == "farm-event") return FarmRefresh.Handler(id);
         return new StartupWorkScope(Maintenance ? null : diagnostics,
             new LaunchWork(stage, id, startupClock.ElapsedMilliseconds), report);
@@ -1231,6 +1246,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
         {
             draws++;
 #if PRECOMPILED_PC_CORE
+            if (owner.nightDraws > 0) owner.RetireOvernightMaps();
             bool warp = owner.ObserveTravel(out bool arrived);
             if (warp) ReleaseMapCaches();
             bool entering = pressure.Entering(StardewValley.Game1.locationRequest != null ||

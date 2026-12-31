@@ -34,6 +34,30 @@ internal static class ColdLevelChecks
         check(!growth.ShouldCollect(31_000, 635*m, null, false, true, 4)
             && !growth.ShouldCollect(32_000, 767*m, null, false, true, 4)
             && growth.ShouldCollect(32_001, 768*m, 810*m, false, true, 4), "large heap guard and moderate headroom");
+        var night = new MapMemoryPressure();
+        bool Saved(long size, int gen = 1, long? left = null)
+            => night.ShouldCollect(1, size * m, left, false, collections: gen, saved: true);
+        night.Saving(740*m, 1);
+        check(!Saved(803) && !Saved(900), "small save and single-use snapshot");
+        night.Saving(740*m, 1);
+        check(!Saved(920, 2), "major collection during serialization");
+        night.Saving(740*m, 1);
+        check(!Saved(900, left: 1025*m), "room to refresh without collecting");
+        night.Saving(740*m, 1);
+        check(Saved(804) && !night.ShouldCollect(30_000, 810*m, 64*m, true), "overnight and warp share cooldown");
+        var snapshot = new OvernightMaps<object, object>();
+        object a = new(), b = new(), c = new(), oldMap = new(), shared = new();
+        snapshot.Remember(a, oldMap);
+        snapshot.Remember(b, shared);
+        snapshot.Remember(c, new object());
+        snapshot.Remember(new object(), new object());
+        snapshot.Remember(a, null);
+        var extra = new object();
+        var live = new HashSet<object> { a, b, c, extra };
+        var old = snapshot.Replaced(live, x => x == extra ? shared : x == c ? null : new object());
+        check(old.SetEquals(new[] { oldMap }), "skip shared, removed, unloaded and never-loaded maps");
+        check(snapshot.Replaced(live, x => x == a ? oldMap : x == b ? shared : null).Count == 0,
+            "keep unchanged map identities");
         const int width = 257, height = 527, stride = width * 4;
         check(!HostedColdLevel.Eligible(127, 128) && HostedColdLevel.Eligible(128, 128) &&
             !HostedColdLevel.Eligible(4096, 4097), "reject tiny and oversized sheets");

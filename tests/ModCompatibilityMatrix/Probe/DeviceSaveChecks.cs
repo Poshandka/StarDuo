@@ -17,7 +17,7 @@ public sealed class RoundTripItem : StardewValley.Object
 
 public sealed partial class MatrixProbe
 {
-    private bool SerializerCase => token is "serialsolo" or "serialpair" or "savetogether";
+    private bool SerializerCase => token is "serialsolo" or "serialpair" or "savetogether" or "traveldayserial";
     private const string CustomMark = "StarDuoQA.SceneCheck/custom";
 
     private void RegisterTestType()

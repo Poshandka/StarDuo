@@ -286,6 +286,9 @@ namespace Microsoft.Xna.Framework.Graphics
 
         public static void ReleaseLightingSheets()
         {
+#if IOS
+            global::MonoGame.Framework.Utilities.HostedLzxBuffer.Trim();
+#endif
             HostedLightingKernels.ReleaseTerrain();
             catalog = null;
             sheets = null;

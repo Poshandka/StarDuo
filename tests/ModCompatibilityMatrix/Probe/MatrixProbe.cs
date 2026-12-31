@@ -13,7 +13,7 @@ public sealed partial class MatrixProbe : Mod
     private const string Marker = "StarDuoQA.SceneCheck/roundtrip";
     private string root = "", slot = "", token = "", logfile = "", branch = "";
     private bool reloading, requested, stopped, loaded, sleeping, saving, saved;
-    private int ticks, frames, startDay, newDays;
+    private int ticks, frames, startDay, newDays, morningFrame;
     private ulong farm;
     private bool ChildScenario => token is "littleverify" or "trialchildcheck" or "cpbasepast" or "cppastchecks";
     private void Log(string message) => File.AppendAllText(logfile, $"{ticks} {message}\n");
@@ -98,12 +98,12 @@ public sealed partial class MatrixProbe : Mod
         }
         if (SerializerCase)
             helper.Events.GameLoop.GameLaunched += (_, _) => RegisterTestType();
-        helper.Events.GameLoop.SaveLoaded += (_,_) => { loaded = true; Log("SaveLoaded"); };
+        helper.Events.GameLoop.SaveLoaded += (_,_) => { loaded = true; LogEdge("SaveLoaded"); };
         if (ChildScenario && !reloading)
             helper.Events.GameLoop.SaveLoaded += (_,_) => PrepareChildFixture();
-        helper.Events.GameLoop.Saving += (_,_) => { saving = sleeping; Log("Saving"); };
-        helper.Events.GameLoop.Saved += (_,_) => { saved = saving; Log("Saved"); };
-        helper.Events.GameLoop.DayStarted += (_,_) => { if (saved) newDays++; Log("DayStarted"); };
+        helper.Events.GameLoop.Saving += (_,_) => { saving = sleeping; LogEdge("Saving"); };
+        helper.Events.GameLoop.Saved += (_,_) => { saved = saving; LogEdge("Saved"); };
+        helper.Events.GameLoop.DayStarted += (_,_) => { if (saved) { newDays++; morningFrame = frames; } LogEdge("DayStarted"); };
         helper.Events.Display.Rendered += (_,_) => frames++;
         if (Travel) helper.Events.Display.RenderingWorld += (_,_) => OpenLate();
         var gcSample = IsolatedPauseSample.Create(helper);
@@ -126,6 +126,12 @@ public sealed partial class MatrixProbe : Mod
                 if (++ticks % 240 == 0)
                     Log($"progress menu={Game1.activeClickableMenu?.GetType().Name} move={Context.CanPlayerMove} day={Game1.Date.TotalDays}");
                 if (Travel && MenuStep()) return;
+                if (MultipleDays && sleeping && saved && Game1.activeClickableMenu is DialogueBox dialog && ticks % 60 == 0)
+                {
+                    dialog.finishTyping();
+                    dialog.receiveLeftClick(dialog.xPositionOnScreen + 12, dialog.yPositionOnScreen + 12);
+                    return;
+                }
                 if (ticks < 60 || frames < 2 || Game1.activeClickableMenu != null || !Context.CanPlayerMove) return;
                 if (!sleeping && gcSample?.Waiting() == true) return;
                 if (ChildScenario && ticks < 155) return;
@@ -138,7 +144,7 @@ public sealed partial class MatrixProbe : Mod
                     !new StardewModdingAPI.Events.UpdateTickedEventArgs().IsMultipleOf(30)) return;
                 CheckRoots();
                 Require(Constants.CurrentSavePath == Path.Combine(root,slot), "wrong save folder");
-                if (sleeping && (!saved || newDays == 0)) return;
+                if (sleeping && (!saved || newDays == 0 || (MultipleDays && frames - morningFrame < 115))) return;
                 if (Travel)
                 {
                     if (!sleeping && !reloading && !Visit()) return;
@@ -160,34 +166,53 @@ public sealed partial class MatrixProbe : Mod
                     if (ChildScenario && !token.StartsWith("cp", StringComparison.Ordinal)) CheckChildDialogue();
                     if (token is "centerverify" or "trialcommunity") CheckCommunityPack();
                 }
-                if (token.StartsWith("bushverify", StringComparison.Ordinal)) CheckBush();
+                if (token.StartsWith("bushverify", StringComparison.Ordinal) ||
+                    (MultipleDays && Helper.ModRegistry.IsLoaded("StarDuoQA.BushPack") && (sleeping || reloading || newDays == 0)))
+                    CheckBush();
                 if (!reloading && !sleeping)
                 {
                     Require(Game1.currentLocation.Name == "FarmHouse", "fixture must start in farmhouse");
-                    farm = Game1.uniqueIDForThisGame;
-                    startDay = Game1.Date.TotalDays;
-                    File.WriteAllLines(Path.Combine(branch,"expected"), new[]{farm.ToString(),startDay.ToString()});
-                    int index = Game1.player.Items.IndexOf(null);
-                    Require(index >= 0, "fixture has no free slot");
-                    var item = ItemRegistry.Create("(O)388", 17);
-                    item.modData[Marker] = token;
-                    Game1.player.Items[index] = item;
-                    Game1.player.modData[Marker] = token;
-                    if (SerializerCase) SeedModState();
+                    if (newDays == 0)
+                    {
+                        farm = Game1.uniqueIDForThisGame;
+                        startDay = Game1.Date.TotalDays;
+                        File.WriteAllLines(Path.Combine(branch,"expected"), new[]{farm.ToString(),startDay.ToString()});
+                        int index = Game1.player.Items.IndexOf(null);
+                        Require(index >= 0, "fixture has no free slot");
+                        var item = ItemRegistry.Create("(O)388", 17);
+                        item.modData[Marker] = token;
+                        Game1.player.Items[index] = item;
+                        Game1.player.modData[Marker] = token;
+                        if (SerializerCase) SeedModState();
+                    }
+                    else Require(Game1.Date.TotalDays == startDay + newDays, "days drifted");
+                    if (MultipleDays) InspectMaps(true);
                     sleeping = true;
                     Game1.timeOfDay = 2200;
                     Game1.player.lastSleepLocation.Value = Game1.currentLocation.NameOrUniqueName;
                     Game1.player.lastSleepPoint.Value = Game1.player.TilePoint;
                     Game1.player.isInBed.Value = true;
-                    Log("NewDay");
+                    LogEdge("NewDay");
                     Game1.NewDay(0);
                     return;
                 }
-                Require(farm == Game1.uniqueIDForThisGame && Game1.Date.TotalDays == startDay + 1, "farm/day mismatch");
+                Require(farm == Game1.uniqueIDForThisGame && Game1.Date.TotalDays == startDay + (MultipleDays ? (reloading ? 3 : newDays) : 1), "farm/day mismatch");
                 Require(Game1.player.modData.TryGetValue(Marker, out var mark) && mark == token, "farmer mismatch");
                 var proof = Game1.player.Items.Single(x => x != null && x.modData.TryGetValue(Marker, out var v) && v == token);
                 Require(proof.QualifiedItemId == "(O)388" && proof.Stack == 17 && proof.Quality == 0, "item mismatch");
                 if (SerializerCase) CheckModState();
+                if (MultipleDays)
+                {
+                    LogEdge(reloading ? "reload" : "steady");
+                    InspectMaps(false);
+                    Log($"verified day={Game1.Date.TotalDays} farmer=ok item=ok");
+                    if (!reloading && newDays < 3)
+                    {
+                        sleeping = saved = saving = false;
+                        leg = arrived = completedLoops = maxFish = 0;
+                        return;
+                    }
+                }
                 Log($"ready finished stage={(reloading ? "reload" : "overnight")} day={Game1.Date.TotalDays} farmer=ok item=ok");
                 stopped = true;
             }

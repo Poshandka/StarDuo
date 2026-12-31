@@ -8,6 +8,7 @@
     <DefineConstants>$(DefineConstants);PRECOMPILED_PC_CORE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../PcCoreHost/OvernightMaps.cs" Link="OvernightMaps.cs" />
     <Compile Include="../../PcCoreHost/MapMemoryPressure.cs" Link="MapMemoryPressure.cs" />
     <Compile Include="../../PcCoreHost/WaterFishCandidates.cs" Link="WaterFishCandidates.cs" />
     <Compile Include="../../packaging/smapi/WaterFishCompatibility.cs" Link="WaterFishCompatibility.cs" />
@@ -24,6 +25,7 @@
     <Compile Include="../../packaging/smapi/HostedAssemblyReference.cs" Link="HostedAssemblyReference.cs" />
     <Compile Include="../../packaging/smapi/HostedReferenceNames.cs" Link="HostedReferenceNames.cs" />
     <Compile Include="../../packaging/smapi/TitleSheetReuse.cs" Link="TitleSheetReuse.cs" />
+    <Compile Include="../../packaging/smapi/HostedSaveXml.cs" Link="HostedSaveXml.cs" />
     <Compile Include="../../packaging/smapi/HostedMovePreview.cs" Link="HostedMovePreview.cs" />
     <Compile Include="../../packaging/smapi/OasisGround.cs" Link="OasisGround.cs" />
     <Compile Include="../../packaging/smapi/LightingKernelCompatibility.cs" Link="LightingKernelCompatibility.cs" />

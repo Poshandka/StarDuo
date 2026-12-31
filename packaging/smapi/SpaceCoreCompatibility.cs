@@ -1,15 +1,13 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
-using System.Xml;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 
 namespace StardewModdingAPI.Framework.ModLoading;
 
-public static class SpaceCoreCompatibility
+public static partial class SpaceCoreCompatibility
 {
     private static readonly Guid SupportedModule = new("12b5fe94-32f9-4c74-a4d2-df56f31965c1");
 
@@ -104,41 +102,29 @@ public static class SpaceCoreCompatibility
         var scan = serialize.Body.Instructions.Single(instruction => instruction.Operand is MethodReference
             { Name: "FindAndRemoveModNodes", DeclaringType.FullName: "SpaceCore.Patches.SaveGamePatcher" });
         scan.Operand = module.ImportReference(typeof(SpaceCoreCompatibility).GetMethod(nameof(ExtractModNodes))!);
-    }
 
-    // SpaceCore writes child indices from the original document, with entries
-    // ordered from right to left, descendants before parents. XmlNodeList[i]
-    // walks the sibling list. On a large farm that made wide lists quadratic.
-    public static bool ExtractModNodes(XmlNode root, List<KeyValuePair<string, string>> nodes, string prefix)
-    {
-        var indices = new List<int>();
-        int first = nodes.Count;
-        VisitChildren(root);
-        nodes.Reverse(first, nodes.Count - first);
-        return IsModNode(root);
-
-        void VisitChildren(XmlNode parent)
-        {
-            int depth = indices.Count;
-            indices.Add(0);
-            for (XmlNode? child = parent.FirstChild; child is not null; indices[depth]++)
-            {
-                var next = child.NextSibling;
-                if (IsModNode(child))
-                {
-                    int slot = nodes.Count;
-                    nodes.Add(default);
-                    if (child.HasChildNodes) VisitChildren(child);
-                    nodes[slot] = new(prefix + "/" + string.Join("/", indices), child.OuterXml);
-                    parent.RemoveChild(child);
-                }
-                else if (child.HasChildNodes) VisitChildren(child);
-                child = next;
-            }
-            indices.RemoveAt(depth);
-        }
-
-        static bool IsModNode(XmlNode node) => node.Attributes?["xsi:type"]?.Value.StartsWith("Mods_", StringComparison.Ordinal) == true;
+        // On the verified image the serializer has already written its private
+        // stream and rewound it. Bypass only the DOM pass for plain saves. Both
+        // paths resume at the same flush, sidecar selection, write and finally.
+        var load = serialize.Body.Instructions.SingleOrDefault(i => i.OpCode == OpCodes.Callvirt
+            && i.Operand is MethodReference { Name: "Load", DeclaringType.FullName: "System.Xml.XmlDocument" });
+        if (load?.Previous?.Previous is not { OpCode.Code: Code.Ldloc_3 } entry
+            || entry.Next.OpCode != OpCodes.Ldloc_0
+            || serialize.Body.Variables[0].VariableType.FullName != "System.IO.MemoryStream"
+            || load.Next is not { OpCode.Code: Code.Newobj, Operand: MethodReference list }
+            || load.Next.Next is not { OpCode.Code: Code.Stloc_S, Operand: VariableDefinition nodes }
+            || nodes.Index != 4 || scan.Next.OpCode != OpCodes.Pop
+            || scan.Next.Next?.Next?.Next is not { Operand: MethodReference
+                { DeclaringType.FullName: "System.Xml.XmlNode", Name: "WriteContentTo" } } write)
+            return;
+        var il = serialize.Body.GetILProcessor();
+        var copy = typeof(SpaceCoreCompatibility).GetMethod(nameof(TryWritePlainSave))!;
+        foreach (var op in new[] {
+            il.Create(OpCodes.Ldloc_0), il.Create(OpCodes.Ldarg_0), il.Create(OpCodes.Call, module.ImportReference(copy)),
+            il.Create(OpCodes.Brfalse, entry), il.Create(OpCodes.Newobj, list), il.Create(OpCodes.Stloc, nodes),
+            il.Create(OpCodes.Br, write.Next)
+        })
+            il.InsertBefore(entry, op);
     }
 
     private static string SymbolImagePath => Path.Combine(Constants.GamePath, "SourceSymbols", "Stardew Valley.pe");

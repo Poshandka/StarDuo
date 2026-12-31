@@ -3,11 +3,11 @@ using Foundation;
 using Microsoft.Xna.Framework.Graphics;
 using StarDuo.ModLibrary;
 
-// Only entered at SMAPI's after-create boundary. No frame loop, global
+// Only entered around SMAPI creation and overnight callbacks. No frame loop, global
 // collections, forced GC or changes to the order of first-day events.
 internal sealed class FarmRefresh : IDisposable
 {
-    private readonly ModDiagnostics diagnostics;
+    private readonly ModDiagnostics? diagnostics;
     private readonly long start = Stopwatch.GetTimestamp();
     private long patcher, seasons;
     private int editors, uploads, waits;
@@ -15,9 +15,10 @@ internal sealed class FarmRefresh : IDisposable
     private static readonly bool Original =
         Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_FARM_REFRESH") == "1";
 
-    private FarmRefresh(ModDiagnostics log) => diagnostics = log;
+    private FarmRefresh(ModDiagnostics? log) => diagnostics = log;
 
-    internal static IDisposable? Open(ModDiagnostics log)
+    // A normal day change has no farm-creation timings to report.
+    internal static IDisposable? Open(ModDiagnostics? log)
     {
         if (active != null || !NSThread.IsMain) return null;
         if (!Original)
@@ -79,7 +80,7 @@ internal sealed class FarmRefresh : IDisposable
         active = null;
         if (!Original) AppContext.SetData("StarDuo.FarmTexture", null);
         static long Ms(long ticks) => (long)(1000d * ticks / Stopwatch.Frequency);
-        diagnostics.FinishRefresh(new(Ms(Stopwatch.GetTimestamp() - start), Ms(patcher),
+        diagnostics?.FinishRefresh(new(Ms(Stopwatch.GetTimestamp() - start), Ms(patcher),
             Ms(seasons), editors, uploads, waits));
     }
 }
