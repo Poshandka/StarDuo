@@ -22,6 +22,11 @@ import UIKit
     private var challenge: SteamQRAuth?
     private var sheet: AccountSheet?
     private var job: Task<Void, Never>?
+    private var leaveAfterCancellation = false
+
+    // Before sign-in is complete Back may cancel the login. Once signed in,
+    // leaving while a comparison, upload or repair is running stays disabled.
+    var canLeave: Bool { !busy || (!connected && cancellable) }
     private var sync: FarmSync?
     private var service: CloudService?
     private var local = Set<FarmSlot>()
@@ -51,8 +56,15 @@ import UIKit
                 self.sheet = nil
                 self.busy = false
                 self.job = nil
+                if self.leaveAfterCancellation {
+                    self.leaveAfterCancellation = false
+                    self.finish()
+                }
             }
-            do { try await action() }
+            do {
+                try Task.checkCancellation()
+                try await action()
+            }
             catch {
                 if !self.connected {
                     await self.service?.close()
@@ -136,6 +148,7 @@ import UIKit
             }
             message = "正在核对游戏授权与存档范围…"
             try await PublicDirectory.$preferred.withValue(servers) { try await api.login(auth) }
+            try Task.checkCancellation()
             let files = FileManager.default
             let store = CloudStore(documents: try files.url(for: .documentDirectory, in: .userDomainMask,
                                                              appropriateFor: nil, create: true),
@@ -226,6 +239,16 @@ import UIKit
     }
 
     func leave() {
+        guard canLeave else { return }
+        if busy {
+            // Wait for the same task to clear its challenge and close any partial
+            // session before dismissing either host. The inline Cancel stays here.
+            leaveAfterCancellation = true
+            cancel()
+            cancellable = false
+            message = "正在取消登录…"
+            return
+        }
         run("正在退出…", canCancel: false) { [self] in
             await service?.close()
             finish()
@@ -248,13 +271,14 @@ private struct CloudPanel: View {
                     Button(action: model.leave) {
                         Label(model.connected ? "退出登录" : "返回", systemImage: "chevron.left")
                     }
+                    .disabled(!model.canLeave)
                     Spacer(minLength: 8)
                     if model.connected {
                         Button(action: model.refresh) { Label("刷新清单", systemImage: "arrow.clockwise") }
+                            .disabled(model.busy)
                     }
                 }
                 .buttonStyle(CloudButtonStyle(compact: true))
-                .disabled(model.busy)
                 .padding(.horizontal, 16).padding(.vertical, compact ? 4 : 8)
                 GeometryReader { area in
                     ScrollView {
