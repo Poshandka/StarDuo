@@ -988,6 +988,10 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
                     () => launcherState == LauncherState.Loading,
                     worldDialogueBubbles: !safeMode && selected.Contains("ACharles.DialogueUnboxed",StringComparer.OrdinalIgnoreCase)));
             }
+            var worldReady = smapiCore?.GetType().Assembly.GetType("StardewModdingAPI.Context")?
+                .GetProperty("IsWorldReady", BindingFlags.Public | BindingFlags.Static)?.GetMethod?.CreateDelegate<Func<bool>>();
+            game.Components.Add(new MapCompatibility(game,
+                () => !PcCompanion.IsRestoringCheckpoint && (worldReady?.Invoke() ?? true)));
             if (launcherState == LauncherState.Loading && MobileCheckpoint.ResumeSelection > 0)
                 loading?.Show("正在恢复上次进度…");
 #endif

@@ -1,0 +1,104 @@
+#if PRECOMPILED_PC_CORE
+using Microsoft.Xna.Framework;
+using StardewValley;
+using StardewValley.Characters;
+
+internal static class MapCharacterRepair
+{
+    internal static bool TryMove(GameLocation location, Character actor)
+    {
+        if (Game1.multiplayerMode != Game1.singlePlayer || Game1.IsMultiplayer ||
+            location.map?.Layers is not { Count: > 0 } layers ||
+            location.map.GetLayer("Back") is not { } ground ||
+            location.map.GetLayer("Buildings") is not { } walls) return false;
+
+        if (actor is Farmer farmer)
+        {
+            if (farmer != Game1.player || location != Game1.currentLocation ||
+                farmer.mount != null || farmer.IsSitting() || farmer.UsingTool) return false;
+        }
+        else if (actor is not NPC npc || npc.IsInvisible || !(npc.IsVillager || npc is Child) ||
+                 !location.characters.Contains(npc)) return false;
+
+        // Recheck the live anchor. The player or a schedule may have moved since the warning.
+        int width = layers[0].LayerWidth, height = layers[0].LayerHeight;
+        var feet = actor.StandingPixel;
+        int x = (int)Math.Floor(feet.X / (double)Game1.tileSize);
+        int y = (int)Math.Floor(feet.Y / (double)Game1.tileSize);
+        if (x >= 0 && y >= 0 && x < width && y < height) return false;
+
+        var box = actor.GetBoundingBox();
+        if (box.Width is <= 0 or > Game1.tileSize || box.Height is <= 0 or > Game1.tileSize) return false;
+        bool Available(Point point)
+        {
+            if (point.X >= ground.LayerWidth || point.Y >= ground.LayerHeight ||
+                point.X >= walls.LayerWidth || point.Y >= walls.LayerHeight ||
+                ground.Tiles[point.X, point.Y] is not { } floor) return false;
+            var tile = point.ToVector2();
+            if (floor.Properties.ContainsKey("Passable") || location.isWaterTile(point.X, point.Y) ||
+                location.doors.ContainsKey(point) ||
+                location.doesTileHaveProperty(point.X, point.Y, "TouchAction", "Back") != null ||
+                location.doesTileHaveProperty(point.X, point.Y, "Action", "Buildings") != null) return false;
+            foreach (var warp in location.warps)
+                if (warp.X == point.X && warp.Y == point.Y) return false;
+            foreach (var building in location.buildings)
+            {
+                long dx = (long)point.X - building.tileX.Value, dy = (long)point.Y - building.tileY.Value;
+                var door = building.humanDoor.Value;
+                if (door.X >= 0 && door.Y >= 0 && dx == door.X && dy == (long)door.Y + 1) return false;
+                foreach (var extra in building.GetAdditionalPlacementTiles())
+                {
+                    var area = extra.TileArea;
+                    if (dx >= area.X && dx - area.X < area.Width && dy >= area.Y && dy - area.Y < area.Height)
+                        return false;
+                }
+            }
+
+            // A standing point can be outside by one pixel, with the old box still
+            // overlapping the nearest valid tile. Exclude only the actor being moved.
+            var mask = actor is Farmer ? CollisionMask.All & ~CollisionMask.Farmers : CollisionMask.All;
+            var cell = new Rectangle(point.X * Game1.tileSize, point.Y * Game1.tileSize, Game1.tileSize, Game1.tileSize);
+            if (actor is NPC && box.Intersects(cell))
+            {
+                foreach (var other in location.characters)
+                    if (other != actor && !other.IsInvisible && other.GetBoundingBox().Intersects(cell)) return false;
+                foreach (var animal in location.animals.Values)
+                    if (animal.GetBoundingBox().Intersects(cell)) return false;
+                mask &= ~CollisionMask.Characters;
+            }
+            return !location.IsTileBlockedBy(tile, mask, CollisionMask.Flooring, false);
+        }
+
+        if (MapRepair.Nearest(width, height, x, y, Available) is not { } target) return false;
+        var original = actor.Position;
+        bool placed = false;
+        try
+        {
+            actor.setTileLocation(target.ToVector2());
+            if (actor.TilePoint != target) return false;
+            actor.Halt();
+            actor.controller = null;
+            actor.xVelocity = actor.yVelocity = 0;
+            if (actor is Farmer player)
+            {
+                player.lerpPosition = -1;
+                player.lastPosition = player.Position;
+                Game1.forceSnapOnNextViewportUpdate = true;
+            }
+            else if (actor is NPC resident)
+            {
+                resident.temporaryController = null;
+                resident.isMovingOnPathFindPath.Value = false;
+                resident.IsWalkingInSquare = false;
+                resident.lastPosition = resident.Position;
+            }
+            placed = true;
+            return true;
+        }
+        finally
+        {
+            if (!placed) actor.Position = original;
+        }
+    }
+}
+#endif

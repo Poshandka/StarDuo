@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <DefineConstants>$(DefineConstants);PRECOMPILED_PC_CORE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../PcCoreHost/MapBounds.cs" Link="MapBounds.cs" />
+    <Compile Include="../../PcCoreHost/MapCompatibility.cs" Link="MapCompatibility.cs" />
+    <Compile Include="../../PcCoreHost/MapRepair.cs;../../PcCoreHost/MapRepairBackup.cs;../../PcCoreHost/MapCharacterRepair.cs;../../PcCoreHost/MapBuildingRepair.cs" />
+    <Reference Include="Stardew Valley" HintPath="$(GameInputDir)/Stardew Valley.dll" Private="false" />
+    <Reference Include="StardewValley.GameData" HintPath="$(GameInputDir)/StardewValley.GameData.dll" Private="false" />
+    <Reference Include="MonoGame.Framework" HintPath="$(GameInputDir)/MonoGame.Framework.dll" Private="false" />
+    <Reference Include="xTile" HintPath="$(GameInputDir)/xTile.dll" Private="false" />
+  </ItemGroup>
+</Project>

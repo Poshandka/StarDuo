@@ -210,6 +210,17 @@ See the [sync and recovery guide in Chinese](docs/STEAM-CLOUD.md). Public build 
 
 The import copies your last overnight save. The original stays in place. If the destination already has a farm with the same folder name, it keeps that farm and shows a message. The importer accepts compatible saves through game content version 1.6.15.
 
+### Map boundary checks and repair on load (development branch SD-206)
+
+After a save or checkpoint loads, StarDuo checks the loaded maps for out-of-bounds farmhouses, doors, buildings and characters. The warning gives a count and one example per category, with the map dimensions. Tile coordinates start at zero, so column 80 is outside an 80-tile-wide map.
+
+- **Leave unchanged** keeps everything in place. If a map mod is missing, restore the original mod and its settings before reloading.
+- **Back up and repair** copies and verifies the local save first. If the backup fails, nothing moves. Otherwise the farmhouse, other buildings and characters move in that order to the nearest available tiles on their own maps. Objects without a safe destination stay in place. Check the results, then save as usual. Repair does not immediately overwrite the save.
+
+Each backup has its own folder under `MapRepairBackups` beside `Saves`. On iPhone or iPad, open the Stardew folder in Files. To restore an overnight save, exit the game, move the current farm folder somewhere safe, then copy the entire farm folder from the backup's `Saves` directory into the game's `Saves`. A resumed checkpoint is also backed up in its own `Checkpoint` folder.
+
+Multiplayer sessions only show warnings. Map-defined entrances without a movable building and buildings under construction or upgrade need separate attention. The check does not test path connectivity or change map mods or NPC schedules.
+
 ## Pairing a second screen or playing co-op
 
 **Use an iPhone as a second screen.** Connect both devices to the same local network. Enter the game on the iPad, or press **F8** in the Mac or Windows game to display the pairing code. On the iPhone, open Stardew, choose **Second screen**, select the host and enter the six-digit code when prompted. Choose the saved host on later visits. Both screens control the same farmer.
