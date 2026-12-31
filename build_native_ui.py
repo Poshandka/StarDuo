@@ -255,7 +255,12 @@ changes = {
         '    @ObservedObject var m: LauncherModel\n    var launcherIcon: String? = nil\n\n    private var locked: Bool',
     '            Text(s.label)\n            if !note.isEmpty':
         '''            if let launcherIcon {
-                Label(s.env == "DM_KITCHEN_STYLE" ? "厨房外观" : s.label, systemImage: launcherIcon)
+                // An automatic Label inside a form Picker can separate the icon and title.
+                HStack(spacing: 10) {
+                    Image(systemName: launcherIcon).foregroundStyle(.tint)
+                        .frame(width: 28).accessibilityHidden(true)
+                    Text(s.env == "DM_KITCHEN_STYLE" ? "厨房外观" : s.label)
+                }
             } else { Text(s.label) }
             if !note.isEmpty && (launcherIcon == nil || locked)''',
     '                        }.disabled(startRequested)\n                        Button{showTouchControls':
@@ -367,6 +372,14 @@ save_center = SOURCE/'dm/ios/Sources/CloudSaves.swift'
 save_text = save_center.read_text()
 for before, after in {
     'dm_save_sync_text(key)': 'saveSettingsText(key)',
+    '            .toolbar { ToolbarItem(placement: .confirmationAction) {\n                Button(cloudText("Done")) { model.cancelPlay(); dismiss() }.disabled(model.busy)':
+        '''            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) {
+                Button { model.cancelPlay(); dismiss() } label: {
+                    Label("设置", systemImage: "chevron.left").labelStyle(.titleAndIcon)
+                }
+                .accessibilityIdentifier("save-center.back")
+                .disabled(model.busy)''',
     'DateFormatter.localizedString(from: $0, dateStyle: .short, timeStyle: .short)': 'settingsDate($0)',
     'DateFormatter.localizedString(from:date,dateStyle:.short,timeStyle:.short)': 'settingsDate(date)',
     '@Published var choosingFolder = false': '''@Published var choosingFolder = false
