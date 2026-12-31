@@ -26,6 +26,7 @@ internal static class LaunchInterruptionChecks
         run.SetLaunchSuspended(true);
         check(!Open().PreviousIncomplete, "suspension suppresses the marker after memory pressure");
         run.SetLaunchSuspended(false);
+        folder = RestartSnapshot.Capture(folder);
         var retry = Open();
         check(retry.PreviousIncomplete && Last().Contains("内存警告") && Last().Contains("原因未确认"),
             "memory pressure is a signal, not a termination reason");
