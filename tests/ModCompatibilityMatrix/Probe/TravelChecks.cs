@@ -20,7 +20,8 @@ public sealed partial class MatrixProbe
     private GameMenu? travelMenu;
     private int menuFrame, menuPhase, leg, arrived, entered, maxFish;
     private bool Travel => token.StartsWith("travel", StringComparison.Ordinal);
-    private bool LongRoute => token.StartsWith("travellong", StringComparison.Ordinal);
+    private bool MultipleDays => token.StartsWith("travelday", StringComparison.Ordinal);
+    private bool LongRoute => MultipleDays || token.StartsWith("travellong", StringComparison.Ordinal);
     private int completedLoops;
     private bool HasRings => Helper.ModRegistry.IsLoaded("bcmpinc.WearMoreRings");
 
@@ -170,7 +171,9 @@ public sealed partial class MatrixProbe
     {
         if (leg >= TravelRoute.Length) return true;
         if (leg == 0 && menuPhase == 0) { menuPhase = 1; return false; }
-        if (Game1.fadeToBlack || Game1.fadeIn || Game1.eventUp) return false;
+        // The morning can leave fadeIn set with a fully visible screen.
+        bool morning = MultipleDays && leg == 0 && newDays > 0 && Game1.fadeToBlackAlpha <= .001f;
+        if (Game1.fadeToBlack || (Game1.fadeIn && !morning) || Game1.eventUp) return false;
         var target = TravelRoute[leg];
         Require(Game1.currentLocation.Name == target.Name, $"wanted {target.Name} got {Game1.currentLocation.Name}");
         if (arrived == 0) { arrived = frames; entered = ticks; }
@@ -192,7 +195,7 @@ public sealed partial class MatrixProbe
         if (target.Name is "Town" or "Mountain" or "Forest" or "Woods") CheckFish(target.Name);
         leg++;
         // Leave the house once, repeat Town through Mountain, then go home.
-        if (LongRoute && leg == TravelRoute.Length - 1 && ++completedLoops < 5)
+        if (LongRoute && !MultipleDays && leg == TravelRoute.Length - 1 && ++completedLoops < 5)
             leg = 2;
         if (leg == TravelRoute.Length)
         {
