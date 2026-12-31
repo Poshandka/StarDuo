@@ -45,16 +45,13 @@ internal sealed class LoadingScene : IDisposable
         this.pond = pond;
         backdrop = Add(parent, image, new CGRect(0, 0, 640, 360), new CGRect(0, 0, 1, 1));
         backdrop.ZPosition = -1;
-        // A phone can spend the file-copy stage in portrait. Extend the sky
-        // and water below the crop with the same image, without a second canvas.
-        if (UIDevice.CurrentDevice.UserInterfaceIdiom == UIUserInterfaceIdiom.Phone)
-        {
-            Add(backdrop, image, new CGRect(0, -360, 640, 360), new CGRect(0, 0, 1, 1d / 360));
-            Add(backdrop, image, new CGRect(0, 360, 640, 360), new CGRect(0, 359d / 360, 1, 1d / 360));
-        }
         CALayer Sprite(CGRect source, double x, double y, double w, double h) =>
             Add(backdrop, sprites, new CGRect(x, y, w, h), source);
 
+        // Extend only the central crop in portrait. These small gradient tiles
+        // occupy unused atlas space and have a one-pixel filtering gutter.
+        Sprite(Region(161, 97, 78, 30), 159, -208, 322, 208).MagnificationFilter = CALayer.FilterLinear;
+        Sprite(Region(241, 97, 78, 30), 159, 360, 322, 208).MagnificationFilter = CALayer.FilterLinear;
         rail = Sprite(Region(0, 48, 216, 32), 212, 178, 216, 32);
         Reveal(0);
         if (pond)
@@ -83,8 +80,8 @@ internal sealed class LoadingScene : IDisposable
         if (motion)
         {
             (int x, int y)[] points = pond
-                ? [(470,163), (518,228), (139,231), (242,278), (383,301), (86,208)]
-                : [(178,146), (206,70), (457,149), (419,48), (217,253), (452,225)];
+                ? [(470,163), (518,228), (139,231), (242,278), (383,301), (86,208), (400,383), (238,456)]
+                : [(178,146), (206,70), (457,149), (419,48), (217,253), (452,225), (380,-23), (245,-100)];
             foreach (var (x,y) in points)
             {
                 var light = Sprite(Region(164, 87, 9, 9), x - 4, y - 4, 9, 9);

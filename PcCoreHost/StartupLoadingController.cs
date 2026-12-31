@@ -89,7 +89,8 @@ internal sealed class StartupLoadingController : UIViewController
         double width = Math.Max(0, Math.Min(480, area.Width - 24d));
         double center = area.GetMidX();
         double x = center - width / 2;
-        double y = Math.Min(area.GetMaxY() - 126d, View.Bounds.GetMidY() + Math.Clamp(area.Height * .088, 24, 64));
+        double gap = Math.Clamp(Math.Min(area.Height * .09, area.Width * .11), 24, 86);
+        double y = Math.Min(area.GetMaxY() - 126d, View.Bounds.GetMidY() + gap);
         message.Frame = new CGRect(x, y, width, 44);
         LayoutPhase();
         progress.Frame = new CGRect(x + width * .15, y + 71, width * .7, 3);
