@@ -23,6 +23,11 @@ internal sealed class MapMemoryPressure
 
     internal static bool Low(long? bytes) => bytes is > 0 and <= 512 * MiB;
 
+    // One opportunity per launch. A collection since the title settled already
+    // covered the loading buffers. Don't delay a later OS low-memory request.
+    internal bool TitleCollection(long now, int? settledGeneration, int collections, long heapBytes) =>
+        now >= nextRequest && settledGeneration == collections && heapBytes >= 128 * MiB;
+
     // Trimming scratch buffers is useful even with a small managed heap.
     internal bool Trim(long now, long? available, bool warning)
     {

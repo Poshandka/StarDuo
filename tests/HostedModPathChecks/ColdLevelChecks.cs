@@ -15,6 +15,12 @@ internal static class ColdLevelChecks
             pressure.ShouldCollect(30001, heap, null, true), "warning and transition share the cooldown");
 
         const long m = 1L << 20;
+        var title = new MapMemoryPressure();
+        check(!title.TitleCollection(1, null, 0, 180*m) && !title.TitleCollection(1, 3, 4, 180*m)
+            && !title.TitleCollection(1, 3, 3, 127*m) && title.TitleCollection(1, 3, 3, 128*m),
+            "title requires a settled startup, unchanged major count and a substantial managed heap");
+        check(title.ShouldCollect(2, heap, null, true) && !title.TitleCollection(3, 4, 4, 180*m),
+            "a warning takes priority over optional title cleanup");
         var samples = new MapMemoryPressure();
         check(samples.Sample(0, false) && !samples.Sample(1, false) && samples.Sample(5, true)
             && !samples.Sample(2_004, false) && samples.Sample(2_005, false), "periodic and immediate edge samples");

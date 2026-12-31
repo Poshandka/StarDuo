@@ -534,7 +534,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
                 string index = Path.Combine(NSBundle.MainBundle.BundlePath, "GameRuntimeManifest.json");
                 var updates = new ResourceProgress(value => UIApplication.SharedApplication.BeginInvokeOnMainThread(() =>
                 {
-                    if (generation == launchGeneration)
+                    if (generation == launchGeneration && preparing)
                         loading?.Show("正在准备游戏资源…", (double)value.CompletedFiles / Math.Max(1, value.TotalFiles));
                 }));
                 var install = Task.Run(() => BundledRuntimeInstaller.Install(bundledRuntime,
@@ -1285,11 +1285,42 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
         private readonly bool compactStatus = NSUserDefaults.StandardUserDefaults.BoolForKey("StarDuo.CompactStatus")
             || Environment.GetEnvironmentVariable("STARDUO_COMPACT_STATUS") == "1";
         private readonly PerformanceRecorder performance;
+#if PRECOMPILED_PC_CORE
+        private int? titleGeneration;
+
+        private void FinishStartup()
+        {
+            if (!Game.IsActive || owner.launcherState != LauncherState.Other || owner.startupFailed ||
+                owner.diagnostics?.Current is not { Healthy: true, ModsReady: true, SafeMode: false, Mods.Length: > 0 } ||
+                PcCompanion.WaitingForStartupResume || MobileWorld.Ready || StardewValley.SaveGame.IsProcessing ||
+                StardewValley.Game1.currentLoader != null ||
+                StardewValley.Game1.activeClickableMenu is not StardewValley.Menus.TitleMenu ||
+                StardewValley.Menus.TitleMenu.subMenu != null)
+                return;
+
+            // Leave the first draw and initial title asset loads alone. Only
+            // discard rebuildable host copies, never Mod textures or content.
+            if (draws == 10)
+            {
+                Microsoft.Xna.Framework.Graphics.HostedDynamicShader.ReleaseLightingSheets();
+                titleGeneration = GC.CollectionCount(GC.MaxGeneration);
+            }
+            else if (pressure.TitleCollection(Environment.TickCount64, titleGeneration,
+                GC.CollectionCount(GC.MaxGeneration), GC.GetTotalMemory(false)))
+            {
+                long start = Stopwatch.GetTimestamp();
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false, compacting: false);
+                if (HostedTimeline.Enabled)
+                    owner.report["titleCollectionRequestMs"] = Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds, 2);
+            }
+        }
+#endif
         public FrameMonitor(Game game, CoreSceneDelegate owner) : base(game) { this.owner = owner; performance = new(owner.documentRoot); }
         public override void Draw(GameTime gameTime)
         {
             draws++;
 #if PRECOMPILED_PC_CORE
+            if (draws is 10 or 30) FinishStartup();
             if (owner.nightDraws > 0) owner.RetireOvernightMaps();
             bool warp = owner.ObserveTravel(out bool arrived);
             if (warp) ReleaseMapCaches();
