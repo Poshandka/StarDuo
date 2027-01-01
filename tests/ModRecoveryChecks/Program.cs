@@ -19,6 +19,7 @@ var work = Directory.CreateTempSubdirectory("mod-recovery-");
 try
 {
     BundledSaveChecks.Run(work.FullName, Check);
+    CheckpointChecks.Run(work.FullName, Check);
     StartupSkipChecks.Run(work.FullName, Check);
     StartupTrailChecks.Run(Check);
     StartupMemoryChecks.Run(work.FullName, Check);

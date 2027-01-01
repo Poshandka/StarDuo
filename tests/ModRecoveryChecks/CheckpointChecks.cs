@@ -1,0 +1,111 @@
+using System.Text.Json;
+
+internal static class CheckpointChecks
+{
+    public static void Run(string work, Action<bool, string> check)
+    {
+        string documents = Path.Combine(work, "CheckpointTests");
+        string root = Path.Combine(documents, "Checkpoints");
+        string latest = Path.Combine(root, "latest.json");
+        string complete = Directory.CreateDirectory(Path.Combine(root, "Complete")).FullName;
+        var start = new DateTime(2026, 1, 6, 12, 33, 0, DateTimeKind.Utc);
+        string Generation(int i) => $"20260106T1233{i:D2}000-abcde000";
+        string Folder(int i) => Path.Combine(complete, Generation(i));
+        string Pending(int i) => Path.Combine(root, "Pending", Generation(i));
+
+        MobileCheckpoint.Record Stage(int i, ulong farm = 7)
+        {
+            string key = $"小月_{farm}";
+            string folder = Pending(i);
+            string save = Directory.CreateDirectory(Path.Combine(folder, "Saves", key)).FullName;
+            File.WriteAllText(Path.Combine(save, key), $"farm {farm} save {i}");
+            File.WriteAllText(Path.Combine(save, "SaveGameInfo"), "info");
+            File.WriteAllText(Path.Combine(save, "sidecar.json"), "{}");
+            File.WriteAllText(Path.Combine(folder, "location.xml"), "<Farm/>");
+            File.WriteAllText(Path.Combine(folder, "map.tbin"), "map");
+            return new(1, farm, 1, "spring", 4, 1200, 0, "Farm", false, 50, 120, 0, 0, 100, 200,
+                key, [], MobileCheckpoint.Inventory(folder), start.AddSeconds(i));
+        }
+        void Save(int i, ulong farm = 7) => MobileCheckpoint.Publish(root, Generation(i), Stage(i, farm));
+        void Old(int i, ulong farm = 7)
+        {
+            var record = Stage(i, farm);
+            File.WriteAllText(Path.Combine(Pending(i), "resume.json"), JsonSerializer.Serialize(record));
+            Directory.Move(Pending(i), Folder(i));
+        }
+        bool Exactly(params int[] expected) =>
+            Directory.GetDirectories(complete).ToHashSet(StringComparer.Ordinal).SetEquals(expected.Select(Folder));
+
+        Save(1);
+        check(MobileCheckpoint.LaunchOptions(documents) == (start.AddSeconds(1), false), "one checkpoint has no earlier choice");
+        Save(2, 9);
+        Save(3);
+        Save(4);
+        check(Exactly(1, 2, 3, 4), "keep three checkpoints per farm, even with the same farmer name");
+        string pointer = File.ReadAllText(latest);
+        var changed = Stage(5);
+        File.WriteAllText(Path.Combine(Pending(5), "map.tbin"), "bad");
+        try { MobileCheckpoint.Publish(root, Generation(5), changed); throw new Exception("Changed bytes accepted."); }
+        catch (InvalidDataException) { }
+        check(Exactly(1, 2, 3, 4) && File.ReadAllText(latest) == pointer, "verification failure leaves latest and history intact");
+        Directory.CreateDirectory(latest + ".pending");
+        try { Save(6); throw new Exception("Unexpected pointer update."); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        Directory.Delete(latest + ".pending");
+        check(File.ReadAllText(latest) == pointer && Exactly(1, 2, 3, 4) &&
+              MobileCheckpoint.LaunchOptions(documents) == (start.AddSeconds(4), true),
+              "failed pointer update does not prune or change recovery choices");
+        Save(7);
+        check(Exactly(2, 3, 4, 7), "next commit keeps the last three successful saves for that farm");
+        check(string.CompareOrdinal(MobileCheckpoint.NewGeneration(root, start), Generation(7)) > 0,
+              "clock rollback cannot hide the previous checkpoints");
+
+        string normal = Directory.CreateDirectory(Path.Combine(documents, "Saves", "小月_7")).FullName;
+        string marker = Path.Combine(normal, "小月_7");
+        File.WriteAllText(marker, "overnight");
+        for (int i = 8; i <= 15; i++) Old(i);
+        for (int i = 16; i <= 20; i++) Old(i, 9);
+        string broken = Path.Combine(Folder(15), "map.tbin");
+        File.WriteAllText(broken, "bad");
+        string extra = Path.Combine(Folder(8), "keep.txt");
+        File.WriteAllText(extra, "mine");
+        File.WriteAllText(Path.Combine(Folder(9), "resume.json"), "{");
+        string backup = Path.Combine(complete, "Backup");
+        Directory.Move(Folder(10), backup);
+        Save(21);
+        check(Directory.Exists(backup) && Directory.Exists(Folder(9)) && File.ReadAllText(extra) == "mine" &&
+              File.ReadAllText(marker) == "overnight" && Directory.Exists(Pending(5)),
+              "leave unknown backups, malformed records, untracked files, pending writes and normal saves alone");
+        check(!Directory.Exists(Folder(11)) && !Directory.Exists(Folder(12)) && Directory.Exists(Folder(13)) &&
+              Directory.Exists(Folder(14)) && Directory.Exists(Folder(21)) && File.ReadAllText(broken) == "bad",
+              "bad checksum does not displace either good fallback when trimming a legacy history");
+        check(Directory.Exists(Folder(2)) && Enumerable.Range(16, 5).All(i => Directory.Exists(Folder(i))),
+              "legacy history of a different farm is untouched");
+        Save(22, 9);
+        check(!Directory.Exists(Folder(2)) && !Directory.Exists(Folder(18)) && Directory.Exists(Folder(19)) &&
+              Directory.Exists(Folder(20)) && Directory.Exists(Folder(22)) && Directory.Exists(Folder(13)) &&
+              MobileCheckpoint.LaunchOptions(documents) == (start.AddSeconds(22), true),
+              "each farm trims its own backlog on its next successful commit");
+
+        if (!OperatingSystem.IsWindows())
+        {
+            // Even a link with identical bytes and a matching manifest must not be pruned.
+            string map = Path.Combine(Folder(13), "map.tbin");
+            string target = Path.Combine(documents, "external-map");
+            File.Move(map, target);
+            File.CreateSymbolicLink(map, target);
+            Save(23);
+            check(File.Exists(map) && File.ReadAllText(target) == "map" && Directory.Exists(Folder(14)),
+                  "linked files are left untouched and do not displace backups");
+        }
+        var wrong = Stage(24) with { FarmId = 77 };
+        File.WriteAllText(Path.Combine(Pending(24), "resume.json"), JsonSerializer.Serialize(wrong));
+        Directory.Move(Pending(24), Folder(24));
+        Save(25);
+        Save(26);
+        Save(27);
+        check(Directory.Exists(Folder(24)) && !Directory.Exists(Folder(21)) && !Directory.Exists(Folder(23)) &&
+              Directory.Exists(Folder(25)) && Directory.Exists(Folder(26)) && Directory.Exists(Folder(27)),
+              "only delete records matching both the save key and farm ID");
+    }
+}

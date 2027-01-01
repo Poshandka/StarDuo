@@ -10,6 +10,7 @@
   <ItemGroup>
     <ProjectReference Include="../../StarDuo.ModLibrary/StarDuo.ModLibrary.csproj" />
     <Compile Include="../../PcCoreHost/PcCompanion.cs;../../PcCoreHost/LaunchSettings.cs;../../PcCoreHost/MobileWorld.cs;../../PcCoreHost/MobileCheckpoint.cs;../../PcCoreHost/CheckpointMapCodec.cs;../../PcCoreHost/GameBitmapFont.cs;../../PcCoreHost/PcModSettings.cs;../../PcCoreHost/CompanionMapMarkers.cs;../../PcCoreHost/FarmHelpers.cs;../../PcCoreHost/FurnitureEditor.cs;../../PcCoreHost/CompanionMenus.cs;../../ModManagement/CompanionModLibrary.cs" />
+    <Compile Include="../../PcCoreHost/MobileCheckpoint.Storage.cs" />
     <Compile Include="../../PcCoreHost/MapBounds.cs;../../PcCoreHost/MapCompatibility.cs" />
     <Compile Include="../../PcCoreHost/MapRepair.cs;../../PcCoreHost/MapRepairBackup.cs;../../PcCoreHost/MapCharacterRepair.cs;../../PcCoreHost/MapBuildingRepair.cs" />
     <Compile Include="../../ModManagement/ShaderPerspectiveControl.cs" />
