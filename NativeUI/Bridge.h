@@ -26,22 +26,25 @@ void starduo_native_notice(const char *message);
 void dm_launch_transition(void);
 typedef void (*StarDuoLauncherStart)(void);
 typedef void *(*StarDuoLauncherMods)(int feedback);
+typedef void *(*StarDuoLauncherHistory)(void);
 typedef NS_ENUM(NSInteger, StarDuoLaunchDestination) {
     StarDuoLaunchDestinationTitle = 0,
     StarDuoLaunchDestinationLatest = 1,
-    StarDuoLaunchDestinationPrevious = 2
+    StarDuoLaunchDestinationPrevious = 2,
+    StarDuoLaunchDestinationCheckpoint = 3
 };
 void starduo_native_resume_failure(int loadingStarted, StarDuoLauncherStart retry);
-void starduo_launcher_callbacks(StarDuoLauncherStart start, StarDuoLauncherMods mods);
+void starduo_launcher_callbacks(StarDuoLauncherStart start, StarDuoLauncherMods mods, StarDuoLauncherHistory history);
 void starduo_launcher_start(void);
 void *sd_cloud_controller(void);
 uint64_t sd_cloud_active(void);
 bool starduo_launcher_can_resume(void);
 int64_t starduo_launcher_saved_at(void);
-bool starduo_launcher_can_restore_previous(void);
+NSString *starduo_launcher_saved_location(void);
+NSString *starduo_launcher_history(void);
 bool starduo_launcher_has_running_game(void);
 bool starduo_launcher_can_sync(void);
-void starduo_launcher_play_pressed(StarDuoLaunchDestination destination);
+void starduo_launcher_play_pressed(StarDuoLaunchDestination destination, NSString *checkpoint);
 void starduo_launcher_play_cancelled(void);
 void *starduo_launcher_mods(int feedback);
 void starduo_watch_import_picker(UIDocumentPickerViewController *picker);

@@ -20,9 +20,11 @@ static void starduo_interpreter_policy(void) {
 
 static StarDuoLauncherStart startCallback;
 static StarDuoLauncherMods modsCallback;
+static StarDuoLauncherHistory historyCallback;
 static bool canResume;
 static int64_t savedAt;
-static bool canRestorePrevious;
+static NSString *savedLocation;
+static NSString *selectedCheckpoint;
 static bool hasRunningGame;
 static bool canSync;
 static int resumeSelection=-1;
@@ -42,29 +44,37 @@ const char *starduo_launcher_language(void) { return getenv("DM_LANG"); }
 // this observer only for completed transactions, never for raw game resources.
 void (*dm_fs_save_observer)(const char *path);
 
-void starduo_launcher_callbacks(StarDuoLauncherStart start, StarDuoLauncherMods mods) {
+void starduo_launcher_callbacks(StarDuoLauncherStart start, StarDuoLauncherMods mods, StarDuoLauncherHistory history) {
     startCallback = start;
     modsCallback = mods;
+    historyCallback = history;
+}
+NSString *starduo_launcher_history(void) {
+    // The callback returns a retained NSString. Swift runs this off the UI thread.
+    return historyCallback ? CFBridgingRelease(historyCallback()) : nil;
 }
 void starduo_launcher_start(void) { if (startCallback) startCallback(); }
-void starduo_launcher_resume_available(int latest, int previous, int running, int allowSync, int64_t timestamp) {
+void starduo_launcher_resume_available(int latest, const char *location, int running, int allowSync, int64_t timestamp) {
     canSync = allowSync != 0;
     canResume=latest!=0;
     savedAt = canResume ? timestamp : 0;
-    canRestorePrevious=previous!=0;
+    savedLocation = location ? [NSString stringWithUTF8String:location] : nil;
     hasRunningGame=running!=0;
     starduo_launcher_play_cancelled();
 }
 bool starduo_launcher_can_resume(void) { return canResume; }
 int64_t starduo_launcher_saved_at(void) { return savedAt; }
-bool starduo_launcher_can_restore_previous(void) { return canRestorePrevious; }
+NSString *starduo_launcher_saved_location(void) { return savedLocation; }
+const char *starduo_launcher_checkpoint_id(void) { return selectedCheckpoint.UTF8String; }
 bool starduo_launcher_can_sync(void) { return canSync; }
 bool starduo_launcher_has_running_game(void) { return hasRunningGame; }
-void starduo_launcher_play_pressed(StarDuoLaunchDestination destination) {
+void starduo_launcher_play_pressed(StarDuoLaunchDestination destination, NSString *checkpoint) {
     playPressedAt=CACurrentMediaTime();
     resumeSelection=(int)destination;
+    selectedCheckpoint = destination == StarDuoLaunchDestinationCheckpoint ? [checkpoint copy] : nil;
 }
 void starduo_launcher_play_cancelled(void) {
+    selectedCheckpoint = nil;
     playPressedAt=0;
     resumeSelection=-1;
 }

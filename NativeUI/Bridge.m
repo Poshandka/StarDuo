@@ -430,7 +430,7 @@ void starduo_native_notice(const char *message) {
 void starduo_native_resume_failure(int loadingStarted, StarDuoLauncherStart retry) {
     if(!rootController)return;
     NSString *message=loadingStarted
-        ?@"请重新打开 Stardew，再选择「恢复上一份可用进度」。如果刚更改了 Mod，可以先恢复原来的启用状态。"
+        ?@"请重新打开 Stardew，在「存档中心」的「即时存档」中选择另一份进度。如果刚更改了 Mod，可以先恢复原来的启用状态。"
         :@"这份进度的文件缺失或无法读取。";
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"未能读取这份进度" message:message preferredStyle:UIAlertControllerStyleAlert];
     if(retry)
