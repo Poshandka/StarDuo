@@ -110,7 +110,24 @@ internal static class TitleSheetChecks
             check(next != null && image == null && first != next && file.Position == 0, "no repeat snapshot or shared view");
             check(next!.Pixels.Slice(513, 3).SequenceEqual(colors.AsSpan(513, 3)), "sub-rectangle");
             check(next.Pixels.Slice(w, w).SequenceEqual(colors.AsSpan(w, w)), "full row with offset");
+            var copy = new Color[w * 2 + 1];
+            var fastRows = Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_SHEET_ROWS") != "1";
+            copy[^1] = colors[513];
+            check(next.TryCopyRows(0, 1, w, 2, copy) == fastRows && copy[^1].Equals(colors[513]) &&
+                (!fastRows || copy.AsSpan(0, 2 * w).SequenceEqual(colors.AsSpan(w, 2 * w))),
+                "full rows preserve offset and rented tail");
+            check(next.TryCopyRows(1, 0, 3, 2, copy) == fastRows &&
+                (!fastRows || copy[3].Equals(colors[513]) && copy[0].Equals(colors[1])),
+                "cropped rows preserve source stride");
+            check(!next.TryCopyRows(-1, 0, 2, 2, copy) && !next.TryCopyRows(0, 0, 1, 0, copy) &&
+                !next.TryCopyRows(w - 1, 0, 2, 2, copy) && !next.TryCopyRows(0, h, 1, 1, copy) &&
+                !next.TryCopyRows(0, 0, w, 3, copy) && !next.TryCopyRows(int.MaxValue, 1, 2, 2, copy) &&
+                !next.TryCopyRows(0, 0, w, h, colors), "invalid or aliased copy retains original path");
+            copy[3] = default;
+            check(next.Pixels[513].Equals(colors[513]), "destination writes do not reach the cached source");
             first.Data[513] = new Color(-4);
+            check(!fastRows || (first.TryCopyRows(1, 1, 1, 1, copy) && copy[0].Value == -4),
+                "copy observes a mod's detached pixel edit");
             check(first.Pixels[513].Value == -4 && next.Pixels[513].Value == 99, "write isolation");
             check(ReferenceEquals(first.Data, first.Data) && !ReferenceEquals(first.Data, next.Data), "stable writable data");
             escaped = edit.Read(file, out _)!;

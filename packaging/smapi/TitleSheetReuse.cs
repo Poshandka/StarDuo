@@ -209,5 +209,31 @@ internal sealed class TitleSheetReuse : IDisposable
         }
 
         internal ReadOnlySpan<Color> Pixels => pixels;
+
+        private static readonly bool OriginalRows =
+            Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_SHEET_ROWS") == "1";
+
+        // SMAPI already rents an isolated output for each patch. Keep that
+        // boundary: the original source must never escape to a texture hook.
+        // In an interpreted editor avoid one span construction per scanline.
+        internal bool TryCopyRows(int x, int y, int width, int height, Color[] output)
+        {
+            if (OriginalRows || x < 0 || y < 0 || width <= 0 || height <= 0 ||
+                x > Width - width || y > Height - height ||
+                (long)width * height > output.Length)
+                return false;
+
+            var input = pixels;
+            if ((long)Width * Height != input.Length || ReferenceEquals(input, output))
+                return false;
+
+            int start = y * Width + x;
+            if (width == Width)
+                Array.Copy(input, start, output, 0, width * height);
+            else
+                for (int row = 0; row < height; row++)
+                    Array.Copy(input, start + row * Width, output, row * width, width);
+            return true;
+        }
     }
 }

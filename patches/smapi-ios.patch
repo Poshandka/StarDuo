@@ -1155,16 +1155,26 @@ diff --git a/src/SMAPI/Framework/Content/AssetDataForImage.cs b/src/SMAPI/Framew
 +        if (sheet == null && areaWidth == source.Width)
          {
              this.PatchImageImpl(source.Data, source.Width, source.Height, sourceArea.Value, targetArea.Value, patchMode, areaY);
-@@ -64,4 +65,7 @@
-                 int sourceIndex = (y * source.Width) + areaX;
-                 int targetIndex = (y - areaY) * areaWidth;
+@@ -60,8 +61,14 @@
+         try
+         {
+-            for (int y = areaY, maxY = areaY + areaHeight; y < maxY; y++)
++            if (sheet == null || !sheet.TryCopyRows(areaX, areaY, areaWidth, areaHeight, sourceData))
+             {
+-                int sourceIndex = (y * source.Width) + areaX;
+-                int targetIndex = (y - areaY) * areaWidth;
 -                Array.Copy(source.Data, sourceIndex, sourceData, targetIndex, areaWidth);
-+                if (sheet != null)
-+                    sheet.Pixels.Slice(sourceIndex, areaWidth).CopyTo(sourceData.AsSpan(targetIndex, areaWidth));
-+                else
-+                    Array.Copy(source.Data, sourceIndex, sourceData, targetIndex, areaWidth);
++                for (int y = areaY, maxY = areaY + areaHeight; y < maxY; y++)
++                {
++                    int sourceIndex = (y * source.Width) + areaX;
++                    int targetIndex = (y - areaY) * areaWidth;
++                    if (sheet != null)
++                        sheet.Pixels.Slice(sourceIndex, areaWidth).CopyTo(sourceData.AsSpan(targetIndex, areaWidth));
++                    else
++                        Array.Copy(source.Data, sourceIndex, sourceData, targetIndex, areaWidth);
++                }
              }
-@@ -160,6 +164,12 @@
+@@ -160,6 +167,12 @@
              target.SetData(0, targetArea, sourceData, firstPixel, pixelCount);
              return;
          }
