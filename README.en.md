@@ -108,6 +108,14 @@ The script optimization setting (游戏 → 提前优化脚本) defaults to auto
 
 iPhone and iPad builds produced from source on Mac use concurrent major garbage collection to reduce long pauses with many Mods. To compare with the previous collector, prefix the build command with `EnableSGenConc=false`. This setting has no effect on existing Mac and Windows offline templates.
 
+## Dual sticks and button visibility (development builds)
+
+Open **按键设置 → 触控布局** in the launcher or **按键布局与慢走区域** from the in-game settings button. Landscape and supported portrait layouts start with both sticks and all controller buttons. The right stick and the RS click button have separate controls.
+
+- Under **按键显示**, tap a control to hide or restore it. Each face button and each D-pad direction has its own switch. The preview updates immediately. Tap **保存** to apply the changes. Hidden controls release their touch areas without changing hardware mappings.
+- The two orientations save separately. **全部显示** brings back all controls for the selected orientation and keeps their positions, size and opacity. **重置当前布局** also resets those settings. If you hide the settings button, reopen the editor from the launcher.
+- On iPad or an unfolded Duo, switch between both layouts. The portrait preview shows the lower control panel. Standard iPhones use landscape controls. In narrow windows the maximum size is limited to fit the available space. Previously saved offsets are retained.
+
 ## Baiting a fishing rod (development builds)
 
 In your inventory, tap the bait and then a rod with a bait slot, or drag the bait onto the rod. A Fiberglass Rod takes bait. A Bamboo Pole has no bait slot. With an empty cursor, hold the rod for half a second and release to remove an attachment. Hold a stack to pick up one item.
