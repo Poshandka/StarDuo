@@ -110,10 +110,10 @@ iPhone and iPad builds produced from source on Mac use concurrent major garbage 
 
 ## Dual sticks and button visibility (development builds)
 
-Open **按键设置 → 触控布局** in the launcher or **按键布局与慢走区域** from the in-game settings button. Landscape and supported portrait layouts start with both sticks and all controller buttons. The right stick and the RS click button have separate controls.
+Open **按键设置 → 触控布局** in the launcher or **按键布局与慢走区域** from the in-game settings button. Both orientations start with the original single-stick layout. Tap **右摇杆** to enable the right stick on its own or **全部显示** for the full controller. The RS click button has a separate switch.
 
 - Under **按键显示**, tap a control to hide or restore it. Each face button and each D-pad direction has its own switch. The preview updates immediately. Tap **保存** to apply the changes. Hidden controls release their touch areas without changing hardware mappings.
-- The two orientations save separately. **全部显示** brings back all controls for the selected orientation and keeps their positions, size and opacity. **重置当前布局** also resets those settings. If you hide the settings button, reopen the editor from the launcher.
+- The two orientations save separately. **恢复默认显示** hides the right stick, D-pad, LS and RS and shows the remaining controls. Both visibility presets keep custom offsets, size and opacity. **重置当前布局** also resets those settings. If you hide the settings button, reopen the editor from the launcher.
 - On iPad or an unfolded Duo, switch between both layouts. The portrait preview shows the lower control panel. Standard iPhones use landscape controls. In narrow windows the maximum size is limited to fit the available space. Previously saved offsets are retained.
 
 ## Baiting a fishing rod (development builds)
