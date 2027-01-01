@@ -108,6 +108,14 @@ The script optimization setting (游戏 → 提前优化脚本) defaults to auto
 
 iPhone and iPad builds produced from source on Mac use concurrent major garbage collection to reduce long pauses with many Mods. To compare with the previous collector, prefix the build command with `EnableSGenConc=false`. This setting has no effect on existing Mac and Windows offline templates.
 
+## Baiting a fishing rod (development builds)
+
+In your inventory, tap the bait and then a rod with a bait slot, or drag the bait onto the rod. A Fiberglass Rod takes bait. A Bamboo Pole has no bait slot. With an empty cursor, hold the rod for half a second and release to remove an attachment. Hold a stack to pick up one item.
+
+Dragging returns replaced attachments or excess bait to the original slot. If you tap to replace an attachment, tap an empty slot to put the old one down. The same gestures work for tackle and slingshot ammunition.
+
+With default controls, left-click the bait and right-click the rod. On a controller, press A to pick up the bait, move to the rod and press X. To drag bait in the lower inventory in portrait mode, close the upper menu first.
+
 ## Keyboard and mouse
 
 In the standalone app, open **设置与模组** (Settings and Mods) first. In the packaged app, use the launcher.
