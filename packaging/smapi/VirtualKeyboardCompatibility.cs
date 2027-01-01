@@ -9,6 +9,7 @@ using Mono.Cecil.Cil;
 using Newtonsoft.Json.Linq;
 using StardewModdingAPI.Events;
 using StardewValley;
+using StardewValley.Mods;
 
 namespace StardewModdingAPI.Framework.ModLoading;
 
@@ -29,10 +30,9 @@ public static class VirtualKeyboardCompatibility
         if (OperatingSystem.IsIOS())
             KeepManualVisibility(module, mod);
         if (Tablet)
-        {
             SizeTabletControls(module, mod);
+        if (Tablet || OperatingSystem.IsIOS())
             KeepWorldKeyCoordinates(module, mod);
-        }
         var entry = mod.Methods.Single(m => m.Name == "Entry");
         var il = entry.Body.GetILProcessor();
         // Only the Add control needs the mobile branch. Stardew's toolbar is the PC toolbar.
@@ -155,8 +155,11 @@ public static class VirtualKeyboardCompatibility
     private static float KeyUiScale => useWorldKeyScale
         ? Game1.options.baseUIScale * Game1.game1.zoomModifier : Game1.options.uiScale;
 
-    public static float FromKeyScale(float value) => value * KeyUiScale / Game1.options.zoomLevel;
-    public static Vector2 FromKeyCoordinates(Vector2 value) => value * KeyUiScale / Game1.options.zoomLevel;
+    // Game1 composites the UI above the world. Keep the same screen pixels when drawing
+    // into its UI target, even if the inventory uses a different scale from the keyboard.
+    private static float DrawScale => layer?.DrawingOverlay == true ? Game1.options.uiScale : Game1.options.zoomLevel;
+    public static float FromKeyScale(float value) => value * KeyUiScale / DrawScale;
+    public static Vector2 FromKeyCoordinates(Vector2 value) => value * KeyUiScale / DrawScale;
     public static Vector2 ToKeyCoordinates(Vector2 value) => value / KeyUiScale * Game1.options.zoomLevel;
 
     private static void KeepWorldKeyCoordinates(ModuleDefinition module, TypeDefinition mod)
@@ -197,6 +200,30 @@ public static class VirtualKeyboardCompatibility
         il.Emit(OpCodes.Call, Bridge(nameof(MenuChanged)));
         il.Emit(OpCodes.Ret);
 
+        // The toggle and every shortcut, including newly added ones, register their
+        // world renderer separately. Keep their order and reuse the mod's own artwork.
+        var button = module.GetType("VirtualKeyboard.KeyButton");
+        foreach (var type in new[] { mod, button })
+        {
+            var subscribe = type.Methods.Where(m => m.HasBody).SelectMany(m => m.Body.Instructions)
+                .Single(i => i.Operand is MethodReference { Name: "add_Rendered" });
+            subscribe.OpCode = OpCodes.Call;
+            subscribe.Operand = Bridge(nameof(RegisterDraw));
+        }
+
+        // IsShowButton gates both draw paths and the mod's mouse handlers. Suppressing
+        // Add/Edit in their action callbacks alone still swallows an inventory click.
+        var show = button.Methods.Single(m => m.Name == "IsShowButton");
+        il = show.Body.GetILProcessor();
+        var start = show.Body.Instructions[0];
+        il.InsertBefore(start, il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(start, il.Create(OpCodes.Isinst, module.GetType("VirtualKeyboard.ControlButton")));
+        il.InsertBefore(start, il.Create(OpCodes.Brfalse, start));
+        il.InsertBefore(start, il.Create(OpCodes.Call, Bridge(nameof(ShowControls))));
+        il.InsertBefore(start, il.Create(OpCodes.Brtrue, start));
+        il.InsertBefore(start, il.Create(OpCodes.Ldc_I4_0));
+        il.InsertBefore(start, il.Create(OpCodes.Ret));
+
         // Collapsing the keyboard also ends layout editing. Never close the underlying chest.
         var edit = mod.Methods.Single(m => m.Name == "ChangeEditButton");
         var exit = edit.Body.Instructions.Last(i => i.Operand is MethodReference { Name: "exitActiveMenu" });
@@ -218,9 +245,61 @@ public static class VirtualKeyboardCompatibility
     private const string VisibilityFile = "data/stardew-keyboard.json";
     private static bool IsEditor(object? menu) => menu?.GetType().FullName == "VirtualKeyboard.VirtualKeyboardMenu";
 
+    public static bool ShowControls() => Game1.activeClickableMenu == null || IsEditor(Game1.activeClickableMenu);
+
+    private static KeyboardLayer? layer;
+
+    public static void RegisterDraw(IDisplayEvents display, EventHandler<RenderedEventArgs> draw)
+    {
+        if (layer == null || !ReferenceEquals(layer.Display, display))
+            layer = new KeyboardLayer(display);
+        layer.Draw += draw;
+    }
+
+    private sealed class KeyboardLayer
+    {
+        public readonly IDisplayEvents Display;
+        public event EventHandler<RenderedEventArgs>? Draw;
+        public bool DrawingOverlay { get; private set; }
+        private readonly RenderedEventArgs args = new();
+        private bool above;
+
+        public KeyboardLayer(IDisplayEvents display)
+        {
+            Display = display;
+            display.Rendered += (sender, e) =>
+            {
+                if (!above)
+                    Draw?.Invoke(sender, e);
+            };
+        }
+
+        public void SetMenu(bool open)
+        {
+            if (open == above)
+                return;
+            above = open;
+            // Only listen for individual render steps while a menu needs the overlay.
+            if (open)
+                Display.RenderedStep += OnStep;
+            else
+                Display.RenderedStep -= OnStep;
+        }
+
+        private void OnStep(object? sender, RenderedStepEventArgs e)
+        {
+            // This pass is still in UI mode but outside the phone's menu zoom.
+            if (e.Step != RenderSteps.Overlays)
+                return;
+            DrawingOverlay = true;
+            try { Draw?.Invoke(sender, args); }
+            finally { DrawingOverlay = false; }
+        }
+    }
+
     public static bool CanEditKeyboard(IMod mod)
     {
-        if (Game1.activeClickableMenu == null || IsEditor(Game1.activeClickableMenu))
+        if (ShowControls())
             return true;
         mod.Helper.Input.Suppress(SButton.MouseLeft);
         return false;
@@ -234,6 +313,8 @@ public static class VirtualKeyboardCompatibility
 
     public static void MenuChanged(MenuChangedEventArgs e)
     {
+        // A player who already chose the mod's UI renderer keeps that renderer.
+        layer?.SetMenu(e.NewMenu != null && !IsEditor(e.NewMenu) && layout?.UsesWorldLayer == true);
         if (IsEditor(e.OldMenu) && !IsEditor(e.NewMenu))
             layout?.EndEditing();
     }
@@ -265,6 +346,8 @@ public static class VirtualKeyboardCompatibility
         private readonly FieldInfo stage, editMode;
         private readonly MethodInfo measure, save;
 
+        public bool UsesWorldLayer { get; }
+
         public Layout(object mod)
         {
             this.mod = mod;
@@ -273,7 +356,8 @@ public static class VirtualKeyboardCompatibility
             const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
             config = entry.GetField("ModConfig", fields)!.GetValue(mod)!;
             aboveMenu = config.GetType().GetProperty("AboveMenu")!;
-            useWorldKeyScale = Tablet && (int)aboveMenu.GetValue(config)! == 0;
+            UsesWorldLayer = (int)aboveMenu.GetValue(config)! == 0;
+            useWorldKeyScale = Tablet && UsesWorldLayer;
             toggle = entry.GetField("VirtualToggleButtonBound", fields)!;
             offset = entry.GetField("ToolbarOffset", fields)!;
             keys = (IList)entry.GetField("Buttons", fields)!.GetValue(mod)!;
@@ -352,7 +436,7 @@ public static class VirtualKeyboardCompatibility
             if (((Rectangle)toggle.GetValue(mod)!).Contains(point))
                 return true;
             point -= (Point)offset.GetValue(mod)!;
-            return Hits(controls, point) || Hits(keys, point);
+            return (ShowControls() && Hits(controls, point)) || Hits(keys, point);
         }
 
         private bool Hits(IList buttons, Point p)
