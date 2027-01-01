@@ -7,7 +7,8 @@ static inline dm_companion_pad_layout starduo_dual_pad(dm_companion_pad_layout p
     CGFloat rail=fmin(p.left.size.width,p.right.size.width);
     CGFloat height=fmin(p.left.size.height,p.right.size.height);
     if (rail<=0 || height<=0) return p;
-    CGFloat unit=fmin(fmax(.65,fmin(1.35,scale)),fmin((rail-12)/166,(height-76)/418));
+    // The settings row and the menu's minimum tap height do not scale down.
+    CGFloat unit=fmin(fmax(.65,fmin(1.35,scale)),fmin((rail-12)/166,(height-104)/408));
     CGFloat u=p.unit=fmax(.01,unit);
     p.primary_only=0;
     p.settings_visible=1;
@@ -29,7 +30,7 @@ static inline dm_companion_pad_layout starduo_dual_pad(dm_companion_pad_layout p
     for (int right=0;right<=1;right++) {
         CGRect r=right?p.right:p.left;
         CGFloat x=CGRectGetMidX(r), y=r.origin.y, outward=(right?1:-1);
-        CGFloat dx=outward*(shoulder+4*u);
+        CGFloat dx=outward*fmax(19,shoulder+4*u);
         p.shoulder[2*right]=CGPointMake(x+dx,y+top);
         p.shoulder[2*right+1]=CGPointMake(x-dx,y+top);
         p.menu[right]=CGPointMake(x+dx,y+buttons);
