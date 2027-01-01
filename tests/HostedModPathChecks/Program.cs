@@ -325,6 +325,7 @@ try
     SaveXmlChecks.Run(Check);
     SaveBufferChecks.Run(Check, home.FullName);
     OfflinePairChecks.Run(Check);
+    NightEditsChecks.Run(Check);
     LightingKernelChecks.Run(Check);
     LightingMapChecks.Run(Check);
     LightingSheetChecks.Run(Check);

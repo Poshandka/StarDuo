@@ -1204,16 +1204,20 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
         }
         if (stage == "night-refresh")
         {
+            Action<NightEdits>? checkEdits = null;
 #if STARDUO_NATIVE_UI && !MACOS_PC_CORE && !WINDOWS_DESKTOP
             if (nightMaps != null && !OriginalLoadMemory && !PcCompanion.IsRestoringCheckpoint &&
                 diagnostics?.Current is { ModsReady: true, SafeMode: false, Mods.Length: > 0 })
+            {
                 OfflineChanges.AfterSave();
+                if (!OriginalNightEdits) checkEdits = CheckNightEdits;
+            }
 #endif
             TrackRefresh(afterSave: nightMaps != null && !PcCompanion.IsRestoringCheckpoint &&
                 Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_MORNING_PRESSURE") != "1");
             CheckPressure(Environment.TickCount64, false, false, saved: true, saveReservation: SaveBuffer.End());
             if (nightMaps != null) nightDraws = 8;
-            return FarmRefresh.Open(null);
+            return FarmRefresh.Open(null, checkEdits);
         }
 #endif
         if (stage == "farm-event") return FarmRefresh.Handler(id);

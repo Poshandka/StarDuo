@@ -21,6 +21,25 @@ public sealed partial class CoreSceneDelegate
     private static readonly bool OriginalSavePressure =
         Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_SAVE_PRESSURE") == "1";
 
+#if STARDUO_NATIVE_UI && !MACOS_PC_CORE && !WINDOWS_DESKTOP
+    private static readonly bool OriginalNightEdits =
+        Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_NIGHT_EDITS") == "1";
+
+    private static void CheckNightEdits(NightEdits edits)
+    {
+        if (!StardewValley.Game1.IsOnMainThread() || StardewValley.Game1.gameMode != 3 ||
+            StardewValley.Game1.multiplayerMode != StardewValley.Game1.singlePlayer ||
+            StardewValley.Game1.IsMultiplayer || StardewValley.Game1.server != null || StardewValley.Game1.client != null ||
+            StardewValley.GameRunner.instance?.gameInstances.Count != 1 || StardewValley.SaveGame.IsProcessing ||
+            StardewValley.Game1.currentLoader != null || PcCompanion.IsRestoringCheckpoint) return;
+        long left;
+        try { left = (long)FarmAvailableBytes(); }
+        catch (EntryPointNotFoundException) { return; }
+        if (edits.Allow(GC.GetTotalMemory(false), left))
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false, compacting: false);
+    }
+#endif
+
     private static void ReleaseMapCaches()
     {
         // Retire only host-owned products. Leave the game's map, content
