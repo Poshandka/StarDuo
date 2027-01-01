@@ -29,10 +29,48 @@ public static partial class SpaceCoreCompatibility
         // original definitions paired with the locals named by its embedded PDB.
         location.OpCode = OpCodes.Call;
         location.Operand = module.ImportReference(typeof(SpaceCoreCompatibility).GetMethod(nameof(SourceAssemblyLocation))!);
+        CompactLocals(module, gather);
         AllowCheckpointOnlySaves(module);
         PrepareSerializationPath(module);
         IdentifySerializationProvider(module);
         return true;
+    }
+
+    // Only the pinned module above has this private field and these five
+    // access sites. Keep symbol reading, overload handling and public API
+    // in SpaceCore. Check the entire shape before replacing any operand.
+    private static void CompactLocals(ModuleDefinition module, MethodDefinition gather)
+    {
+        var type = gather.DeclaringType;
+        var field = type.Fields.FirstOrDefault(f => f.Name == "locals" && f.IsPrivate && f.IsStatic);
+        if (field?.FieldType.FullName != "System.Collections.Generic.Dictionary`2<System.String,System.Collections.Generic.Dictionary`2<System.String,System.Collections.Generic.List`1<System.Int32>>>")
+            return;
+
+        var sites = type.Methods.Where(m => m.HasBody)
+            .SelectMany(m => m.Body.Instructions).Where(i => i.Operand == field).ToArray();
+        var init = sites.FirstOrDefault(i => i.OpCode == OpCodes.Stsfld)?.Previous;
+        if (sites.Length != 5 || init?.OpCode != OpCodes.Newobj ||
+            init.Operand is not MethodReference { Parameters.Count: 0 } ctor ||
+            ctor.DeclaringType.FullName != field.FieldType.FullName)
+            return;
+
+        var calls = new System.Collections.Generic.Dictionary<string, Instruction>();
+        foreach (var site in sites.Where(i => i.OpCode == OpCodes.Ldsfld))
+        {
+            var op = site.Next?.Next;
+            if (op?.OpCode != OpCodes.Callvirt) op = op?.Next;
+            if (op?.OpCode != OpCodes.Callvirt || op.Operand is not MethodReference method ||
+                method.DeclaringType.FullName != field.FieldType.FullName ||
+                method.Name is not ("ContainsKey" or "Remove" or "Add" or "TryGetValue") ||
+                !calls.TryAdd(method.Name, op))
+                return;
+        }
+        if (calls.Count != 4) return;
+        var index = typeof(SourceLocalIndex);
+        field.FieldType = module.ImportReference(index);
+        init.Operand = module.ImportReference(index.GetConstructor(Type.EmptyTypes)!);
+        foreach (var call in calls)
+            call.Value.Operand = module.ImportReference(index.GetMethod(call.Key)!);
     }
 
     // PyTK Lite uses the original UniqueID but only implements texture

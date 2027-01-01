@@ -1369,3 +1369,30 @@ diff --git a/src/SMAPI/Framework/ContentCoordinator.cs b/src/SMAPI/Framework/Con
      {
 +        ModLoading.AnimationDrawNames.InvalidateLocales();
          // reset baseline cache
+diff --git a/src/SMAPI/Framework/Translator.cs b/src/SMAPI/Framework/Translator.cs
+--- a/src/SMAPI/Framework/Translator.cs
++++ b/src/SMAPI/Framework/Translator.cs
+@@ -118,5 +118,22 @@
+         this.All.Clear();
++        // Share identical key strings across this pack's locales. Keep spelling,
++        // order, values and case-insensitive lookup intact. Nothing is interned
++        // globally or retained by the pool across a translation reload.
++        var keys = translations.Count > 1 ? new HashSet<string>(StringComparer.Ordinal) : null;
+         foreach (var pair in translations)
+-            this.All[pair.Key] = new Dictionary<string, string>(pair.Value, StringComparer.OrdinalIgnoreCase);
++        {
++            if (keys == null)
++            {
++                this.All[pair.Key] = new Dictionary<string, string>(pair.Value, StringComparer.OrdinalIgnoreCase);
++                continue;
++            }
++            var locale = new Dictionary<string, string>(pair.Value.Count, StringComparer.OrdinalIgnoreCase);
++            foreach (var entry in pair.Value)
++            {
++                if (!keys.TryGetValue(entry.Key, out string? key)) keys.Add(key = entry.Key);
++                locale.Add(key, entry.Value);
++            }
++            this.All[pair.Key] = locale;
++        }
+
+         // rebuild cache

@@ -5,7 +5,7 @@ using StarDuo.ModLibrary;
 using UIKit;
 
 // Core Animation owns the artwork and digit strips while synchronous SMAPI
-// code owns the main thread. Only actual loader notifications move the bar.
+// code owns the main thread. Only actual loader notifications advance the trail.
 internal sealed class StartupLoadingController : UIViewController
 {
     private readonly bool pond = Random.Shared.Next(2) == 1;

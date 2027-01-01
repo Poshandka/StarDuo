@@ -29,6 +29,7 @@
     <Compile Include="../../packaging/smapi/HostedReferenceNames.cs" Link="HostedReferenceNames.cs" />
     <Compile Include="../../packaging/smapi/TitleSheetReuse.cs" Link="TitleSheetReuse.cs" />
     <Compile Include="../../packaging/smapi/HostedSaveXml.cs" Link="HostedSaveXml.cs" />
+    <Compile Include="../../packaging/smapi/SourceLocalIndex.cs" Link="SourceLocalIndex.cs" />
     <Compile Include="../../packaging/smapi/HostedMovePreview.cs" Link="HostedMovePreview.cs" />
     <Compile Include="../../packaging/smapi/OasisGround.cs" Link="OasisGround.cs" />
     <Compile Include="../../packaging/smapi/LightingKernelCompatibility.cs" Link="LightingKernelCompatibility.cs" />

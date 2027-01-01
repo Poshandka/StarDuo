@@ -323,6 +323,7 @@ try
     ReferenceNameChecks.Run(Check);
     TitleSheetChecks.Run(Check);
     SaveXmlChecks.Run(Check);
+    SourceLocalChecks.Run(Check);
     SaveBufferChecks.Run(Check, home.FullName);
     OfflinePairChecks.Run(Check);
     NightEditsChecks.Run(Check);

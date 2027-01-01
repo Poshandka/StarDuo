@@ -104,6 +104,7 @@ def prepare_sources(downloads, deps, env):
     shutil.copyfile(ROOT/'packaging/smapi/OasisGround.cs', smapi/'src/SMAPI/Framework/ModLoading/OasisGround.cs')
     shutil.copyfile(ROOT/'packaging/smapi/PhoneBuildingProjection.cs', smapi/'src/SMAPI/Framework/ModLoading/PhoneBuildingProjection.cs')
     shutil.copyfile(ROOT/'packaging/smapi/SpaceCoreCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/SpaceCoreCompatibility.cs')
+    shutil.copyfile(ROOT/'packaging/smapi/SourceLocalIndex.cs', smapi/'src/SMAPI/Framework/ModLoading/SourceLocalIndex.cs')
     shutil.copyfile(ROOT/'packaging/smapi/HostedSaveXml.cs', smapi/'src/SMAPI/Framework/ModLoading/HostedSaveXml.cs')
     shutil.copyfile(ROOT/'packaging/smapi/HostedPackCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/HostedPackCompatibility.cs')
     shutil.copyfile(ROOT/'packaging/smapi/HostedKitchenOrder.cs', smapi/'src/SMAPI/Framework/ModLoading/HostedKitchenOrder.cs')
