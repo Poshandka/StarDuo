@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Reflection.Emit;
 
@@ -31,7 +32,8 @@ internal static class ItemFieldNames
         owner == "Item" && separator == ": " && name != null && Labels.TryGetValue(name, out string? label)
             ? label : string.Concat(owner, separator, name);
 
-    internal static MethodInfo? Target(Type fields, Type field)
+    internal static MethodInfo? Target(
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods)] Type fields, Type field)
     {
         if (Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_ITEM_LABELS") == "1") return null;
         var add = fields.GetMethod("AddField", BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly,
@@ -41,7 +43,8 @@ internal static class ItemFieldNames
 
     // Keep the game's validation, Mod hooks and field registration intact.
     // Match only the single label assignment, including the string overload.
-    public static IEnumerable<T> Replace<T>(IEnumerable<T> instructions) where T : class
+    public static IEnumerable<T> Replace<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields)] T>(IEnumerable<T> instructions) where T : class
     {
         var code = typeof(T).GetField("opcode");
         var argument = typeof(T).GetField("operand");
