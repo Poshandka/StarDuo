@@ -7,6 +7,11 @@ using UIKit;
 /// <summary>The original shared Swift launcher, connected to the PC host.</summary>
 internal static class NativeLauncher
 {
+#if ON_DEVICE_GAME
+    public const bool IsPackaged = false;
+#else
+    public const bool IsPackaged = true;
+#endif
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void StartCallback();
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate IntPtr ModsCallback(int feedback);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate IntPtr HistoryCallback();
@@ -27,13 +32,13 @@ internal static class NativeLauncher
     public static string Language => Marshal.PtrToStringUTF8(GetLanguage()) ?? "zh-Hans";
 
     public static bool Show(UIViewController owner, Action start, Func<bool, UIViewController> factory,
-        (DateTime? LatestUtc, string? Location) checkpoints, bool hasRunningGame, bool allowSync)
+        (DateTime? LatestUtc, string? Location, string? Farm) checkpoints, bool hasRunningGame, bool allowSync)
     {
         play = start; mods = factory; requested = false;
         long savedAt = checkpoints.LatestUtc is { Kind: DateTimeKind.Utc } stamp
             ? new DateTimeOffset(stamp).ToUnixTimeSeconds() : 0;
         SetResumeAvailable(checkpoints.LatestUtc.HasValue ? 1 : 0, checkpoints.Location,
-            hasRunningGame ? 1 : 0, allowSync ? 1 : 0, savedAt);
+            hasRunningGame ? 1 : 0, allowSync ? 1 : 0, savedAt, IsPackaged ? 1 : 0, checkpoints.Farm);
         Register(OnStart, OnMods, OnHistory);
         return ShowNative(owner.Handle) != 0;
     }
@@ -76,7 +81,8 @@ internal static class NativeLauncher
     [DllImport("__Internal", EntryPoint = "starduo_launcher_show")]
     private static extern int ShowNative(IntPtr owner);
     [DllImport("__Internal", EntryPoint = "starduo_launcher_resume_available")]
-    private static extern void SetResumeAvailable(int latest, string? location, int running, int allowSync, long savedAt);
+    private static extern void SetResumeAvailable(int latest, string? location, int running, int allowSync,
+        long savedAt, int packaged, string? farm);
     [DllImport("__Internal", EntryPoint = "starduo_launcher_checkpoint_id")]
     private static extern IntPtr GetCheckpointId();
     public static string? SelectedCheckpointId => Marshal.PtrToStringUTF8(GetCheckpointId());

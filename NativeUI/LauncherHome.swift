@@ -9,28 +9,28 @@ struct PcLauncherHome<Status: View, Rows: View>: View {
     let play: (StarDuoLaunchDestination) -> Void
     @ViewBuilder let status: () -> Status
     @ViewBuilder let rows: () -> Rows
+    private let packaged = starduo_launcher_is_packaged()
 
     var body: some View {
         GeometryReader { space in
-            let compact = space.size.width < 660
-            let short = space.size.height < 520
-            let width = min(490, max(255, space.size.width * 0.357))
+            let layout = LaunchLayout(size: space.size, packaged: packaged)
             HStack(spacing: 0) {
-                if !compact {
+                if !layout.compact {
                     ScrollView {
-                        launchArea(compact: false, short: short)
-                            .padding(.horizontal, short ? 16 : 24)
-                            .padding(.top, short ? 10 : 32)
-                            .padding(.bottom, short ? 12 : 96)
+                        launchArea(layout)
+                            .padding(.horizontal, layout.sideInset)
+                            .padding(.top, layout.short ? 10 : 32)
+                            .padding(.bottom, layout.short ? 12 : (packaged ? 134 : 96))
                             .frame(maxWidth: .infinity, minHeight: space.size.height)
                     }
-                    .frame(width: width)
+                    .frame(width: layout.columnWidth)
                     .background { ValleyBackground(compact: false).ignoresSafeArea() }
                 }
                 List {
-                    if compact {
-                        launchArea(compact: true, short: false)
-                            .padding(.top, 2)
+                    if layout.compact {
+                        launchArea(layout)
+                            .padding(.top, layout.topInset)
+                            .padding(.bottom, packaged && !layout.small ? 4 : 0)
                             .frame(maxWidth: .infinity)
                             .listRowInsets(EdgeInsets())
                             .listRowBackground(Color.clear)
@@ -39,10 +39,10 @@ struct PcLauncherHome<Status: View, Rows: View>: View {
                     Group { rows() }.disabled(startRequested)
                 }
                 .listStyle(.insetGrouped)
-                .listSectionSpacing(short ? 5 : (compact ? 4 : 8))
-                .environment(\.defaultMinListRowHeight, compact || short ? 48 : 52)
-                .contentMargins(.horizontal, compact ? 15 : (short ? 14 : min(36, space.size.width * 0.03)), for: .scrollContent)
-                .contentMargins(.top, compact ? 0 : (short ? 8 : 20), for: .scrollContent)
+                .listSectionSpacing(layout.sectionGap)
+                .environment(\.defaultMinListRowHeight, layout.rowHeight)
+                .contentMargins(.horizontal, layout.margin, for: .scrollContent)
+                .contentMargins(.top, layout.compact ? 0 : (layout.short ? 8 : 20), for: .scrollContent)
                 .scrollContentBackground(.hidden)
                 .backgroundPreferenceValue(LaunchAreaBounds.self) { bounds in
                     if let bounds {
@@ -60,12 +60,14 @@ struct PcLauncherHome<Status: View, Rows: View>: View {
         .background(Color(red: 0.035, green: 0.043, blue: 0.051).ignoresSafeArea())
     }
 
-    private func launchArea(compact: Bool, short: Bool) -> some View {
+    private func launchArea(_ metrics: LaunchLayout) -> some View {
+        let compact = metrics.compact
+        let short = metrics.short && !compact
         let inline = compact || short
-        let side: CGFloat = compact ? 76 : (short ? 58 : 120)
+        let side: CGFloat = compact ? (packaged ? 64 : 76) : (short ? 58 : 120)
         let layout = inline ? AnyLayout(HStackLayout(spacing: short ? 12 : 18))
-                            : AnyLayout(VStackLayout(spacing: 18))
-        return VStack(spacing: compact ? 18 : (short ? 14 : 38)) {
+                            : AnyLayout(VStackLayout(spacing: packaged ? 23 : 18))
+        return VStack(spacing: metrics.actionGap) {
             layout {
                 if let icon {
                     Image(uiImage: icon).resizable()
@@ -75,7 +77,7 @@ struct PcLauncherHome<Status: View, Rows: View>: View {
                         .background { if !inline { LaunchStars() } }
                         .accessibilityHidden(true)
                 }
-                VStack(alignment: inline ? .leading : .center, spacing: 4) {
+                VStack(alignment: inline ? .leading : .center, spacing: packaged ? 6 : 4) {
                     Text(name).font(short ? .title2.bold() : (compact ? .title.bold() : .largeTitle.bold()))
                         .lineLimit(1).minimumScaleFactor(0.6)
                     if !version.isEmpty {
@@ -85,12 +87,12 @@ struct PcLauncherHome<Status: View, Rows: View>: View {
                 }
             }
             VStack(spacing: short ? 6 : (compact ? 9 : 14)) {
-                LaunchActions(compact: inline, play: play)
+                LaunchActions(layout: metrics, play: play)
                     .disabled(startRequested)
                 if startRequested { status() }
             }
-            .frame(maxWidth: compact ? 370 : 284)
-            .padding(.horizontal, compact ? 12 : 0)
+            .frame(maxWidth: metrics.actionWidth)
+            .padding(.horizontal, compact && !packaged ? 12 : 0)
         }
     }
 }
@@ -102,40 +104,56 @@ private struct LaunchAreaBounds: PreferenceKey {
     }
 }
 
+// Use the actual window size so iPad split views follow the same rules as phones.
+private struct LaunchLayout {
+    let packaged, compact, short, small: Bool
+    let columnWidth, sideInset, topInset, margin, rowHeight, sectionGap: CGFloat
+    let actionGap, actionWidth, menuGap: CGFloat
+
+    init(size: CGSize, packaged: Bool) {
+        self.packaged = packaged
+        compact = size.width < 660
+        short = size.height < 520
+        small = compact && size.height < 710
+        if packaged {
+            columnWidth = min(510, max(266, size.width * (short ? 0.405 : 0.374)))
+            sideInset = short ? 12 : 16
+            topInset = small ? 28 : 16
+            margin = compact ? (small ? 17 : 20) : (short ? 20 : min(40, size.width * 0.034))
+            rowHeight = compact ? (small ? 53 : 55) : (short ? 51 : 56)
+            sectionGap = compact ? 11 : (short ? 7 : 13)
+            actionGap = compact || short ? (small ? 24 : 29) : 43
+            actionWidth = compact ? (small ? 315 : 326) : (short ? 282 : 316)
+            menuGap = small ? 7 : 10
+        } else {
+            // Keep the standalone app's shared settings screen at its original size.
+            columnWidth = min(490, max(255, size.width * 0.357))
+            sideInset = short ? 16 : 24
+            topInset = 2
+            margin = compact ? 15 : (short ? 14 : min(36, size.width * 0.03))
+            rowHeight = compact || short ? 48 : 52
+            sectionGap = short ? 5 : (compact ? 4 : 8)
+            actionGap = compact ? 18 : (short ? 14 : 38)
+            actionWidth = compact ? 370 : 284
+            menuGap = 3
+        }
+    }
+}
+
 private struct LaunchActions: View {
-    let compact: Bool
+    let layout: LaunchLayout
     let play: (StarDuoLaunchDestination) -> Void
 
     var body: some View {
         let running = starduo_launcher_has_running_game()
         let resume = !running && starduo_launcher_can_resume()
-        let shape = RoundedRectangle(cornerRadius: compact ? 21 : 24, style: .continuous)
-        VStack(spacing: 3) {
+        VStack(spacing: layout.menuGap) {
             Button { play(resume ? .latest : .title) } label: {
-                VStack(spacing: 4) {
-                    HStack(spacing: 7) {
-                        Image(systemName: "play.fill").imageScale(.small).accessibilityHidden(true)
-                        Text(running ? "返回游戏" : (resume ? "继续游戏" : "开始游戏"))
-                    }
-                    .font(compact ? .headline : .title3.weight(.semibold))
-                    if resume {
-                        let time = CheckpointInfo.savedTime(starduo_launcher_saved_at())
-                        let place = CheckpointInfo.place(starduo_launcher_saved_location() ?? "")
-                        Text([time, place].filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(.subheadline).monospacedDigit().foregroundStyle(.white.opacity(0.93))
-                            .lineLimit(2).minimumScaleFactor(0.86)
-                    }
+                if layout.packaged && resume {
+                    ResumeCard(short: layout.short && !layout.compact)
+                } else {
+                    playLabel(running: running, resume: resume)
                 }
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .frame(maxWidth: .infinity, minHeight: resume ? (compact ? 68 : 76) : (compact ? 50 : 56))
-                .background(LinearGradient(colors: [Color(red: 0.10, green: 0.55, blue: 0.97),
-                                                   Color(red: 0.02, green: 0.41, blue: 0.87)],
-                                           startPoint: .top, endPoint: .bottom), in: shape)
-                .overlay { shape.strokeBorder(.white.opacity(0.16), lineWidth: 1) }
-                .shadow(color: .black.opacity(0.18), radius: 9, y: 5)
-                .contentShape(shape)
             }
             .accessibilityIdentifier(resume ? "launcher.resume.latest" : "launcher.start")
             if resume {
@@ -149,6 +167,117 @@ private struct LaunchActions: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(.white)
+    }
+
+    private func playLabel(running: Bool, resume: Bool) -> some View {
+        let compact = layout.compact || layout.short
+        let packaged = layout.packaged
+        let shape = RoundedRectangle(cornerRadius: compact || packaged ? 21 : 24, style: .continuous)
+        let height: CGFloat = packaged ? 48 : (resume ? (compact ? 68 : 76) : (compact ? 50 : 56))
+        return VStack(spacing: 4) {
+            HStack(spacing: 7) {
+                Image(systemName: "play.fill").imageScale(.small).accessibilityHidden(true)
+                Text(running ? "返回游戏" : (resume ? "继续游戏" : "开始游戏"))
+            }
+            .font(compact || packaged ? .headline : .title3.weight(.semibold))
+            if resume {
+                Text(checkpointSummary)
+                    .font(.subheadline).monospacedDigit().foregroundStyle(.white.opacity(0.93))
+                    .lineLimit(2).minimumScaleFactor(0.86)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: packaged ? 190 : .infinity, minHeight: height)
+        .background(LinearGradient(colors: [Color(red: 0.10, green: 0.55, blue: 0.97),
+                                           Color(red: 0.02, green: 0.41, blue: 0.87)],
+                                   startPoint: .top, endPoint: .bottom), in: shape)
+        .overlay { shape.strokeBorder(.white.opacity(0.16), lineWidth: 1) }
+        .shadow(color: .black.opacity(0.18), radius: 9, y: 5)
+        .contentShape(shape)
+    }
+}
+
+private var checkpointSummary: String {
+    let time = CheckpointInfo.savedTime(starduo_launcher_saved_at())
+    let place = CheckpointInfo.place(starduo_launcher_saved_location() ?? "")
+    return [time, place].filter { !$0.isEmpty }.joined(separator: " · ")
+}
+
+private struct ResumeCard: View {
+    let short: Bool
+    @Environment(\.dynamicTypeSize) private var textSize
+    @ScaledMetric(relativeTo: .headline) private var titleSize: CGFloat = 18
+    @ScaledMetric(relativeTo: .footnote) private var detailSize: CGFloat = 14
+
+    private struct Palette {
+        let start, end, accent: Color
+
+        init(_ artwork: String) {
+            switch artwork {
+            case "CheckpointMine":
+                start = Color(red: 0.23, green: 0.23, blue: 0.33)
+                end = Color(red: 0.25, green: 0.21, blue: 0.27)
+                accent = Color(red: 1, green: 0.87, blue: 0.61)
+            case "CheckpointTown":
+                start = Color(red: 0.17, green: 0.27, blue: 0.35)
+                end = Color(red: 0.14, green: 0.27, blue: 0.36)
+                accent = Color(red: 0.69, green: 0.89, blue: 1)
+            default:
+                start = Color(red: 0.18, green: 0.35, blue: 0.32)
+                end = Color(red: 0.13, green: 0.33, blue: 0.29)
+                accent = Color(red: 0.64, green: 0.96, blue: 0.84)
+            }
+        }
+    }
+
+    var body: some View {
+        let art = CheckpointInfo.artwork(for: starduo_launcher_saved_location() ?? "")
+        let palette = Palette(art)
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        let side: CGFloat = short ? 44 : 48
+        let stacked = textSize >= .xxLarge
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                             : AnyLayout(HStackLayout(spacing: short ? 10 : 15))
+        let name = starduo_launcher_saved_farm() ?? "上次进度"
+        let details = checkpointSummary
+        layout {
+            if let image = UIImage(named: art) {
+                Image(uiImage: image).renderingMode(.original).resizable().interpolation(.none)
+                    .frame(width: side, height: side)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(name)
+                    .font(.system(size: short ? titleSize - 1 : titleSize, weight: .semibold))
+                    .lineLimit(stacked ? 2 : 1).truncationMode(.middle)
+                if !details.isEmpty {
+                    Text(details)
+                        .font(.system(size: short ? detailSize - 1 : detailSize)).monospacedDigit()
+                        .foregroundStyle(.white.opacity(0.84))
+                        .lineLimit(stacked ? nil : 1).allowsTightening(true).minimumScaleFactor(0.86)
+                }
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 7) {
+                Image(systemName: "play.fill").imageScale(.small)
+                Text("继续")
+            }
+            .font(.callout.weight(.semibold)).foregroundStyle(palette.accent).fixedSize()
+        }
+        .padding(.leading, 13).padding(.trailing, short ? 14 : 20)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, minHeight: short ? 68 : 74)
+        .background(LinearGradient(colors: [palette.start, palette.end], startPoint: .topLeading,
+                                   endPoint: .bottomTrailing), in: shape)
+        .overlay { shape.strokeBorder(palette.accent.opacity(0.3), lineWidth: 1) }
+        .shadow(color: .black.opacity(0.15), radius: 12, y: 5)
+        .contentShape(shape)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("继续游戏，\(name)，\(details)")
     }
 }
 
