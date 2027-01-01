@@ -120,6 +120,7 @@ def prepare_sources(downloads, deps, env):
     shutil.copyfile(ROOT/'packaging/smapi/RidgesideAudioCompatibility.cs', smapi/'src/SMAPI/Framework/ContentManagers/RidgesideAudioCompatibility.cs')
     shutil.copyfile(ROOT/'packaging/smapi/ExpansionAssets.cs', smapi/'src/SMAPI/Framework/ContentManagers/ExpansionAssets.cs')
     shutil.copyfile(ROOT/'packaging/smapi/ExpansionEditors.cs', smapi/'src/SMAPI/Framework/ContentManagers/ExpansionEditors.cs')
+    shutil.copyfile(ROOT/'packaging/smapi/HostedPng.cs', smapi/'src/SMAPI/Framework/ContentManagers/HostedPng.cs')
     shutil.copyfile(ROOT/'packaging/smapi/TitleSheetReuse.cs', smapi/'src/SMAPI/Framework/Content/TitleSheetReuse.cs')
     shutil.copyfile(ROOT/'packaging/smapi/SpriteDrawCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/SpriteDrawCompatibility.cs')
     shutil.copyfile(ROOT/'packaging/smapi/HostedMovePreview.cs', smapi/'src/SMAPI/Framework/ModLoading/HostedMovePreview.cs')

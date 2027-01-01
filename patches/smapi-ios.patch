@@ -136,7 +136,7 @@ index 503fd9845cfab89221eb5e629f07b4b9adb2c2b3..0313dcc15c574af126531bd55ff40d8c
 +            texture.SetData(pixels);
 +            StardewModdingAPI.Framework.ModLoading.HostedTextureText.Uploaded?.Invoke(texture, pixels);
              return (T)(object)texture;
-@@ -228,11 +230,40 @@
+@@ -228,11 +230,44 @@
          SKPMColor[] rawPixels;
          {
              using FileStream stream = File.OpenRead(file.FullName);
@@ -146,6 +146,10 @@ index 503fd9845cfab89221eb5e629f07b4b9adb2c2b3..0313dcc15c574af126531bd55ff40d8c
 +            if (reuse?.Read(stream, out snapshot) is { } hit)
 +                return hit;
 +            using var input = snapshot == null ? null : new MemoryStream(snapshot, writable: false);
++            if (HostedPng.Enabled && HostedPng.Decode(input ?? (Stream)stream, out int w, out int h) is { } direct)
++                return snapshot != null
++                    ? reuse!.Store(snapshot, w, h, direct)
++                    : new RawTextureData(w, h, direct);
 +            using SKBitmap bitmap = SKBitmap.Decode(input ?? (Stream)stream);
 
              if (bitmap is null)
@@ -178,7 +182,7 @@ index 503fd9845cfab89221eb5e629f07b4b9adb2c2b3..0313dcc15c574af126531bd55ff40d8c
              rawPixels = SKPMColor.PreMultiply(bitmap.Pixels);
              width = bitmap.Width;
              height = bitmap.Height;
-@@ -343,6 +372,11 @@
+@@ -343,6 +376,11 @@
              foreach (string extension in ModContentManager.LocalTilesheetExtensions)
              {
                  FileInfo result = new(file.FullName + extension);
