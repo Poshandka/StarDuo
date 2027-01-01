@@ -28,6 +28,12 @@ internal sealed class MapMemoryPressure
     internal bool TitleCollection(long now, int? settledGeneration, int collections, long heapBytes) =>
         now >= nextRequest && settledGeneration == collections && heapBytes >= 128 * MiB;
 
+    // One opportunity per solo load, once the maps have finished loading.
+    // A missing headroom reading should never trigger this optional work.
+    // Respect the pressure cooldown without deferring an actual OS warning.
+    internal bool PreloadCollection(long now, long heapBytes, long availableBytes) =>
+        now >= nextRequest && heapBytes > 1280 * MiB && availableBytes is > 0 and <= 2560 * MiB;
+
     // Trimming scratch buffers is useful even with a small managed heap.
     internal bool Trim(long now, long? available, bool warning)
     {

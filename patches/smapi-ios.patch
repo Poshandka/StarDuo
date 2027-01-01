@@ -136,7 +136,7 @@ index 503fd9845cfab89221eb5e629f07b4b9adb2c2b3..0313dcc15c574af126531bd55ff40d8c
 +            texture.SetData(pixels);
 +            StardewModdingAPI.Framework.ModLoading.HostedTextureText.Uploaded?.Invoke(texture, pixels);
              return (T)(object)texture;
-@@ -228,11 +230,44 @@
+@@ -228,11 +230,40 @@
          SKPMColor[] rawPixels;
          {
              using FileStream stream = File.OpenRead(file.FullName);
@@ -146,10 +146,6 @@ index 503fd9845cfab89221eb5e629f07b4b9adb2c2b3..0313dcc15c574af126531bd55ff40d8c
 +            if (reuse?.Read(stream, out snapshot) is { } hit)
 +                return hit;
 +            using var input = snapshot == null ? null : new MemoryStream(snapshot, writable: false);
-+            if (HostedPng.Enabled && HostedPng.Decode(input ?? (Stream)stream, out int w, out int h) is { } direct)
-+                return snapshot != null
-+                    ? reuse!.Store(snapshot, w, h, direct)
-+                    : new RawTextureData(w, h, direct);
 +            using SKBitmap bitmap = SKBitmap.Decode(input ?? (Stream)stream);
 
              if (bitmap is null)
@@ -182,7 +178,7 @@ index 503fd9845cfab89221eb5e629f07b4b9adb2c2b3..0313dcc15c574af126531bd55ff40d8c
              rawPixels = SKPMColor.PreMultiply(bitmap.Pixels);
              width = bitmap.Width;
              height = bitmap.Height;
-@@ -343,6 +376,11 @@
+@@ -343,6 +372,11 @@
              foreach (string extension in ModContentManager.LocalTilesheetExtensions)
              {
                  FileInfo result = new(file.FullName + extension);
@@ -561,7 +557,20 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
                  }
 
                  // preloaded
-@@ -1769,7 +1908,10 @@
+@@ -1248,6 +1387,12 @@
+         EventManager events = this.EventManager;
+         if (events.LoadStageChanged.HasListeners)
+             events.LoadStageChanged.Raise(new LoadStageChangedEventArgs(oldStage, newStage));
++        // The synchronous map edits have unwound. Keep this out of new games,
++        // multiplayer, checkpoint restores and all subsequent day changes.
++        if (newStage == LoadStage.Preloaded && oldStage == LoadStage.SaveLoadedLocations
++            && this.HostOwnsLifetime && OperatingSystem.IsIOS() && Game1.multiplayerMode == Game1.singlePlayer
++            && !Context.IsSplitScreen && this.HostCheckpointLoading?.Invoke() != true)
++            this.HostStartupScope?.Invoke("farm-preloaded", "")?.Dispose();
+         if (newStage == LoadStage.None)
+             events.ReturnedToTitle.RaiseEmpty();
+     }
+@@ -1769,7 +1914,10 @@
                              this.Monitor.Newline();
                              this.Monitor.Log($"You can update {updates.Count} mod{(updates.Count != 1 ? "s" : "")}:", LogLevel.Alert);
                              foreach ((IModMetadata mod, ISemanticVersion newVersion, string newUrl) in updates)
@@ -572,7 +581,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
                          }
                          else
                              this.Monitor.Log("   All mods up to date.");
-@@ -1963,11 +2105,16 @@
+@@ -1963,11 +2111,16 @@
              // load mods
              foreach (IModMetadata mod in mods)
              {
@@ -590,7 +599,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
              }
          }
 
-@@ -1998,10 +2145,14 @@
+@@ -1998,10 +2151,14 @@
                  // call entry method
                  try
                  {
@@ -605,7 +614,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
                      metadata.LogAsMod($"Mod crashed on entry and might not work correctly. Technical details:\n{ex.GetLogSummary()}", LogLevel.Error);
                  }
  
-@@ -2021,6 +2172,7 @@
+@@ -2021,6 +2178,7 @@
                  }
                  catch (Exception ex)
                  {
@@ -613,7 +622,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
                      this.Monitor.Log($"Failed loading mod-provided API for {metadata.DisplayName}. Integrations with other mods may not work. Error: {ex.GetLogSummary()}", LogLevel.Error);
                  }
  
-@@ -2033,6 +2185,7 @@
+@@ -2033,6 +2191,7 @@
  
          // unlock mod integrations
          this.ModRegistry.AreAllModsInitialized = true;

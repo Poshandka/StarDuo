@@ -15,6 +15,14 @@ internal static class ColdLevelChecks
             pressure.ShouldCollect(30001, heap, null, true), "warning and transition share the cooldown");
 
         const long m = 1L << 20;
+        var preload = new MapMemoryPressure();
+        check(!preload.PreloadCollection(1, 1280*m, 1024*m) &&
+            !preload.PreloadCollection(1, 1669*m, 0) && !preload.PreloadCollection(1, 1669*m, -1) &&
+            !preload.PreloadCollection(1, 1669*m, 2560*m+1), "skip small heaps, unknown or plentiful headroom");
+        check(preload.PreloadCollection(1, 1280*m+1, 2560*m) && preload.PreloadCollection(1, 1669*m, 2284*m),
+            "finish a large solo load before first-day callbacks");
+        check(preload.ShouldCollect(2, 1669*m, null, true) && !preload.PreloadCollection(30001, 1669*m, 2284*m)
+            && preload.PreloadCollection(30002, 1669*m, 2284*m), "respect a warning without delaying one");
         var title = new MapMemoryPressure();
         check(!title.TitleCollection(1, null, 0, 180*m) && !title.TitleCollection(1, 3, 4, 180*m)
             && !title.TitleCollection(1, 3, 3, 127*m) && title.TitleCollection(1, 3, 3, 128*m),

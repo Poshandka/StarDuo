@@ -1103,6 +1103,20 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
     private static readonly bool OriginalLoadMemory =
         Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_LOAD_MEMORY") == "1";
 
+    private void FinishMapPreload()
+    {
+        if (OriginalLoadMemory || Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_PRELOAD") == "1" ||
+            diagnostics?.CreatingFarm != false ||
+            diagnostics.Current is not { ModsReady: true, SafeMode: false, Mods.Length: > 0 })
+            return;
+
+        long left;
+        try { left = (long)FarmAvailableBytes(); }
+        catch (EntryPointNotFoundException) { return; }
+        if (pressure.PreloadCollection(Environment.TickCount64, GC.GetTotalMemory(false), left))
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false, compacting: false);
+    }
+
     private bool TrackRefresh()
     {
         if (OriginalLoadMemory || StardewValley.Game1.IsMultiplayer ||
@@ -1120,6 +1134,13 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
     private IDisposable? BeginStartupWork(string stage, string id)
     {
         if (!NSThread.IsMain || startupFailed) return null;
+#if PRECOMPILED_PC_CORE
+        if (stage == "farm-preloaded")
+        {
+            FinishMapPreload();
+            return null;
+        }
+#endif
         if (stage == "farm-refresh")
         {
             ObserveFarm("refresh");
