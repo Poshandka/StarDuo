@@ -1,0 +1,18 @@
+{
+  "tag_name": "v2.5.1",
+  "buildIdentity": {
+    "version": "2.5.1",
+    "build": "343",
+    "sourceId": "bf9dd9cc9f9243418ea316c9bd5edaaaf2700429536324f9a8f9c57e27494191"
+  },
+  "assets": [
+    {
+      "name": "StarDuo-2.5.1-Mac-Universal.dmg",
+      "digest": "sha256:40bc61945cffcfa30f48b35a4ad2ccaea0321a89bafb0424dcf438ba1b13f94c"
+    },
+    {
+      "name": "StarDuo-2.5.1-Windows-x64.zip",
+      "digest": "sha256:a1c75a9d557c2e9dac41a98530dd3cda5f65de3f9d716d6018da4a1fc124650b"
+    }
+  ]
+}
