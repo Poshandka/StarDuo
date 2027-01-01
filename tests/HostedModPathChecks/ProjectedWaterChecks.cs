@@ -41,7 +41,7 @@ internal static class ProjectedWaterChecks
 namespace StardewValley
 {
     public class GameLocation { }
-    internal static class Game1
+    internal static partial class Game1
     {
         internal static System.Random random = new(1);
         internal static int ticks;

@@ -128,6 +128,7 @@ def prepare_sources(downloads, deps, env):
     shutil.copyfile(ROOT/'packaging/smapi/HostedDesktopApi.cs', smapi/'src/SMAPI/Framework/ModLoading/HostedDesktopApi.cs')
     shutil.copyfile(ROOT/'packaging/smapi/HostedHarmonyCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/HostedHarmonyCompatibility.cs')
     shutil.copyfile(ROOT/'packaging/smapi/VirtualKeyboardCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/VirtualKeyboardCompatibility.cs')
+    shutil.copyfile(ROOT/'packaging/smapi/InfoSuiteHud.cs', smapi/'src/SMAPI/Framework/ModLoading/InfoSuiteHud.cs')
     shutil.copyfile(ROOT/'packaging/smapi/RadianceWeatherCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/RadianceWeatherCompatibility.cs')
     shutil.copyfile(ROOT/'packaging/smapi/RadiancePerformanceCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/RadiancePerformanceCompatibility.cs')
     shutil.copyfile(ROOT/'packaging/smapi/RadianceScreenSpaceCompatibility.cs', smapi/'src/SMAPI/Framework/ModLoading/RadianceScreenSpaceCompatibility.cs')

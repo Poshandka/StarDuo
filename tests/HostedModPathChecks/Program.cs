@@ -4,6 +4,7 @@ using StardewModdingAPI.Framework.ModLoading;
 using Assembly = System.Reflection.Assembly;
 
 int checks = 0;
+HudIconChecks.Run(Check);
 ModConfigRowChecks.Run(Check);
 SceneDelegateChecks.Run(Check);
 SpritePairChecks.Run(Check);
