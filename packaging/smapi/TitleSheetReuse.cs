@@ -10,8 +10,11 @@ namespace StardewModdingAPI.Framework.Content;
 internal sealed class TitleSheetReuse : IDisposable
 {
     [ThreadStatic] private static TitleSheetReuse? active;
+    [ThreadStatic] private static MapSources? recent;
     private static readonly bool Disabled = Environment.GetEnvironmentVariable("STARDUO_DISABLE_TITLE_REUSE") == "1";
     private static readonly bool IndoorEnabled = Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_INDOOR_SHEETS") != "1";
+    private static readonly bool RecentEnabled = Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_MAP_SOURCES") != "1";
+    private readonly MapSources? sources;
     private readonly TitleSheetReuse? previous;
     private const int MinPixels = 128 * 1024;
     private const int MaxPixels = 2 * 1024 * 1024;
@@ -20,9 +23,11 @@ internal sealed class TitleSheetReuse : IDisposable
     private Color[]? decoded;
     private int width, height;
 
-    private TitleSheetReuse()
+    private TitleSheetReuse(bool map)
     {
         previous = active;
+        if (map && previous == null && RecentEnabled)
+            sources = recent ??= new MapSources();
         active = this;
     }
 
@@ -36,11 +41,10 @@ internal sealed class TitleSheetReuse : IDisposable
     // remains restricted to the original outdoor and farm refresh paths.
     internal static bool IsIndoorSheet(string name) => !Disabled && IndoorEnabled && IsMapSheet(name);
 
-    internal static TitleSheetReuse? Enter(bool eligible)
+    internal static TitleSheetReuse? Enter(bool eligible, bool map = false)
     {
-        // An editor can load another asset. Don't share across editors or build
-        // a stack of retained sheets on recursive loads.
-        return active != null || (eligible && !Disabled) ? new TitleSheetReuse() : null;
+        // Nested editors must never see their parent's state.
+        return active != null || (eligible && !Disabled) ? new TitleSheetReuse(map) : null;
     }
 
     internal static TitleSheetReuse? Current => active is { previous: null } ? active : null;
@@ -62,6 +66,11 @@ internal sealed class TitleSheetReuse : IDisposable
         int length = (int)file.Length;
         if (decoded != null && encoded?.Length == length && SameBytes(file, encoded))
             return new Source(width, height, decoded);
+        if (sources?.Find(file, length) is { } hit)
+        {
+            (encoded, decoded, width, height) = hit;
+            return new Source(width, height, decoded);
+        }
 
         Span<byte> header = stackalloc byte[24];
         if (Fill(file, header) && BinaryPrimitives.ReadUInt64BigEndian(header) == 0x89504E470D0A1A0AUL
@@ -123,8 +132,47 @@ internal sealed class TitleSheetReuse : IDisposable
             decoded = pixels;
             width = w;
             height = h;
+            sources?.Remember(bytes, pixels, w, h);
         }
         return new Source(w, h, pixels);
+    }
+
+    // A warp can request the same sheet again before the next major cycle.
+    // Keep neither the input snapshot nor the decoded pixels alive. A collision
+    // costs one miss. A hit still requires a byte-for-byte match on this open file.
+    internal sealed class MapSources
+    {
+        private readonly Entry?[] slots = new Entry[64];
+
+        private sealed class Entry(byte[] bytes, Color[] pixels)
+        {
+            internal readonly WeakReference<byte[]> Bytes = new(bytes);
+            internal readonly WeakReference<Color[]> Pixels = new(pixels);
+            internal int Width, Height;
+        }
+
+        internal void Remember(byte[] bytes, Color[] pixels, int w, int h)
+        {
+            ref var slot = ref slots[bytes.Length % slots.Length];
+            if (slot == null)
+                slot = new Entry(bytes, pixels);
+            else
+            {
+                slot.Bytes.SetTarget(bytes);
+                slot.Pixels.SetTarget(pixels);
+            }
+            slot.Width = w;
+            slot.Height = h;
+        }
+
+        internal (byte[] Bytes, Color[] Pixels, int Width, int Height)? Find(Stream file, int length)
+        {
+            var slot = slots[length % slots.Length];
+            if (slot != null && slot.Bytes.TryGetTarget(out var bytes) && bytes.Length == length &&
+                slot.Pixels.TryGetTarget(out var pixels) && SameBytes(file, bytes))
+                return (bytes, pixels, slot.Width, slot.Height);
+            return null;
+        }
     }
 
     // A fresh view for every load. A mod requesting writable Data always gets

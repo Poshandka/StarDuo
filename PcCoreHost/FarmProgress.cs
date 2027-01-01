@@ -16,6 +16,9 @@ public sealed partial class CoreSceneDelegate
     private static readonly MapMemoryPressure pressure = new();
 
 #if PRECOMPILED_PC_CORE
+    private static readonly bool OriginalTravel =
+        Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_TRAVEL_PRESSURE") == "1";
+
     private static void ReleaseMapCaches()
     {
         // Retire only host-owned products. Leave the game's map, content
@@ -52,7 +55,10 @@ public sealed partial class CoreSceneDelegate
         // collection, content invalidation or work on a save worker.
         if (!pressure.ShouldCollect(now, GC.GetTotalMemory(false), left, warning,
             warp, GC.CollectionCount(GC.MaxGeneration), saved,
-            refreshAllocated: refreshed ? GC.GetTotalAllocatedBytes(false) : null)) return false;
+            refreshAllocated: refreshed ? GC.GetTotalAllocatedBytes(false) : null,
+            soloTravel: warp && !OriginalTravel && !OriginalLoadMemory && StardewValley.Game1.gameMode == 3 &&
+                !StardewValley.Game1.IsMultiplayer && !StardewValley.SaveGame.IsProcessing &&
+                StardewValley.Game1.currentLoader == null && !PcCompanion.IsRestoringCheckpoint)) return false;
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false, compacting: false);
         return true;
     }

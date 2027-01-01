@@ -147,9 +147,72 @@ internal static class TitleSheetChecks
         catch (TestInterruption) { }
         check(TitleSheetReuse.Current == null, "exception unwinds scope");
         check(escaped != null && escaped.Pixels[513].Value == 99, "escaped view readable after disposal");
-        using var fresh = TitleSheetReuse.Enter(true)!;
-        using var reopened = new MemoryStream(bytes);
-        check(fresh.Read(reopened, out _) == null, "no reuse across edits");
+        using (var fresh = TitleSheetReuse.Enter(true)!)
+        using (var reopened = new MemoryStream(bytes))
+            check(fresh.Read(reopened, out _) == null, "ordinary editors stay isolated");
+        MapSources(check);
+    }
+
+    private static void MapSources(Action<bool, string> check)
+    {
+        const int w = 512, h = 256;
+        byte[] png = Input(w, h);
+        Color[] pixels = new Color[w * h];
+        pixels[3] = new Color(17);
+        bool enabled = Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_MAP_SOURCES") != "1";
+        using (var edit = TitleSheetReuse.Enter(true, map: true)!)
+        {
+            var first = edit.Store(png, w, h, pixels);
+            first.Data[3] = new Color(22);
+            using (TitleSheetReuse.Enter(true, map: true))
+                check(TitleSheetReuse.Current == null, "nested map edit remains isolated");
+        }
+        using var file = new ShortReads(png);
+        using (var other = TitleSheetReuse.Enter(true)!)
+            check(other.Read(file, out _) == null, "map source cannot escape to ordinary editor");
+        using (var edit = TitleSheetReuse.Enter(true, map: true)!)
+        {
+            var hit = edit.Read(file, out var snapshot);
+            check(file.Position == 0 && (hit != null) == enabled && (snapshot == null) == enabled,
+                "verified source across map edits and opt-out");
+            if (enabled)
+            {
+                check(hit!.Width == w && hit.Height == h && hit.Pixels[3].Value == 17, "map source owns immutable pixels");
+                hit.Data[3] = new Color(34);
+                check(edit.Read(file, out _)!.Pixels[3].Value == 17, "map hit retains copy-on-write");
+            }
+        }
+        byte[] changed = (byte[])png.Clone();
+        changed[^1] ^= 1;
+        using (var edit = TitleSheetReuse.Enter(true, map: true)!)
+        using (var stream = new ShortReads(changed))
+            check(edit.Read(stream, out var replacement) == null && stream.Position == 0 &&
+                replacement!.SequenceEqual(changed), "matching length, different last byte");
+        bool isolated = false;
+        var worker = new Thread(() =>
+        {
+            using var edit = TitleSheetReuse.Enter(true, map: true)!;
+            isolated = edit.Read(file, out _) == null;
+        });
+        worker.Start();
+        worker.Join();
+        check(isolated, "different render threads do not share sources");
+        GC.KeepAlive(png);
+        GC.KeepAlive(pixels);
+        var recent = new TitleSheetReuse.MapSources();
+        var weak = RememberTemporary(recent);
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true);
+        check(!weak.Bytes.IsAlive && !weak.Pixels.IsAlive && recent.Find(file, png.Length) == null,
+            "map cache keeps no image or encoded bytes alive");
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static (WeakReference Bytes, WeakReference Pixels) RememberTemporary(TitleSheetReuse.MapSources recent)
+    {
+        byte[] bytes = Input(512, 256);
+        Color[] pixels = new Color[512 * 256];
+        recent.Remember(bytes, pixels, 512, 256);
+        return (new WeakReference(bytes), new WeakReference(pixels));
     }
 
     private sealed class TestInterruption : Exception { }

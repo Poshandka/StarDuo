@@ -80,7 +80,7 @@ diff --git a/src/SMAPI/Framework/ContentManagers/GameContentManager.cs b/src/SMA
          foreach (AssetEditOperation editor in editors)
          {
              IModMetadata mod = editor.Mod;
-@@ -238,6 +240,43 @@ internal class GameContentManager : BaseContentManager
+@@ -238,6 +240,45 @@ internal class GameContentManager : BaseContentManager
              try
              {
 +                var rsvAudio = OperatingSystem.IsIOS() && mod.Manifest.UniqueID == "Pathoschild.ContentPatcher"
@@ -102,7 +102,9 @@ diff --git a/src/SMAPI/Framework/ContentManagers/GameContentManager.cs b/src/SMA
 +                    AppContext.GetData("StarDuo.MapTexture") != null;
 +                using (var edit = factory is Func<Texture2D, IDisposable?> start
 +                    ? start((Texture2D)asset.Data!) : null)
-+                using (TitleSheetReuse.Enter(cpImage && (indoor || edit != null || (Game1.gameMode == 0 && !Context.IsWorldReady))))
++                using (TitleSheetReuse.Enter(cpImage && (indoor || edit != null || (Game1.gameMode == 0 && !Context.IsWorldReady)),
++                    map: indoor || (edit != null && Game1.gameMode == 3 && Context.IsWorldReady && !Context.IsMultiplayer
++                        && Game1.IsOnMainThread() && TitleSheetReuse.IsMapSheet(info.NameWithoutLocale.Name))))
 +                {
 +                    editor.ApplyEdit(asset);
 +                }
@@ -125,7 +127,7 @@ diff --git a/src/SMAPI/Framework/ContentManagers/GameContentManager.cs b/src/SMA
                  this.Monitor.Log($"{mod.DisplayName} edited {info.Name}{this.GetOnBehalfOfLabel(editor.OnBehalfOf)}.");
              }
              catch (Exception ex)
-@@ -268,3 +307,5 @@ internal class GameContentManager : BaseContentManager
+@@ -268,3 +309,5 @@ internal class GameContentManager : BaseContentManager
          // return result
 +        if (mobile)
 +            pending.Finish(info.NameWithoutLocale, asset.Data, this.Monitor);
@@ -388,7 +390,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
 +
 +    private IEnumerator<int>? HostedSaveLoader;
 +    private bool HostedSaveParsed;
-+    private enum ExitStage { None, InHouse, PendingDraw }
++    private enum ExitStage { None, InHouse, PendingDraw, NextUpdate }
 +    private ExitStage HostedFirstExit;
 +
 +    private void NotifyHostMod(string id, string state, string reason = "", string details = "")
@@ -579,7 +581,20 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
                  }
 
                  // preloaded
-@@ -1248,6 +1407,17 @@
+@@ -1139,4 +1298,12 @@
+                 bool isOneSecond = SCore.TicksElapsed % 60 == 0;
+                 events.UnvalidatedUpdateTicking.RaiseEmpty();
++                // Give the first outdoor frame a chance to present before
++                // considering a major cycle. Recheck the destination in the host.
++                if (this.HostedFirstExit == ExitStage.NextUpdate)
++                {
++                    this.HostedFirstExit = ExitStage.None;
++                    if (Context.IsWorldReady && !Context.IsMultiplayer)
++                        this.HostStartupScope?.Invoke("farm-arrival", "")?.Dispose();
++                }
+                 events.UpdateTicking.RaiseEmpty();
+                 if (isOneSecond)
+@@ -1248,6 +1415,17 @@
          EventManager events = this.EventManager;
          if (events.LoadStageChanged.HasListeners)
              events.LoadStageChanged.Raise(new LoadStageChangedEventArgs(oldStage, newStage));
@@ -597,20 +612,18 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
          if (newStage == LoadStage.None)
              events.ReturnedToTitle.RaiseEmpty();
      }
-@@ -1273,4 +1443,12 @@
+@@ -1273,4 +1451,10 @@
              case RenderSteps.World:
                  this.RaiseRenderEvent(events.RenderingWorld, spriteBatch, renderTarget);
-+                // Warped and Rendering can both rebuild sheets. Consume the
-+                // opportunity only at the first subsequent world draw.
 +                if (this.HostedFirstExit == ExitStage.PendingDraw)
 +                {
-+                    this.HostedFirstExit = ExitStage.None;
++                    this.HostedFirstExit = ExitStage.NextUpdate;
 +                    if (Context.IsWorldReady && !Context.IsMultiplayer)
-+                        this.HostStartupScope?.Invoke("farm-arrival", "")?.Dispose();
++                        this.HostStartupScope?.Invoke("farm-before-draw", "")?.Dispose();
 +                }
                  break;
 
-@@ -1769,7 +1947,10 @@
+@@ -1769,7 +1953,10 @@
                              this.Monitor.Newline();
                              this.Monitor.Log($"You can update {updates.Count} mod{(updates.Count != 1 ? "s" : "")}:", LogLevel.Alert);
                              foreach ((IModMetadata mod, ISemanticVersion newVersion, string newUrl) in updates)
@@ -621,7 +634,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
                          }
                          else
                              this.Monitor.Log("   All mods up to date.");
-@@ -1963,11 +2144,16 @@
+@@ -1963,11 +2150,16 @@
              // load mods
              foreach (IModMetadata mod in mods)
              {
@@ -639,7 +652,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
              }
          }
 
-@@ -1998,10 +2184,14 @@
+@@ -1998,10 +2190,14 @@
                  // call entry method
                  try
                  {
@@ -654,7 +667,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
                      metadata.LogAsMod($"Mod crashed on entry and might not work correctly. Technical details:\n{ex.GetLogSummary()}", LogLevel.Error);
                  }
  
-@@ -2021,6 +2211,7 @@
+@@ -2021,6 +2217,7 @@
                  }
                  catch (Exception ex)
                  {
@@ -662,7 +675,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
                      this.Monitor.Log($"Failed loading mod-provided API for {metadata.DisplayName}. Integrations with other mods may not work. Error: {ex.GetLogSummary()}", LogLevel.Error);
                  }
  
-@@ -2033,6 +2224,7 @@
+@@ -2033,6 +2230,7 @@
  
          // unlock mod integrations
          this.ModRegistry.AreAllModsInitialized = true;

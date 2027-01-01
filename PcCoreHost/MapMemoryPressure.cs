@@ -2,7 +2,7 @@
 internal sealed class MapMemoryPressure
 {
     private const long MiB = 1L << 20;
-    private long nextRequest, nextTrim, nextSample;
+    private long nextRequest, nextTrim, nextSample, nextTravel;
     private long heapFloor, lastWarp;
     private int generation, consecutiveWarps;
     private bool transitioning;
@@ -36,10 +36,11 @@ internal sealed class MapMemoryPressure
 
     // The first outdoor map can load hundreds of patches before its second
     // draw. Compare to the settled house, not to the start of save loading.
-    private bool sampleHouse;
+    private bool sampleHouse, sampleMorning;
     private long houseTime, houseHeap, houseAllocated;
     private int houseGeneration;
     internal bool ExitPending => houseHeap > 0;
+    internal static bool CanDelayExit(long availableBytes) => availableBytes > 1664 * MiB;
 
     internal bool FirstExitCollection(long now, long heapBytes, int collections, long allocatedBytes, long availableBytes)
     {
@@ -67,10 +68,12 @@ internal sealed class MapMemoryPressure
 
     internal bool RefreshPending => beforeRefresh != 0;
 
-    internal void Refreshing(long heapBytes, int collections, long allocatedBytes, bool ordinaryLoad = false)
+    internal void Refreshing(long heapBytes, int collections, long allocatedBytes,
+        bool ordinaryLoad = false, bool afterSave = false)
     {
         houseHeap = 0;
         sampleHouse = ordinaryLoad;
+        sampleMorning = afterSave && !ordinaryLoad;
         beforeRefresh = heapBytes;
         refreshGeneration = collections;
         allocatedAtRefresh = allocatedBytes;
@@ -79,7 +82,7 @@ internal sealed class MapMemoryPressure
     internal void CancelRefresh()
     {
         beforeRefresh = houseHeap = 0;
-        sampleHouse = false;
+        sampleHouse = sampleMorning = false;
     }
 
     internal void Saving(long heapBytes, int collections)
@@ -90,7 +93,8 @@ internal sealed class MapMemoryPressure
     }
 
     internal bool ShouldCollect(long now, long heapBytes, long? availableBytes, bool warning,
-        bool warp = false, int collections = 0, bool saved = false, long? refreshAllocated = null)
+        bool warp = false, int collections = 0, bool saved = false, long? refreshAllocated = null,
+        bool soloTravel = false)
     {
         bool growing = false;
         if (refreshAllocated is long allocated)
@@ -103,6 +107,11 @@ internal sealed class MapMemoryPressure
                 allocated - allocatedAtRefresh >= 512 * MiB && growth >= 128 * MiB;
             growing = RefreshPending && heapBytes >= 768 * MiB && !(availableBytes > 1024 * MiB) &&
                 (burst || (collections == refreshGeneration && growth >= 96 * MiB));
+            // The save worker has returned and the first frames of this day
+            // have drawn. Leave lower headroom to the existing emergency path.
+            bool morning = sampleMorning && RefreshPending && now >= nextRequest &&
+                availableBytes is > 1024 * MiB and <= 1792 * MiB && heapBytes >= 1920 * MiB &&
+                collections - refreshGeneration is 0 or 1 && allocated - allocatedAtRefresh >= 512 * MiB;
             if (sampleHouse && RefreshPending)
             {
                 houseTime = now;
@@ -111,7 +120,12 @@ internal sealed class MapMemoryPressure
                 houseGeneration = collections;
             }
             beforeRefresh = 0;
-            sampleHouse = false;
+            sampleHouse = sampleMorning = false;
+            if (morning)
+            {
+                heapFloor = 0;
+                return true;
+            }
         }
         else if (saved)
         {
@@ -141,6 +155,17 @@ internal sealed class MapMemoryPressure
             long threshold = consecutiveWarps >= 3 ? 64 * MiB : 96 * MiB;
             growing = heapBytes >= 768 * MiB && heapBytes - heapFloor >= threshold &&
                 !(availableBytes > 1024 * MiB);
+            // Leave room for the next map's edits during sustained travel.
+            // Only the optional work uses this timer. An OS warning or the
+            // original low-memory path must remain eligible immediately.
+            if (soloTravel && consecutiveWarps >= 3 && now >= nextRequest && now >= nextTravel &&
+                availableBytes is > 1024 * MiB and <= 1664 * MiB && heapBytes >= 2048 * MiB &&
+                heapBytes - heapFloor >= 192 * MiB)
+            {
+                nextTravel = now + 18_000;
+                heapFloor = 0;
+                return true;
+            }
         }
         if (now < nextRequest || heapBytes < 256 * MiB ||
             (!warning && !Low(availableBytes) && !growing)) return false;

@@ -1117,7 +1117,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
             GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false, compacting: false);
     }
 
-    private void FinishFirstExit()
+    private void FinishFirstExit(bool beforeDraw)
     {
         if (!pressure.ExitPending) return;
         if (StardewValley.Game1.gameMode != 3 || StardewValley.Game1.IsMultiplayer ||
@@ -1130,19 +1130,21 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
         long left;
         try { left = (long)FarmAvailableBytes(); }
         catch (EntryPointNotFoundException) { left = 0; }
+        if (beforeDraw && MapMemoryPressure.CanDelayExit(left) &&
+            Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_EXIT_TIMING") != "1") return;
         if (!pressure.FirstExitCollection(Environment.TickCount64, GC.GetTotalMemory(false),
             GC.CollectionCount(GC.MaxGeneration), GC.GetTotalAllocatedBytes(false), left)) return;
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false, compacting: false);
         NoteTravel("gc");
     }
 
-    private bool TrackRefresh(bool ordinaryLoad = false)
+    private bool TrackRefresh(bool ordinaryLoad = false, bool afterSave = false)
     {
         if (OriginalLoadMemory || StardewValley.Game1.IsMultiplayer ||
             diagnostics?.Current is not { ModsReady: true, SafeMode: false, Mods.Length: > 0 })
             return false;
         pressure.Refreshing(GC.GetTotalMemory(false), GC.CollectionCount(GC.MaxGeneration),
-            GC.GetTotalAllocatedBytes(false), ordinaryLoad);
+            GC.GetTotalAllocatedBytes(false), ordinaryLoad, afterSave);
         return true;
     }
 #endif
@@ -1159,9 +1161,9 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
             FinishMapPreload();
             return null;
         }
-        if (stage == "farm-arrival")
+        if (stage is "farm-arrival" or "farm-before-draw")
         {
-            FinishFirstExit();
+            FinishFirstExit(stage == "farm-before-draw");
             return null;
         }
 #endif
@@ -1197,7 +1199,8 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
         }
         if (stage == "night-refresh")
         {
-            TrackRefresh();
+            TrackRefresh(afterSave: nightMaps != null && !PcCompanion.IsRestoringCheckpoint &&
+                Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_MORNING_PRESSURE") != "1");
             CheckPressure(Environment.TickCount64, false, false, saved: true);
             if (nightMaps != null) nightDraws = 8;
             return FarmRefresh.Open(null);

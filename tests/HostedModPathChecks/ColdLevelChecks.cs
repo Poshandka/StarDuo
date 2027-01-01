@@ -34,6 +34,9 @@ internal static class ColdLevelChecks
         bool Exit(MapMemoryPressure policy, int growth = 160, int allocated = 192, int gen = 3,
             long now = 61000, long? left = null) =>
             policy.FirstExitCollection(now, (1750+growth)*m, gen, (1800+allocated)*m, left ?? 2048*m);
+        check(!MapMemoryPressure.CanDelayExit(0) && !MapMemoryPressure.CanDelayExit(-1) &&
+            !MapMemoryPressure.CanDelayExit(1664*m) && MapMemoryPressure.CanDelayExit(1664*m+1),
+            "only defer the first exit with known room for one draw");
         var first = House();
         check(first.ExitPending && Exit(first) && !first.ExitPending && !Exit(first), "first outdoor burst only");
         check(first.ShouldCollect(61001, 1700*m, null, true), "optional exit must not delay a system warning");
@@ -97,6 +100,19 @@ internal static class ColdLevelChecks
         check(!Door(27000, 780, 3) && !Door(29000, 836, 3) && !Door(31000, 900, 3) &&
             !doors.ShouldCollect(55999, 900*m, 32*m, true) && Door(56000, 900, 3),
             "repeated doors and warnings respect shared cooldown");
+        var travel = new MapMemoryPressure();
+        bool Warp(long now, long size, int gen = 4, long left = 1664, bool solo = true) =>
+            travel.ShouldCollect(now, size*m, left*m, false, warp: true, collections: gen, soloTravel: solo);
+        check(!Warp(100, 1856) && !Warp(200, 2048) && !Warp(300, 2047) && !Warp(400, 2048, left: 1665)
+            && !Warp(500, 2048, solo: false) && Warp(600, 2048), "limit optional work to large solo travel bursts");
+        check(!Warp(1000, 1856, 5) && !Warp(2000, 1960, 5) && !Warp(3000, 2070, 5)
+            && !Warp(17000, 2150, 5) && Warp(18600, 2150, 5), "cool down travel separately");
+        check(travel.ShouldCollect(18601, 2048*m, null, true) && !Warp(19000, 1856, 6)
+            && !Warp(20000, 1960, 6) && !Warp(30000, 2060, 6) && !Warp(39000, 2170, 6),
+            "allow real warning immediately then honor its longer cooldown");
+        travel = new MapMemoryPressure();
+        check(!Warp(100, 1900) && !Warp(200, 2000) && !Warp(300, 2091) && !Warp(400, 2100, 5)
+            && !Warp(500, 2200, 5) && !Warp(16000, 2320, 5), "avoid small growth, intervening GC or slow transitions");
         var night = new MapMemoryPressure();
         bool Saved(long size, int gen = 1, long? left = null)
             => night.ShouldCollect(1, size * m, left, false, collections: gen, saved: true);
@@ -109,6 +125,23 @@ internal static class ColdLevelChecks
         night.Saving(740*m, 1);
         check(Saved(804) && !night.ShouldCollect(30_000, 810*m, 64*m, true), "overnight and warp share cooldown");
         var refresh = new MapMemoryPressure();
+        var morning = new MapMemoryPressure();
+        bool Wake(long heapMiB = 1920, long allocated = 512, int generation = 5, long left = 1792,
+            bool overnight = true, bool canceled = false, long now = 1000)
+        {
+            morning.Refreshing(2100*m, 5, 2000*m, afterSave: overnight);
+            if (canceled) morning.CancelRefresh();
+            return morning.ShouldCollect(now, heapMiB*m, left*m, false, collections: generation,
+                refreshAllocated: (2000+allocated)*m);
+        }
+        check(!Wake(1919) && !Wake(allocated: 511) && !Wake(left: 1793) && !Wake(generation: 7)
+            && !Wake(overnight: false) && !Wake(canceled: true) && !Wake(left: 0),
+            "morning requires a large post-save refresh and known headroom");
+        check(Wake(2400) && !morning.RefreshPending &&
+            !morning.ShouldCollect(1001, 2400*m, 1600*m, false, collections: 5, refreshAllocated: 2800*m),
+            "only one extra opportunity per morning");
+        check(Wake(generation: 6) && morning.ShouldCollect(1002, 1920*m, null, true) &&
+            !Wake(now: 31001) && Wake(now: 31002), "morning defers to emergency collection cooldown");
         bool Ready(long size, int gen = 1, long? left = null, long now = 1)
             => refresh.ShouldCollect(now, size * m, left, false, collections: gen, refreshAllocated: 0);
         refresh.Refreshing(671*m, 1, 0);
