@@ -124,6 +124,39 @@ internal static class ColdLevelChecks
         check(!Saved(900, left: 1025*m), "room to refresh without collecting");
         night.Saving(740*m, 1);
         check(Saved(804) && !night.ShouldCollect(30_000, 810*m, 64*m, true), "overnight and warp share cooldown");
+        var split = new MapMemoryPressure();
+        bool Complete(long size = 1920, long delta = 128, int gen = 2, long? left = 2176,
+            bool enabled = true, bool overnight = true, long now = 1)
+        {
+            split.Saving((size-delta)*m, 2);
+            split.Refreshing(size*m, gen, 4000*m, afterSave: overnight);
+            return split.ShouldCollect(now, size*m, left*m, false, collections: gen, saved: true, splitSave: enabled);
+        }
+        check(!Complete(size: 1919) && !Complete(delta: 127) && !Complete(gen: 3)
+            && !Complete(left: 2177) && !Complete(enabled: false) && !Complete(overnight: false),
+            "only split large solo saves with substantial unreclaimed growth");
+        check(Complete() && split.RefreshPending &&
+            !split.ShouldCollect(2, 2300*m, 1600*m, false, collections: 2, saved: true, splitSave: true),
+            "one opportunity before the refresh, keeping the morning snapshot");
+        check(!split.ShouldCollect(3, 2300*m, 1600*m, false, collections: 4, refreshAllocated: 4800*m),
+            "an intervening major after the early pass cancels the optional morning pass");
+        check(Complete() &&
+            split.ShouldCollect(3, 2100*m, 1750*m, false, collections: 3, refreshAllocated: 4512*m) &&
+            !split.RefreshPending, "a large morning refresh still qualifies after the early pass alone");
+        split.Saving(1700*m, 2);
+        split.Refreshing(2000*m, 2, 4000*m, ordinaryLoad: true, afterSave: true);
+        check(!split.ShouldCollect(4, 2000*m, 2000*m, false, collections: 2, saved: true, splitSave: true),
+            "ordinary loads cannot qualify as overnight work");
+        check(Complete(left: 1025) && split.ShouldCollect(2, 1920*m, null, true)
+            && !Complete(now: 30001) && Complete(now: 30002),
+            "early release never delays a warning and respects its cooldown");
+        split = new MapMemoryPressure();
+        check(Complete(left: 1024) && !split.RefreshPending,
+            "low-memory route still clears the refresh snapshot");
+        split = new MapMemoryPressure();
+        check(Complete(left: null) && !split.RefreshPending && !Complete(left: 0, now: 20_000)
+            && Complete(left: 0, now: 30_001) && !split.RefreshPending,
+            "unknown readings keep the existing pressure path and cooldown");
         var refresh = new MapMemoryPressure();
         var morning = new MapMemoryPressure();
         bool Wake(long heapMiB = 1920, long allocated = 512, int generation = 5, long left = 1792,

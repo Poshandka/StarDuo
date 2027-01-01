@@ -94,7 +94,7 @@ internal sealed class MapMemoryPressure
 
     internal bool ShouldCollect(long now, long heapBytes, long? availableBytes, bool warning,
         bool warp = false, int collections = 0, bool saved = false, long? refreshAllocated = null,
-        bool soloTravel = false)
+        bool soloTravel = false, bool splitSave = false)
     {
         bool growing = false;
         if (refreshAllocated is long allocated)
@@ -131,9 +131,21 @@ internal sealed class MapMemoryPressure
         {
             // One opportunity after the save worker has finished, before Mods
             // rebuild assets. A collection during serialization cancels it.
-            growing = beforeSave > 0 && collections == saveGeneration && heapBytes >= 768 * MiB &&
-                heapBytes - beforeSave >= 64 * MiB && !(availableBytes > 1024 * MiB);
+            long growth = heapBytes - beforeSave;
+            bool sameSave = beforeSave > 0 && collections == saveGeneration;
             beforeSave = 0;
+            growing = sameSave && heapBytes >= 768 * MiB && growth >= 64 * MiB &&
+                !(availableBytes > 1024 * MiB);
+            // Let the refresh reuse the serializer's temporary space before
+            // large map edits start. Keep the original refresh snapshot so a
+            // subsequent runtime collection also suppresses the morning pass.
+            if (splitSave && !warning && sameSave && sampleMorning && RefreshPending &&
+                now >= nextRequest && heapBytes >= 1920 * MiB && growth >= 128 * MiB &&
+                availableBytes is > 1024 * MiB and <= 2176 * MiB)
+            {
+                heapFloor = 0;
+                return true;
+            }
         }
         else if (warp)
         {

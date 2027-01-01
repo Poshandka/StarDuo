@@ -18,6 +18,8 @@ public sealed partial class CoreSceneDelegate
 #if PRECOMPILED_PC_CORE
     private static readonly bool OriginalTravel =
         Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_TRAVEL_PRESSURE") == "1";
+    private static readonly bool OriginalSavePressure =
+        Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_SAVE_PRESSURE") == "1";
 
     private static void ReleaseMapCaches()
     {
@@ -58,7 +60,9 @@ public sealed partial class CoreSceneDelegate
             refreshAllocated: refreshed ? GC.GetTotalAllocatedBytes(false) : null,
             soloTravel: warp && !OriginalTravel && !OriginalLoadMemory && StardewValley.Game1.gameMode == 3 &&
                 !StardewValley.Game1.IsMultiplayer && !StardewValley.SaveGame.IsProcessing &&
-                StardewValley.Game1.currentLoader == null && !PcCompanion.IsRestoringCheckpoint)) return false;
+                StardewValley.Game1.currentLoader == null && !PcCompanion.IsRestoringCheckpoint,
+            splitSave: saved && !OriginalSavePressure && !StardewValley.SaveGame.IsProcessing &&
+                StardewValley.Game1.currentLoader == null)) return false;
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false, compacting: false);
         return true;
     }
