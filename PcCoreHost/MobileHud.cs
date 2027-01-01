@@ -39,8 +39,13 @@ internal static class MobileHud
     private static extern void NativeChestRegions(in ChestRegions regions);
     [DllImport("__Internal",EntryPoint="starduo_hud_layout")]
     private static extern void NativeLayout(in Layout layout);
-    [DllImport("__Internal",EntryPoint="starduo_hud_action_left")]
-    internal static extern float ActionLeft();
+    [DllImport("__Internal",EntryPoint="starduo_hud_action_corner")]
+    private static extern void NativeActionCorner(out float left,out float bottom);
+    internal static Point ActionCorner()
+    {
+        NativeActionCorner(out float left,out float bottom);
+        return new Point((int)(left*Game1.uiViewport.Width),(int)MathF.Ceiling(bottom*Game1.uiViewport.Height));
+    }
     [StructLayout(LayoutKind.Sequential)]
     private readonly record struct UnitRect(float X,float Y,float Width,float Height)
     {

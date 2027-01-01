@@ -15,8 +15,9 @@ public static class InfoSuiteHud
 {
     private static readonly List<ClickableTextureComponent> visible = new(12);
     private static Func<bool>? mouse;
-    private static Func<float>? actionLeft;
+    private static Func<Point>? actionCorner;
     private static int? rowInset;
+    private static int actionBottom;
     private static bool prepared, captured;
     private static ClickableTextureComponent? pressed, selected;
 
@@ -76,12 +77,12 @@ public static class InfoSuiteHud
         return prepared = true;
     }
 
-    public static Func<string, long, bool>? Connect(Func<bool> mouseOwnsWorld, Func<float> actionLeftEdge)
+    public static Func<string, long, bool>? Connect(Func<bool> mouseOwnsWorld, Func<Point> getActionCorner)
     {
         if (!prepared)
             return null;
         mouse = mouseOwnsWorld;
-        actionLeft = actionLeftEdge;
+        actionCorner = getActionCorner;
         return Touch;
     }
 
@@ -105,7 +106,12 @@ public static class InfoSuiteHud
     // before it creates components so the drawing and both hit tests agree.
     public static Point Place(Point original)
     {
-        rowInset ??= Math.Max(0, original.X + 48 - (int)((actionLeft?.Invoke() ?? 1f) * Game1.uiViewport.Width));
+        if (rowInset == null)
+        {
+            var corner = actionCorner?.Invoke() ?? new Point(Game1.uiViewport.Width, 0);
+            rowInset = Math.Max(0, original.X + 48 - corner.X);
+            actionBottom = corner.Y;
+        }
         return new Point(original.X - rowInset.Value, original.Y);
     }
 
@@ -126,7 +132,8 @@ public static class InfoSuiteHud
     }
 
     public static int Left() => selected?.bounds.Left ?? -1;
-    public static int Top() => selected == null ? -1 : selected.bounds.Bottom + 12;
+    // A wide tooltip can extend to the right edge, over the menu's tap target.
+    public static int Top() => selected == null ? -1 : Math.Max(selected.bounds.Bottom, actionBottom) + 12;
 
     private static ClickableTextureComponent? Find(long packed)
     {
