@@ -23,6 +23,43 @@ internal static class ColdLevelChecks
             "finish a large solo load before first-day callbacks");
         check(preload.ShouldCollect(2, 1669*m, null, true) && !preload.PreloadCollection(30001, 1669*m, 2284*m)
             && preload.PreloadCollection(30002, 1669*m, 2284*m), "respect a warning without delaying one");
+        MapMemoryPressure House(bool load = true)
+        {
+            var policy = new MapMemoryPressure();
+            policy.Refreshing(1480*m, 2, 1000*m, ordinaryLoad: load);
+            check(!policy.ShouldCollect(1000, 1750*m, 2070*m, false, collections: 3, refreshAllocated: 1800*m),
+                "allow normal post-load refresh");
+            return policy;
+        }
+        bool Exit(MapMemoryPressure policy, int growth = 160, int allocated = 192, int gen = 3,
+            long now = 61000, long? left = null) =>
+            policy.FirstExitCollection(now, (1750+growth)*m, gen, (1800+allocated)*m, left ?? 2048*m);
+        var first = House();
+        check(first.ExitPending && Exit(first) && !first.ExitPending && !Exit(first), "first outdoor burst only");
+        check(first.ShouldCollect(61001, 1700*m, null, true), "optional exit must not delay a system warning");
+        var idle = House();
+        check(!Exit(idle, growth: 159) && !Exit(idle) && !Exit(House(), allocated: 191) &&
+            !Exit(House(), gen: 4) && !Exit(House(), now: 61001) && !Exit(House(), now: 999),
+            "require a recent burst with net growth and no intervening major cycle");
+        check(!Exit(House(), left: 0) && !Exit(House(), left: -1) && !Exit(House(), left: 2048*m+1),
+            "do not collect on unknown or ample outdoor headroom");
+        var smallHouse = new MapMemoryPressure();
+        smallHouse.Refreshing(1200*m, 1, 0, ordinaryLoad: true);
+        smallHouse.ShouldCollect(100, 1250*m, 1800*m, false, collections: 1, refreshAllocated: 10*m);
+        check(!smallHouse.FirstExitCollection(200, 1500*m, 1, 320*m, 1800*m), "avoid small heaps");
+        var saving = House();
+        saving.Saving(1800*m, 3);
+        var aborted = House();
+        aborted.CancelRefresh();
+        check(!Exit(saving) && !Exit(aborted) && !Exit(House(false)), "no exit after save, cancellation or overnight");
+        var warned = House();
+        check(warned.ShouldCollect(1200, 1750*m, null, true) && !Exit(warned),
+            "pressure relief supersedes optional exit");
+        var recent = new MapMemoryPressure();
+        recent.ShouldCollect(1, 1750*m, null, true);
+        recent.Refreshing(1700*m, 3, 1600*m, ordinaryLoad: true);
+        recent.ShouldCollect(1000, 1750*m, 2070*m, false, collections: 3, refreshAllocated: 1800*m);
+        check(!Exit(recent, now: 30000), "respect an existing pressure cooldown");
         var title = new MapMemoryPressure();
         check(!title.TitleCollection(1, null, 0, 180*m) && !title.TitleCollection(1, 3, 4, 180*m)
             && !title.TitleCollection(1, 3, 3, 127*m) && title.TitleCollection(1, 3, 3, 128*m),

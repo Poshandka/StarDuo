@@ -1117,13 +1117,32 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
             GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false, compacting: false);
     }
 
-    private bool TrackRefresh()
+    private void FinishFirstExit()
+    {
+        if (!pressure.ExitPending) return;
+        if (StardewValley.Game1.gameMode != 3 || StardewValley.Game1.IsMultiplayer ||
+            StardewValley.Game1.currentLocation?.Name != "Farm" || StardewValley.Game1.currentLoader != null ||
+            StardewValley.SaveGame.IsProcessing || PcCompanion.IsRestoringCheckpoint)
+        {
+            pressure.CancelRefresh();
+            return;
+        }
+        long left;
+        try { left = (long)FarmAvailableBytes(); }
+        catch (EntryPointNotFoundException) { left = 0; }
+        if (!pressure.FirstExitCollection(Environment.TickCount64, GC.GetTotalMemory(false),
+            GC.CollectionCount(GC.MaxGeneration), GC.GetTotalAllocatedBytes(false), left)) return;
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false, compacting: false);
+        NoteTravel("gc");
+    }
+
+    private bool TrackRefresh(bool ordinaryLoad = false)
     {
         if (OriginalLoadMemory || StardewValley.Game1.IsMultiplayer ||
             diagnostics?.Current is not { ModsReady: true, SafeMode: false, Mods.Length: > 0 })
             return false;
         pressure.Refreshing(GC.GetTotalMemory(false), GC.CollectionCount(GC.MaxGeneration),
-            GC.GetTotalAllocatedBytes(false));
+            GC.GetTotalAllocatedBytes(false), ordinaryLoad);
         return true;
     }
 #endif
@@ -1140,6 +1159,11 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
             FinishMapPreload();
             return null;
         }
+        if (stage == "farm-arrival")
+        {
+            FinishFirstExit();
+            return null;
+        }
 #endif
         if (stage == "farm-refresh")
         {
@@ -1152,7 +1176,8 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
 #if PRECOMPILED_PC_CORE
             // Ordinary solo loads can also run a large batch of synchronous
             // edits. Keep the creation diagnostics and its windows separate.
-            if (diagnostics?.CreatingFarm == false && TrackRefresh())
+            if (diagnostics?.CreatingFarm == false && TrackRefresh(ordinaryLoad: !PcCompanion.IsRestoringCheckpoint &&
+                Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_FIRST_EXIT") != "1"))
             {
                 RememberOvernightMaps(loading: true);
                 if (nightMaps != null) nightDraws = 8;

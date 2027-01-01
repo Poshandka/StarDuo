@@ -11,6 +11,7 @@ internal sealed class TitleSheetReuse : IDisposable
 {
     [ThreadStatic] private static TitleSheetReuse? active;
     private static readonly bool Disabled = Environment.GetEnvironmentVariable("STARDUO_DISABLE_TITLE_REUSE") == "1";
+    private static readonly bool IndoorEnabled = Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_INDOOR_SHEETS") != "1";
     private readonly TitleSheetReuse? previous;
     private const int MinPixels = 128 * 1024;
     private const int MaxPixels = 2 * 1024 * 1024;
@@ -30,6 +31,10 @@ internal sealed class TitleSheetReuse : IDisposable
     internal static bool IsMapSheet(string name) =>
         name.Length > 5 && (name.StartsWith("Maps/", StringComparison.OrdinalIgnoreCase) ||
             name.StartsWith(@"Maps\", StringComparison.OrdinalIgnoreCase));
+
+    // Indoor edits opt in to source reuse only. The host's upload scope
+    // remains restricted to the original outdoor and farm refresh paths.
+    internal static bool IsIndoorSheet(string name) => !Disabled && IndoorEnabled && IsMapSheet(name);
 
     internal static TitleSheetReuse? Enter(bool eligible)
     {

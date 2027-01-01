@@ -81,6 +81,12 @@ internal static class TitleSheetChecks
             !TitleSheetReuse.IsMapSheet("Mods/Maps/foo") && !TitleSheetReuse.IsMapSheet("MapsExtra/foo") &&
             !TitleSheetReuse.IsMapSheet("Maps/") && !TitleSheetReuse.IsMapSheet("LooseSprites/Cursors"),
             "map sheet scope");
+        bool indoor = Environment.GetEnvironmentVariable("STARDUO_DISABLE_TITLE_REUSE") != "1" &&
+            Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_INDOOR_SHEETS") != "1";
+        check(TitleSheetReuse.IsIndoorSheet("Maps/summer_town") == indoor &&
+            TitleSheetReuse.IsIndoorSheet(@"maps\townInterior.zh-CN") == indoor &&
+            !TitleSheetReuse.IsIndoorSheet("LooseSprites/Cursors") && !TitleSheetReuse.IsIndoorSheet("MapsExtra/test"),
+            "indoor scope and independent opt-out");
 
         const int w = 512, h = 256;
         byte[] bytes = Input(w, h);

@@ -34,6 +34,23 @@ internal sealed class MapMemoryPressure
     internal bool PreloadCollection(long now, long heapBytes, long availableBytes) =>
         now >= nextRequest && heapBytes > 1280 * MiB && availableBytes is > 0 and <= 2560 * MiB;
 
+    // The first outdoor map can load hundreds of patches before its second
+    // draw. Compare to the settled house, not to the start of save loading.
+    private bool sampleHouse;
+    private long houseTime, houseHeap, houseAllocated;
+    private int houseGeneration;
+    internal bool ExitPending => houseHeap > 0;
+
+    internal bool FirstExitCollection(long now, long heapBytes, int collections, long allocatedBytes, long availableBytes)
+    {
+        long baseline = houseHeap;
+        houseHeap = 0;
+        return baseline > 0 && now >= nextRequest && now - houseTime is >= 0 and <= 60_000 &&
+            collections == houseGeneration && heapBytes >= 1536 * MiB &&
+            heapBytes - baseline >= 160 * MiB && allocatedBytes - houseAllocated >= 192 * MiB &&
+            availableBytes is > 0 and <= 2048 * MiB;
+    }
+
     // Trimming scratch buffers is useful even with a small managed heap.
     internal bool Trim(long now, long? available, bool warning)
     {
@@ -50,14 +67,20 @@ internal sealed class MapMemoryPressure
 
     internal bool RefreshPending => beforeRefresh != 0;
 
-    internal void Refreshing(long heapBytes, int collections, long allocatedBytes)
+    internal void Refreshing(long heapBytes, int collections, long allocatedBytes, bool ordinaryLoad = false)
     {
+        houseHeap = 0;
+        sampleHouse = ordinaryLoad;
         beforeRefresh = heapBytes;
         refreshGeneration = collections;
         allocatedAtRefresh = allocatedBytes;
     }
 
-    internal void CancelRefresh() => beforeRefresh = 0;
+    internal void CancelRefresh()
+    {
+        beforeRefresh = houseHeap = 0;
+        sampleHouse = false;
+    }
 
     internal void Saving(long heapBytes, int collections)
     {
@@ -80,7 +103,15 @@ internal sealed class MapMemoryPressure
                 allocated - allocatedAtRefresh >= 512 * MiB && growth >= 128 * MiB;
             growing = RefreshPending && heapBytes >= 768 * MiB && !(availableBytes > 1024 * MiB) &&
                 (burst || (collections == refreshGeneration && growth >= 96 * MiB));
-            CancelRefresh();
+            if (sampleHouse && RefreshPending)
+            {
+                houseTime = now;
+                houseHeap = heapBytes;
+                houseAllocated = allocated;
+                houseGeneration = collections;
+            }
+            beforeRefresh = 0;
+            sampleHouse = false;
         }
         else if (saved)
         {

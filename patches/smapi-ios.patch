@@ -80,7 +80,7 @@ diff --git a/src/SMAPI/Framework/ContentManagers/GameContentManager.cs b/src/SMA
          foreach (AssetEditOperation editor in editors)
          {
              IModMetadata mod = editor.Mod;
-@@ -238,6 +240,37 @@ internal class GameContentManager : BaseContentManager
+@@ -238,6 +240,43 @@ internal class GameContentManager : BaseContentManager
              try
              {
 +                var rsvAudio = OperatingSystem.IsIOS() && mod.Manifest.UniqueID == "Pathoschild.ContentPatcher"
@@ -94,9 +94,15 @@ diff --git a/src/SMAPI/Framework/ContentManagers/GameContentManager.cs b/src/SMA
 +                if (cpImage && factory == null && Game1.gameMode != 0 && Game1.currentLocation?.IsOutdoors == true
 +                    && TitleSheetReuse.IsMapSheet(info.NameWithoutLocale.Name))
 +                    factory = AppContext.GetData("StarDuo.MapTexture");
++                // An indoor warp can still reload outdoor sheets. Reuse only
++                // the verified input. Keep every indoor GPU wait unchanged.
++                bool indoor = cpImage && factory == null && Game1.gameMode == 3 &&
++                    Game1.currentLocation?.IsOutdoors == false && TitleSheetReuse.IsIndoorSheet(info.NameWithoutLocale.Name) &&
++                    Context.IsWorldReady && !Context.IsMultiplayer && Game1.IsOnMainThread() &&
++                    AppContext.GetData("StarDuo.MapTexture") != null;
 +                using (var edit = factory is Func<Texture2D, IDisposable?> start
 +                    ? start((Texture2D)asset.Data!) : null)
-+                using (TitleSheetReuse.Enter(cpImage && (edit != null || (Game1.gameMode == 0 && !Context.IsWorldReady))))
++                using (TitleSheetReuse.Enter(cpImage && (indoor || edit != null || (Game1.gameMode == 0 && !Context.IsWorldReady))))
 +                {
 +                    editor.ApplyEdit(asset);
 +                }
@@ -119,7 +125,7 @@ diff --git a/src/SMAPI/Framework/ContentManagers/GameContentManager.cs b/src/SMA
                  this.Monitor.Log($"{mod.DisplayName} edited {info.Name}{this.GetOnBehalfOfLabel(editor.OnBehalfOf)}.");
              }
              catch (Exception ex)
-@@ -268,3 +297,5 @@ internal class GameContentManager : BaseContentManager
+@@ -268,3 +307,5 @@ internal class GameContentManager : BaseContentManager
          // return result
 +        if (mobile)
 +            pending.Finish(info.NameWithoutLocale, asset.Data, this.Monitor);
@@ -298,7 +304,7 @@ diff --git a/src/SMAPI/Framework/SCore.cs b/src/SMAPI/Framework/SCore.cs
 index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9b580d4af 100644
 --- a/src/SMAPI/Framework/SCore.cs
 +++ b/src/SMAPI/Framework/SCore.cs
-@@ -62,6 +62,89 @@
+@@ -62,6 +62,95 @@
  /// <summary>The core class which initializes and manages SMAPI.</summary>
  internal class SCore : IDisposable
  {
@@ -367,7 +373,11 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
 +    public Func<bool>? HostCheckpointLoading { get; set; }
 +
 +    /// <summary>Dispatch save events for a same-day checkpoint written by the native host.</summary>
-+    public void OnHostCheckpointSaving() => this.EventManager.Saving.RaiseEmpty();
++    public void OnHostCheckpointSaving()
++    {
++        this.HostedFirstExit = ExitStage.None;
++        this.EventManager.Saving.RaiseEmpty();
++    }
 +
 +    /// <summary>Dispatch after the native host has committed the checkpoint.</summary>
 +    public void OnHostCheckpointSaved() => this.EventManager.Saved.RaiseEmpty();
@@ -378,6 +388,8 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
 +
 +    private IEnumerator<int>? HostedSaveLoader;
 +    private bool HostedSaveParsed;
++    private enum ExitStage { None, InHouse, PendingDraw }
++    private ExitStage HostedFirstExit;
 +
 +    private void NotifyHostMod(string id, string state, string reason = "", string details = "")
 +    {
@@ -388,7 +400,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
      /*********
      ** Fields
      *********/
-@@ -202,6 +285,7 @@
+@@ -202,6 +291,7 @@
          // init basics
          this.LogManager = new LogManager(logPath: logPath, colorSchemeId: this.Settings.ConsoleColorScheme, colorConfig: this.Settings.ConsoleColorSchemes, writeToConsole: writeToConsole, verboseLogging: this.Settings.VerboseLogging, isDeveloperMode: this.Settings.DeveloperMode, getScreenIdForLog: this.GetScreenIdForLog);
          this.CommandManager = new CommandManager(this.Monitor);
@@ -396,7 +408,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
          this.EventManager = new EventManager(this.ModRegistry);
          SCore.DeprecationManager = new DeprecationManager(this.Monitor, this.ModRegistry);
          SDate.Translations = this.Translator;
-@@ -311,7 +395,10 @@
+@@ -311,7 +401,10 @@
              this.IsGameRunning = true;
              StardewValley.Program.releaseBuild = true; // game's debug logic interferes with SMAPI opening the game window
              this.Game.Run();
@@ -408,7 +420,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
          }
          catch (NoSuitableGraphicsDeviceException ex)
          {
-@@ -394,7 +481,11 @@
+@@ -394,7 +487,11 @@
  
          // end game with error code
          // This helps the OS decide whether to keep the window open (e.g. Windows may keep it open on error).
@@ -421,7 +433,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
      }
  
  
-@@ -483,6 +574,10 @@
+@@ -483,6 +580,10 @@
              foreach (IModMetadata mod in mods.Where(p => p.IsIgnored))
                  this.Monitor.Log($"  Skipped {mod.GetRelativePathWithRoot()} (folder name starts with a dot).");
              mods = mods.Where(p => !p.IsIgnored).ToArray();
@@ -432,7 +444,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
  
              // validate manifests
              resolver.ValidateManifests(mods, Constants.ApiVersion, Constants.GameVersion, toolkit.GetUpdateUrl, getFileLookup: this.GetFileLookup);
-@@ -715,11 +810,20 @@
+@@ -715,11 +816,20 @@
              *********/
              // Run async tasks synchronously to avoid issues due to mod events triggering
              // concurrently with game code.
@@ -458,7 +470,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
                  while (true)
                  {
                      Game1.game1.UpdateTitleScreenDuringLoadingMode();
-@@ -749,7 +853,25 @@
+@@ -749,7 +859,25 @@
                      }
  
                      if (step is null)
@@ -485,14 +497,15 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
                  }
  
                  this.Monitor.Log("Game loader done.", Monitor.ContextLogLevel);
-@@ -793,5 +915,6 @@
+@@ -793,5 +921,7 @@
                  {
                      instance.IsBetweenSaveEvents = true;
++                    this.HostedFirstExit = ExitStage.None;
 +                    this.HostStartupScope?.Invoke("night-save", "")?.Dispose();
                      this.Monitor.Log("Context: before save.", Monitor.ContextLogLevel);
                      events.Saving.RaiseEmpty();
                  }
-@@ -836,10 +959,12 @@
+@@ -836,10 +966,12 @@
                  ** Save created/loaded events
                  *********/
 +                using var refresh = instance.IsBetweenCreateEvents
@@ -506,7 +519,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
 -                    events.SaveCreated.RaiseEmpty();
 +                    events.SaveCreated.RaiseForFarm(refresh == null ? null : this.HostStartupScope);
                  }
-@@ -850,6 +975,11 @@
+@@ -850,6 +982,11 @@
                      instance.IsBetweenSaveEvents = false;
                      this.Monitor.Log($"Context: after save, starting {Game1.currentSeason} {Game1.dayOfMonth} Y{Game1.year}.", Monitor.ContextLogLevel);
 -                    events.Saved.RaiseEmpty();
@@ -520,7 +533,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
 +                    events.DayStarted.RaiseForFarm(overnightScope);
                  }
 
-@@ -883,6 +1008,12 @@
+@@ -883,6 +1020,12 @@
 
                      // raise events
 +                    // AfterLoadTimer may defer readiness beyond SaveCreated. A new
@@ -535,7 +548,16 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
 +                    events.SaveLoaded.RaiseForFarm(farmScope);
 +                    events.DayStarted.RaiseForFarm(farmScope);
                  }
-@@ -1117,7 +1243,20 @@
+@@ -1073,5 +1216,8 @@
+                                 this.Monitor.Log($"Context: set location to {playerState.Location.New}.", Monitor.ContextLogLevel);
+
++                            if (this.HostedFirstExit == ExitStage.InHouse && playerState.Location.Old?.Name == "FarmHouse")
++                                this.HostedFirstExit = playerState.Location.New?.Name == "Farm" && !Context.IsMultiplayer
++                                    ? ExitStage.PendingDraw : ExitStage.None;
+                             if (events.Warped.HasListeners)
+                                 events.Warped.Raise(new WarpedEventArgs(player, playerState.Location.Old!, playerState.Location.New!));
+                         }
+@@ -1117,7 +1263,20 @@
                      Context.IsGameLaunched = true;
 
                      if (events.GameLaunched.HasListeners)
@@ -557,7 +579,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
                  }
 
                  // preloaded
-@@ -1248,6 +1387,12 @@
+@@ -1248,6 +1407,17 @@
          EventManager events = this.EventManager;
          if (events.LoadStageChanged.HasListeners)
              events.LoadStageChanged.Raise(new LoadStageChangedEventArgs(oldStage, newStage));
@@ -566,11 +588,29 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
 +        if (newStage == LoadStage.Preloaded && oldStage == LoadStage.SaveLoadedLocations
 +            && this.HostOwnsLifetime && OperatingSystem.IsIOS() && Game1.multiplayerMode == Game1.singlePlayer
 +            && !Context.IsSplitScreen && this.HostCheckpointLoading?.Invoke() != true)
++        {
++            this.HostedFirstExit = ExitStage.InHouse;
 +            this.HostStartupScope?.Invoke("farm-preloaded", "")?.Dispose();
++        }
++        else if (newStage == LoadStage.None || newStage == LoadStage.Preloaded)
++            this.HostedFirstExit = ExitStage.None;
          if (newStage == LoadStage.None)
              events.ReturnedToTitle.RaiseEmpty();
      }
-@@ -1769,7 +1914,10 @@
+@@ -1273,4 +1443,12 @@
+             case RenderSteps.World:
+                 this.RaiseRenderEvent(events.RenderingWorld, spriteBatch, renderTarget);
++                // Warped and Rendering can both rebuild sheets. Consume the
++                // opportunity only at the first subsequent world draw.
++                if (this.HostedFirstExit == ExitStage.PendingDraw)
++                {
++                    this.HostedFirstExit = ExitStage.None;
++                    if (Context.IsWorldReady && !Context.IsMultiplayer)
++                        this.HostStartupScope?.Invoke("farm-arrival", "")?.Dispose();
++                }
+                 break;
+
+@@ -1769,7 +1947,10 @@
                              this.Monitor.Newline();
                              this.Monitor.Log($"You can update {updates.Count} mod{(updates.Count != 1 ? "s" : "")}:", LogLevel.Alert);
                              foreach ((IModMetadata mod, ISemanticVersion newVersion, string newUrl) in updates)
@@ -581,7 +621,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
                          }
                          else
                              this.Monitor.Log("   All mods up to date.");
-@@ -1963,11 +2111,16 @@
+@@ -1963,11 +2144,16 @@
              // load mods
              foreach (IModMetadata mod in mods)
              {
@@ -599,7 +639,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
              }
          }
 
-@@ -1998,10 +2151,14 @@
+@@ -1998,10 +2184,14 @@
                  // call entry method
                  try
                  {
@@ -614,7 +654,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
                      metadata.LogAsMod($"Mod crashed on entry and might not work correctly. Technical details:\n{ex.GetLogSummary()}", LogLevel.Error);
                  }
  
-@@ -2021,6 +2178,7 @@
+@@ -2021,6 +2211,7 @@
                  }
                  catch (Exception ex)
                  {
@@ -622,7 +662,7 @@ index 036ec76c8c4db9d3bd799855f44b6a6b461b04c7..f5ef389019c6453d81a59e3a27fe99b9
                      this.Monitor.Log($"Failed loading mod-provided API for {metadata.DisplayName}. Integrations with other mods may not work. Error: {ex.GetLogSummary()}", LogLevel.Error);
                  }
  
-@@ -2033,6 +2191,7 @@
+@@ -2033,6 +2224,7 @@
  
          // unlock mod integrations
          this.ModRegistry.AreAllModsInitialized = true;
