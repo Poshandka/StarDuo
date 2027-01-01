@@ -46,6 +46,7 @@
     <Compile Include="../../packaging/monogame/HostedFarmUploads.cs" Link="HostedFarmUploads.cs" />
     <Compile Include="../../StarDuo.ModLibrary/LightingModules.cs" Link="LightingModules.cs" />
     <Compile Include="../../packaging/smapi/HostedDesktopApi.cs" Link="HostedDesktopApi.cs" />
+    <Compile Include="../../packaging/smapi/InfoSuiteHud.cs" Link="InfoSuiteHud.cs" />
     <Compile Include="../../packaging/smapi/HostedHarmonyCompatibility.cs" Link="HostedHarmonyCompatibility.cs" />
     <Compile Include="../../AssemblyPreparation/PreparedEntry.cs" Link="PreparedEntry.cs" />
     <ProjectReference Include="../../StarDuo.ModRuntime/StarDuo.ModRuntime.csproj" />
