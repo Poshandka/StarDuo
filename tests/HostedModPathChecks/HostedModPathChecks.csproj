@@ -11,6 +11,7 @@
     <Compile Include="../../PcCoreHost/OvernightMaps.cs" Link="OvernightMaps.cs" />
     <Compile Include="../../PcCoreHost/MapMemoryPressure.cs" Link="MapMemoryPressure.cs" />
     <Compile Include="../../PcCoreHost/SaveBuffer.cs" Link="SaveBuffer.cs" />
+    <Compile Include="../../PcCoreHost/OfflinePairs.cs" Link="OfflinePairs.cs" />
     <Compile Include="../../PcCoreHost/WaterFishCandidates.cs" Link="WaterFishCandidates.cs" />
     <Compile Include="../../packaging/smapi/WaterFishCompatibility.cs" Link="WaterFishCompatibility.cs" />
   </ItemGroup>
