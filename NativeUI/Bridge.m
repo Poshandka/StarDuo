@@ -158,6 +158,7 @@ void starduo_pad_changed(BOOL connected){
 static StarDuoInput inputCallback;
 static uint64_t inputEventCount;
 @interface UIView (StarDuoPadTestGeometry)
+- (UIEdgeInsets)gamepadInsets;
 - (CGPoint)stickHome;
 - (CGFloat)stickR:(int)index;
 - (CGFloat)stickGrab;
@@ -1032,7 +1033,7 @@ CGFloat starduo_hud_health_edge(UIView *pad){
 // Keep A by the gauges. On a short canvas, first try moving down before
 // moving the diamond left of a plaque that would cover one of its keys.
 CGPoint starduo_hud_face_center(UIView *pad,CGPoint center,CGFloat gap,CGFloat radius){
-    CGRect safe=UIEdgeInsetsInsetRect(pad.bounds,pad.safeAreaInsets);
+    CGRect safe=UIEdgeInsetsInsetRect(pad.bounds,pad.gamepadInsets);
     CGFloat top=CGRectGetMinY(safe)+gap+radius,bottom=MAX(top,CGRectGetMaxY(safe)-gap-radius);
     center.y=MAX(top,MIN(center.y,bottom));
     CGRect obstacles[]={hudClockFrame,hudPlaqueFrame,hudBuffFrame};

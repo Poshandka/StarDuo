@@ -106,7 +106,7 @@ pad_source = replace_once(pad_source, '    if(_fade.mode==2)return NO;', '''    
 pad_source = replace_once(pad_source, '- (void)updateArtwork {', '- (float)starduoControlsOpacity {return self.hidden||_controls.hidden ? 0 : _controls.opacity;}\n- (void)updateArtwork {')
 pad_source=replace_once(pad_source,'- (CGPoint)stickHome {CGRect s=self.corner;', '''- (CGPoint)stickHome {
     if(self.wideCanvas){
-        CGRect safe=UIEdgeInsetsInsetRect(self.bounds,self.safeAreaInsets);
+        CGRect safe=UIEdgeInsetsInsetRect(self.bounds,self.gamepadInsets);
         CGFloat radius=[self stickR:0],r=radius+2;
         CGFloat leftGap=MIN(18,MAX(12,round(radius*.16)));
         CGPoint p=[self moved:CGPointMake(CGRectGetMinX(safe)+radius+leftGap,CGRectGetMaxY(safe)-r) group:@"leftStick" radius:r];
@@ -152,8 +152,9 @@ pad_source=replace_once(pad_source,'''    if(!_sideControls && front_controls_fu
         if(z)p.y-=((K_L_R+K_ZL_R)*1.05+12)*u;
     }''','''    if(self.wideCanvas){
         BOOL right=b==B_R || b==B_ZR;
-        CGFloat edge=MAX(self.safeAreaInsets.left,self.safeAreaInsets.right);
-        CGRect safe=UIEdgeInsetsInsetRect(self.bounds,UIEdgeInsetsMake(self.safeAreaInsets.top,edge,self.safeAreaInsets.bottom,edge));
+        UIEdgeInsets insets=self.gamepadInsets;
+        CGFloat edge=MAX(insets.left,insets.right);
+        CGRect safe=UIEdgeInsetsInsetRect(self.bounds,UIEdgeInsetsMake(insets.top,edge,insets.bottom,edge));
         CGFloat radius=K_ZL_R*K_DROP_TIP*u,step=(K_ZL_R+K_L_R+15)*u;
         CGPoint outer=side(safe,right,K_ZL_X*u,CGRectGetMinY(safe)+K_ZL_Y*u);
         outer=[self moved:outer group:right?@"shoulderR":@"shoulderL" radius:radius];
