@@ -176,15 +176,21 @@ internal sealed partial class MobileCheckpoint
         foreach(var candidate in older)
             if(candidate.Record.SaveKey==key)yield return candidate;
     }
-    internal static (DateTime? LatestUtc, string? Location) LaunchOptions(string documents)
+#if !MACOS_PC_CORE
+    internal static (DateTime? LatestUtc, string? Location, string? Farm) LaunchOptions(
+        string documents, bool includeFarm = false)
     {
         var root=Path.Combine(documents,"Checkpoints");
         var pointer=ReadPointer(root);
         var latest=Latest(root,pointer);
+        // Keep startup light. The card only needs the current generation's small
+        // SaveGameInfo, never a history scan or validation of the save payload.
+        string? farm = includeFarm && latest != null ? ReadFarmName(latest) : null;
         // Only a missing candidate is null. A legacy record without a timestamp
         // still offers resume, with no date shown by the launcher.
-        return (latest?.Record.SavedUtc, latest?.Record.Location);
+        return (latest?.Record.SavedUtc, latest?.Record.Location, farm);
     }
+#endif
     private static bool Verify(Candidate candidate)
     {
         try

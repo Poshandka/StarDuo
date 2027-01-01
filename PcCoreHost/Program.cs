@@ -382,7 +382,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
     {
         launcherWindow = Window!;
         bool hasRunningGame = !startupFailed && gameWindow is not null;
-        var checkpoints = hasRunningGame ? default : CheckpointLaunchOptions();
+        var checkpoints = hasRunningGame ? default : CheckpointLaunchOptions(includeFarm: NativeLauncher.IsPackaged);
         if (playOnce)
         {
             playOnce = false;
@@ -607,10 +607,10 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
         }
     }
 
-    private (DateTime? LatestUtc, string? Location) CheckpointLaunchOptions()
+    private (DateTime? LatestUtc, string? Location, string? Farm) CheckpointLaunchOptions(bool includeFarm = false)
     {
 #if PRECOMPILED_PC_CORE
-        return MobileCheckpoint.LaunchOptions(documentRoot);
+        return MobileCheckpoint.LaunchOptions(documentRoot, includeFarm);
 #else
         return default;
 #endif

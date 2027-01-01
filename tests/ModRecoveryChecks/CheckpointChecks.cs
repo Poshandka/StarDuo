@@ -39,8 +39,9 @@ internal static class CheckpointChecks
         List<MobileCheckpoint.HistoryItem> History() => MobileCheckpoint.History(documents);
         check(History().Count == 0 && MobileCheckpoint.LaunchOptions(documents) == default, "new player has no resume action");
         Save(1);
-        check(MobileCheckpoint.LaunchOptions(documents) == (start.AddSeconds(1), "Farm") &&
+        check(MobileCheckpoint.LaunchOptions(documents, includeFarm: true) == (start.AddSeconds(1), "Farm", "星露农场") &&
               History() is [{ Latest: true, Farm: "星露农场" }], "one checkpoint has no earlier choice");
+        check(MobileCheckpoint.LaunchOptions(documents).Farm == null, "standalone and warmup skip farm details");
         Save(2, 9);
         Save(3);
         Save(4);
@@ -67,7 +68,7 @@ internal static class CheckpointChecks
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         Directory.Delete(latest + ".pending");
         check(File.ReadAllText(latest) == pointer && Exactly(1, 2, 3, 4) &&
-              MobileCheckpoint.LaunchOptions(documents) == (start.AddSeconds(4), "Farm") && History().SequenceEqual(rows),
+              MobileCheckpoint.LaunchOptions(documents, includeFarm: true) == (start.AddSeconds(4), "Farm", "星露农场") && History().SequenceEqual(rows),
               "failed pointer update does not prune or change recovery choices");
         Save(7);
         check(Exactly(2, 3, 4, 7), "next commit keeps the last three successful saves for that farm");
@@ -99,7 +100,7 @@ internal static class CheckpointChecks
         Save(22, 9);
         check(!Directory.Exists(Folder(2)) && !Directory.Exists(Folder(18)) && Directory.Exists(Folder(19)) &&
               Directory.Exists(Folder(20)) && Directory.Exists(Folder(22)) && Directory.Exists(Folder(13)) &&
-              MobileCheckpoint.LaunchOptions(documents) == (start.AddSeconds(22), "Farm") && History().Count == 6,
+              MobileCheckpoint.LaunchOptions(documents, includeFarm: true) == (start.AddSeconds(22), "Farm", "星露农场") && History().Count == 6,
               "each farm trims its own backlog on its next successful commit");
 
         if (!OperatingSystem.IsWindows())
@@ -130,5 +131,24 @@ internal static class CheckpointChecks
         check(MobileCheckpoint.SelectedCheckpoint(root, selected.Id) == null &&
               History().Count(item => item.Slot == "小月_7") == 2 && History().All(item => !item.Latest),
               "skip altered and wrong-farm rows without labelling a different save as latest");
+
+        string info = Path.Combine(Folder(27), "Saves", "小月_7", "SaveGameInfo");
+        File.WriteAllText(info, "<Farmer><farmName>  小溪 &amp; 松林  </farmName></Farmer>");
+        check(MobileCheckpoint.LaunchOptions(documents, includeFarm: true).Farm == "小溪 & 松林",
+              "home reads only the latest farm label, independently of recovery validation");
+        foreach (string xml in new[] { "<broken", "<!DOCTYPE Farmer><Farmer><farmName>bad</farmName></Farmer>", "<Farmer/>" })
+        {
+            File.WriteAllText(info, xml);
+            var launch = MobileCheckpoint.LaunchOptions(documents, includeFarm: true);
+            check(launch.Farm == null && launch.Location == "Farm" && launch.LatestUtc == start.AddSeconds(27),
+                  "unreadable farm labels must not hide Continue or borrow a name from history");
+        }
+        File.Delete(info);
+        check(MobileCheckpoint.LaunchOptions(documents, includeFarm: true).Farm == null, "missing farm label");
+        if (!OperatingSystem.IsWindows())
+        {
+            File.CreateSymbolicLink(info, Path.Combine(Folder(26), "Saves", "小月_7", "SaveGameInfo"));
+            check(MobileCheckpoint.LaunchOptions(documents, includeFarm: true).Farm == null, "never follow linked farm labels");
+        }
     }
 }

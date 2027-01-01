@@ -48,7 +48,9 @@ struct CheckpointInfo: Identifiable, Decodable, Sendable {
         return "第 \(year) 年 · \(period) \(day) 日 · \(clock)"
     }
 
-    var artwork: String {
+    var artwork: String { Self.artwork(for: location) }
+
+    static func artwork(for location: String) -> String {
         switch location {
         case "Farm", "FarmHouse", "Greenhouse", "IslandFarmHouse": return "CheckpointFarm"
         case "Mine", "FarmCave", "SkullCave": return "CheckpointMine"
