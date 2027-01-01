@@ -64,7 +64,17 @@ internal sealed class MapMemoryPressure
     private int saveGeneration;
     private long beforeRefresh;
     private int refreshGeneration;
-    private long allocatedAtRefresh;
+    private long allocatedAtRefresh, allocatedAtEdit;
+
+    internal bool CanCheckEdits(long now) => RefreshPending && now >= nextRequest;
+
+    // An edit can finish the second collection since the save while the rest
+    // of the day's assets have yet to load. Remember only this exact case.
+    internal void CompletedEdit(long allocated, int collections)
+    {
+        if (sampleMorning && RefreshPending && collections - refreshGeneration == 2)
+            allocatedAtEdit = allocated;
+    }
 
     internal bool RefreshPending => beforeRefresh != 0;
 
@@ -77,6 +87,7 @@ internal sealed class MapMemoryPressure
         beforeRefresh = heapBytes;
         refreshGeneration = collections;
         allocatedAtRefresh = allocatedBytes;
+        allocatedAtEdit = 0;
     }
 
     internal void CancelRefresh()
@@ -109,9 +120,11 @@ internal sealed class MapMemoryPressure
                 (burst || (collections == refreshGeneration && growth >= 96 * MiB));
             // The save worker has returned and the first frames of this day
             // have drawn. Leave lower headroom to the existing emergency path.
+            bool tail = collections - refreshGeneration == 2 && allocatedAtEdit > 0 &&
+                allocated - allocatedAtEdit >= 512 * MiB;
             bool morning = sampleMorning && RefreshPending && now >= nextRequest &&
                 availableBytes is > 1024 * MiB and <= 1792 * MiB && heapBytes >= 1920 * MiB &&
-                collections - refreshGeneration is 0 or 1 && allocated - allocatedAtRefresh >= 512 * MiB;
+                (collections - refreshGeneration is 0 or 1 || tail) && allocated - allocatedAtRefresh >= 512 * MiB;
             if (sampleHouse && RefreshPending)
             {
                 houseTime = now;

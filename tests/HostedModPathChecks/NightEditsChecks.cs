@@ -33,5 +33,39 @@ internal static class NightEditsChecks
         var maps = Begin();
         check(maps.Ready(start + 1240 * m, 7) && maps.Allow(heap + 310 * m, 1650 * m),
             "large map-only callback can qualify at return");
+
+        var pressure = new MapMemoryPressure();
+        void Start(bool overnight = true) => pressure.Refreshing(heap, 7, start, afterSave: overnight);
+        bool Wake(int extra, int gen = 9, int free = 1500, long now = 100) =>
+            pressure.ShouldCollect(now, heap, free * m, false, collections: gen,
+                refreshAllocated: start + (700 + extra) * m);
+        void Split() { Start(); pressure.CompletedEdit(start + 700 * m, 9); }
+
+        check(!pressure.CanCheckEdits(0), "no edit work outside a refresh");
+        Split();
+        check(pressure.CanCheckEdits(1) && !Wake(511) && !pressure.CanCheckEdits(2),
+            "a short tail after an edit collection does not need more work");
+        Split();
+        check(Wake(512) && !Wake(900), "large tail qualifies once after a known edit collection");
+        Start();
+        check(!Wake(900), "an ordinary refresh cannot inherit a previous edit");
+        Split();
+        check(!Wake(800, gen: 10), "another collection covered the tail");
+        Start();
+        pressure.CompletedEdit(start + 700 * m, 8);
+        check(!Wake(800), "a later runtime collection does not count as an edit");
+        Start(false);
+        pressure.CompletedEdit(start + 700 * m, 9);
+        check(!Wake(800), "respect the disabled morning pass");
+        Split();
+        check(!Wake(900, free: 1793), "keep morning headroom limits");
+        Split();
+        pressure.CancelRefresh();
+        check(!Wake(800) && !pressure.CanCheckEdits(2), "cancel edit checks along with refresh");
+        Split();
+        check(pressure.ShouldCollect(100, heap, null, true), "emergency collection still wins");
+        Split();
+        check(!pressure.CanCheckEdits(30099) && pressure.CanCheckEdits(30100) && !Wake(800, now: 30099),
+            "the emergency cooldown applies to the optional edit and morning checks");
     }
 }

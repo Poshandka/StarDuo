@@ -27,7 +27,8 @@ public sealed partial class CoreSceneDelegate
 
     private static void CheckNightEdits(NightEdits edits)
     {
-        if (!StardewValley.Game1.IsOnMainThread() || StardewValley.Game1.gameMode != 3 ||
+        if (!pressure.CanCheckEdits(Environment.TickCount64) ||
+            !StardewValley.Game1.IsOnMainThread() || StardewValley.Game1.gameMode != 3 ||
             StardewValley.Game1.multiplayerMode != StardewValley.Game1.singlePlayer ||
             StardewValley.Game1.IsMultiplayer || StardewValley.Game1.server != null || StardewValley.Game1.client != null ||
             StardewValley.GameRunner.instance?.gameInstances.Count != 1 || StardewValley.SaveGame.IsProcessing ||
@@ -35,8 +36,9 @@ public sealed partial class CoreSceneDelegate
         long left;
         try { left = (long)FarmAvailableBytes(); }
         catch (EntryPointNotFoundException) { return; }
-        if (edits.Allow(GC.GetTotalMemory(false), left))
-            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false, compacting: false);
+        if (!edits.Allow(GC.GetTotalMemory(false), left)) return;
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false, compacting: false);
+        pressure.CompletedEdit(GC.GetTotalAllocatedBytes(false), GC.CollectionCount(GC.MaxGeneration));
     }
 #endif
 
