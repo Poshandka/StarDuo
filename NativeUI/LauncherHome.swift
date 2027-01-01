@@ -257,7 +257,7 @@ private struct ResumeCard: View {
                     Text(details)
                         .font(.system(size: short ? detailSize - 1 : detailSize)).monospacedDigit()
                         .foregroundStyle(.white.opacity(0.84))
-                        .lineLimit(stacked ? nil : 2).minimumScaleFactor(0.86)
+                        .lineLimit(stacked ? nil : 1).allowsTightening(true).minimumScaleFactor(0.86)
                 }
             }
             .multilineTextAlignment(.leading)
