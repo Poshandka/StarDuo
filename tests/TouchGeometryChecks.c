@@ -43,9 +43,12 @@ static void checkLandscape(CGSize size, double scale) {
     assert(CGRectContainsRect(safe,dm_companion_pad_disc(dpad,48*u)));
     assert(CGRectContainsRect(safe,dm_companion_pad_disc(stick,60*u)));
     assert(stick.x-dpad.x>(48+60)*u);
-    // Inventory trash can on the 11-inch iPad at the game's default UI scale.
-    if(size.width==1210 && scale==1)
+    // The left margin accepts menu taps before the visible inventory frame.
+    // On the right, clear the trash can at the 11-inch iPad's default UI scale.
+    if(size.width==1210 && scale==1){
+        assert(dpad.x+48*u*1.3 < size.width*.14);
         assert(!CGRectIntersectsRect(dm_companion_pad_disc(stick,60*u*1.12),CGRectMake(965,450,60,95)));
+    }
 }
 
 int main(void) {

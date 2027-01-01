@@ -6,13 +6,12 @@ static inline CGFloat starduo_landscape_unit(CGFloat height, CGFloat width, CGFl
     return fmin(fmin(height/430,1.3)*scale, fmax(1,width/560));
 }
 
-// Use the outside lane above the main controls so the right thumb clears
-// the inventory trash can. A very tall button scale needs a second column.
+// The inventory accepts touches beyond its visible frame on both sides.
+// Put each secondary control outside that area with room for its grab radius.
 static inline CGPoint starduo_secondary_center(CGRect safe, CGFloat u, int right) {
     CGFloat height=safe.size.height;
     CGFloat y=fmin(CGRectGetMinY(safe)+height*.46,CGRectGetMaxY(safe)-242*u);
-    CGFloat inset=height<480*u ? 92*u : fmin(154*u,safe.size.width*.166);
-    CGFloat x=right ? CGRectGetMaxX(safe)-74*u : CGRectGetMinX(safe)+inset;
+    CGFloat x=right ? CGRectGetMaxX(safe)-74*u : CGRectGetMinX(safe)+66*u;
     if(y<CGRectGetMinY(safe)+156*u) {
         CGFloat column=fmin(255*u,safe.size.width*.38);
         x=right ? CGRectGetMaxX(safe)-column : CGRectGetMinX(safe)+column;
