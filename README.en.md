@@ -126,7 +126,7 @@ With default controls, left-click the bait and right-click the rod. On a control
 
 ## Keyboard and mouse
 
-In the standalone app, open **设置与模组** (Settings and Mods) first. In the packaged app, use the launcher.
+For settings, open **设置与模组** (Settings and Mods) in the standalone app or use the launcher in the packaged app. In the standalone development build, you can also play directly from the home screen after game file verification. The **继续游戏** (Continue) sign shows the farm name and the local time of the last checkpoint. Tap anywhere on the sign to resume, or use **进入主菜单** (Main menu) to choose another save or start a new farm.
 
 - The launcher groups saves, controls and mods under **常用功能** (Shortcuts). With a local checkpoint, **继续游戏** (Continue) shows where and when you saved. Use **进入主菜单** (Main menu) for another character or a new farm. Without a checkpoint, tap **开始游戏** (Start game). When the game is running, tap **返回游戏** (Return to game).
 - Under **存档中心 → 即时存档** (Save center → Checkpoints), choose a farm and compare local save times, locations and in-game dates. Tap **恢复** (Restore) and confirm to play from an earlier checkpoint. Each farm keeps up to three usable local checkpoints. After the next successful, verified checkpoint, the app removes older ones for that farm. Back up progress you want to keep longer. Overnight and Steam Cloud saves are unaffected.
