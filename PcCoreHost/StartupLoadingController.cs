@@ -140,10 +140,10 @@ internal sealed class LoadingControls : IDisposable
     private readonly UILabel message = Label(15, UIFontWeight.Semibold);
     private readonly UILabel phase = Label(13, UIFontWeight.Medium);
     private readonly UILabel hint = Label(14, UIFontWeight.Regular);
-    private readonly UIProgressView progress = new(UIProgressViewStyle.Default);
     private readonly UIView clock = new();
     private readonly List<(UIView strip, CAKeyFrameAnimation animation)> digits = [];
-    private bool copying, illustrated;
+    private bool illustrated;
+    private int? filePercent;
     private double started;
 
     private static UILabel Label(int size, UIFontWeight weight) => new() {
@@ -170,10 +170,7 @@ internal sealed class LoadingControls : IDisposable
         hint.Lines = 2;
         hint.Text = $"这一步已等待 {ModDiagnostics.StartupWaitSeconds} 秒，可以继续等候。\n若一直无进展，重开后在「日志与反馈」导出报告。";
         hint.Alpha = 0;
-        progress.ProgressTintColor = pond ? UIColor.FromRGB(35, 127, 123) : UIColor.FromRGB(255, 217, 136);
-        progress.TrackTintColor = pond ? UIColor.FromRGB(168, 217, 212) : UIColor.FromRGB(80, 76, 120);
-        progress.Hidden = true;
-        details.AddSubviews(message, phase, progress, clock);
+        details.AddSubviews(message, phase, clock);
         view.AddSubviews(details, hint);
         clock.ClipsToBounds = true;
         clock.AccessibilityElementsHidden = true;
@@ -221,7 +218,6 @@ internal sealed class LoadingControls : IDisposable
         details.Frame = new CGRect(x, y, width, height);
         message.Frame = new CGRect(10, 3, Math.Max(0, width - 20), height - 32);
         LayoutPhase();
-        progress.Frame = new CGRect(width * .15, height - 7, width * .7, 3);
         // Short landscape phones have room for the warning above the logo.
         double warningY = y + height + 50 <= bottom ? y + height + 6 : area.GetMinY() + 4d;
         hint.Frame = new CGRect(x, warningY, width, 44);
@@ -241,15 +237,12 @@ internal sealed class LoadingControls : IDisposable
 
     internal void Show(UIView view, string text, double? fraction, string? detail)
     {
-        bool files = fraction.HasValue && detail == null;
-        bool update = files && copying && message.Text == text;
-        copying = files;
-        progress.Hidden = fraction is null;
-        if (fraction.HasValue)
-        {
-            progress.Progress = (float)Math.Clamp(fraction.Value, 0, 1);
-            if (files) detail = $"资源文件  ·  {(int)(100 * progress.Progress)}%";
-        }
+        int? percent = fraction is double value && double.IsFinite(value) && detail == null
+            ? (int)(Math.Clamp(value, 0, 1) * 100) : null;
+        bool update = percent.HasValue && filePercent.HasValue && message.Text == text;
+        if (update && filePercent == percent) return;
+        filePercent = percent;
+        if (percent.HasValue) detail = $"资源文件  ·  {percent}%";
         phase.Text = detail ?? "已等待";
         LayoutPhase();
         if (update) return; // A burst of file copies must not reset the timer.
@@ -273,32 +266,33 @@ internal sealed class LoadingControls : IDisposable
             animation.BeginTime = started;
             strip.Layer.AddAnimation(animation, "elapsed");
         }
-        using var warn = CABasicAnimation.FromKeyPath("opacity");
-        warn.BeginTime = started + ModDiagnostics.StartupWaitSeconds;
-        warn.Duration = .2;
-        warn.From = NSNumber.FromInt32(0);
-        warn.To = NSNumber.FromInt32(1);
-        warn.FillMode = CAFillMode.Forwards;
-        warn.RemovedOnCompletion = false;
-        hint.Layer.AddAnimation(warn, "slow");
+        RevealOnStall(hint.Layer, "slow");
     }
 
-    // Keep the model visible for accessibility. The presentation alone waits,
-    // even if the current mod blocks the main thread. A new step replaces it.
+    // The illustrated path already shows progress. A short step must never
+    // flash a second panel, including between two synchronous Mod callbacks.
     private void ScheduleDetails()
     {
-        if (!illustrated || UIAccessibility.IsVoiceOverRunning)
-        {
-            details.Layer.RemoveAnimation("delay");
-            return;
-        }
+        bool wait = illustrated && !UIAccessibility.IsVoiceOverRunning;
+        details.Alpha = wait ? 0 : 1;
+        if (wait) RevealOnStall(details.Layer, "delay");
+        else details.Layer.RemoveAnimation("delay");
+    }
+
+    // Use the same clock for the current step and the diagnostic hint. Core
+    // Animation can reveal both while the game's main thread is blocked.
+    private void RevealOnStall(CALayer layer, string key)
+    {
         using var fade = CABasicAnimation.FromKeyPath("opacity");
-        fade.BeginTime = (started == 0 ? CAAnimation.CurrentMediaTime() : started) + 1.8;
+        using var hidden = NSNumber.FromInt32(0);
+        using var visible = NSNumber.FromInt32(1);
+        fade.BeginTime = (started == 0 ? CAAnimation.CurrentMediaTime() : started) + ModDiagnostics.StartupWaitSeconds;
         fade.Duration = .2;
-        fade.From = NSNumber.FromInt32(0);
-        fade.To = NSNumber.FromInt32(1);
-        fade.FillMode = CAFillMode.Backwards;
-        details.Layer.AddAnimation(fade, "delay");
+        fade.From = hidden;
+        fade.To = visible;
+        fade.FillMode = CAFillMode.Forwards;
+        fade.RemovedOnCompletion = false;
+        layer.AddAnimation(fade, key);
     }
 
     public void Dispose()
@@ -314,7 +308,6 @@ internal sealed class LoadingControls : IDisposable
         Remove(message);
         Remove(phase);
         Remove(hint);
-        Remove(progress);
         Remove(clock);
         Remove(details);
 
