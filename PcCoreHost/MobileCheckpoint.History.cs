@@ -1,5 +1,5 @@
 #if !MACOS_PC_CORE
-using System.Xml;
+using static CheckpointIndex;
 
 internal sealed partial class MobileCheckpoint
 {
@@ -43,28 +43,6 @@ internal sealed partial class MobileCheckpoint
         string key = candidate.Record.SaveKey;
         int split = key.LastIndexOf('_');
         return split > 0 ? key[..split] : key;
-    }
-
-    private static string? ReadFarmName(Candidate candidate)
-    {
-        try
-        {
-            var generation = new DirectoryInfo(candidate.Folder);
-            var saves = new DirectoryInfo(Path.Combine(candidate.Folder, "Saves"));
-            var slot = new DirectoryInfo(Path.Combine(saves.FullName, candidate.Record.SaveKey));
-            var info = new FileInfo(Path.Combine(slot.FullName, "SaveGameInfo"));
-            if (generation.Parent is not { Parent: { } root } complete ||
-                !Regular(root) || !Regular(complete) || !Regular(generation) ||
-                !Regular(saves) || !Regular(slot) || !Regular(info)) return null;
-            using var stream = info.OpenRead();
-            using var reader = XmlReader.Create(stream, new XmlReaderSettings {
-                DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 1024 * 1024
-            });
-            if (reader.ReadToFollowing("farmName") && reader.ReadElementContentAsString().Trim() is { Length: > 0 and <= 80 } name)
-                return name;
-        }
-        catch (Exception e) when (CheckpointError(e) || e is XmlException or InvalidOperationException or ArgumentException) { }
-        return null;
     }
 
     private static bool ValidForHistory(Candidate candidate) =>

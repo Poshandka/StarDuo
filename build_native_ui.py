@@ -211,7 +211,7 @@ if launcher.count(model_init) != 1:
 launcher = launcher.replace(model_init, '''let rows = UIDevice.current.userInterfaceIdiom == .pad ? file.settings :
         file.settings.filter { $0.env != "DM_POINTER_HIDE" && $0.env != "DM_SCROLL_GAIN" && $0.env != "DM_SCROLL_DIRECTION" }
     let model = LauncherModel(rows)
-    if startLocalTitle(parent, model: model, done: done) { return true }''')
+    if startLocalGame(parent, model: model, done: done) { return true }''')
 changes = {
     '"Set by an env file"': '"由配置文件指定"',
     'Button("Reset to tested defaults")': 'Button("恢复默认设置")',
@@ -336,7 +336,7 @@ launcher = launcher[:idx] + """.onAppear {
             DispatchQueue.main.async { tryPendingStart() }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-            if pendingLocalPlay { DispatchQueue.main.async { tryPendingStart() } }
+            if pendingLocalPlay != nil { DispatchQueue.main.async { tryPendingStart() } }
         }
         """ + launcher[idx:] + (ROOT/'Mobile/NativeStart.swift').read_text()
 launcher = replace_once(launcher, '@_cdecl("dm_show_launcher")', '@MainActor @_cdecl("dm_show_launcher")')

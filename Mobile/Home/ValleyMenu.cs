@@ -19,6 +19,8 @@ public sealed partial class MobileHome {
     readonly UIView home=new(),sheet=new(),shade=new();
     readonly HangingSign sign=new();
     readonly WoodButton play=new("从 Steam 下载",SurfaceKind.Honey,Sprite.Cloud,true);
+    readonly ResumeButton resume = new();
+    readonly WoodButton mainMenu = new("进入主菜单",SurfaceKind.Pine,Sprite.Door,true);
     readonly WoodButton open=new("本地校验",SurfaceKind.Pine,Sprite.Chest,true);
     readonly WoodButton internet=new("检测网络",SurfaceKind.Pine,Sprite.Planet,true);
     readonly WoodButton files=new("游戏文件",SurfaceKind.Pine,Sprite.Folder,true);
@@ -51,7 +53,13 @@ public sealed partial class MobileHome {
         View!.BackgroundColor=Art.Color(0x36b8fc);
         View.AddSubviews(meadow,titleArt,home,shade,sheet);
         shade.BackgroundColor=UIColor.FromRGBA(23,34,52,76);
-        home.AddSubviews(sign,play,open,internet,files,history,github,redBook,cloud,help);
+        home.AddSubviews(sign,play,resume,mainMenu,open,internet,files,history,github,redBook,cloud,help);
+        play.AccessibilityIdentifier="StarDuo.Home.Start";
+        mainMenu.AccessibilityIdentifier="StarDuo.Home.Title";
+        mainMenu.AccessibilityHint="从主菜单新建游戏或选择存档";
+        open.AccessibilityIdentifier="StarDuo.Home.Settings";
+        resume.TouchUpInside+=(_,_)=>StartLocal(LocalDestination.Latest);
+        mainMenu.TouchUpInside+=(_,_)=>StartLocal();
         cloud.AccessibilityIdentifier="StarDuo.Home.SteamCloud";
         cloud.AccessibilityLabel="Steam 云存档";
         cloud.AccessibilityHint="登录 Steam 比较和同步过夜存档";
@@ -85,7 +93,7 @@ public sealed partial class MobileHome {
         play.TouchUpInside+=(_,_)=>{if(previous!=null)StartLocal();else Consent();};
         open.TouchUpInside+=(_,_)=>{
             if(FailedLaunchSettings!=null){FailedLaunchSettings();return;}
-            if(previous!=null)StartLocal(settings:true);else LocalInfo();
+            if(previous!=null)StartLocal(LocalDestination.Settings);else LocalInfo();
         };
         internet.TouchUpInside+=async(_,_)=>{if(previous!=null)FilesMenu();else await Run("network");};
         help.TouchUpInside+=(_,_)=>Guide();
@@ -161,6 +169,7 @@ public sealed partial class MobileHome {
             play.Enabled=false;
             open.Caption="设置与模组";
         }
+        RefreshHomeActions();
         home.Hidden=false;sheet.Hidden=shade.Hidden=true;
         internet.Hidden=previous!=null;
         files.Hidden=previous==null;
@@ -200,7 +209,7 @@ public sealed partial class MobileHome {
     void FilesMenu()=>Show(Panel.Information,Sprite.Chest,"游戏文件","Stardew 独立版 · "+NSBundle.MainBundle.ObjectForInfoDictionary("CFBundleShortVersionString")+" ("+NSBundle.MainBundle.ObjectForInfoDictionary("CFBundleVersion")+")",
         "先检查本机文件，只修复缺失或损坏的部分。\n存档、模组和设置会保留。","校验并修复",Choice.Repair,"更多方式",Choice.Actions);
     void Guide()=>Show(Panel.Information,Sprite.Book,"使用说明","在 iPad 上玩星露谷物语",
-        "首次从 Steam 下载或校验本地文件，完成后进入游戏。以后直接点「开始游戏」。\n\n点右下角问号左侧的云朵，比较 Steam 过夜进度。也可到「设置与模组」手动导入。两种安装各自保存数据。","知道了",Choice.Back);
+        "首次从 Steam 下载或校验本地文件，完成后进入游戏。有即时存档时可直接继续，点「进入主菜单」可新建或换档。\n\n点右下角问号左侧的云朵，比较 Steam 过夜进度。也可到「设置与模组」手动导入。两种安装各自保存数据。","知道了",Choice.Back);
     void Consent(){
         string details=previous!=null?"将先复用本机已验证文件。登录后由 Steam 核对分块并补齐差异。":Resuming?"上次进度已保留。重新验证购买许可后，将校验已有分块并补齐缺失内容。":
             "仅下载你已购买的游戏。建议预留 2 GB 空间。";
@@ -374,6 +383,10 @@ public sealed partial class MobileHome {
         if(aw<=0 || ah<=0)return;
         double cx=safe.Left+aw*.5,cy=safe.Top+ah*.5;
         if(screen==Panel.Menu){
+            if(previous!=null && FailedLaunchSettings==null){
+                LayoutHomeActions(safe.Left,safe.Top,aw,ah);
+                return;
+            }
             double scale=Clamp(Math.Min(aw/530,Math.Min(aw,ah)/810),.76,1.33);
             double row=Math.Min(aw-32,338*scale),rh=Math.Min(Math.Max(52,80*scale),Math.Max(44,ah*.13));
             double gap=Math.Clamp(13*scale,6,Math.Max(7,ah*.017));
@@ -392,11 +405,7 @@ public sealed partial class MobileHome {
             open.Frame=Frame(cx-row/2,y+rh+gap,row,rh);
             files.Frame=internet.Frame=Frame(cx-row/2,y+2*(rh+gap),row,rh);
             LayoutFooter(safe.Left,aw,by,small,pad);
-            var positions=new(double x,double y,double d)[]{(-.467,.88,16),(-.365,.072,10),(.368,.158,14),(.514,.41,10)};
-            for(int i=0;i<sparks.Length;i++){
-                var (x,dy,d)=positions[i];double side=Math.Ceiling(d*scale);
-                sparks[i].Frame=Frame(cx+logoW*x-side*.5,logoY+logoW/3*dy-side*.5,side,side);
-            }
+            LayoutSparks(cx,logoY,logoW,scale);
             return;
         }
         bool qr=screen==Panel.Scan,process=screen==Panel.Progress,login=screen==Panel.Login || !loginBack.Hidden;

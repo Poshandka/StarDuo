@@ -19,7 +19,7 @@ public sealed partial class CoreSceneDelegate
     private LocalGame? localGame;
     private void OpenDownloadHome(UIScene scene, UIWindowScene windowScene)
     {
-        var page = downloadPage = new MobileHome();
+        var page = downloadPage = new MobileHome { CheckpointDocuments = documentRoot };
         Window = new UIWindow(windowScene){ RootViewController = page };
         page.StageHost = async (source,token) =>
         {
@@ -49,11 +49,11 @@ public sealed partial class CoreSceneDelegate
             ActivateRuntime();
             report["localVersion"]=original.GetName().Version?.ToString();
         };
-        page.OpenHost = (settings, source) =>
+        page.OpenHost = (destination, source) =>
         {
             var old = Window;
             localGame = source;
-            playOnce = !settings;
+            localDestination = destination;
             page.OpenHost = null;
             page.StageHost = null;
             downloadPage = null;

@@ -8,12 +8,14 @@ using System.Text.Json;
 using System.Text;
 using UIKit;
 
+internal enum LocalDestination { Settings, Title, Latest }
+
 public sealed partial class MobileHome
 {
-    internal Action<bool, LocalGame>? OpenHost;
+    internal Action<LocalDestination, LocalGame>? OpenHost;
     internal Func<LocalGame,CancellationToken,Task>? StageHost;
     bool opening;
-    bool? deferredSettings;
+    LocalDestination? deferredStart;
     // Offline device checks can stage local files before input is active.
     // No BLE, LAN discovery, login or transfer is started by this op.
     internal bool CanEnterLocal()
@@ -24,15 +26,21 @@ public sealed partial class MobileHome
              Environment.GetEnvironmentVariable("STARDUO_REMOTE_TEST_ROLE")=="offline" &&
              Environment.GetEnvironmentVariable("LAB_OPEN") is "play" or "settings");
     }
-    async void StartLocal(bool settings = false)
+    async void StartLocal(LocalDestination destination = LocalDestination.Title)
     {
         if (opening || busy || OpenHost == null || StageHost == null) return;
         if (!CanEnterLocal())
         {
-            deferredSettings = settings;
+            deferredStart = destination;
             return;
         }
-        deferredSettings = null;
+        deferredStart = null;
+        var selected = displayed;
+        if (destination == LocalDestination.Latest && selected?.IsCurrent(CheckpointDocuments) != true)
+        {
+            Menu();
+            return;
+        }
         using var token = new CancellationTokenSource();
         opening=true;
         cancel=token;
@@ -72,13 +80,16 @@ public sealed partial class MobileHome
             var source = new LocalGame(Path.Combine(Area,id),receipt);
             if (!source.Present) throw new InvalidDataException();
             await StageHost(source,token.Token);
+            // Never resume a different farm if the pointer changed during preparation.
+            if (destination == LocalDestination.Latest && selected?.IsCurrent(CheckpointDocuments) != true)
+                destination = LocalDestination.Settings;
             cancel=null;
             Running(false);
-            OpenHost(settings, source);
+            OpenHost(destination, source);
         }
         catch(OperationCanceledException){
             opening=false;
-            if (!token.IsCancellationRequested && !CanEnterLocal()) deferredSettings = settings;
+            if (!token.IsCancellationRequested && !CanEnterLocal()) deferredStart = destination;
             Menu();
         }
         catch(Exception e)
@@ -106,9 +117,9 @@ public sealed partial class MobileHome
     }
     void ContinueLocal()
     {
-        if (deferredSettings is not bool settings) return;
-        deferredSettings = null;
-        BeginInvokeOnMainThread(()=>StartLocal(settings));
+        if (deferredStart is not { } destination) return;
+        deferredStart = null;
+        BeginInvokeOnMainThread(()=>StartLocal(destination));
     }
 }
 
