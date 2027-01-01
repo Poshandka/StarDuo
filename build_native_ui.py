@@ -346,7 +346,9 @@ save_text = save_center.read_text()
 for before, after in {
     'dm_save_sync_text(key)': 'saveSettingsText(key)',
     '            .toolbar { ToolbarItem(placement: .confirmationAction) {\n                Button(cloudText("Done")) { model.cancelPlay(); dismiss() }.disabled(model.busy)':
-        '''            .navigationBarTitleDisplayMode(.inline)
+        '''            .contentMargins(.top, 12, for: .scrollContent)
+            .listSectionSpacing(8)
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) {
                 Button { model.cancelPlay(); dismiss() } label: {
                     Label("设置", systemImage: "chevron.left").labelStyle(.titleAndIcon)

@@ -16,7 +16,7 @@ struct CheckpointInfo: Identifiable, Decodable, Sendable {
         guard seconds > 0 else { return "" }
         let date = Date(timeIntervalSince1970: TimeInterval(seconds))
         let calendar = Calendar.autoupdatingCurrent
-        let clock = date.formatted(.dateTime.locale(stardewSettingsLocale).hour(.twoDigits(amPM: .omitted)).minute())
+        let clock = String(format: "%02d:%02d", calendar.component(.hour, from: date), calendar.component(.minute, from: date))
         if calendar.isDateInToday(date) { return "今天 " + clock }
         if calendar.isDateInYesterday(date) { return "昨天 " + clock }
         let format = Date.FormatStyle(date: .numeric, time: .omitted, locale: stardewSettingsLocale)
@@ -159,10 +159,13 @@ struct CheckpointSection: View {
             : AnyLayout(HStackLayout(spacing: 10))
         return layout {
             HStack(spacing: 11) {
-                Image(item.artwork).resizable().interpolation(.none)
-                    .frame(width: 44, height: 44)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .accessibilityHidden(true)
+                // Both hosts bundle loose PNGs, without an asset catalog.
+                if let art = UIImage(named: item.artwork) {
+                    Image(uiImage: art).renderingMode(.original).resizable().interpolation(.none)
+                        .frame(width: 44, height: 44)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .accessibilityHidden(true)
+                }
                 VStack(alignment: .leading, spacing: 5) {
                     Text(item.headline).font(.body.weight(.medium))
                     Text(item.gameTime).font(.footnote).foregroundStyle(.secondary)
@@ -172,9 +175,12 @@ struct CheckpointSection: View {
                 .accessibilityElement(children: .combine)
             }
             if item.latest {
-                Label("最新", systemImage: "checkmark.circle.fill")
-                    .font(.footnote.weight(.medium)).foregroundStyle(.green)
-                    .fixedSize().accessibilityIdentifier("save-center.latest")
+                HStack(spacing: 4) {
+                    Image(systemName: "checkmark.circle.fill").accessibilityHidden(true)
+                    Text("最新")
+                }
+                .font(.footnote.weight(.medium)).foregroundStyle(.green)
+                .fixedSize().frame(minWidth: 54).accessibilityIdentifier("save-center.latest")
             } else {
                 Button { pending = item } label: {
                     Text(first ? "继续" : "恢复").font(.subheadline.weight(.medium))
@@ -187,6 +193,6 @@ struct CheckpointSection: View {
                 .accessibilityIdentifier("save-center.restore." + item.id)
             }
         }
-        .padding(.vertical, 4)
+        .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
     }
 }

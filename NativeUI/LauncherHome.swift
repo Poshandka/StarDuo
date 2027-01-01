@@ -115,7 +115,7 @@ private struct LaunchActions: View {
                 VStack(spacing: 4) {
                     HStack(spacing: 7) {
                         Image(systemName: "play.fill").imageScale(.small).accessibilityHidden(true)
-                        Text(running ? "返回游戏" : (resume ? "继续游戏" : saveSettingsText("Start now")))
+                        Text(running ? "返回游戏" : (resume ? "继续游戏" : "开始游戏"))
                     }
                     .font(compact ? .headline : .title3.weight(.semibold))
                     if resume {
