@@ -163,6 +163,11 @@ static uint64_t inputEventCount;
 - (CGFloat)stickGrab;
 - (CGPoint)dropCenter:(int)button;
 - (CGFloat)dropR:(int)button;
+- (CGPoint)clickCenter:(int)button;
+- (CGFloat)clickR;
+- (CGRect)pillRect:(int)button;
+- (CGRect)settingsRect;
+- (CGFloat)u;
 - (CGPoint)facePos:(int)button;
 - (CGFloat)faceR;
 - (CGFloat)starduoHealthLeft;
@@ -182,12 +187,58 @@ static CGRect previousToolbar;
 static ToolbarSpan previousLimits,previousFit;
 static BOOL toolbarPositionCached;
 
+// Top toolbar slots can otherwise land behind the shoulder and menu keys.
+// Snapshot hit regions during layout, in game-view points including user offsets.
+static CGRect topToolbarKeys[9];
+static int topToolbarKeyCount;
+static void updateTopToolbarKeys(UIView *pad,UIView *game){
+    CGRect settings=[pad settingsRect];
+    if(!CGRectIsEmpty(settings))
+        topToolbarKeys[topToolbarKeyCount++]=[pad convertRect:settings toView:game];
+    if(pad.hidden)return;
+    // DmGamepad HID positions: stick clicks 4–5, shoulders 6–9, Menu and View 10–11.
+    for(int i=4;i<=11;i++){
+        CGRect key;
+        if(i>=10){
+            CGFloat margin=8*[pad u];
+            key=CGRectInset([pad pillRect:i],-margin,-margin);
+        }else{
+            CGPoint center=i<6?[pad clickCenter:i]:[pad dropCenter:i];
+            CGFloat radius=1.35*(i<6?[pad clickR]:[pad dropR:i]);
+            key=CGRectMake(center.x-radius,center.y-radius,2*radius,2*radius);
+        }
+        CGPoint center=CGPointMake(CGRectGetMidX(key),CGRectGetMidY(key));
+        if([pad pointInside:center withEvent:nil] && [pad btnAt:center]==i)
+            topToolbarKeys[topToolbarKeyCount++]=[pad convertRect:key toView:game];
+    }
+}
+float starduo_top_toolbar_y(float left,float top,float width,float height){
+    CGSize s=toolbarCanvas;
+    if(!topToolbarKeyCount||s.width<=0||s.height<=0)return top;
+    CGRect row=CGRectMake(left*s.width,top*s.height,width*s.width,height*s.height);
+    // Each pass clears at least one obstacle. Don't chase custom controls
+    // into the middle of the world if the entire upper area is occupied.
+    for(int pass=0;pass<topToolbarKeyCount;pass++){
+        CGFloat next=row.origin.y;
+        for(int i=0;i<topToolbarKeyCount;i++)
+            if(CGRectIntersectsRect(row,topToolbarKeys[i]))
+                next=MAX(next,CGRectGetMaxY(topToolbarKeys[i])+2);
+        if(next==row.origin.y)break;
+        if(next+row.size.height>s.height*.5)return top;
+        row.origin.y=next;
+    }
+    return row.origin.y/s.height;
+}
+
 static HudUnitRect noticeStick;
 void starduo_notice_stick(HudUnitRect *rect){*rect=noticeStick;}
 static void updateHudControlBounds(UIView *pad,UIView *game,BOOL landscape){
     toolbarControlCount=0;toolbarPositionCached=NO;toolbarCanvas=game.bounds.size;
     noticeStick=(HudUnitRect){0};
-    if(!landscape||pad.hidden||!game.window||toolbarCanvas.width<=0||toolbarCanvas.height<=0)return;
+    topToolbarKeyCount=0;
+    if(!landscape||!pad||!game.window||toolbarCanvas.width<=0||toolbarCanvas.height<=0)return;
+    updateTopToolbarKeys(pad,game);
+    if(pad.hidden)return;
     CGPoint home=[pad stickHome];
     if([pad pointInside:home withEvent:nil] && [pad starduoControlsOpacity]>0){
         CGPoint center=[pad convertPoint:home toView:game];

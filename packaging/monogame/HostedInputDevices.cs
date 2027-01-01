@@ -412,6 +412,15 @@ namespace Microsoft.Xna.Framework.Input
         private static double scrollGain = 1, scrollRemainder;
         private const double PointsPerNotch = 32;
 
+        // A finger requests a logical menu action. Physical button remapping,
+        // hover ownership and the world's hardware click edges don't apply.
+        public static void QueueMenuTap(int x, int y, bool secondary)
+        {
+            if (samples.Length - count < 2) return;
+            QueuePointer(x, y, secondary ? 2 : 1, false);
+            QueuePointer(x, y, 0, false);
+        }
+
         internal static void QueuePointer(int x, int y, int buttons, bool movement, bool shiftClick = false, bool hover = false, int edges = 0, bool fromRegion = false, bool optionClick = false)
         {
             int last = (next + count - 1) & (samples.Length - 1);

@@ -1,4 +1,5 @@
 #if PRECOMPILED_PC_CORE && !MACOS_PC_CORE
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Reflection;
 using System.Reflection.Emit;
@@ -28,6 +29,8 @@ internal static class MobileHud
     private static extern void NoticeStick(out UnitRect rect);
     [DllImport("__Internal",EntryPoint="starduo_fit_tablet_toolbar")]
     private static extern void FitTabletToolbar(ref float x,ref float width,float bottom,float height,float left,float right);
+    [DllImport("__Internal",EntryPoint="starduo_top_toolbar_y")]
+    private static extern float TopToolbarY(float left,float top,float width,float height);
     [DllImport("__Internal",EntryPoint="starduo_pad_health_left")]
     private static extern void NativeHealthLeft(float fraction);
     [DllImport("__Internal",EntryPoint="starduo_menu_bounds")]
@@ -156,6 +159,12 @@ internal static class MobileHud
                 factor=Math.Min(1.2f,viewport.Width/(float)width);
                 dx=(x+width*.5f)*(1-factor);
                 dy=(bottom?y+height:y)*(1-factor);
+            }
+            if (!bottom && !HideTouchActions && IsLandscape()!=0 && toolbarCanvasHeight>0)
+            {
+                float top=TopToolbarY((x*factor+dx)/viewport.Width,(y*factor+dy)/toolbarCanvasHeight,
+                    width*factor/viewport.Width,height*factor/toolbarCanvasHeight);
+                dy=top*toolbarCanvasHeight-y*factor;
             }
             ToolbarScale=factor;
             ToolbarOffset=new Vector2(MathF.Round(dx),MathF.Round(dy));
@@ -696,9 +705,8 @@ internal static class MobileHud
             menu!.GetType().GetProperty("FingerGestures",BindingFlags.Static|BindingFlags.NonPublic)?.SetValue(null,true);
         if(changed){
             EndRail();
-            if(draggedRing!=null && ReferenceEquals(menu,backdrop) && ReferenceEquals(target,leaf))
-                FinishRingDrag(null);
-            draggedRing=null;
+            if (ReferenceEquals(menu,backdrop) && ReferenceEquals(target,leaf)) FinishInventoryDrag(null);
+            inventoryDrag=null;
             ReleaseModDrag();
             if(tunerPressed){MenuPointer(finger,ButtonState.Released);tunerPressed=false;}
             backdrop=menu;leaf=target;backdropViewport=viewport;backdropScale=scale;
@@ -823,38 +831,14 @@ internal static class MobileHud
     private static Point origin,finger;
     private static int scrollY;
     private static bool dragging,scrolling,holdingControl;
-    private static Ring? draggedRing;
-    private static (bool Valid, bool Worn, Item? Item) RingDragSlot(InventoryPage page, Point point)
+    private static InventoryTouch.Drag? inventoryDrag;
+    private static long touchStart;
+    private static void FinishInventoryDrag(Point? destination)
     {
-        foreach(var icon in page.equipmentIcons){
-            if(!icon.visible || !icon.bounds.Contains(point))continue;
-            if(icon.name=="Left Ring")return (true,true,Game1.player.leftRing.Value);
-            if(icon.name=="Right Ring")return (true,true,Game1.player.rightRing.Value);
-        }
-        int index=page.inventory.getInventoryPositionOfClick(point.X,point.Y);
-        if(index>=0 && index<Game1.player.MaxItems && index<page.inventory.actualInventory.Count)
-            return (true,false,page.inventory.actualInventory[index]);
-        return default;
-    }
-    private static void FinishRingDrag(Point? destination)
-    {
-        var ring=draggedRing;
-        draggedRing=null;
-        if(ring==null || !ReferenceEquals(Game1.player.CursorSlotItem,ring) ||
-            gesturePage is not InventoryPage page || leaf==null || Page(leaf)!=page ||
-            backdrop!=Game1.activeClickableMenu)return;
-        var source=RingDragSlot(page,origin);
-        if(!source.Valid || source.Item!=null)return;
-        // InventoryPage equips on a click. Let the game apply its own effects
-        // and place any displaced ring back in the slot where this drag began.
-        if(destination is Point end){
-            var target=RingDragSlot(page,end);
-            if(target.Valid && (!source.Worn || target.Item is null or Ring))
-                leaf.receiveLeftClick(end.X,end.Y,true);
-        }
-        if(backdrop==Game1.activeClickableMenu && Page(leaf)==page && Game1.player.CursorSlotItem is {} held &&
-            (!source.Worn || held is Ring) && RingDragSlot(page,origin) is { Valid:true, Item:null })
-            leaf.receiveLeftClick(origin.X,origin.Y,true);
+        var drag = inventoryDrag;
+        inventoryDrag = null;
+        if (drag is { } captured && leaf != null)
+            InventoryTouch.Finish(leaf, captured, origin, destination);
     }
     private static Type? lastPageType;
     private static bool lastPageScrolls, modDragPressed;
@@ -1013,7 +997,8 @@ internal static class MobileHud
             TouchMenu=backdrop;gestureMenu=leaf;gesturePage=Page(leaf);finger=origin=p;scrollY=p.Y;
             if (gesturePage != null && ModScrollPage(gesturePage))
                 modGesture.Begin(p.X, p.Y, OnModScrollbar(gesturePage, p), scrollOnly: ItemSpawner(gesturePage));
-            draggedRing=null;
+            inventoryDrag=null;
+            touchStart=Stopwatch.GetTimestamp();
             Game1.setMousePosition(p.X,p.Y,true);
             dragging=scrolling=holdingControl=false;return;
         }
@@ -1021,7 +1006,7 @@ internal static class MobileHud
         if(phase=="menu.touch.cancel"){
             EndRail();
             ReleaseModDrag();
-            FinishRingDrag(null);
+            FinishInventoryDrag(null);
             if(holdingControl)leaf.releaseLeftClick(finger.X,finger.Y);
             holdingControl=false;gestureMenu=null;return;
         }
@@ -1087,10 +1072,10 @@ internal static class MobileHud
                     holdingControl=!scrolling;
                 }
                 if(holdingControl){
-                    var ring=gesturePage is InventoryPage inventory && Game1.player.CursorSlotItem==null
-                        ? RingDragSlot(inventory,origin).Item as Ring : null;
+                    var drag=InventoryTouch.Capture(leaf,origin);
                     leaf.receiveLeftClick(origin.X,origin.Y,true);
-                    if(ReferenceEquals(Game1.player.CursorSlotItem,ring))draggedRing=ring;
+                    if(drag is { } captured && ReferenceEquals(Game1.player.CursorSlotItem,captured.Item))
+                        inventoryDrag=captured;
                 }
             }
             if(backdrop!=Game1.activeClickableMenu||gesturePage!=Page(leaf))return;
@@ -1107,12 +1092,13 @@ internal static class MobileHud
             // through the game so SMAPI can consume its own painted controls.
             DirectTaps++;
             var position=Mouse.GetState();
-            Mouse.QueuePointerInput(position.X,position.Y,ButtonState.Pressed,false);
-            Mouse.QueuePointerInput(position.X,position.Y,ButtonState.Released,false);
+            bool secondary=InventoryTouch.SecondaryTap(leaf,origin,p,
+                Stopwatch.GetElapsedTime(touchStart).TotalMilliseconds >= 500);
+            HostedInputDevices.QueueMenuTap(position.X,position.Y,secondary);
             return;
         }
         if(holdingControl&&backdrop==Game1.activeClickableMenu&&leaf.GetChildMenu()==null&&gesturePage==Page(leaf)){
-            FinishRingDrag(p);
+            FinishInventoryDrag(p);
             leaf.releaseLeftClick(p.X,p.Y);
         }
         holdingControl=false;
