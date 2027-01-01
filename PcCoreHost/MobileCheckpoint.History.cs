@@ -1,7 +1,6 @@
 #if !MACOS_PC_CORE
-using static CheckpointIndex;
-
-internal sealed partial class MobileCheckpoint
+// The standalone save center runs before any game assemblies are bound.
+internal static partial class CheckpointIndex
 {
     internal sealed record HistoryItem(string Id, string Slot, string Farm, bool Latest, long SavedAt,
         string Location, int Year, string Season, int Day, int Time);

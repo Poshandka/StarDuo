@@ -3,7 +3,7 @@ using System.Xml;
 
 // The standalone home is available before Steam assemblies have been loaded.
 // Keep the checkpoint metadata reader independent of MobileCheckpoint and game types.
-internal static class CheckpointIndex
+internal static partial class CheckpointIndex
 {
     internal sealed record Actor(string Name,string Location,float X,float Y,int Facing);
     internal sealed record StoredFile(string Path,long Bytes,string Sha256);

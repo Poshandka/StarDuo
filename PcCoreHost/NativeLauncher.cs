@@ -55,7 +55,12 @@ internal static class NativeLauncher
         var start = play;
         UIApplication.SharedApplication.BeginInvokeOnMainThread(() =>
         {
-            if (ReferenceEquals(play, start)) start?.Invoke();
+            if (!ReferenceEquals(play, start)) return;
+            // The standalone callback owns the pre-game home until this handoff.
+            play = null;
+            mods = null;
+            modController = null;
+            start?.Invoke();
         });
     }
     [MonoPInvokeCallback(typeof(ModsCallback))]
@@ -71,7 +76,7 @@ internal static class NativeLauncher
         {
 #if PRECOMPILED_PC_CORE
             if (documentRoot is { } root)
-                return NSString.CreateNative(JsonSerializer.Serialize(MobileCheckpoint.History(root), JsonSerializerOptions.Web));
+                return NSString.CreateNative(JsonSerializer.Serialize(CheckpointIndex.History(root), JsonSerializerOptions.Web));
 #endif
             return NSString.CreateNative("[]");
         }

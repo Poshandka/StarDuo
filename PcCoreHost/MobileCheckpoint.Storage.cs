@@ -1,10 +1,9 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
-using static CheckpointIndex;
 
 // The launcher's recovery list and retention use the same checkpoint format and ordering.
-internal sealed partial class MobileCheckpoint
+internal static partial class CheckpointIndex
 {
     private const string GenerationFormat = "yyyyMMddTHHmmssfff";
 
@@ -114,7 +113,7 @@ internal sealed partial class MobileCheckpoint
     }
 #endif
 
-    private static IEnumerable<Candidate> Earlier(string root,Pointer? pointer,Candidate? latest,Func<string,bool>? include=null)
+    internal static IEnumerable<Candidate> Earlier(string root,Pointer? pointer,Candidate? latest,Func<string,bool>? include=null)
     {
         string[] folders;
         try { folders=Directory.GetDirectories(Path.Combine(root,"Complete")); }
@@ -136,7 +135,7 @@ internal sealed partial class MobileCheckpoint
         foreach(var candidate in older)
             if(candidate.Record.SaveKey==key)yield return candidate;
     }
-    private static bool Verify(Candidate candidate)
+    internal static bool Verify(Candidate candidate)
     {
         try
         {
@@ -154,7 +153,7 @@ internal sealed partial class MobileCheckpoint
 
     private static string Hash(string path)
     {using var stream=File.OpenRead(path);return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();}
-    private static void AtomicJson<T>(string path,T value)
+    internal static void AtomicJson<T>(string path,T value)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);string temp=path+".pending";
         using(var stream=new FileStream(temp,FileMode.Create,FileAccess.Write,FileShare.None))
