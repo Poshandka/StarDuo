@@ -902,13 +902,8 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         HostedTimeline.Finish(HostedTimeline.Kind.StatePublish,started,json.Length,state.Count);
 #endif
     }
-    private static void MoveInventorySlot(int from,int to)
-    {
-        var items=Game1.player.Items;var item=items[from];
-        if(item!=null&&items[to]!=null&&items[to].canStackWith(item)){
-            item.Stack=items[to].addToStack(item);if(item.Stack==0)items[from]=null;
-        }else (items[from],items[to])=(items[to],item);
-    }
+    private static void MoveInventorySlot(int from,int to) =>
+        InventoryTouch.MoveSlot(Game1.player.Items,from,to);
     private static void DropInventorySlot(int slot)
     {
         var item=Game1.player.Items[slot];

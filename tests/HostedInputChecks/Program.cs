@@ -232,6 +232,24 @@ internal static class Program
             Devices.Pointer(8,9,0,false); Tick(); Devices.UseTouchOrController();
             Devices.QueuePointer(8,9,1,false); Tick(); Check(mouse.LeftButton==ButtonState.Pressed, "touch stays primary");
         });
+        Test("inventory taps preserve pick-up, secondary action and release in order", () =>
+        {
+            Devices.ConfigureBindings("", true);
+            Devices.QueueMenuTap(8, 9, false);
+            Devices.QueueMenuTap(90, 17, true);
+            Tick(); Check(mouse.LeftButton == ButtonState.Pressed && mouse.RightButton == ButtonState.Released && mouse.X == 8, "pick up");
+            Tick(); Check(mouse.LeftButton == ButtonState.Released && mouse.RightButton == ButtonState.Released, "pick-up released");
+            Tick(); Check(mouse.RightButton == ButtonState.Pressed && mouse.LeftButton == ButtonState.Released &&
+                mouse.X == 90 && mouse.Y == 17, "one secondary click at target");
+            Check(!Devices.SecondaryPressed && !Devices.HardwarePointerActive, "not a hardware press");
+            Tick(); Check(mouse.LeftButton == ButtonState.Released && mouse.RightButton == ButtonState.Released &&
+                !Devices.HasPendingPointerInput, "no swap or repeat");
+            Devices.Configure(false, false, 1, "off");
+            Devices.QueueMenuTap(2, 4, true);
+            Tick(); Check(mouse.RightButton == ButtonState.Pressed, "secondary on phone without hardware");
+            Devices.Reset();
+            Tick(); Check(mouse.RightButton == ButtonState.Released, "cancel releases secondary");
+        });
         Test("same-step clicks, chording, hover and movement coalescing", () =>
         {
             Devices.Pointer(3,4,1,false); Devices.Pointer(6,7,3,false);
