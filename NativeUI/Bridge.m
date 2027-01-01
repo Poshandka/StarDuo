@@ -142,6 +142,8 @@ static CGRect hudRect(HudUnitRect r,CGSize game){
 }
 static HudActions hudActions;
 static BOOL hudActionsVisible;
+static float hudActionLeft=1;
+float starduo_hud_action_left(void){return hudActionsVisible?hudActionLeft:1;}
 void starduo_hud_safe_bounds(float *left,float *top,float *right,float *bottom){
     *left=CGRectGetMinX(hudSafeUnit);*top=CGRectGetMinY(hudSafeUnit);
     *right=CGRectGetMaxX(hudSafeUnit);*bottom=CGRectGetMaxY(hudSafeUnit);
@@ -949,7 +951,7 @@ static UIMenu *moveItMenu(void) {
     BOOL valid=!self.hideDeviceControls && hudActions.halfWidth>0 && size.width>0 && size.height>0;
     self.journalButton.hidden=!valid||!hudActionsVisible||!hudActions.hasQuest;
     self.gameMenuButton.hidden=!valid||!hudActionsVisible;
-    if(!valid)return;
+    if(!valid){hudActionLeft=1;return;}
     CGAffineTransform scale=CGAffineTransformMakeScale(size.width,size.height);
     CGRect safe=CGRectApplyAffineTransform(hudSafeUnit,scale);
     CGRect board=hudRect(hudActions.clock,size),plaques=CGRectNull;
@@ -973,6 +975,8 @@ static UIMenu *moveItMenu(void) {
         CGRect frame=[game convertRect:hit toView:self.view];
         if(!CGRectEqualToRect(frame,button.frame))button.frame=frame;
     }
+    // Include the 44-point targets and safe-area adjustments in game coordinates.
+    hudActionLeft=CGRectIsNull(plaques)?1:CGRectGetMinX(plaques)/size.width;
     CGRect clock=[game convertRect:board toView:self.pad];
     CGRect buffs=CGRectNull;
     if(hudActions.buffs.width>0)buffs=[game convertRect:hudRect(hudActions.buffs,size) toView:self.pad];

@@ -497,7 +497,8 @@ internal sealed partial class PcCompanion : DrawableGameComponent
             var icons = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "StardewModdingAPI")
                 ?.GetType("StardewModdingAPI.Framework.ModLoading.InfoSuiteHud");
             Func<bool> mouse = static () => HostedInputDevices.MouseOwnsWorld;
-            infoSuiteTouch = (Func<string,long,bool>?)icons?.GetMethod("Connect")?.Invoke(null, [mouse]);
+            Func<float> actionLeft = static () => MobileHud.ActionLeft();
+            infoSuiteTouch = (Func<string,long,bool>?)icons?.GetMethod("Connect")?.Invoke(null, [mouse, actionLeft]);
         }
 #endif
 #if !MACOS_PC_CORE

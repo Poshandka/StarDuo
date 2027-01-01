@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Microsoft.Xna.Framework;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 using Mono.Cecil.Rocks;
@@ -14,6 +15,8 @@ public static class InfoSuiteHud
 {
     private static readonly List<ClickableTextureComponent> visible = new(12);
     private static Func<bool>? mouse;
+    private static Func<float>? actionLeft;
+    private static int? rowInset;
     private static bool prepared, captured;
     private static ClickableTextureComponent? pressed, selected;
 
@@ -23,9 +26,14 @@ public static class InfoSuiteHud
             return false;
 
         MethodReference Bridge(string name) => module.ImportReference(typeof(InfoSuiteHud).GetMethod(name)!);
-        var reset = module.GetType("UIInfoSuite2.Infrastructure.IconHandler").Methods.Single(m => m.Name == "Reset");
+        var handler = module.GetType("UIInfoSuite2.Infrastructure.IconHandler");
+        var reset = handler.Methods.Single(m => m.Name == "Reset");
         var il = reset.Body.GetILProcessor();
         il.InsertBefore(reset.Body.Instructions[0], il.Create(OpCodes.Call, Bridge(nameof(BeginFrame))));
+        var position = handler.Methods.Single(m => m.Name == "GetNewIconPosition");
+        il = position.Body.GetILProcessor();
+        il.InsertBefore(position.Body.Instructions.Single(i => i.OpCode == OpCodes.Ret),
+            il.Create(OpCodes.Call, Bridge(nameof(Place))));
 
         foreach (string name in new[] { "LuckOfDay", "ShowBirthdayIcon", "ShowRainyDayIcon", "ShowTravelingMerchant",
                      "ShowQueenOfSauceIcon", "ShowRobinBuildingStatusIcon", "ShowSeasonalBerry", "ShowToolUpgradeStatus" })
@@ -68,11 +76,12 @@ public static class InfoSuiteHud
         return prepared = true;
     }
 
-    public static Func<string, long, bool>? Connect(Func<bool> mouseOwnsWorld)
+    public static Func<string, long, bool>? Connect(Func<bool> mouseOwnsWorld, Func<float> actionLeftEdge)
     {
         if (!prepared)
             return null;
         mouse = mouseOwnsWorld;
+        actionLeft = actionLeftEdge;
         return Touch;
     }
 
@@ -86,9 +95,18 @@ public static class InfoSuiteHud
 
     public static void BeginFrame()
     {
+        rowInset = null;
         if (selected != null && (!Available || mouse?.Invoke() == true || !visible.Contains(selected)))
             selected = null;
         visible.Clear();
+    }
+
+    // The Suite lays out 48-unit slots from right to left. Move the whole row
+    // before it creates components so the drawing and both hit tests agree.
+    public static Point Place(Point original)
+    {
+        rowInset ??= Math.Max(0, original.X + 48 - (int)((actionLeft?.Invoke() ?? 1f) * Game1.uiViewport.Width));
+        return new Point(original.X - rowInset.Value, original.Y);
     }
 
     public static void Record(ClickableTextureComponent icon)

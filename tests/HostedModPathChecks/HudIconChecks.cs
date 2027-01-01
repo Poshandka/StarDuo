@@ -8,7 +8,8 @@ internal static class HudIconChecks
     internal static void Run(Action<bool, string> check)
     {
         bool mouse = false;
-        check(InfoSuiteHud.Connect(() => mouse) == null, "absent UI Info Suite has no touch handler");
+        float edge = 1;
+        check(InfoSuiteHud.Connect(() => mouse, () => edge) == null, "absent UI Info Suite has no touch handler");
         if (Environment.GetEnvironmentVariable("STARDUO_TEST_SUITE_DLL") is { Length: > 0 } file)
         {
             using var module = Mono.Cecil.ModuleDefinition.ReadModule(file);
@@ -20,11 +21,20 @@ internal static class HudIconChecks
             foreach (string name in new[] { "Record", "Hover", "Left", "Top" })
                 check(calls.Count(m => m.Name == name) == 8, "all eight Suite icon types " + name);
             check(calls.Count(m => m.Name == "BeginFrame") == 1, "single HUD reset");
+            check(calls.Count(m => m.Name == "Place") == 1, "single icon position adjustment");
         }
         else
             typeof(InfoSuiteHud).GetField("prepared", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, true);
 
-        var handle = InfoSuiteHud.Connect(() => mouse)!;
+        var handle = InfoSuiteHud.Connect(() => mouse, () => edge)!;
+        edge = .875f;
+        InfoSuiteHud.BeginFrame();
+        check(InfoSuiteHud.Place(new(900,260)) == new Microsoft.Xna.Framework.Point(827,260),
+            "first slot clears journal and menu touch targets");
+        check(InfoSuiteHud.Place(new(852,260)).X == 779, "row keeps icon spacing");
+        edge = 1;
+        InfoSuiteHud.BeginFrame();
+        check(InfoSuiteHud.Place(new(900,260)).X == 900, "recompute the inset after resizing");
         static long Pack(int x, int y) => ((long)Math.Ceiling(x * 65535.0 / Game1.uiViewport.Width) << 32) |
             (long)Math.Ceiling(y * 65535.0 / Game1.uiViewport.Height);
         void Tap(int x, int y, bool owns)
@@ -83,6 +93,7 @@ internal static class HudIconChecks
 }
 
 // Only the public component surface needed for the touch checks.
+namespace Microsoft.Xna.Framework { public readonly record struct Point(int X, int Y); }
 namespace StardewModdingAPI { internal static class Context { public static bool IsWorldReady => true; } }
 namespace StardewValley
 {
