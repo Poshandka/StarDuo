@@ -323,6 +323,7 @@ try
     ReferenceNameChecks.Run(Check);
     TitleSheetChecks.Run(Check);
     SaveXmlChecks.Run(Check);
+    SaveBufferChecks.Run(Check, home.FullName);
     LightingKernelChecks.Run(Check);
     LightingMapChecks.Run(Check);
     LightingSheetChecks.Run(Check);

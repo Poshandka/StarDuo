@@ -331,6 +331,20 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         }
         Install(typeof(Game1).GetMethod(nameof(Game1.shouldTimePass))!,
             Activator.CreateInstance(patchType,[typeof(CompanionMenus).GetMethod(nameof(CompanionMenus.TimePrefix))!]),finalizer:finalizer);
+#if STARDUO_NATIVE_UI && !MACOS_PC_CORE && !WINDOWS_DESKTOP
+        worldHooks.Enqueue(() =>
+        {
+            try
+            {
+                if (SaveBuffer.Target(typeof(SaveGame)) is { } move)
+                {
+                    var after = typeof(SaveBuffer).GetMethod(nameof(SaveBuffer.AfterMoveNext))!;
+                    Install(move, postfix: Activator.CreateInstance(patchType, [after]), atLaunch: true);
+                }
+            }
+            catch (Exception ex) { Console.WriteLine("Skipping save buffer hint: " + ex.GetType().Name); }
+        });
+#endif
     }
 #if !MACOS_PC_CORE
     // The original toolbar uses this height for its bottom anchor and updates

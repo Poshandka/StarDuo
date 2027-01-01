@@ -1194,6 +1194,9 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
         {
             ReleaseMapCaches();
             RememberOvernightMaps();
+            SaveBuffer.Begin(nightMaps != null && !OriginalLoadMemory && !PcCompanion.IsRestoringCheckpoint &&
+                !StardewValley.SaveGame.IsProcessing && StardewValley.Game1.currentLoader == null &&
+                diagnostics?.Current is { ModsReady: true, SafeMode: false, Mods.Length: > 0 });
             pressure.Saving(GC.GetTotalMemory(false), GC.CollectionCount(GC.MaxGeneration));
             return null;
         }
@@ -1201,7 +1204,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
         {
             TrackRefresh(afterSave: nightMaps != null && !PcCompanion.IsRestoringCheckpoint &&
                 Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_MORNING_PRESSURE") != "1");
-            CheckPressure(Environment.TickCount64, false, false, saved: true);
+            CheckPressure(Environment.TickCount64, false, false, saved: true, saveReservation: SaveBuffer.End());
             if (nightMaps != null) nightDraws = 8;
             return FarmRefresh.Open(null);
         }

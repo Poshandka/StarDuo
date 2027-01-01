@@ -33,7 +33,8 @@ public sealed partial class CoreSceneDelegate
     internal static bool RelievePressure(bool warning) =>
         CheckPressure(Environment.TickCount64, warning, false);
 
-    private static bool CheckPressure(long now, bool warning, bool warp, bool saved = false, bool refreshed = false)
+    private static bool CheckPressure(long now, bool warning, bool warp, bool saved = false, bool refreshed = false,
+        int saveReservation = 0)
     {
         long? left = null;
         if (!warning)
@@ -62,7 +63,7 @@ public sealed partial class CoreSceneDelegate
                 !StardewValley.Game1.IsMultiplayer && !StardewValley.SaveGame.IsProcessing &&
                 StardewValley.Game1.currentLoader == null && !PcCompanion.IsRestoringCheckpoint,
             splitSave: saved && !OriginalSavePressure && !StardewValley.SaveGame.IsProcessing &&
-                StardewValley.Game1.currentLoader == null)) return false;
+                StardewValley.Game1.currentLoader == null, saveReservation: saveReservation)) return false;
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false, compacting: false);
         return true;
     }

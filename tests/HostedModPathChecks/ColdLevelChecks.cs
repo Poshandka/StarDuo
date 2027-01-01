@@ -126,12 +126,18 @@ internal static class ColdLevelChecks
         check(Saved(804) && !night.ShouldCollect(30_000, 810*m, 64*m, true), "overnight and warp share cooldown");
         var split = new MapMemoryPressure();
         bool Complete(long size = 1920, long delta = 128, int gen = 2, long? left = 2176,
-            bool enabled = true, bool overnight = true, long now = 1)
+            bool enabled = true, bool overnight = true, long now = 1, int reserved = 0)
         {
             split.Saving((size-delta)*m, 2);
             split.Refreshing(size*m, gen, 4000*m, afterSave: overnight);
-            return split.ShouldCollect(now, size*m, left*m, false, collections: gen, saved: true, splitSave: enabled);
+            return split.ShouldCollect(now, size*m, left*m, false, collections: gen, saved: true,
+                splitSave: enabled, saveReservation: reserved);
         }
+        const int largeSave = 16 << 20;
+        check(Complete(1888, 96, reserved: largeSave) && !Complete(1888, 96, reserved: largeSave-1) &&
+            !Complete(1887, 96, reserved: largeSave) && !Complete(1888, 95, reserved: largeSave) &&
+            !Complete(1888, 96, gen: 3, reserved: largeSave) && !Complete(1888, 96, left: 2177, reserved: largeSave) &&
+            !Complete(1888, 96, enabled: false, reserved: largeSave), "large pre-sized saves keep split-save guards");
         check(!Complete(size: 1919) && !Complete(delta: 127) && !Complete(gen: 3)
             && !Complete(left: 2177) && !Complete(enabled: false) && !Complete(overnight: false),
             "only split large solo saves with substantial unreclaimed growth");
