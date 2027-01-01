@@ -6,6 +6,7 @@ internal static class SaveUpgrade
         static string Legacy(string root) => Path.Combine(root, "Data", "StardewValley", "Saves");
         static string Docs(string root) => Path.Combine(root, "Documents");
         static string Folder(string root) => Path.Combine(Docs(root), "Saves");
+        static string Settings(string root) => SharedSaveFolder.ForSettings(Docs(root), Legacy(root));
         static string Prepare(string root) => SharedSaveFolder.Prepare(Docs(root), Legacy(root));
         static void Write(string root, string slot, string marker)
         {
@@ -19,9 +20,13 @@ internal static class SaveUpgrade
 
         const string slot = "联动_245";
         string first = Path.Combine(sandbox, "old-container");
+        check(Settings(first) == Folder(first) && !Directory.Exists(first), "settings never create a new save tree");
         Write(Legacy(first), slot, "established");
         Write(Folder(first), slot, "imported");
         Write(Folder(first), "Other_123", "extra");
+        check(Settings(first) == Legacy(first) && Intact(Legacy(first), slot, "established")
+              && Intact(Folder(first), slot, "imported") && !Directory.Exists(Path.Combine(Docs(first), "存档冲突")),
+              "settings keep both pre-migration copies untouched");
         check(Prepare(first) == Folder(first) && Intact(Folder(first), slot, "established")
               && Intact(Legacy(first), "Other_123", "extra"), "merge saves without overwriting a farm");
         string conflict = Directory.GetDirectories(Path.Combine(Docs(first), "存档冲突")).Single();
@@ -29,6 +34,7 @@ internal static class SaveUpgrade
 
         string moved = Path.Combine(sandbox, "moved-container");
         Directory.Move(first, moved);
+        check(Settings(moved) == Folder(moved), "settings follow the published relative save link after relocation");
         Prepare(moved);
         Prepare(moved);
         check(Intact(Legacy(moved), slot, "established") && Intact(Folder(moved), "Other_123", "extra")
@@ -50,6 +56,10 @@ internal static class SaveUpgrade
         Directory.CreateDirectory(Docs(unsafeRoot));
         Directory.CreateSymbolicLink(Folder(unsafeRoot), foreign);
         bool rejected = false;
+        try { Settings(unsafeRoot); }
+        catch (IOException) { rejected = true; }
+        check(rejected, "settings cannot redirect through a foreign link");
+        rejected = false;
         try { Prepare(unsafeRoot); }
         catch (IOException) { rejected = true; }
         check(rejected && Intact(foreign, slot, "foreign") && Intact(Legacy(unsafeRoot), slot, "original"),

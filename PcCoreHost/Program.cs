@@ -324,7 +324,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
             if (Environment.GetEnvironmentVariable("STARDUO_REMOTE_TEST_REPORT") == "documents")
                 Environment.SetEnvironmentVariable("STARDUO_REMOTE_TEST_REPORT", Path.Combine(reports, "remote-status.json"));
         }
-        diagnostics = new ModDiagnostics(Path.Combine(documentRoot, "ModDiagnostics"));
+        diagnostics ??= new ModDiagnostics(Path.Combine(documentRoot, "ModDiagnostics"));
         ExitSubscriber.Listen(diagnostics);
         StarDuo.ModRuntime.FarmCreation.Observe = ObserveFarm;
         report["mode"] = LoadMods ? "smapi-pc-core" : "vanilla-pc-core";
@@ -360,7 +360,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
             Console.WriteLine("Stardew Saves: " + error.Message);
         }
         Environment.SetEnvironmentVariable("DM_SAVE", savePath);
-        sharedMods = new SharedModFolder(documentRoot);
+        sharedMods ??= new SharedModFolder(documentRoot);
         AppContext.SetSwitch("StarDuo.VirtualKeyboard.Tablet", UIDevice.CurrentDevice.UserInterfaceIdiom == UIUserInterfaceIdiom.Pad);
         StarDuo.ModRuntime.TabletUiScale.PixelsPerPoint = UIDevice.CurrentDevice.UserInterfaceIdiom == UIUserInterfaceIdiom.Pad
             ? (float)windowScene.Screen.Scale : 0f;
@@ -384,7 +384,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
     {
         launcherWindow = Window!;
         bool hasRunningGame = !startupFailed && gameWindow is not null;
-        var checkpoints = hasRunningGame ? default : CheckpointLaunchOptions(includeFarm: NativeLauncher.IsPackaged);
+        var checkpoints = hasRunningGame ? default : CheckpointLaunchOptions(includeFarm: true);
 #if ON_DEVICE_GAME
         // Consume the selection once, after validation. If the checkpoint disappeared
         // during local preparation, leave the launcher open for a fresh choice.
@@ -508,6 +508,18 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
             var mode = Environment.GetEnvironmentVariable("STARDUO_LIBRARY_MODE")??"launcher";
             if (mode == "launcher" && !startGame)
             {
+#if ON_DEVICE_GAME
+                if (localDestination == LocalDestination.Configured)
+                {
+                    // The settings modal already completed the launch transaction.
+                    // RequestGame queues the regular preparation until this pass returns.
+                    localDestination = LocalDestination.Settings;
+                    launcherWindow = Window;
+                    launcherState = LauncherState.Settings;
+                    RequestGame(scene);
+                    return;
+                }
+#endif
                 // A fresh session opens the launcher even when a checkpoint or
                 // a recovery request is present. Resolve those after a tap.
                 ShowLauncher(scene);
@@ -622,6 +634,8 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
     }
     private UIViewController LauncherModManager(bool feedback)
     {
+        // The standalone settings screen is also available before EnterGameHost.
+        diagnostics ??= new ModDiagnostics(Path.Combine(documentRoot, "ModDiagnostics"));
         // Available even if the library has not been scanned or a Mod failed.
         if (feedback) return StartupReportController.Feedback(diagnostics!, NativeLauncher.CloseMods);
         string bundleRoot = NSBundle.MainBundle.BundlePath;

@@ -26,6 +26,7 @@ static int64_t savedAt;
 static NSString *savedLocation;
 static NSString *savedFarm;
 static bool packagedHost;
+static bool hasHome;
 static NSString *selectedCheckpoint;
 static bool hasRunningGame;
 static bool canSync;
@@ -57,7 +58,8 @@ NSString *starduo_launcher_history(void) {
 }
 void starduo_launcher_start(void) { if (startCallback) startCallback(); }
 void starduo_launcher_resume_available(int latest, const char *location, int running, int allowSync,
-                                       int64_t timestamp, int packaged, const char *farm) {
+                                       int64_t timestamp, int packaged, const char *farm, int home) {
+    hasHome = home != 0;
     packagedHost = packaged != 0;
     canSync = allowSync != 0;
     canResume=latest!=0;
@@ -72,6 +74,7 @@ int64_t starduo_launcher_saved_at(void) { return savedAt; }
 NSString *starduo_launcher_saved_location(void) { return savedLocation; }
 NSString *starduo_launcher_saved_farm(void) { return savedFarm; }
 bool starduo_launcher_is_packaged(void) { return packagedHost; }
+bool starduo_launcher_has_home(void) { return hasHome; }
 const char *starduo_launcher_checkpoint_id(void) { return selectedCheckpoint.UTF8String; }
 bool starduo_launcher_can_sync(void) { return canSync; }
 bool starduo_launcher_has_running_game(void) { return hasRunningGame; }

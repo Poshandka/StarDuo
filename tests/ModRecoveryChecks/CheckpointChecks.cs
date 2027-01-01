@@ -58,7 +58,7 @@ internal static class CheckpointChecks
         var card = HomeCheckpoint.Read(documents)!;
         var local = start.AddSeconds(1).ToLocalTime();
         string clock = local.ToString("HH:mm", CultureInfo.InvariantCulture);
-        check(card is { Farm: "星露农场", Artwork: "CheckpointFarm" } && card.IsCurrent(documents) &&
+        check(card is { Farm: "星露农场", Artwork: "CheckpointFarm", Location: "Farm" } && card.IsCurrent(documents) &&
               card.SavedTime(local) == "今天 " + clock && card.SavedTime(local.AddDays(1)) == "昨天 " + clock &&
               card.SavedTime(local.AddDays(2)) == local.ToString("yyyy/M/d HH:mm", CultureInfo.InvariantCulture) &&
               (card with { SavedUtc = default }).SavedTime(local) == "",

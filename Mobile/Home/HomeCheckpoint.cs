@@ -2,7 +2,7 @@ using System.Globalization;
 
 // This type runs before the game can be loaded. Only inspect the published
 // generation. The game still verifies its complete inventory on restore.
-internal sealed record HomeCheckpoint(string Generation, string Farm, DateTime SavedUtc, string Artwork)
+internal sealed record HomeCheckpoint(string Generation, string Farm, DateTime SavedUtc, string Artwork, string Location)
 {
     internal bool IsCurrent(string documents) =>
         CheckpointIndex.ReadPointer(Path.Combine(documents, "Checkpoints"))?.Generation == Generation;
@@ -21,7 +21,7 @@ internal sealed record HomeCheckpoint(string Generation, string Farm, DateTime S
             _ => location.StartsWith("UndergroundMine", StringComparison.Ordinal) ? "CheckpointMine" : "CheckpointValley"
         };
         return new(pointer.Generation, CheckpointIndex.ReadFarmName(latest) ?? "上次进度",
-            latest.Record.SavedUtc, artwork);
+            latest.Record.SavedUtc, artwork, location);
     }
 
     internal string SavedTime(DateTime localNow)

@@ -47,6 +47,10 @@ public sealed partial class MobileHome : UIViewController
         base.ViewDidAppear(animated);
         if(FailedLaunchSettings!=null)return;
         if(showingCloud && PresentedViewController == null) { CloudClosed(); return; }
+        if(settingsShown && PresentedViewController == null){
+            settingsShown=false;
+            RefreshHomeActions();
+        }
         if(started)return;
         started=true;
         if(previous!=null && Environment.GetEnvironmentVariable("LAB_OPEN") is "settings" or "play"){

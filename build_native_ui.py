@@ -299,7 +299,7 @@ begin = launcher.index('        GeometryReader { geometry in', launcher.index('p
 end = launcher.index('                        Button { cloud.refreshStatus(); showCloudSaves = true }', begin)
 launcher = launcher[:begin] + '''        PcLauncherHome(icon: appIcon(), name: info("CFBundleDisplayName") as? String ?? "Stardew",
                        version: info("CFBundleShortVersionString") as? String ?? "",
-                       startRequested: startRequested, play: { requestPlay($0) }) {
+                       startRequested: startRequested, saveSettings: m.apply, play: { requestPlay($0) }) {
             startupStatus
         } rows: {
                     Section("常用功能") {

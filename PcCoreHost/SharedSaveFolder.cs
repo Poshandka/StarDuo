@@ -1,5 +1,20 @@
 internal static class SharedSaveFolder
 {
+    // Settings can show the save center before a first launch or an upgrade.
+    // Only Prepare may move folders or publish a link.
+    internal static string ForSettings(string documents, string legacy)
+    {
+        string shared = Path.Combine(documents, "Saves");
+        var original = new DirectoryInfo(legacy);
+        if (new DirectoryInfo(shared).LinkTarget != null || File.Exists(shared) || File.Exists(legacy))
+            throw new IOException("存档路径异常。");
+        if (original.LinkTarget is not { } link)
+            return original.Exists ? legacy : shared;
+        if (link != Path.GetRelativePath(Path.GetDirectoryName(legacy)!, shared))
+            throw new IOException("原存档目录已有其他链接。");
+        return shared;
+    }
+
     // Keep the path used by the PC game and older builds working. Files sees a real
     // directory, and the relative link survives iOS moving the app's data container.
     internal static string Prepare(string documents, string legacy)

@@ -43,6 +43,7 @@ int64_t starduo_launcher_saved_at(void);
 NSString *starduo_launcher_saved_location(void);
 NSString *starduo_launcher_saved_farm(void);
 bool starduo_launcher_is_packaged(void);
+bool starduo_launcher_has_home(void);
 NSString *starduo_launcher_history(void);
 bool starduo_launcher_has_running_game(void);
 bool starduo_launcher_can_sync(void);

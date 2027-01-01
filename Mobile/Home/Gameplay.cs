@@ -8,13 +8,38 @@ using System.Text.Json;
 using System.Text;
 using UIKit;
 
-internal enum LocalDestination { Settings, Title, Latest }
+internal enum LocalDestination { Settings, Title, Latest, Configured }
 
 public sealed partial class MobileHome
 {
     internal Action<LocalDestination, LocalGame>? OpenHost;
     internal Func<LocalGame,CancellationToken,Task>? StageHost;
+    internal Action<HomeCheckpoint?>? PresentSettings;
+    private HomeCheckpoint? settingsCheckpoint;
+    private bool settingsShown;
     bool opening;
+
+    private void OpenSettings()
+    {
+        if (busy || opening || settingsShown || PresentedViewController != null || PresentSettings == null) return;
+        settingsCheckpoint = HomeCheckpoint.Read(CheckpointDocuments);
+        settingsShown = true;
+        try { PresentSettings(settingsCheckpoint); }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            settingsShown = false;
+            Show(Panel.Information, Sprite.Warning, "设置与模组", "无法打开设置",
+                "请检查本机存档目录和应用安装是否完整。", "返回首页", Choice.Back);
+        }
+    }
+
+    // The launcher has applied preferences and already handled any cloud
+    // conflict. Preserve its selection, including an explicit history ID.
+    internal void StartConfigured()
+    {
+        CloudFarmId = ActiveCloudFarm();
+        StartLocal(LocalDestination.Configured);
+    }
     LocalDestination? deferredStart;
     // Offline device checks can stage local files before input is active.
     // No BLE, LAN discovery, login or transfer is started by this op.
@@ -35,9 +60,12 @@ public sealed partial class MobileHome
             return;
         }
         deferredStart = null;
-        var selected = displayed;
-        if (destination == LocalDestination.Latest && selected?.IsCurrent(CheckpointDocuments) != true)
+        bool configured = destination == LocalDestination.Configured;
+        bool latest = destination == LocalDestination.Latest || (configured && NativeLauncher.ResumeSelection() == 1);
+        var selected = configured ? settingsCheckpoint : displayed;
+        if (latest && selected?.IsCurrent(CheckpointDocuments) != true)
         {
+            CancelCloudLaunch();
             Menu();
             return;
         }
@@ -81,8 +109,11 @@ public sealed partial class MobileHome
             if (!source.Present) throw new InvalidDataException();
             await StageHost(source,token.Token);
             // Never resume a different farm if the pointer changed during preparation.
-            if (destination == LocalDestination.Latest && selected?.IsCurrent(CheckpointDocuments) != true)
+            if (latest && selected?.IsCurrent(CheckpointDocuments) != true)
+            {
+                CancelCloudLaunch();
                 destination = LocalDestination.Settings;
+            }
             cancel=null;
             Running(false);
             OpenHost(destination, source);

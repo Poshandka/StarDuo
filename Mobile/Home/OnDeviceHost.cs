@@ -21,6 +21,23 @@ public sealed partial class CoreSceneDelegate
     {
         var page = downloadPage = new MobileHome { CheckpointDocuments = documentRoot };
         Window = new UIWindow(windowScene){ RootViewController = page };
+        page.PresentSettings = latest =>
+        {
+            if (Window?.RootViewController != page || page.PresentedViewController != null)
+                throw new InvalidDataException();
+            // Until Play, use the existing save tree without migrating it,
+            // copying resources, resolving game types or scanning the Mods folder.
+            string config = testProfile == null ? Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)
+                : Path.Combine(documentRoot, "Data");
+            string saves = SharedSaveFolder.ForSettings(documentRoot, Path.Combine(config, "StardewValley", "Saves"));
+            NativeLauncher.ConfigurePaths(documentRoot, saves);
+            sharedMods ??= new SharedModFolder(documentRoot);
+            ModWebLinks.Configure(() => Window, documentRoot, testProfile != null);
+            if (!NativeLauncher.Show(page, page.StartConfigured, LauncherModManager,
+                (latest?.SavedUtc, latest?.Location, latest?.Farm), false,
+                testProfile == null && saves == Path.Combine(documentRoot, "Saves")))
+                throw new InvalidDataException();
+        };
         page.StageHost = async (source,token) =>
         {
             var graphics = Path.Combine(NSBundle.MainBundle.BundlePath,"ios-framework.bin");
@@ -55,6 +72,7 @@ public sealed partial class CoreSceneDelegate
             localGame = source;
             localDestination = destination;
             page.OpenHost = null;
+            page.PresentSettings = null;
             page.StageHost = null;
             downloadPage = null;
             EnterGameHost(scene);

@@ -37,8 +37,13 @@ internal static class NativeLauncher
         play = start; mods = factory; requested = false;
         long savedAt = checkpoints.LatestUtc is { Kind: DateTimeKind.Utc } stamp
             ? new DateTimeOffset(stamp).ToUnixTimeSeconds() : 0;
+#if ON_DEVICE_GAME
+        int home = owner is MobileHome ? 1 : 0;
+#else
+        const int home = 0;
+#endif
         SetResumeAvailable(checkpoints.LatestUtc.HasValue ? 1 : 0, checkpoints.Location,
-            hasRunningGame ? 1 : 0, allowSync ? 1 : 0, savedAt, IsPackaged ? 1 : 0, checkpoints.Farm);
+            hasRunningGame ? 1 : 0, allowSync ? 1 : 0, savedAt, IsPackaged ? 1 : 0, checkpoints.Farm, home);
         Register(OnStart, OnMods, OnHistory);
         return ShowNative(owner.Handle) != 0;
     }
@@ -82,7 +87,7 @@ internal static class NativeLauncher
     private static extern int ShowNative(IntPtr owner);
     [DllImport("__Internal", EntryPoint = "starduo_launcher_resume_available")]
     private static extern void SetResumeAvailable(int latest, string? location, int running, int allowSync,
-        long savedAt, int packaged, string? farm);
+        long savedAt, int packaged, string? farm, int home);
     [DllImport("__Internal", EntryPoint = "starduo_launcher_checkpoint_id")]
     private static extern IntPtr GetCheckpointId();
     public static string? SelectedCheckpointId => Marshal.PtrToStringUTF8(GetCheckpointId());

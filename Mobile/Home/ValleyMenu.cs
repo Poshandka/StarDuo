@@ -93,7 +93,7 @@ public sealed partial class MobileHome {
         play.TouchUpInside+=(_,_)=>{if(previous!=null)StartLocal();else Consent();};
         open.TouchUpInside+=(_,_)=>{
             if(FailedLaunchSettings!=null){FailedLaunchSettings();return;}
-            if(previous!=null)StartLocal(LocalDestination.Settings);else LocalInfo();
+            if(previous!=null)OpenSettings();else LocalInfo();
         };
         internet.TouchUpInside+=async(_,_)=>{if(previous!=null)FilesMenu();else await Run("network");};
         help.TouchUpInside+=(_,_)=>Guide();
