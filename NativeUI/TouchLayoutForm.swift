@@ -1,6 +1,15 @@
 import SwiftUI
 
 struct TouchLayoutForm: View {
+    static var supportsPortrait: Bool { PcRemoteDisplay.gameMask.contains(.portrait) }
+    static var initialPortrait: Bool {
+        guard supportsPortrait else { return false }
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive && $0.keyWindow != nil }
+        guard let size = scene?.keyWindow?.bounds.size else { return true }
+        return size.height > size.width
+    }
+
     @Binding var portrait: Bool
     @Binding var portraitProfile: TouchControlProfile
     @Binding var landscapeProfile: TouchControlProfile
@@ -27,7 +36,7 @@ struct TouchLayoutForm: View {
             ScrollView {
                 layout {
                     VStack(spacing: 10) {
-                        if DMCompanion.shared().supported {
+                        if Self.supportsPortrait {
                             Picker(settingsText("Layout"), selection: $portrait) {
                                 Text(settingsText("Landscape")).tag(false)
                                 Text(settingsText("Portrait controls")).tag(true)

@@ -2032,7 +2032,7 @@ diff --git a/dm/ios/Sources/zh-Hans.lproj/SaveSync.strings b/dm/ios/Sources/zh-H
  "Complete checkpoint verified in the selected folder. iCloud upload is confirmed separately." = "完整快照已写入并校验同步文件夹；iCloud 上传状态需单独确认。";
  "Local save matches a verified folder checkpoint. iCloud upload status is shown separately." = "本机存档与文件夹内的完整快照一致；iCloud 上传状态请看下方。";
 diff --git a/dm/ios/Sources/TouchControls.swift b/dm/ios/Sources/TouchControls.swift
-index 9ed5ac015b25a0051175dbd8c48216f91185d269..314b041e09cb93e132f74ee270627a19d9c98aa3 100644
+index 9ed5ac015b25a0051175dbd8c48216f91185d269..e8943ee2bf77c41e1557a99f1b697a898c9042ae 100644
 --- a/dm/ios/Sources/TouchControls.swift
 +++ b/dm/ios/Sources/TouchControls.swift
 @@ -9,6 +9,13 @@ struct TouchControlProfile:Codable,Equatable {
@@ -2088,7 +2088,8 @@ index 9ed5ac015b25a0051175dbd8c48216f91185d269..314b041e09cb93e132f74ee270627a19
 +    @State private var draft = TouchDraft()
      private let onClose: (() -> Void)?
      init(portrait: Bool? = nil, onClose: (() -> Void)? = nil) {
-         _portrait = State(initialValue: portrait ?? DMCompanion.shared().supported)
+-        _portrait = State(initialValue: portrait ?? DMCompanion.shared().supported)
++        _portrait = State(initialValue: TouchLayoutForm.supportsPortrait && (portrait ?? TouchLayoutForm.initialPortrait))
          self.onClose = onClose
      }
 -    private var profile:Binding<TouchControlProfile> {portrait ? $portraitProfile:$landscapeProfile}

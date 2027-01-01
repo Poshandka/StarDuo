@@ -43,6 +43,9 @@ static void checkLandscape(CGSize size, double scale) {
     assert(CGRectContainsRect(safe,dm_companion_pad_disc(dpad,48*u)));
     assert(CGRectContainsRect(safe,dm_companion_pad_disc(stick,60*u)));
     assert(stick.x-dpad.x>(48+60)*u);
+    // Keep the right arrow's press point clear of the iPhone menu margin.
+    if(edge>0 && scale==1)
+        assert(dpad.x+48*u*.75 < size.width*.17);
     // The left margin accepts menu taps before the visible inventory frame.
     // On the right, clear the trash can at the 11-inch iPad's default UI scale.
     if(size.width==1210 && scale==1){
@@ -52,7 +55,7 @@ static void checkLandscape(CGSize size, double scale) {
 }
 
 int main(void) {
-    CGSize screens[]={{744,1133},{768,1024},{810,1080},{820,1180},{834,1210},{1024,1366},{640,860},{540,720},{390,844}};
+    CGSize screens[]={{744,1133},{768,1024},{810,1080},{820,1180},{834,1210},{1024,1366},{640,860},{540,720},{390,844},{402,874}};
     int count=0;
     for(unsigned i=0;i<sizeof screens/sizeof *screens;i++)for(int scale=65;scale<=135;scale+=5){
         check(screens[i],scale/100.0);

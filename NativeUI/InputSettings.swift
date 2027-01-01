@@ -24,7 +24,7 @@ struct PcInputSettings: View {
     private enum Tab { case touch, controller }
     @Environment(\.dismiss) private var dismiss
     @State private var tab = Tab.touch
-    @State private var portrait = DMCompanion.shared().supported
+    @State private var portrait = TouchLayoutForm.initialPortrait
     @State private var draft = TouchDraft()
     @State private var path = [Int]()
     @State private var confirmExit = false

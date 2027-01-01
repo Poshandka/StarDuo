@@ -11,7 +11,10 @@ static inline CGFloat starduo_landscape_unit(CGFloat height, CGFloat width, CGFl
 static inline CGPoint starduo_secondary_center(CGRect safe, CGFloat u, int right) {
     CGFloat height=safe.size.height;
     CGFloat y=fmin(CGRectGetMinY(safe)+height*.46,CGRectGetMaxY(safe)-242*u);
-    CGFloat x=right ? CGRectGetMaxX(safe)-74*u : CGRectGetMinX(safe)+66*u;
+    // The camera inset already provides a margin. Adding the same thumb
+    // clearance again sends the right arrow into the menu on narrow phones.
+    CGFloat left=fmax(66*u,CGRectGetMinX(safe)+48*u+1);
+    CGFloat x=right ? CGRectGetMaxX(safe)-74*u : left;
     if(y<CGRectGetMinY(safe)+156*u) {
         CGFloat column=fmin(255*u,safe.size.width*.38);
         x=right ? CGRectGetMaxX(safe)-column : CGRectGetMinX(safe)+column;
