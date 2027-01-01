@@ -27,7 +27,7 @@ out = (args.output_root or WORK/'NativeUI').resolve() / sdk
 out.mkdir(parents=True, exist_ok=True)
 generated = out / 'include'
 generated.mkdir(exist_ok=True)
-(generated / 'game_profile.h').write_text('#pragma once\n#include <stdint.h>\n#define DM_GAME_PAD_LAYOUT 1\n#define DM_GAME_PROGRAM_ID UINT64_C(0x5354445043434F52)\n')
+(generated / 'game_profile.h').write_text('#pragma once\n#include <stdint.h>\n#define DM_GAME_PAD_LAYOUT 0\n#define DM_GAME_PROGRAM_ID UINT64_C(0x5354445043434F52)\n')
 sdk_path = subprocess.check_output(['xcrun', '--sdk', sdk, '--show-sdk-path'], text=True).strip()
 includes = [generated, SOURCE / 'dm/host', SOURCE / 'dm/ios/Sources', ROOT / 'NativeUI', WORK / 'ANGLE-a92df08/include']
 clang = ['xcrun', '--sdk', sdk, 'clang', '-target', triple, '-isysroot', sdk_path, '-fobjc-arc', '-fblocks', '-O2']

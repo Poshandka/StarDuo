@@ -3,6 +3,7 @@
 #import <UIKit/UIKit.h>
 #import <GameController/GameController.h>
 #import "TouchControlsBridge.h"
+#import "companion_layout.h"
 #import "front.h"
 #import "HudControls.h"
 extern void dm_gamepad_native_surface(BOOL);
@@ -26,6 +27,7 @@ void starduo_pad_changed(BOOL b) {}
 BOOL starduo_pointer_event(UIEvent *e) { return NO; }
 void starduo_select_controller(GCController *c) {}
 @interface UIView (Check)
+- (dm_companion_pad_layout)sideGeometry;
 - (CGPoint)stickHome;
 - (CGPoint)rightHome;
 - (CGPoint)facePos:(int)b;
@@ -72,6 +74,28 @@ static void check(UIView *host, UIView *pad, CGSize size, double scale) {
         @"right", @"down", @"leftStick", @"rightStick", @"layout"
     ];
     load(pad, preview, portrait, @{@"scale" : @(scale)});
+    NSArray *compact = dm_touch_controls_handles(pad);
+    NSArray *groups = @[ @"leftStick", @"face", @"shoulderL", @"shoulderR", @"minus", @"plus" ];
+    verify([[compact valueForKey:@"id"] isEqual:groups], @"Legacy layout shows only primary controls");
+    NSMutableArray *draft = [dm_touch_controls_handles(preview) mutableCopy];
+    verify([draft.lastObject[@"id"] isEqual:@"layout"], @"Settings is available by default");
+    if (draft.count) [draft removeLastObject];
+    verify([compact isEqual:draft], @"Default preview matches the game");
+    if (portrait) {
+        dm_companion_pad_layout p = [pad sideGeometry];
+        verify(p.primary_only && p.settings_visible, @"Default portrait uses the original primary rows");
+    }
+    NSArray *extras = @[ @"rightStick", @"LS", @"RS", @"left", @"up", @"right", @"down" ];
+    load(pad, preview, portrait, @{@"scale" : @(scale), @"hiddenControls" : extras});
+    verify([compact isEqual:dm_touch_controls_handles(pad)], @"Hiding the extras restores the same frames");
+    NSMutableArray *hiddenExceptRight = extras.mutableCopy;
+    [hiddenExceptRight removeObject:@"rightStick"];
+    load(pad, preview, portrait, @{@"scale" : @(scale), @"hiddenControls" : hiddenExceptRight});
+    NSArray *withRight = [dm_touch_controls_handles(pad) valueForKey:@"id"];
+    verify(withRight.count == groups.count + 1 && [withRight containsObject:@"rightStick"] &&
+               [pad pointInside:[pad rightHome] withEvent:nil], @"Right stick can be enabled by itself");
+    if (portrait) verify(![pad sideGeometry].primary_only, @"Portrait makes space for the right stick");
+    load(pad, preview, portrait, @{@"scale" : @(scale), @"hiddenControls" : @[]});
     CGPoint positions[19];
     for (int k = 0; k < 19; k++) {
         if (k < 4)
