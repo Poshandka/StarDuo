@@ -2,6 +2,17 @@
 internal sealed class MapMemoryPressure
 {
     private const long MiB = 1L << 20;
+    private static readonly bool KeepOvernightChecks =
+        System.Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_TIGHT_NIGHTS") != "1";
+
+    // Large single-player saves can still have a season's worth of new map
+    // data to process. A normal split here must not consume the OS warning
+    // cooldown or erase the pending post-edit sample. Never opt in when the
+    // headroom is unknown or in the emergency band.
+    private bool TightNight(long heap, long? available) =>
+        KeepOvernightChecks && sampleMorning && RefreshPending &&
+        heap >= 2304 * MiB && available is > 512 * MiB and <= 1024 * MiB;
+
     private long nextRequest, nextTrim, nextSample, nextTravel;
     private long heapFloor, lastWarp;
     private int generation, consecutiveWarps;
@@ -119,11 +130,13 @@ internal sealed class MapMemoryPressure
             growing = RefreshPending && heapBytes >= 768 * MiB && !(availableBytes > 1024 * MiB) &&
                 (burst || (collections == refreshGeneration && growth >= 96 * MiB));
             // The save worker has returned and the first frames of this day
-            // have drawn. Leave lower headroom to the existing emergency path.
+            // have drawn. In the lower band require a very large measured heap
+            // and the same fresh allocation evidence. Keep emergency handling.
             bool tail = collections - refreshGeneration == 2 && allocatedAtEdit > 0 &&
                 allocated - allocatedAtEdit >= 512 * MiB;
             bool morning = sampleMorning && RefreshPending && now >= nextRequest &&
-                availableBytes is > 1024 * MiB and <= 1792 * MiB && heapBytes >= 1920 * MiB &&
+                ((availableBytes is > 1024 * MiB and <= 1792 * MiB && heapBytes >= 1920 * MiB) ||
+                    (!warning && TightNight(heapBytes, availableBytes))) &&
                 (collections - refreshGeneration is 0 or 1 || tail) && allocated - allocatedAtRefresh >= 512 * MiB;
             if (sampleHouse && RefreshPending)
             {
@@ -155,9 +168,10 @@ internal sealed class MapMemoryPressure
             // For a large pre-sized stream, allow for the missing intermediate
             // arrays without changing headroom, cooldown or collection count.
             long credit = saveReservation >= 16 * MiB ? 32 * MiB : 0;
+            bool ordinarySplit = heapBytes >= 1920 * MiB - credit && growth >= 128 * MiB - credit &&
+                availableBytes is > 1024 * MiB and <= 2176 * MiB;
             if (splitSave && !warning && sameSave && sampleMorning && RefreshPending &&
-                now >= nextRequest && heapBytes >= 1920 * MiB - credit && growth >= 128 * MiB - credit &&
-                availableBytes is > 1024 * MiB and <= 2176 * MiB)
+                now >= nextRequest && (ordinarySplit || (growing && TightNight(heapBytes, availableBytes))))
             {
                 heapFloor = 0;
                 return true;

@@ -163,6 +163,38 @@ internal static class ColdLevelChecks
         check(Complete(left: null) && !split.RefreshPending && !Complete(left: 0, now: 20_000)
             && Complete(left: 0, now: 30_001) && !split.RefreshPending,
             "unknown readings keep the existing pressure path and cooldown");
+        var preserve = Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_TIGHT_NIGHTS") != "1";
+        split = new MapMemoryPressure();
+        check(Complete(size: 2460, delta: 93, left: 866) && split.RefreshPending == preserve,
+            "large save in the tight band keeps the original collection but not an emergency cooldown");
+        check(split.ShouldCollect(2, 2590*m, 850*m, false, collections: 3, refreshAllocated: 5300*m) == preserve &&
+            !split.RefreshPending, "one morning follow-up after a costly overnight refresh");
+        split = new MapMemoryPressure();
+        check(Complete(size: 2304, delta: 64, left: 513) && split.RefreshPending == preserve &&
+            split.ShouldCollect(2, 2580*m, 400*m, true) == preserve && !split.RefreshPending,
+            "an actual low-memory warning preempts an optional split");
+        check(!Complete(size: 2550, left: 920, now: 29001), "real pressure cooldown blocks subsequent splits");
+        foreach (long remaining in new long[]{0, 511, 512})
+        {
+            split = new MapMemoryPressure();
+            check(Complete(size: 2440, left: remaining) && !split.RefreshPending, "emergency and zero retain normal handling");
+        }
+        split = new MapMemoryPressure();
+        check(Complete(size: 2303, left: 1024) && !split.RefreshPending, "a smaller heap stays on the original path");
+        split = new MapMemoryPressure();
+        check(Complete(size: 2400, left: 850, enabled: false) && !split.RefreshPending, "honor split-save opt-out");
+        split = new MapMemoryPressure();
+        check(!Complete(size: 2420, delta: 63, left: 865) && !Complete(size: 2400, gen: 3, left: 830),
+            "no extra collection at save exit without unreclaimed growth");
+        split.Refreshing(2500*m, 8, 2000*m, afterSave: true);
+        check(split.ShouldCollect(3, 2550*m, 855*m, false, collections: 9, refreshAllocated: 3499*m) == preserve,
+            "recheck a large day after an intervening major with a modest net increase");
+        split.Refreshing(2500*m, 8, 2000*m, afterSave: true);
+        check(!split.ShouldCollect(4, 2550*m, 855*m, false, collections: 10, refreshAllocated: 3499*m),
+            "another major during the refresh cancels the follow-up");
+        split.Refreshing(2500*m, 8, 2000*m, afterSave: true);
+        check(!split.ShouldCollect(5, 2550*m, 855*m, false, collections: 9, refreshAllocated: 2511*m),
+            "skip a small edit tail in the tight band");
         var refresh = new MapMemoryPressure();
         var morning = new MapMemoryPressure();
         bool Wake(long heapMiB = 1920, long allocated = 512, int generation = 5, long left = 1792,
