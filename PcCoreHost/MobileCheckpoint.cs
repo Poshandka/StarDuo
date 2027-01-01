@@ -2,7 +2,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Reflection;
-using System.Security.Cryptography;
 using System.Text.Json;
 using System.Xml;
 using StardewValley;
@@ -12,15 +11,8 @@ using StardewValley.Monsters;
 using Microsoft.Xna.Framework;
 
 /// <summary>Transactional midday saves using the original game serializer.</summary>
-internal sealed class MobileCheckpoint(MobileWorld world, Func<bool>? coveredStartup = null)
+internal sealed partial class MobileCheckpoint(MobileWorld world, Func<bool>? coveredStartup = null)
 {
-    internal sealed record Actor(string Name,string Location,float X,float Y,int Facing);
-    internal sealed record StoredFile(string Path,long Bytes,string Sha256);
-    internal sealed record Record(int Format,ulong FarmId,int Year,string Season,int Day,int Time,int Interval,
-        string Location,bool Structure,float X,float Y,int Facing,int Tool,int Health,float Energy,
-        string SaveKey,Actor[] Actors,StoredFile[] Files,DateTime SavedUtc);
-    private sealed record Pointer(string Generation,string? SaveKey);
-    private sealed record Candidate(Record Record,string Folder);
     internal const int PreviousSelection=2;
     public static string? SaveRootOverride {get;private set;}
     private static string? ModCheckpointWriteFolder {get;set;}
@@ -128,8 +120,8 @@ internal sealed class MobileCheckpoint(MobileWorld world, Func<bool>? coveredSta
         {Status=-1;return false;}
         var player=Game1.player;var location=Game1.currentLocation;
         string key=SaveGame.FilterFileName(Game1.GetSaveGameName())+"_"+Game1.uniqueIDForThisGame;
-        string generation=DateTime.UtcNow.ToString("yyyyMMddTHHmmssfff")+"-"+Guid.NewGuid().ToString("N")[..8];
-        string pending=Path.Combine(root,"Pending",generation),saved=Path.Combine(root,"Complete",generation);
+        string generation = NewGeneration(root, DateTime.UtcNow);
+        string pending=Path.Combine(root,"Pending",generation);
         string saves=Path.Combine(pending,"Saves");
         var actors=Game1.locations.SelectMany(place=>place.characters.Where(actor=>actor.IsVillager)
             .Select(actor=>new Actor(actor.Name,place.NameOrUniqueName,actor.Position.X,actor.Position.Y,actor.FacingDirection))).ToArray();
@@ -162,12 +154,7 @@ internal sealed class MobileCheckpoint(MobileWorld world, Func<bool>? coveredSta
                     if(iterator.Current==1)Thread.Sleep(1);
             EndStep("gameSave");
             if(!File.Exists(Path.Combine(saves,key,key)))throw new IOException("The game did not finish its checkpoint file.");
-            var files=Directory.EnumerateFiles(pending,"*",SearchOption.AllDirectories).Select(file=>new StoredFile(
-                Path.GetRelativePath(pending,file),new FileInfo(file).Length,Hash(file))).ToArray();
-            record=record with{Files=files};
-            AtomicJson(Path.Combine(pending,"resume.json"),record);
-            Directory.CreateDirectory(Path.GetDirectoryName(saved)!);Directory.Move(pending,saved);
-            AtomicJson(Path.Combine(root,"latest.json"),new Dictionary<string,string>{{"generation",generation},{"saveKey",key}});
+            Publish(root, generation, record with { Files = Inventory(pending) });
             lastState=state;Status=2;
             EndStep("publish");
             Console.WriteLine($"[StarDuo checkpoint] committed reason={reason} farm={record.FarmId} location={record.Location} time={record.Time}");
@@ -186,81 +173,6 @@ internal sealed class MobileCheckpoint(MobileWorld world, Func<bool>? coveredSta
             Console.WriteLine($"[StarDuo checkpoint] duration={LastMilliseconds:F1}ms status={Status}");
         }
         return true;
-    }
-    private static bool CheckpointError(Exception error)=>error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException;
-    private static bool IsName(string? value)=>!string.IsNullOrEmpty(value)&&value is not ("." or "..")&&Path.GetFileName(value)==value;
-    private static Pointer? ReadPointer(string root)
-    {
-        try
-        {
-            var data=JsonSerializer.Deserialize<Dictionary<string,string>>(File.ReadAllText(Path.Combine(root,"latest.json")));
-            if(data==null||!data.TryGetValue("generation",out var id)||!IsName(id)||id.Length>80||id.Contains(".."))return null;
-            data.TryGetValue("saveKey",out var key);
-            return new(id,IsName(key)?key:null);
-        }
-        catch(Exception error)when(CheckpointError(error)){return null;}
-    }
-    private static Candidate? ReadCandidate(string folder)
-    {
-        try
-        {
-            var record=JsonSerializer.Deserialize<Record>(File.ReadAllText(Path.Combine(folder,"resume.json")));
-            if(record==null||record.Format!=1||record.Health<=0||!float.IsFinite(record.X)||!float.IsFinite(record.Y)||!float.IsFinite(record.Energy)||
-                record.Time<600||record.Time>2600||!IsName(record.SaveKey)||string.IsNullOrEmpty(record.Location)||
-                record.Actors==null||record.Files==null||record.Files.Length>20000)return null;
-            string save=Path.Combine("Saves",record.SaveKey,record.SaveKey);
-            if(!record.Files.Any(file=>file?.Path==save)||!record.Files.Any(file=>file?.Path=="location.xml")||
-                !File.Exists(Path.Combine(folder,save))||!File.Exists(Path.Combine(folder,"location.xml")))return null;
-            return new(record,folder);
-        }
-        catch(Exception error)when(CheckpointError(error)){return null;}
-    }
-    private static Candidate? Latest(string root,Pointer? pointer)
-        =>pointer==null?null:ReadCandidate(Path.Combine(root,"Complete",pointer.Generation));
-    private static IEnumerable<Candidate> Earlier(string root,Pointer? pointer,Candidate? latest)
-    {
-        string[] folders;
-        try { folders=Directory.GetDirectories(Path.Combine(root,"Complete")); }
-        catch(Exception error)when(CheckpointError(error)){yield break;}
-        string? key=latest?.Record.SaveKey??pointer?.SaveKey;
-        var older=folders.OrderByDescending(folder=>folder,StringComparer.Ordinal)
-            .Where(folder=>pointer==null||string.CompareOrdinal(Path.GetFileName(folder),pointer.Generation)<0)
-            .Select(ReadCandidate).OfType<Candidate>();
-        if(key==null)
-        {
-            // A damaged old pointer need not identify the farm. Only offer
-            // recovery here when the surviving history is unambiguous.
-            var candidates=older.ToArray();
-            if(candidates.Select(value=>value.Record.SaveKey).Distinct(StringComparer.Ordinal).Take(2).Count()==1)
-                foreach(var candidate in candidates)yield return candidate;
-            yield break;
-        }
-        foreach(var candidate in older)
-            if(candidate.Record.SaveKey==key)yield return candidate;
-    }
-    internal static (DateTime? LatestUtc, bool Earlier) LaunchOptions(string documents)
-    {
-        var root=Path.Combine(documents,"Checkpoints");
-        var pointer=ReadPointer(root);
-        var latest=Latest(root,pointer);
-        // Only a missing candidate is null. A legacy record without a timestamp
-        // still offers resume, with no date shown by the launcher.
-        return (latest?.Record.SavedUtc, Earlier(root,pointer,latest).Any());
-    }
-    private static bool Verify(Candidate candidate)
-    {
-        try
-        {
-            foreach(var file in candidate.Record.Files)
-            {
-                if(file is null||string.IsNullOrEmpty(file.Path))return false;
-                string path=Path.GetFullPath(Path.Combine(candidate.Folder,file.Path));
-                if(!path.StartsWith(candidate.Folder+Path.DirectorySeparatorChar,StringComparison.Ordinal)||
-                    new FileInfo(path).Length!=file.Bytes||Hash(path)!=file.Sha256)return false;
-            }
-            return true;
-        }
-        catch(Exception error)when(CheckpointError(error)||error is ArgumentException){return false;}
     }
     public bool TryResume(bool earlier=false)
     {
@@ -540,14 +452,5 @@ internal sealed class MobileCheckpoint(MobileWorld world, Func<bool>? coveredSta
     // checkpoint keeps them; normal game saves retain the original behavior.
     public static bool CleanupLocation()=>!Saving;
     public static void BeforeExit(){if(!Saving)instance?.Save("exit-to-title");}
-    private static string Hash(string path)
-    {using var stream=File.OpenRead(path);return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();}
-    private static void AtomicJson<T>(string path,T value)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);string temp=path+".pending";
-        using(var stream=new FileStream(temp,FileMode.Create,FileAccess.Write,FileShare.None))
-        {JsonSerializer.Serialize(stream,value,new JsonSerializerOptions{WriteIndented=true});stream.Flush(true);}
-        File.Move(temp,path,true);
-    }
 }
 #endif
