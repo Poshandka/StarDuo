@@ -150,7 +150,7 @@ private struct ControlGroup: Identifiable, Equatable {
     let title: String
     let frame: CGRect
     let canvasSize: CGSize
-    let defaultY: Double
+    let initial: TouchControlOffset
 }
 
 private struct TouchCanvas: View {
@@ -225,7 +225,7 @@ private struct TouchCanvas: View {
                 .onChanged { gesture in
                     if origin == nil {
                         selected = group.id
-                        origin = profile.offsets[group.id] ?? TouchControlOffset(y: group.defaultY)
+                        origin = profile.offsets[group.id] ?? group.initial
                     }
                     guard let origin, size.width > 0, size.height > 0,
                           gesture.translation != .zero else { return }
@@ -313,7 +313,9 @@ private struct PadPreview: UIViewRepresentable {
                 guard let id = row["id"] as? String, let title = row["title"] as? String,
                       let box = row["frame"] as? NSValue else { return nil }
                 return ControlGroup(id: id, title: title, frame: pad.convert(box.cgRectValue, to: self),
-                                    canvasSize: pad.frame.size, defaultY: row["defaultY"] as? Double ?? 0)
+                                    canvasSize: pad.frame.size,
+                                    initial: TouchControlOffset(x: row["defaultX"] as? Double ?? 0,
+                                                                y: row["defaultY"] as? Double ?? 0))
             }
             guard measured != next else { return }
             measured = next

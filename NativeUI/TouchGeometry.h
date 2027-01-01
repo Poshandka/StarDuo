@@ -1,6 +1,26 @@
 #pragma once
 #include "companion_layout.h"
 
+// Leave room for four controls across a short, narrow landscape window.
+static inline CGFloat starduo_landscape_unit(CGFloat height, CGFloat width, CGFloat scale) {
+    return fmin(fmin(height/430,1.3)*scale, fmax(1,width/560));
+}
+
+// Use the outside lane above the main controls so the right thumb clears
+// the inventory trash can. A very tall button scale needs a second column.
+static inline CGPoint starduo_secondary_center(CGRect safe, CGFloat u, int right) {
+    CGFloat height=safe.size.height;
+    CGFloat y=fmin(CGRectGetMinY(safe)+height*.46,CGRectGetMaxY(safe)-242*u);
+    CGFloat inset=height<480*u ? 92*u : fmin(154*u,safe.size.width*.166);
+    CGFloat x=right ? CGRectGetMaxX(safe)-74*u : CGRectGetMinX(safe)+inset;
+    if(y<CGRectGetMinY(safe)+156*u) {
+        CGFloat column=fmin(255*u,safe.size.width*.38);
+        x=right ? CGRectGetMaxX(safe)-column : CGRectGetMinX(safe)+column;
+        y=CGRectGetMaxY(safe)-144*u;
+    }
+    return CGPointMake(x,y);
+}
+
 // Fit both rails into the lower pane without borrowing inventory or navigation
 // space. Keep a slot reserved even when a control in that slot is hidden.
 static inline dm_companion_pad_layout starduo_dual_pad(dm_companion_pad_layout p, CGFloat scale) {

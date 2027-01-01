@@ -35,12 +35,26 @@ static void check(CGSize size, double scale) {
     }
 }
 
+static void checkLandscape(CGSize size, double scale) {
+    double edge=size.height<500 ? 62 : 0;
+    CGRect safe=CGRectMake(edge,0,size.width-2*edge,size.height-21);
+    double u=starduo_landscape_unit(size.height,safe.size.width,scale);
+    CGPoint dpad=starduo_secondary_center(safe,u,0),stick=starduo_secondary_center(safe,u,1);
+    assert(CGRectContainsRect(safe,dm_companion_pad_disc(dpad,48*u)));
+    assert(CGRectContainsRect(safe,dm_companion_pad_disc(stick,60*u)));
+    assert(stick.x-dpad.x>(48+60)*u);
+    // Inventory trash can on the 11-inch iPad at the game's default UI scale.
+    if(size.width==1210 && scale==1)
+        assert(!CGRectIntersectsRect(dm_companion_pad_disc(stick,60*u*1.12),CGRectMake(965,450,60,95)));
+}
+
 int main(void) {
     CGSize screens[]={{744,1133},{768,1024},{810,1080},{820,1180},{834,1210},{1024,1366},{640,860},{540,720},{390,844}};
     int count=0;
     for(unsigned i=0;i<sizeof screens/sizeof *screens;i++)for(int scale=65;scale<=135;scale+=5){
         check(screens[i],scale/100.0);
+        checkLandscape(CGSizeMake(screens[i].height,screens[i].width),scale/100.0);
         count++;
     }
-    printf("Passed %d portrait layouts\n",count);
+    printf("Passed %d portrait and %d landscape layouts\n",count,count);
 }
