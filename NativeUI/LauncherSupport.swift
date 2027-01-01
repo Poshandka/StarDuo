@@ -186,7 +186,7 @@ struct FarmImportSection: View {
                     .accessibilityIdentifier("save-center.import-result")
             }
         } footer: {
-            Text("请选择「角色名_数字」存档文件夹。ZIP 请先解压。")
+            Text("导入时选择「角色名_数字」文件夹，ZIP 请先解压。")
         }
     }
 }

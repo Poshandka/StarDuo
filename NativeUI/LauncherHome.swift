@@ -107,69 +107,48 @@ private struct LaunchActions: View {
     let play: (StarDuoLaunchDestination) -> Void
 
     var body: some View {
-        Group {
-            Button { play(.title) } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "play.fill").imageScale(.small).accessibilityHidden(true)
-                    Text(starduo_launcher_has_running_game() ? "返回游戏" : saveSettingsText("Start now"))
-                }
-                .font(compact ? .headline : .title3.weight(.semibold))
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, minHeight: compact ? 48 : 55)
-                .background(LinearGradient(colors: [Color(red: 0.13, green: 0.62, blue: 1),
-                                                   Color(red: 0.05, green: 0.52, blue: 0.97)],
-                                           startPoint: .top, endPoint: .bottom), in: Capsule())
-                .contentShape(Capsule())
-            }
-            .accessibilityIdentifier("launcher.start")
-            if starduo_launcher_can_resume() {
-                Button { play(.latest) } label: {
-                    VStack(spacing: 3) {
-                        Text("继续上次进度").font(compact ? .subheadline.weight(.semibold) : .headline)
-                        if let time = savedTime {
-                            Text("上次保存 · \(time)").font(compact ? .footnote : .subheadline)
-                                .monospacedDigit().foregroundStyle(.white.opacity(0.75))
-                        }
+        let running = starduo_launcher_has_running_game()
+        let resume = !running && starduo_launcher_can_resume()
+        let shape = RoundedRectangle(cornerRadius: compact ? 21 : 24, style: .continuous)
+        VStack(spacing: 3) {
+            Button { play(resume ? .latest : .title) } label: {
+                VStack(spacing: 4) {
+                    HStack(spacing: 7) {
+                        Image(systemName: "play.fill").imageScale(.small).accessibilityHidden(true)
+                        Text(running ? "返回游戏" : (resume ? "继续游戏" : saveSettingsText("Start now")))
                     }
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, minHeight: compact ? 59 : 74)
-                    .background(Color(red: 0.15, green: 0.28, blue: 0.24).opacity(0.95),
-                                in: RoundedRectangle(cornerRadius: compact ? 19 : 23))
-                    .overlay { RoundedRectangle(cornerRadius: compact ? 19 : 23).strokeBorder(.white.opacity(0.12)) }
-                    .contentShape(Rectangle())
-                }
-                .accessibilityIdentifier("launcher.resume.latest")
-            }
-            if starduo_launcher_can_restore_previous() {
-                Button { play(.previous) } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "clock.arrow.circlepath").accessibilityHidden(true)
-                        Text("恢复上一份可用进度")
+                    .font(compact ? .headline : .title3.weight(.semibold))
+                    if resume {
+                        let time = CheckpointInfo.savedTime(starduo_launcher_saved_at())
+                        let place = CheckpointInfo.place(starduo_launcher_saved_location() ?? "")
+                        Text([time, place].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.subheadline).monospacedDigit().foregroundStyle(.white.opacity(0.93))
+                            .lineLimit(2).minimumScaleFactor(0.86)
                     }
-                    .font(.subheadline).foregroundStyle(.white.opacity(0.76))
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .contentShape(Rectangle())
                 }
-                .accessibilityIdentifier("launcher.resume.previous")
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, minHeight: resume ? (compact ? 68 : 76) : (compact ? 50 : 56))
+                .background(LinearGradient(colors: [Color(red: 0.10, green: 0.55, blue: 0.97),
+                                                   Color(red: 0.02, green: 0.41, blue: 0.87)],
+                                           startPoint: .top, endPoint: .bottom), in: shape)
+                .overlay { shape.strokeBorder(.white.opacity(0.16), lineWidth: 1) }
+                .shadow(color: .black.opacity(0.18), radius: 9, y: 5)
+                .contentShape(shape)
+            }
+            .accessibilityIdentifier(resume ? "launcher.resume.latest" : "launcher.start")
+            if resume {
+                Button { play(.title) } label: {
+                    Text("进入主菜单")
+                        .font(.subheadline.weight(.medium)).foregroundStyle(.white.opacity(0.9))
+                        .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("launcher.start")
             }
         }
         .buttonStyle(.plain)
         .foregroundStyle(.white)
-    }
-
-    private var savedTime: String? {
-        let seconds = starduo_launcher_saved_at()
-        guard seconds > 0 else { return nil }
-        let date = Date(timeIntervalSince1970: TimeInterval(seconds))
-        let format = DateFormatter()
-        format.locale = Locale(identifier: "en_US_POSIX")
-        format.timeZone = .autoupdatingCurrent
-        let calendar = Calendar.autoupdatingCurrent
-        format.dateFormat = "HH:mm"
-        if calendar.isDateInToday(date) { return "今天 " + format.string(from: date) }
-        if calendar.isDateInYesterday(date) { return "昨天 " + format.string(from: date) }
-        format.dateFormat = "yyyy/MM/dd HH:mm"
-        return format.string(from: date)
     }
 }
 

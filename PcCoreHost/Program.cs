@@ -607,7 +607,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
         }
     }
 
-    private (DateTime? LatestUtc, bool Earlier) CheckpointLaunchOptions()
+    private (DateTime? LatestUtc, string? Location) CheckpointLaunchOptions()
     {
 #if PRECOMPILED_PC_CORE
         return MobileCheckpoint.LaunchOptions(documentRoot);
@@ -731,6 +731,8 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
 #if PRECOMPILED_PC_CORE
             MobileCheckpoint.StockFarmRestore=!usesSmapi;
             MobileCheckpoint.ResumeSelection=resumeSelection??NativeLauncher.ResumeSelection();
+            MobileCheckpoint.HistoryIdToLoad = MobileCheckpoint.ResumeSelection == MobileCheckpoint.HistorySelection
+                ? NativeLauncher.SelectedCheckpointId : null;
 #endif
             report["mode"]=usesSmapi?"smapi-pc-core":"vanilla-pc-core";
             if(!usesSmapi)report["modPreparationMilliseconds"]=0;

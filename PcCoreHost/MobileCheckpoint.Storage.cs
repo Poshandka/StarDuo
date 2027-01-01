@@ -11,7 +11,7 @@ internal sealed partial class MobileCheckpoint
         string Location,bool Structure,float X,float Y,int Facing,int Tool,int Health,float Energy,
         string SaveKey,Actor[] Actors,StoredFile[] Files,DateTime SavedUtc);
     private sealed record Pointer(string Generation,string? SaveKey);
-    private sealed record Candidate(Record Record,string Folder);
+    internal sealed record Candidate(Record Record,string Folder);
 
     private const string GenerationFormat = "yyyyMMddTHHmmssfff";
 
@@ -176,14 +176,14 @@ internal sealed partial class MobileCheckpoint
         foreach(var candidate in older)
             if(candidate.Record.SaveKey==key)yield return candidate;
     }
-    internal static (DateTime? LatestUtc, bool Earlier) LaunchOptions(string documents)
+    internal static (DateTime? LatestUtc, string? Location) LaunchOptions(string documents)
     {
         var root=Path.Combine(documents,"Checkpoints");
         var pointer=ReadPointer(root);
         var latest=Latest(root,pointer);
         // Only a missing candidate is null. A legacy record without a timestamp
         // still offers resume, with no date shown by the launcher.
-        return (latest?.Record.SavedUtc, Earlier(root,pointer,latest).Any());
+        return (latest?.Record.SavedUtc, latest?.Record.Location);
     }
     private static bool Verify(Candidate candidate)
     {

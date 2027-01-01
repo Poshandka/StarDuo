@@ -1,4 +1,6 @@
 using System.Runtime.InteropServices;
+using System.Text.Json;
+using Foundation;
 using ObjCRuntime;
 using UIKit;
 
@@ -7,25 +9,32 @@ internal static class NativeLauncher
 {
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void StartCallback();
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate IntPtr ModsCallback(int feedback);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate IntPtr HistoryCallback();
     private static readonly StartCallback OnStart = Start;
     private static readonly ModsCallback OnMods = CreateMods;
+    private static readonly HistoryCallback OnHistory = ReadHistory;
+    private static string? documentRoot;
     private static Action? play;
     private static Func<bool, UIViewController>? mods;
     private static UIViewController? modController;
     private static bool requested;
 
-    public static void ConfigurePaths(string documents, string saves) => SetPaths(documents, Path.GetFullPath(saves));
+    public static void ConfigurePaths(string documents, string saves)
+    {
+        documentRoot = documents;
+        SetPaths(documents, Path.GetFullPath(saves));
+    }
     public static string Language => Marshal.PtrToStringUTF8(GetLanguage()) ?? "zh-Hans";
 
     public static bool Show(UIViewController owner, Action start, Func<bool, UIViewController> factory,
-        (DateTime? LatestUtc, bool Earlier) checkpoints, bool hasRunningGame, bool allowSync)
+        (DateTime? LatestUtc, string? Location) checkpoints, bool hasRunningGame, bool allowSync)
     {
         play = start; mods = factory; requested = false;
         long savedAt = checkpoints.LatestUtc is { Kind: DateTimeKind.Utc } stamp
             ? new DateTimeOffset(stamp).ToUnixTimeSeconds() : 0;
-        SetResumeAvailable(checkpoints.LatestUtc.HasValue ? 1 : 0, checkpoints.Earlier ? 1 : 0,
+        SetResumeAvailable(checkpoints.LatestUtc.HasValue ? 1 : 0, checkpoints.Location,
             hasRunningGame ? 1 : 0, allowSync ? 1 : 0, savedAt);
-        Register(OnStart, OnMods);
+        Register(OnStart, OnMods, OnHistory);
         return ShowNative(owner.Handle) != 0;
     }
     [MonoPInvokeCallback(typeof(StartCallback))]
@@ -45,12 +54,32 @@ internal static class NativeLauncher
         modController = mods?.Invoke(feedback != 0);
         return modController?.Handle ?? IntPtr.Zero;
     }
+    [MonoPInvokeCallback(typeof(HistoryCallback))]
+    private static IntPtr ReadHistory()
+    {
+        try
+        {
+#if PRECOMPILED_PC_CORE
+            if (documentRoot is { } root)
+                return NSString.CreateNative(JsonSerializer.Serialize(MobileCheckpoint.History(root), JsonSerializerOptions.Web));
+#endif
+            return NSString.CreateNative("[]");
+        }
+        catch (Exception error)
+        {
+            Console.WriteLine($"[StarDuo checkpoint] history unavailable: {error.GetType().Name}");
+            return IntPtr.Zero;
+        }
+    }
     [DllImport("__Internal", EntryPoint = "starduo_launcher_callbacks")]
-    private static extern void Register(StartCallback start, ModsCallback factory);
+    private static extern void Register(StartCallback start, ModsCallback factory, HistoryCallback history);
     [DllImport("__Internal", EntryPoint = "starduo_launcher_show")]
     private static extern int ShowNative(IntPtr owner);
     [DllImport("__Internal", EntryPoint = "starduo_launcher_resume_available")]
-    private static extern void SetResumeAvailable(int latest, int earlier, int running, int allowSync, long savedAt);
+    private static extern void SetResumeAvailable(int latest, string? location, int running, int allowSync, long savedAt);
+    [DllImport("__Internal", EntryPoint = "starduo_launcher_checkpoint_id")]
+    private static extern IntPtr GetCheckpointId();
+    public static string? SelectedCheckpointId => Marshal.PtrToStringUTF8(GetCheckpointId());
     [DllImport("__Internal", EntryPoint = "starduo_launcher_resume_selection")]
     public static extern int ResumeSelection();
     [DllImport("__Internal", EntryPoint = "starduo_launcher_play_elapsed_ms")]

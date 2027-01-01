@@ -14,6 +14,8 @@ using Microsoft.Xna.Framework;
 internal sealed partial class MobileCheckpoint(MobileWorld world, Func<bool>? coveredStartup = null)
 {
     internal const int PreviousSelection=2;
+    internal const int HistorySelection=3;
+    internal static string? HistoryIdToLoad { get; set; }
     public static string? SaveRootOverride {get;private set;}
     private static string? ModCheckpointWriteFolder {get;set;}
     internal static string? CurrentModSaveFolder => ModCheckpointWriteFolder ??
@@ -177,15 +179,24 @@ internal sealed partial class MobileCheckpoint(MobileWorld world, Func<bool>? co
     public bool TryResume(bool earlier=false)
     {
         if(LaunchSettings.Recovery)return false;
-        usingPrevious=earlier;
+        bool fromHistory = !earlier && ResumeSelection == HistorySelection;
+        usingPrevious=earlier || fromHistory;
         bool loadStarted=false;
         try
         {
             long checking=Stopwatch.GetTimestamp();
-            var pointer=ReadPointer(root);var latest=Latest(root,pointer);
-            if(!earlier&&pointer==null&&!File.Exists(Path.Combine(root,"latest.json")))return false;
-            var candidate=earlier?Earlier(root,pointer,latest).FirstOrDefault(Verify):latest;
-            if(candidate==null||!earlier&&!Verify(candidate))throw new InvalidDataException("The checkpoint is incomplete or has changed.");
+            Candidate? candidate;
+#if !MACOS_PC_CORE
+            if (fromHistory) candidate = SelectedCheckpoint(root, HistoryIdToLoad);
+            else
+#endif
+            {
+                var pointer=ReadPointer(root);var latest=Latest(root,pointer);
+                if(!earlier&&pointer==null&&!File.Exists(Path.Combine(root,"latest.json")))return false;
+                candidate=earlier ? Earlier(root,pointer,latest).FirstOrDefault(Verify) :
+                    latest != null && Verify(latest) ? latest : null;
+            }
+            if(candidate==null)throw new InvalidDataException("The checkpoint is incomplete or has changed.");
             var (record,directory)=candidate;
             Error=null;ResumeOutcome=null;
             Timed("checkpointVerification",checking);

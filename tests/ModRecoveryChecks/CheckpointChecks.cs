@@ -19,7 +19,7 @@ internal static class CheckpointChecks
             string folder = Pending(i);
             string save = Directory.CreateDirectory(Path.Combine(folder, "Saves", key)).FullName;
             File.WriteAllText(Path.Combine(save, key), $"farm {farm} save {i}");
-            File.WriteAllText(Path.Combine(save, "SaveGameInfo"), "info");
+            File.WriteAllText(Path.Combine(save, "SaveGameInfo"), "<Farmer><farmName>星露农场</farmName></Farmer>");
             File.WriteAllText(Path.Combine(save, "sidecar.json"), "{}");
             File.WriteAllText(Path.Combine(folder, "location.xml"), "<Farm/>");
             File.WriteAllText(Path.Combine(folder, "map.tbin"), "map");
@@ -36,13 +36,27 @@ internal static class CheckpointChecks
         bool Exactly(params int[] expected) =>
             Directory.GetDirectories(complete).ToHashSet(StringComparer.Ordinal).SetEquals(expected.Select(Folder));
 
+        List<MobileCheckpoint.HistoryItem> History() => MobileCheckpoint.History(documents);
+        check(History().Count == 0 && MobileCheckpoint.LaunchOptions(documents) == default, "new player has no resume action");
         Save(1);
-        check(MobileCheckpoint.LaunchOptions(documents) == (start.AddSeconds(1), false), "one checkpoint has no earlier choice");
+        check(MobileCheckpoint.LaunchOptions(documents) == (start.AddSeconds(1), "Farm") &&
+              History() is [{ Latest: true, Farm: "星露农场" }], "one checkpoint has no earlier choice");
         Save(2, 9);
         Save(3);
         Save(4);
         check(Exactly(1, 2, 3, 4), "keep three checkpoints per farm, even with the same farmer name");
         string pointer = File.ReadAllText(latest);
+        var rows = History();
+        var third = rows.Where(item => item.Slot == "小月_7").ElementAt(2);
+        check(rows.Count == 4 && rows.Single(item => item.Latest) == rows[0] &&
+              MobileCheckpoint.SelectedCheckpoint(root, third.Id)?.Folder == Folder(1) &&
+              MobileCheckpoint.SelectedCheckpoint(root, rows.Single(row => row.Slot == "小月_9").Id)?.Folder == Folder(2) &&
+              File.ReadAllText(latest) == pointer,
+              "pick exact third or other-farm entry without changing the pointer");
+        check(MobileCheckpoint.SelectedCheckpoint(root, null) == null &&
+              MobileCheckpoint.SelectedCheckpoint(root, "../Complete/" + third.Id) == null &&
+              MobileCheckpoint.SelectedCheckpoint(root, third.Id + "0") == null,
+              "missing, redirected or mismatched selection never falls back");
         var changed = Stage(5);
         File.WriteAllText(Path.Combine(Pending(5), "map.tbin"), "bad");
         try { MobileCheckpoint.Publish(root, Generation(5), changed); throw new Exception("Changed bytes accepted."); }
@@ -53,10 +67,11 @@ internal static class CheckpointChecks
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         Directory.Delete(latest + ".pending");
         check(File.ReadAllText(latest) == pointer && Exactly(1, 2, 3, 4) &&
-              MobileCheckpoint.LaunchOptions(documents) == (start.AddSeconds(4), true),
+              MobileCheckpoint.LaunchOptions(documents) == (start.AddSeconds(4), "Farm") && History().SequenceEqual(rows),
               "failed pointer update does not prune or change recovery choices");
         Save(7);
         check(Exactly(2, 3, 4, 7), "next commit keeps the last three successful saves for that farm");
+        check(MobileCheckpoint.SelectedCheckpoint(root, third.Id) == null, "pruned selection cannot load another generation");
         check(string.CompareOrdinal(MobileCheckpoint.NewGeneration(root, start), Generation(7)) > 0,
               "clock rollback cannot hide the previous checkpoints");
 
@@ -84,7 +99,7 @@ internal static class CheckpointChecks
         Save(22, 9);
         check(!Directory.Exists(Folder(2)) && !Directory.Exists(Folder(18)) && Directory.Exists(Folder(19)) &&
               Directory.Exists(Folder(20)) && Directory.Exists(Folder(22)) && Directory.Exists(Folder(13)) &&
-              MobileCheckpoint.LaunchOptions(documents) == (start.AddSeconds(22), true),
+              MobileCheckpoint.LaunchOptions(documents) == (start.AddSeconds(22), "Farm") && History().Count == 6,
               "each farm trims its own backlog on its next successful commit");
 
         if (!OperatingSystem.IsWindows())
@@ -107,5 +122,13 @@ internal static class CheckpointChecks
         check(Directory.Exists(Folder(24)) && !Directory.Exists(Folder(21)) && !Directory.Exists(Folder(23)) &&
               Directory.Exists(Folder(25)) && Directory.Exists(Folder(26)) && Directory.Exists(Folder(27)),
               "only delete records matching both the save key and farm ID");
+        var selected = History().First();
+        File.AppendAllText(Path.Combine(Folder(27), "resume.json"), " ");
+        check(MobileCheckpoint.SelectedCheckpoint(root, selected.Id) == null, "reject a changed manifest");
+        selected = History().First();
+        File.WriteAllText(Path.Combine(Folder(27), "map.tbin"), "bad");
+        check(MobileCheckpoint.SelectedCheckpoint(root, selected.Id) == null &&
+              History().Count(item => item.Slot == "小月_7") == 2 && History().All(item => !item.Latest),
+              "skip altered and wrong-farm rows without labelling a different save as latest");
     }
 }

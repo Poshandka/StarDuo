@@ -252,12 +252,12 @@ changes = {
     '@State private var showResidents = false': '@State private var showResidents = false\n    @State private var showModLibrary = false\n    @State private var showFeedback = false',
     '    @State private var showCloudSaves = false': '''    @State private var showCloudSaves = false
     @State private var settingPage: PcSettingGroups.Page?
-    @State private var startFromSteam = false''',
+    @State private var saveLaunch: SaveCenterLaunch?''',
     '''    @ViewBuilder var playButton: some View {
         let button = Button(action: {
-            guard !startRequested else { return }''': '''    private func requestPlay(_ destination: StarDuoLaunchDestination) {
+            guard !startRequested else { return }''': '''    private func requestPlay(_ destination: StarDuoLaunchDestination, checkpoint: String? = nil) {
             guard !startRequested else { return }
-            starduo_launcher_play_pressed(destination)
+            starduo_launcher_play_pressed(destination, checkpoint)
             if sd_cloud_active() != 0 { cloud.playLocal(play); return }''',
     '        cloud.cancelPlay();startupChoice=nil;startRequested=false':
         '        starduo_launcher_play_cancelled()\n        cloud.cancelPlay();startupChoice=nil;startRequested=false',
@@ -271,12 +271,17 @@ changes = {
     '            done()\n        }':
         '            if launchWindow.rootViewController === parent { done() }\n        }',
     '        .sheet(isPresented: $showCloudSaves) { CloudSaves(model: cloud) }': '''        .sheet(isPresented: $showCloudSaves, onDismiss: {
-            guard startFromSteam else { return }
-            startFromSteam = false
-            if sd_cloud_active() != 0 { requestPlay(.title) }
+            guard let target = saveLaunch else { return }
+            saveLaunch = nil
+            switch target {
+            case .steam:
+                if sd_cloud_active() != 0 { requestPlay(.title) }
+            case .checkpoint(let id):
+                if sd_cloud_active() == 0 { requestPlay(.checkpoint, checkpoint: id) }
+            }
         }) {
-            CloudSaves(model: cloud) {
-                startFromSteam = true
+            CloudSaves(model: cloud) { target in
+                saveLaunch = target
                 showCloudSaves = false
             }
         }
@@ -293,7 +298,7 @@ begin = launcher.index('        GeometryReader { geometry in', launcher.index('p
 end = launcher.index('                        Button { cloud.refreshStatus(); showCloudSaves = true }', begin)
 launcher = launcher[:begin] + '''        PcLauncherHome(icon: appIcon(), name: info("CFBundleDisplayName") as? String ?? "Stardew",
                        version: info("CFBundleShortVersionString") as? String ?? "",
-                       startRequested: startRequested, play: requestPlay) {
+                       startRequested: startRequested, play: { requestPlay($0) }) {
             startupStatus
         } rows: {
                     Section("常用功能") {
@@ -356,12 +361,15 @@ for before, after in {
     @Published var farmImportStatus = FarmImportStatus.idle''',
     'struct CloudSaves: View {\n    @ObservedObject var model: CloudSaveModel': '''struct CloudSaves: View {
     @ObservedObject var model: CloudSaveModel
-    let playFromSteam: () -> Void
+    let launch: (SaveCenterLaunch) -> Void
     @State private var showSteamCloud = false''',
     '                LocalSaveCenterSections(model:model)': '''                FarmImportSection(model: model, showSteamCloud: $showSteamCloud)
+                if !starduo_launcher_has_running_game() && sd_cloud_active() == 0 {
+                    CheckpointSection(model: model, launch: launch)
+                }
                 LocalSaveCenterSections(model:model)''',
     '.onAppear{model.refreshCenter()}': '''.fullScreenCover(isPresented: $showSteamCloud, onDismiss: {
-            if sd_cloud_active() != 0 { playFromSteam() }
+            if sd_cloud_active() != 0 { launch(.steam) }
             else if !model.busy { model.refreshCenter() }
         }) { PcSteamCloud().ignoresSafeArea(.container).interactiveDismissDisabled() }
         .onReceive(NotificationCenter.default.publisher(for: .init("StarDuoCloudClosed"))) { _ in
@@ -379,7 +387,8 @@ save_center_copy = out/'CloudSaves.swift'
 save_center_copy.write_text(save_text)
 swift = [save_center_copy if source == save_center else source for source in swift]
 swift += [launcher_copy, ROOT/'NativeUI/LauncherSupport.swift', ROOT/'NativeUI/FarmImport.swift', ROOT/'NativeUI/RemoteDisplay.swift',
-          ROOT/'NativeUI/LauncherHome.swift', ROOT/'NativeUI/LauncherGroups.swift', ROOT/'NativeUI/InputSettings.swift', ROOT/'NativeUI/TouchLayoutForm.swift',
+          ROOT/'NativeUI/LauncherHome.swift', ROOT/'NativeUI/CheckpointSection.swift', ROOT/'NativeUI/LauncherGroups.swift',
+          ROOT/'NativeUI/InputSettings.swift', ROOT/'NativeUI/TouchLayoutForm.swift',
           ROOT/'NativeUI/ControllerMapping.swift', ROOT/'NativeUI/KeyboardMapping.swift']
 remote_source=SOURCE/'dm/ios/Sources/StardewRemoteScreen.swift'
 remote_text=adapt_remote_ui.remote_controller(remote_source.read_text())

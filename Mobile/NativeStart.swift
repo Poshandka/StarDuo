@@ -29,7 +29,7 @@ public func starDuoLabPlayOnce() { pendingLocalPlay = true }
     let cloud = CloudSaveModel()
     guard sd_cloud_active() != 0 || (!cloud.configured && !cloud.needsAccess) else { return false }
     pendingLocalPlay = false
-    starduo_launcher_play_pressed(.title)
+    starduo_launcher_play_pressed(.title, nil)
     DispatchQueue.main.async { [weak parent, weak window] in
         guard let parent, let window, window.rootViewController === parent else {
             starduo_launcher_play_cancelled()
