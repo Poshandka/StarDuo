@@ -673,7 +673,17 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
         string gmcmMarker = Path.Combine(documentRoot, "ModLibrary", ".gmcm-seeded-1");
         if (!File.Exists(gmcmMarker) && File.Exists(gmcmSeed))
         {
-            if (!library.GetStates().Any(state => state.Package.UniqueID == "spacechase0.GenericModConfigMenu"))
+            // A non-capturing lambda here shares the scene's generated delegate
+            // cache with GameLocation callbacks. On first open Mono would resolve
+            // those game types before the standalone host loaded its assemblies.
+            bool installed = false;
+            foreach (var state in library.GetStates())
+            {
+                if (state.Package.UniqueID != "spacechase0.GenericModConfigMenu") continue;
+                installed = true;
+                break;
+            }
+            if (!installed)
             { using var archive = File.OpenRead(gmcmSeed); library.ImportZip(archive); }
             File.WriteAllText(gmcmMarker, "1");
         }
