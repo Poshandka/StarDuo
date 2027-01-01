@@ -1,6 +1,8 @@
-# StarDuo 2.5.0
+# StarDuo 2.5.1
 
-[Build 338](APP_BUILD) · [Release notes in Chinese](RELEASES/2.5.0.md) · [Download the standalone app and builders](https://github.com/Poshandka/StarDuo/releases/tag/v2.5.0) · [简体中文](README.md)
+[Build 343](APP_BUILD) · [Unreleased changes in Chinese](CHANGELOG.md#待发布)
+
+Current public release **2.5.0 (338)** · [Release notes in Chinese](RELEASES/2.5.0.md) · [Download the standalone app and builders](https://github.com/Poshandka/StarDuo/releases/tag/v2.5.0) · [简体中文](README.md)
 
 [Development workflow (Chinese)](CONTRIBUTING.md) · [Known issues](KNOWN_ISSUES.md) · [Change log](CHANGELOG.md)
 

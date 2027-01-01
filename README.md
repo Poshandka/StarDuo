@@ -1,6 +1,8 @@
-# StarDuo 2.5.0
+# StarDuo 2.5.1
 
-[构建 338](APP_BUILD) · [更新说明](RELEASES/2.5.0.md) · [下载独立版与打包助手](https://github.com/Poshandka/StarDuo/releases/tag/v2.5.0) · [English](README.en.md)
+[构建 343](APP_BUILD) · [未发布改动](CHANGELOG.md#待发布)
+
+当前正式版为 **2.5.0（338）** · [更新说明](RELEASES/2.5.0.md) · [下载独立版与打包助手](https://github.com/Poshandka/StarDuo/releases/tag/v2.5.0) · [English](README.en.md)
 
 [开发手册](CONTRIBUTING.md) · [任务表](BACKLOG.md) · [已知问题](KNOWN_ISSUES.md) · [版本记录](CHANGELOG.md)
 
