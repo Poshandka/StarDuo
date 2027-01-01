@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 namespace SteamLab.Farm;
 
 // Whole square pixels, no vector strokes. These assets are available before the first download.
-enum Sprite { Cloud, Chest, Folder, Planet, Star, Sprout, Arrow, Tick, Help, Drop, Warning, Book, Spark, GitHub, RedBook }
+enum Sprite { Cloud, Chest, Folder, Planet, Star, Sprout, Arrow, Tick, Help, Drop, Warning, Book, Spark, GitHub, RedBook, Door }
 static class Art
 {
     public const int Ink=0x562612, Dark=0x411c12, Paper=0xffdf9a, Muted=0x824420;
@@ -112,6 +112,12 @@ static class Art
             "......##......",".....#ay#.....","....#ayyR#....","....#a##R#....","...#ay##oR#...",
             "...#ay##oR#...","..#ayy##ooR#..","..#ayyoRooR#..",".#ayyy##oooR#.",".#ayyy##oooR#.",
             "#yyyyooooooRR#","#ooRRRRRRRRRb#",".############."],
+        Sprite.Door=>[
+            ".....########.....","...##yyaaaayy##...","..#yooBBBBBBBoy#..",".#yoBB######BBoB#.",
+            ".#oB##luuulu##Bo#.",".#oB#lCu#uCCu#Bo#.",".#yB#uuC#CCCu#By#.",".#oB##########Bo#.",
+            ".#oB#oyoyyoBo#Bo#.",".#yB#yoBooBoo#By#.",".#oB#yoBooBoo#Bo#.",".#oB#yoBooB###Bo#.",
+            ".#yB#yoBoo#wa#By#.",".#oB#yoBooB#y#Bo#.",".#oB#yoBooBoB#Bo#.",".#oB#ooBBoBBB#Bo#.",
+            ".#oB##########Bo#.","#baaaaaayyyyyyyyb#","#BBBBBBBBBBBBBBBB#",".################."],
         Sprite.Book=>[
             "................","..####....####..",".#wwww####wwww#.","#ywwwww##wwwwwy#",
             "#ywwwyy##yywwwy#","#yboooo##ooooby#","#ywwwww##wwwwwy#","#yyooyo##oyooyy#",
@@ -169,7 +175,7 @@ static class Art
     }
 }
 
-enum SurfaceKind { Honey, Pine, Small, Banner, Paper }
+enum SurfaceKind { Honey, Pine, Small, Banner, Paper, Resume }
 
 sealed class Surface : UIView {
     readonly SurfaceKind kind;
@@ -182,8 +188,8 @@ sealed class Surface : UIView {
     public override void Draw(CGRect bounds){
         var c=UIGraphics.GetCurrentContext()!;
         c.SetShouldAntialias(false);
-        bool panel=kind==SurfaceKind.Paper, small=kind is SurfaceKind.Small or SurfaceKind.Banner, gold=kind==SurfaceKind.Honey;
-        int h=panel?Math.Max(80,(int)Math.Round(Bounds.Height/2.6)):small?26:34;
+        bool panel=kind==SurfaceKind.Paper, small=kind is SurfaceKind.Small or SurfaceKind.Banner, gold=kind is SurfaceKind.Honey or SurfaceKind.Resume;
+        int h=panel?Math.Max(80,(int)Math.Round(Bounds.Height/2.6)):small?26:kind==SurfaceKind.Resume?39:34;
         int w=Math.Max(20,(int)Math.Round(Bounds.Width*h/Bounds.Height));
         c.ScaleCTM(Bounds.Width/w,Bounds.Height/h);
         void strip(int x,int y,int width,int ht,int rgb)=>Art.Block(c,x,y,width,ht,rgb);
@@ -237,6 +243,15 @@ sealed class WoodButton : UIButton {
     readonly UILabel words;
     readonly UIImageView? icon,arrow;
     readonly bool small;
+    bool paired;
+    public bool Paired {
+        set {
+            if(paired==value)return;
+            paired=value;
+            if(arrow!=null)arrow.Hidden=value;
+            SetNeedsLayout();
+        }
+    }
     // Compact controls retain their accessible label in narrow iPad windows.
     public bool IconOnly {
         set { if(words.Hidden!=value){words.Hidden=value;SetNeedsLayout();} }
@@ -261,6 +276,18 @@ sealed class WoodButton : UIButton {
         base.LayoutSubviews();
         var w=Bounds.Width;var h=Bounds.Height;board.Frame=Bounds;
         var y=h*(Highlighted?.498:.465);
+        if(paired && icon!=null){
+            // In the half-width row the entire board is the target. Center the
+            // icon with its label, leaving the border clear even on a small phone.
+            double size=Math.Round(h*.45),gap=6;
+            words.Font=Art.Face(Math.Clamp((int)Math.Round(h*.31),16,22));
+            var natural=words.SizeThatFits(new CGSize(w,h)).Width;
+            double width=Math.Min(natural,Math.Max(0,w-size-gap-23));
+            double x=(w-size-gap-width)/2;
+            icon.Frame=new CGRect(x,y-size/2,size,size);
+            words.Frame=new CGRect(x+size+gap,y-h*.32,width,h*.64);
+            return;
+        }
         var thumb=icon!=null;
         var iconOnly=words.Hidden||string.IsNullOrEmpty(words.Text);
         var x1=thumb?(small?h*.88:h*1.10):h*.28;

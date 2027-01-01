@@ -1,18 +1,11 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
+using static CheckpointIndex;
 
 // The launcher's recovery list and retention use the same checkpoint format and ordering.
 internal sealed partial class MobileCheckpoint
 {
-    internal sealed record Actor(string Name,string Location,float X,float Y,int Facing);
-    internal sealed record StoredFile(string Path,long Bytes,string Sha256);
-    internal sealed record Record(int Format,ulong FarmId,int Year,string Season,int Day,int Time,int Interval,
-        string Location,bool Structure,float X,float Y,int Facing,int Tool,int Health,float Energy,
-        string SaveKey,Actor[] Actors,StoredFile[] Files,DateTime SavedUtc);
-    private sealed record Pointer(string Generation,string? SaveKey);
-    internal sealed record Candidate(Record Record,string Folder);
-
     private const string GenerationFormat = "yyyyMMddTHHmmssfff";
 
     internal static string NewGeneration(string root, DateTime utc)
@@ -89,9 +82,6 @@ internal sealed partial class MobileCheckpoint
         }
     }
 
-    private static bool Regular(FileSystemInfo entry) =>
-        entry.Exists && (entry.Attributes & FileAttributes.ReparsePoint) == 0;
-
     private static bool TryGeneration(string name, out DateTime stamp)
     {
         stamp = default;
@@ -124,36 +114,6 @@ internal sealed partial class MobileCheckpoint
     }
 #endif
 
-    private static bool CheckpointError(Exception error)=>error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException;
-    private static bool IsName(string? value)=>!string.IsNullOrEmpty(value)&&value is not ("." or "..")&&Path.GetFileName(value)==value;
-    private static Pointer? ReadPointer(string root)
-    {
-        try
-        {
-            var data=JsonSerializer.Deserialize<Dictionary<string,string>>(File.ReadAllText(Path.Combine(root,"latest.json")));
-            if(data==null||!data.TryGetValue("generation",out var id)||!IsName(id)||id.Length>80||id.Contains(".."))return null;
-            data.TryGetValue("saveKey",out var key);
-            return new(id,IsName(key)?key:null);
-        }
-        catch(Exception error)when(CheckpointError(error)){return null;}
-    }
-    private static Candidate? ReadCandidate(string folder)
-    {
-        try
-        {
-            var record=JsonSerializer.Deserialize<Record>(File.ReadAllText(Path.Combine(folder,"resume.json")));
-            if(record==null||record.Format!=1||record.Health<=0||!float.IsFinite(record.X)||!float.IsFinite(record.Y)||!float.IsFinite(record.Energy)||
-                record.Time<600||record.Time>2600||!IsName(record.SaveKey)||string.IsNullOrEmpty(record.Location)||
-                record.Actors==null||record.Files==null||record.Files.Length>20000)return null;
-            string save=Path.Combine("Saves",record.SaveKey,record.SaveKey);
-            if(!record.Files.Any(file=>file?.Path==save)||!record.Files.Any(file=>file?.Path=="location.xml")||
-                !File.Exists(Path.Combine(folder,save))||!File.Exists(Path.Combine(folder,"location.xml")))return null;
-            return new(record,folder);
-        }
-        catch(Exception error)when(CheckpointError(error)){return null;}
-    }
-    private static Candidate? Latest(string root,Pointer? pointer)
-        =>pointer==null?null:ReadCandidate(Path.Combine(root,"Complete",pointer.Generation));
     private static IEnumerable<Candidate> Earlier(string root,Pointer? pointer,Candidate? latest,Func<string,bool>? include=null)
     {
         string[] folders;
@@ -175,15 +135,6 @@ internal sealed partial class MobileCheckpoint
         }
         foreach(var candidate in older)
             if(candidate.Record.SaveKey==key)yield return candidate;
-    }
-    internal static (DateTime? LatestUtc, string? Location) LaunchOptions(string documents)
-    {
-        var root=Path.Combine(documents,"Checkpoints");
-        var pointer=ReadPointer(root);
-        var latest=Latest(root,pointer);
-        // Only a missing candidate is null. A legacy record without a timestamp
-        // still offers resume, with no date shown by the launcher.
-        return (latest?.Record.SavedUtc, latest?.Record.Location);
     }
     private static bool Verify(Candidate candidate)
     {

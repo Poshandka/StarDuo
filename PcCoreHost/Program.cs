@@ -200,10 +200,12 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
 #endif
     }
 
-    private bool playOnce;
     private string? testProfile;
+#if ON_DEVICE_GAME
+    private LocalDestination localDestination;
     [DllImport("__Internal",EntryPoint="starduo_lab_play_once")]
-    private static extern void ArmDirectStart();
+    private static extern void ArmDirectStart(int latest);
+#endif
     public override void WillConnect(UIScene scene, UISceneSession session, UISceneConnectionOptions connectionOptions)
     {
         if (scene is not UIWindowScene windowScene) return;
@@ -382,12 +384,15 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
     {
         launcherWindow = Window!;
         bool hasRunningGame = !startupFailed && gameWindow is not null;
-        var checkpoints = hasRunningGame ? default : CheckpointLaunchOptions();
-        if (playOnce)
-        {
-            playOnce = false;
-            ArmDirectStart();
-        }
+        var checkpoints = hasRunningGame ? default : CheckpointLaunchOptions(includeFarm: NativeLauncher.IsPackaged);
+#if ON_DEVICE_GAME
+        // Consume the selection once, after validation. If the checkpoint disappeared
+        // during local preparation, leave the launcher open for a fresh choice.
+        var destination = localDestination;
+        localDestination = LocalDestination.Settings;
+        if (destination == LocalDestination.Title || (destination == LocalDestination.Latest && checkpoints.LatestUtc.HasValue))
+            ArmDirectStart(destination == LocalDestination.Latest ? 1 : 0);
+#endif
         if (!NativeLauncher.Show(Window!.RootViewController!, () => RequestGame(scene),
             LauncherModManager, checkpoints, hasRunningGame,
             gameWindow == null && !startupFailed && testProfile == null &&
@@ -607,10 +612,10 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
         }
     }
 
-    private (DateTime? LatestUtc, string? Location) CheckpointLaunchOptions()
+    private (DateTime? LatestUtc, string? Location, string? Farm) CheckpointLaunchOptions(bool includeFarm = false)
     {
 #if PRECOMPILED_PC_CORE
-        return MobileCheckpoint.LaunchOptions(documentRoot);
+        return CheckpointIndex.LaunchOptions(documentRoot, includeFarm);
 #else
         return default;
 #endif
@@ -1035,7 +1040,9 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
             Save("failed", error);
         failedHomeVisible = true;
         queuedPlay = false;
-        playOnce = false;
+#if ON_DEVICE_GAME
+        localDestination = LocalDestination.Settings;
+#endif
         launcherState = LauncherState.Other;
         HideLoadingWindow();
         var old = Window;

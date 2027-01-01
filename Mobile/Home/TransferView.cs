@@ -25,6 +25,7 @@ public sealed partial class MobileHome {
         window.AddSubview(privacyCover);
     }
     public void Activate(){
+        if(screen==Panel.Menu && !busy && deferredStart==null) RefreshHomeActions();
         ContinueLocal();
         privacyCover?.RemoveFromSuperview();privacyCover?.Dispose();privacyCover=null;
         Qr.Hidden=screen!=Panel.Scan;
