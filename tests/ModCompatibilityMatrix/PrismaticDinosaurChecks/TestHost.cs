@@ -7,6 +7,7 @@ namespace StardewModdingAPI.Framework.ModLoading;
 // Keep the production rewriter intact. Only the platform gate, the unrelated
 // adapters and the game content lookups are substituted in this test build.
 internal static class OperatingSystem { internal static bool IsIOS() => true; }
+internal static class InfoSuiteHud { internal static bool Prepare(ModuleDefinition module, string? version) => false; }
 internal static class VirtualKeyboardCompatibility { internal static bool Prepare(string id, ModuleDefinition module) => false; }
 internal static class HostedMovePreview { internal static bool Prepare(string id, ModuleDefinition module) => false; }
 internal static class HostedPackCompatibility { internal static bool Prepare(string id, string? version, ModuleDefinition module) => false; }

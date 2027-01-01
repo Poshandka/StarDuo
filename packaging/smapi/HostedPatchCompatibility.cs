@@ -332,6 +332,9 @@ public static class HostedPatchCompatibility
         if (!OperatingSystem.IsIOS())
             return false;
 
+        if (modId == "Annosz.UiInfoSuite2")
+            return InfoSuiteHud.Prepare(module, modVersion);
+
         if (HostedPackCompatibility.Prepare(modId, modVersion, module))
             return true;
 

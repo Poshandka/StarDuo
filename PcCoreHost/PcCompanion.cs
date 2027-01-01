@@ -194,7 +194,8 @@ internal sealed partial class PcCompanion : DrawableGameComponent
     }
     private readonly Queue<Action> worldHooks=[];
 #if STARDUO_NATIVE_UI && !MACOS_PC_CORE
-    private bool checkedVirtualKeyboard;
+    private bool checkedTouchMods;
+    private Func<string,long,bool>? infoSuiteTouch;
 #endif
     private bool drewFirstFrame;
     private void InstallPresentationHooks()
@@ -489,10 +490,14 @@ internal sealed partial class PcCompanion : DrawableGameComponent
             catch(Exception error) { Console.WriteLine("[StarDuo UI] "+action.Name+": "+error); NativeNotice(error.Message); }
         }
 #if STARDUO_NATIVE_UI && !MACOS_PC_CORE
-        if (!checkedVirtualKeyboard && Ready)
+        if (!checkedTouchMods && Ready)
         {
-            checkedVirtualKeyboard = true;
+            checkedTouchMods = true;
             MobileVirtualKeyboard.Connect(Game);
+            var icons = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "StardewModdingAPI")
+                ?.GetType("StardewModdingAPI.Framework.ModLoading.InfoSuiteHud");
+            Func<bool> mouse = static () => HostedInputDevices.MouseOwnsWorld;
+            infoSuiteTouch = (Func<string,long,bool>?)icons?.GetMethod("Connect")?.Invoke(null, [mouse]);
         }
 #endif
 #if !MACOS_PC_CORE
@@ -582,6 +587,13 @@ internal sealed partial class PcCompanion : DrawableGameComponent
     private static ItemGrabMenu? CurrentChestMenu=>CompanionMenus.Current is ItemGrabMenu menu&&(menu.context is Chest||menu.sourceItem is Chest)?menu:null;
     private void Handle(string name,long argument,long queuedAt)
     {
+#if STARDUO_NATIVE_UI && !MACOS_PC_CORE
+        if (infoSuiteTouch?.Invoke(name, argument) == true)
+        {
+            if (name == "world.preview") world.CancelPointerWalk();
+            return;
+        }
+#endif
         if(name=="hud.radiance"){modSettings.OpenTuner();dirty=true;return;}
 #if !MACOS_PC_CORE
         if(name is "hud.journal" or "hud.menu"){MobileHud.Open(name,world);return;}
