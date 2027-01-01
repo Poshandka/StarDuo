@@ -40,6 +40,7 @@ struct TouchLayoutForm: View {
                     }
                     .frame(width: canvasWidth)
                     VStack(spacing: 16) {
+                        visibility
                         metrics("按键外观", icon: "circle.grid.2x2") {
                             slider("Button size", profile.scale, 0.65...1.35)
                             slider("Button opacity", profile.opacity, 0.25...1)
@@ -64,6 +65,61 @@ struct TouchLayoutForm: View {
                 .contentShape(Rectangle())
             }
             .accessibilityIdentifier("controls.scroll")
+        }
+    }
+
+    // Use the printed Xbox legends, independent of physical controller remaps.
+    private static let controls = [
+        "leftStick", "rightStick", "LS", "RS",
+        "A", "B", "X", "Y",
+        "up", "down", "left", "right",
+        "LT", "LB", "RT", "RB",
+        "View", "Menu", "layout"
+    ]
+    private static let labels = [
+        "leftStick": "左摇杆", "rightStick": "右摇杆", "layout": "设置",
+        "up": "上", "down": "下", "left": "左", "right": "右"
+    ]
+
+    private var visibility: some View {
+        let hidden = profile.wrappedValue.hiddenControls ?? []
+        return metrics("按键显示", icon: "eye") {
+            HStack {
+                Text("点按可隐藏或恢复单个按键").foregroundStyle(.secondary)
+                Spacer()
+                Button("全部显示") { profile.wrappedValue.hiddenControls = nil }
+                    .disabled(hidden.isEmpty)
+                    .accessibilityIdentifier("controls.showAll")
+            }.font(.footnote)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
+                ForEach(Self.controls, id: \.self) { id in
+                    let visible = !hidden.contains(id)
+                    let name = Self.labels[id] ?? id
+                    Button {
+                        profile.wrappedValue.setVisible(!visible, id: id)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: visible ? "checkmark.circle.fill" : "eye.slash")
+                                .foregroundStyle(visible ? Color.accentColor : .secondary)
+                            Text(name).fontWeight(.medium)
+                        }
+                        .font(.subheadline).lineLimit(1).minimumScaleFactor(0.65)
+                        .foregroundStyle(visible ? Color.primary : .secondary)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(visible ? Color.accentColor.opacity(0.10) : Color.secondary.opacity(0.08),
+                                    in: RoundedRectangle(cornerRadius: 10))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(name)
+                    .accessibilityValue(visible ? "显示" : "隐藏")
+                    .accessibilityIdentifier("controls.visible." + id)
+                }
+            }
+            if hidden.contains("layout") {
+                Text("隐藏设置键后，可从启动页的「按键设置」恢复。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -93,6 +149,7 @@ private struct ControlGroup: Identifiable, Equatable {
     let id: String
     let title: String
     let frame: CGRect
+    let canvasSize: CGSize
     let defaultY: Double
 }
 
@@ -112,7 +169,7 @@ private struct TouchCanvas: View {
                     PadPreview(portrait: portrait, profile: profile, groups: $groups)
                         .allowsHitTesting(false).accessibilityHidden(true)
                     ForEach(groups) { group in
-                        handle(group, size: space.size)
+                        handle(group, size: group.canvasSize)
                     }
                 }
                 .coordinateSpace(name: canvas)
@@ -120,6 +177,12 @@ private struct TouchCanvas: View {
                 .clipShape(RoundedRectangle(cornerRadius: 16))
             }
             .frame(height: height)
+            .onChange(of: groups) { _, rows in
+                if let selected, !rows.contains(where: { $0.id == selected }) {
+                    self.selected = nil
+                    origin = nil
+                }
+            }
             HStack {
                 Menu {
                     ForEach(groups) { group in
@@ -202,13 +265,16 @@ private struct PadPreview: UIViewRepresentable {
     // updateUIView. Read the paths only when UIKit lays out the final bounds.
     final class Canvas: UIView {
         let pad: UIView
+        private let portrait: Bool
         var onLayout: (([ControlGroup]) -> Void)?
         private var measured: [ControlGroup] = []
         private var pending = false
 
         init(portrait: Bool) {
+            self.portrait = portrait
             pad = dm_touch_controls_preview(portrait)
             super.init(frame: .zero)
+            clipsToBounds = true
             addSubview(pad)
         }
 
@@ -216,7 +282,17 @@ private struct PadPreview: UIViewRepresentable {
 
         override func layoutSubviews() {
             super.layoutSubviews()
-            pad.frame = bounds
+            // Size the native pad in game points. Portrait uses the bottom half
+            // of a full-height canvas, including for saved vertical offsets.
+            let size = window?.windowScene?.keyWindow?.bounds.size ?? bounds.size
+            let short = min(size.width, size.height), long = max(size.width, size.height)
+            guard short > 0, !bounds.isEmpty else { return }
+            let game = portrait ? CGSize(width: short, height: long) : CGSize(width: long, height: short)
+            let pane = portrait ? ceil(game.height / 2) : game.height
+            let scale = min(bounds.width / game.width, bounds.height / pane)
+            pad.bounds = CGRect(origin: .zero, size: game)
+            pad.transform = CGAffineTransform(scaleX: scale, y: scale)
+            pad.center = CGPoint(x: bounds.midX, y: bounds.midY - (game.height - pane) * scale / 2)
             requestMeasurement()
         }
 
@@ -236,7 +312,8 @@ private struct PadPreview: UIViewRepresentable {
             let next = rows.compactMap { row -> ControlGroup? in
                 guard let id = row["id"] as? String, let title = row["title"] as? String,
                       let box = row["frame"] as? NSValue else { return nil }
-                return ControlGroup(id: id, title: title, frame: box.cgRectValue, defaultY: row["defaultY"] as? Double ?? 0)
+                return ControlGroup(id: id, title: title, frame: pad.convert(box.cgRectValue, to: self),
+                                    canvasSize: pad.frame.size, defaultY: row["defaultY"] as? Double ?? 0)
             }
             guard measured != next else { return }
             measured = next

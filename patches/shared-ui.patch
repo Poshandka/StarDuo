@@ -272,14 +272,14 @@ index 0000000000000000000000000000000000000000..19863869c1ac4432d3fa1e4cff44f8a7
 +    }
 +}
 diff --git a/dm/ios/Sources/DmGamepad.m b/dm/ios/Sources/DmGamepad.m
-index b649cf9979793cd4932fa05ade8e184add2990a9..f621df41d23f05d7c05c618ffb260ee5815a6014 100644
+index b649cf9979793cd4932fa05ade8e184add2990a9..d116b7587d75d3b36bbba5bfb7c2bc638ba17c02 100644
 --- a/dm/ios/Sources/DmGamepad.m
 +++ b/dm/ios/Sources/DmGamepad.m
 @@ -1,5 +1,5 @@
 -// Portrait companions use shared side geometry: the centre passes touches to the
 -// auxiliary view, and both sticks are visible. The standard overlay remains edge-based.
 +// Portrait companions use shared side geometry and pass centre touches through.
-+// Stardew's menu skin keeps only primary controls; other skins retain both sticks.
++// Local play uses the same two sticks and per-key profile as the layout editor.
  // Virtual gamepad (Nintendo button positions) + physical controllers (GameController). Both are merged and handed to the host through dm_input_set (hle_hid.c, bit layout in dm_input.h).
  //   The screen-controls menu selects 2D / 3D (and Tap in handheld mode), keeping the existing per-game NSUserDefaults choice and profile default (DM_GAME_PAD_LAYOUT).
  //   Tap (touch): no control but the layout button, every other touch goes to the game's touch screen; offered only while the game is in handheld mode, the only one in which it reads the touch screen (Balatro, played by touch).
@@ -292,11 +292,26 @@ index b649cf9979793cd4932fa05ade8e184add2990a9..f621df41d23f05d7c05c618ffb260ee5
 +        dm_input_set(g_touch_btn | g_pad_btn | g_shake_btn, lx, ly, rx, ry);
      pthread_mutex_unlock(&g_mu);
  }
- 
-@@ -166,10 +167,12 @@ @implementation DmGamepad {
- 
+
+@@ -118,12 +119,6 @@ static dm_walk_calibration walkCalibration(void) {
+     return threshold>0 && threshold<1 ? deadZone+(K_FULL-deadZone)*threshold : 0;
+ }
+ static NSString *const k_layout_key = @"DmPadLayout";   // NSUserDefaults: 0 = 2D, 1 = 3D, 2 = Tap (DM_GAME_PAD_LAYOUT's numbers)
+-static void migrate_full_layout_defaults(NSUserDefaults *defaults) {
+-    if(DM_GAME_PAD_LAYOUT!=1 || [defaults boolForKey:@"DmPadFullDefaultV1"])return;
+-    NSNumber *saved=[defaults objectForKey:k_layout_key];
+-    if(!saved || saved.integerValue==0)[defaults setInteger:1 forKey:k_layout_key];
+-    [defaults setBool:YES forKey:@"DmPadFullDefaultV1"];
+-}
+ int dm_opmode(void);   // hle_oe.c: 0 = handheld
+
+ @interface DmGamepad : UIView
+@@ -165,11 +160,13 @@ @implementation DmGamepad {
+ }
+
  static UIColor *k_idle, *k_on, *k_line, *k_ringFill, *k_text, *k_textOn;
- static BOOL g_pixel_theme;
+-static BOOL g_pixel_theme;
++static BOOL g_pixel_theme=YES;
 +static BOOL g_remote_phone;
  static __strong id g_pixel_tile;
  static NSMutableDictionary<NSString *,id> *g_pixel_labels;
@@ -306,38 +321,73 @@ index b649cf9979793cd4932fa05ade8e184add2990a9..f621df41d23f05d7c05c618ffb260ee5
  static CALayer *namedLayer(CALayer *parent,NSString *name) {
      for(CALayer *l in parent.sublayers)if([l.name isEqual:name])return l;
      CALayer *l=[CALayer layer];l.name=name;l.minificationFilter=l.magnificationFilter=kCAFilterNearest;
-@@ -226,6 +229,7 @@ static void pixelPress(CAShapeLayer *layer,UIColor *face,BOOL down) {
+@@ -226,6 +223,12 @@ static void pixelPress(CAShapeLayer *layer,UIColor *face,BOOL down) {
  static CGFloat dist(CGPoint a,CGPoint b);
  static CGPoint side(CGRect s,int right,CGFloat dx,CGFloat y);
  static BOOL fullOnly(int b) { return b == B_LS || b == B_RS || b >= B_LEFT; }   // keys shown only in the 3D layout
-+- (BOOL)secondaryControls { return _full && !pixelStyle(_sideControls); }
++- (BOOL)secondaryControls { return _full && !(_sideControls && g_remote_phone); }
++- (BOOL)wideCanvas { return !_sideControls && !g_remote_phone && self.bounds.size.width>self.bounds.size.height; }
++- (BOOL)wholeDpad {
++    return !_key[B_LEFT].hidden && !_key[B_RIGHT].hidden && !_key[B_UP].hidden && !_key[B_DOWN].hidden;
++}
++- (CGFloat)rightGrab { return self.wideCanvas ? 1.12 : K_STICK_GRAB; }
  #include "TouchControlsConfiguration.inc"
- 
+
  - (instancetype)initWithFrame:(CGRect)f {
-@@ -292,10 +296,10 @@ - (instancetype)initWithFrame:(CGRect)f preview:(BOOL)preview {
+@@ -269,14 +272,12 @@ - (instancetype)initWithFrame:(CGRect)f preview:(BOOL)preview {
+             if (names[b]) _label[b] = label(_key[b], names[b]);   // the D-pad arms carry no label
+         }
+         _swap = shape(_controls); _swapLabel = label(_swap, @"");
+-        if(!preview)migrate_full_layout_defaults(NSUserDefaults.standardUserDefaults);
+-        NSNumber *saved = [NSUserDefaults.standardUserDefaults objectForKey:k_layout_key];
+-        int l = saved ? (int)saved.integerValue : DM_GAME_PAD_LAYOUT;
+-        if (l == 2 && dm_opmode() != 0) l = 0;   // Tap only in handheld mode (env.txt's DM_OPMODE may have changed it)
+-        _full = l == 1; _tap = l == 2;
++        // The legacy layout switch is absent from the PC host. Both surfaces
++        // start from the game profile, including upgrades from the old 2D pad.
++        _full = DM_GAME_PAD_LAYOUT == 1; _tap = DM_GAME_PAD_LAYOUT == 2;
++        _nativeSurface=preview;
+         [self reloadProfile:nil];
+-        [self applyLayout];
+-        if(preview){_full=YES;_tap=NO;_nativeSurface=YES;[self applyLayout];return self;}
++        if(preview)return self;
+         NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+         [nc addObserver:self selector:@selector(reloadProfile:) name:@"DmTouchProfileChanged" object:nil];
+         [nc addObserver:self selector:@selector(padsChanged) name:GCControllerDidConnectNotification object:nil];
+@@ -292,11 +293,16 @@ - (instancetype)initWithFrame:(CGRect)f preview:(BOOL)preview {
  }
  - (void)applyLayout {   // show / hide the controls for the current layout
      [CATransaction begin]; [CATransaction setDisableActions:YES];
 -    for (int b = 0; b < B_N; b++) _key[b].hidden = _tap || (fullOnly(b) && !_full);
-+    for (int b = 0; b < B_N; b++) _key[b].hidden = _tap || (fullOnly(b) && !self.secondaryControls);
-     _ring.hidden = _knob.hidden = _tap;
+-    _ring.hidden = _knob.hidden = _tap;
 -    _dpadBase.hidden=!pixelStyle(_sideControls)||!_full||_tap;
 -    _rightRing.hidden=_rightKnob.hidden=![self fixedRight] || !_full || _tap;
-+    _dpadBase.hidden=!pixelStyle(_sideControls)||!self.secondaryControls||_tap;
-+    _rightRing.hidden=_rightKnob.hidden=![self fixedRight] || !self.secondaryControls || _tap;
-     _swap.hidden=!_previewMode;
+-    _swap.hidden=!_previewMode;
++    NSArray *hidden=[_custom[@"hiddenControls"] isKindOfClass:NSArray.class] ? _custom[@"hiddenControls"] : @[];
++    static NSString *const directions[]={@"left",@"up",@"right",@"down"};
++    for (int b=0; b<B_N; b++) {
++        NSString *name=b<B_LEFT ? xboxGameLabels[xboxTargets[b]] : directions[b-B_LEFT];
++        _key[b].hidden=_tap || (fullOnly(b) && !self.secondaryControls) || [hidden containsObject:name];
++    }
++    _ring.hidden=_knob.hidden=_tap || [hidden containsObject:@"leftStick"];
++    _rightRing.hidden=_rightKnob.hidden=![self fixedRight] || !self.secondaryControls || _tap || [hidden containsObject:@"rightStick"];
++    _dpadBase.hidden=!pixelStyle(_sideControls) || !self.wholeDpad;
++    _swap.hidden=!_previewMode || [hidden containsObject:@"layout"];
      _swapLabel.string = @"⋯";
      [CATransaction commit];
-@@ -312,6 +316,7 @@ - (void)nextLayout {
+ }
+@@ -311,7 +317,9 @@ - (void)nextLayout {
+     [self selectLayout:_tap ? 0 : _full ? (dm_opmode()==0 ? 2 : 0) : 1];
  }
  - (CGRect)settingsRect {
++    if([_custom[@"hiddenControls"] isKindOfClass:NSArray.class] && [_custom[@"hiddenControls"] containsObject:@"layout"])return CGRectZero;
      CGRect safe=self.safe;CGFloat d=MIN([self pillRect:B_MINUS].size.height,MIN(safe.size.width,safe.size.height));
 +    if(tabletPriority(_sideControls))d=28;
      if(d<=0)return CGRectNull;
      CGPoint p=self.swapCenter;
      p.x=MIN(CGRectGetMaxX(safe)-d/2,MAX(CGRectGetMinX(safe)+d/2,p.x));
-@@ -322,12 +327,23 @@ - (CGFloat)settingsIconSize { return 18*self.u; }
- 
+@@ -322,12 +330,28 @@ - (CGFloat)settingsIconSize { return 18*self.u; }
+
  // ---- Layout (points; computed inside the safe area) ----
  - (dm_companion_pad_layout)sideGeometry {
 -    if(!CGRectIsEmpty(_companionCanvas)){
@@ -346,6 +396,11 @@ index b649cf9979793cd4932fa05ade8e184add2990a9..f621df41d23f05d7c05c618ffb260ee5
 -        CGRect right=CGRectIntersection(self.bounds,CGRectOffset(s.right,_companionCanvas.origin.x,_companionCanvas.origin.y));
 +    if(!CGRectIsEmpty(_companionCanvas)||pixelStyle(_sideControls)){
 +        CGRect canvas=CGRectIsEmpty(_companionCanvas)?self.bounds:_companionCanvas;
++        if(_previewMode && _sideControls) {
++            CGFloat split=floor(canvas.size.height*.5);
++            canvas.origin.y+=split;
++            canvas.size.height-=split;
++        }
 +        if(g_remote_phone){
 +            dm_companion_pad_layout p=dm_companion_pad_primary_focus(dm_companion_pad_remote_phone(canvas.size,self.controlScale),self.controlScale,0);
 +            // Geometry is local to the companion, including its safe insets.
@@ -360,12 +415,12 @@ index b649cf9979793cd4932fa05ade8e184add2990a9..f621df41d23f05d7c05c618ffb260ee5
 +        CGRect right=CGRectIntersection(self.bounds,CGRectOffset(s.right,canvas.origin.x,canvas.origin.y));
          dm_companion_pad_layout p=dm_companion_pad_geometry_regions(self.bounds.size,self.controlScale,left,right);
 -        return g_pixel_theme?dm_companion_pad_emphasized(p,self.controlScale):p;
-+        if(g_pixel_theme){p=dm_companion_pad_emphasized(p,self.controlScale);if(tabletPriority(_sideControls))p=dm_companion_pad_tablet_priority(p);p=dm_companion_pad_primary_focus(p,self.controlScale,1);}
++        if(g_pixel_theme)p=starduo_dual_pad(p,self.controlScale);
 +        return p;
      }
      return dm_companion_pad_geometry_scaled(self.bounds.size,self.controlScale);
  }
-@@ -346,9 +362,9 @@ - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+@@ -346,12 +370,26 @@ - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
      if([self inSwap:point])return YES;
      if(_tap)return NO;
      if([self btnAt:point]>=0)return YES;
@@ -373,18 +428,45 @@ index b649cf9979793cd4932fa05ade8e184add2990a9..f621df41d23f05d7c05c618ffb260ee5
 -    if(dist(point,self.stickHome)<=[self stickR:0]*K_STICK_GRAB)return YES;
 -    return _full && (dist(point,self.dpadCenter)<=self.dpadR*K_DPAD_GRAB || [self inRightArea:point]);
 +    if([self faceDistance:point]<=1)return YES;
-+    if(dist(point,self.stickHome)<=[self stickR:0]*self.stickGrab)return YES;
-+    return self.secondaryControls && (dist(point,self.dpadCenter)<=self.dpadR*K_DPAD_GRAB || [self inRightArea:point]);
++    if(!_ring.hidden && dist(point,self.stickHome)<=[self stickR:0]*self.stickGrab)return YES;
++    return [self dpadDistance:point]<=1 || [self inRightArea:point];
++}
++- (CGPoint)secondaryCenter:(BOOL)right {
++    // On taller layouts keep both controls outside the inventory and the
++    // toolbar. At high zoom on a short phone, use the space beside the thumbs.
++    CGRect safe=UIEdgeInsetsInsetRect(self.bounds,self.safeAreaInsets);
++    CGFloat u=self.u, edge=self.starduoHealthLeft;
++    CGFloat x=right ? (edge>0 ? edge-4 : CGRectGetMaxX(safe))-77*u : CGRectGetMinX(safe)+104*u;
++    CGFloat y=CGRectGetMaxY(safe)-246*u;
++    if(y<CGRectGetMinY(safe)+194*u) {
++        x+=right ? -164*u : 156*u;
++        y=CGRectGetMaxY(safe)-120*u;
++    }
++    return CGPointMake(x,y);
  }
  - (CGPoint)rightHome {
      CGRect s=self.corner;CGPoint p=_sideControls ? self.sideGeometry.right_stick : side(s,1,K_LOW_X*self.u,CGRectGetMaxY(s)-K_LOW_Y*self.u);
-@@ -368,9 +384,15 @@ - (CGFloat)u { return _sideControls ? self.sideGeometry.unit : MIN(self.bounds.s
++    if(self.wideCanvas)p=[self secondaryCenter:YES];
+     return [self moved:p group:@"rightStick" radius:[self stickR:1]];
+ }
+
+@@ -359,7 +397,7 @@ - (UIEdgeInsets)controlInsets {
+     UIEdgeInsets i=self.safeAreaInsets;
+     // Outer-display controls use the full width, including the camera side.
+     // Keep the home-indicator inset; portrait companion geometry is separate.
+-    if(front_controls_full_canvas())i.left=i.right=0;
++    if(self.wideCanvas)i.left=i.right=0;
+     return i;
+ }
+ - (CGRect)safe { return _sideControls ? self.bounds : UIEdgeInsetsInsetRect(self.bounds, self.controlInsets); }
+@@ -368,9 +406,16 @@ - (CGFloat)u { return _sideControls ? self.sideGeometry.unit : MIN(self.bounds.s
  static CGPoint side(CGRect s, int right, CGFloat dx, CGFloat y) { return CGPointMake(right ? CGRectGetMaxX(s) - dx : CGRectGetMinX(s) + dx, y); }
  - (CGPoint)faceCenter {CGRect s=self.corner;CGFloat u=self.u;CGPoint p=_sideControls ? self.sideGeometry.face : side(s,1,K_FACE_X*u,CGRectGetMaxY(s)-K_PAD_Y*u);return [self moved:p group:@"face" radius:self.faceGap+self.faceR];}
  - (CGFloat)faceGap { return _sideControls ? self.sideGeometry.face_gap : K_FACE_GAP*self.u; }
 +- (CGFloat)faceGapY { return _sideControls ? dm_companion_pad_face_gap_y(self.sideGeometry) : self.faceGap; }
  - (CGFloat)faceR { return _sideControls ? self.sideGeometry.face_r : K_FACE_R*self.u; }
 +- (CGFloat)faceDistance:(CGPoint)p {
++    if((_key[B_A].hidden || _key[B_B].hidden || _key[B_X].hidden || _key[B_Y].hidden) && ![self faceAt:p])return CGFLOAT_MAX;
 +    CGPoint c=self.faceCenter;CGFloat grab=_sideControls&&self.sideGeometry.face_grab>0?self.sideGeometry.face_grab:1.6;
 +    return hypot((p.x-c.x)/(self.faceGap+self.faceR*grab),(p.y-c.y)/(self.faceGapY+self.faceR*grab));
 +}
@@ -395,25 +477,60 @@ index b649cf9979793cd4932fa05ade8e184add2990a9..f621df41d23f05d7c05c618ffb260ee5
  - (CGPoint)outerLeftStick {
      CGFloat u=self.u;CGRect s=self.corner;
      CGFloat x=CGRectGetMinX(self.safe)+K_ZL_X*u+MAX(K_ZL_R,K_L_R)*u*1.35+[self stickR:0]*K_STICK_GRAB+8*u;
-@@ -410,7 +432,7 @@ - (CGFloat)swapR { return _sideControls ? self.sideGeometry.swap_r : K_SWAP_R*se
+@@ -379,11 +424,16 @@ - (CGPoint)outerLeftStick {
+ - (CGPoint)stickHome {CGRect s=self.corner;CGPoint p=_sideControls ? self.sideGeometry.stick : front_controls_full_canvas()?self.outerLeftStick:side(s,0,K_STICK_X*self.u,CGRectGetMaxY(s)-K_PAD_Y*self.u);return [self moved:p group:@"leftStick" radius:[self stickR:0]];}   // the left stick's ring centre
+ - (CGPoint)stickCentre:(int)i { return i ? ([self fixedRight] ? self.rightHome : _rCentre) : self.stickHome; }
+ - (CGFloat)stickR:(int)i { return _sideControls ? (i ? self.sideGeometry.right_r : self.sideGeometry.stick_r) : (i ? K_RSTICK_R : K_STICK_R)*self.u; }
+-- (BOOL)inRightArea:(CGPoint)p { if([self fixedRight]){return dist(p,self.rightHome)<=[self stickR:1]*K_STICK_GRAB;} CGRect b = self.bounds; return p.x >= CGRectGetMaxX(b) - b.size.width * K_RSWIPE; }
++- (BOOL)inRightArea:(CGPoint)p { return !_rightRing.hidden && dist(p,self.rightHome)<=[self stickR:1]*self.rightGrab; }
+ - (CGPoint)dpadCenter {CGRect s=self.corner;CGFloat u=self.u;CGPoint p=_sideControls ? self.sideGeometry.dpad : side(s,0,K_LOW_X*u,CGRectGetMaxY(s)-K_LOW_Y*u);
+-    if(!_sideControls && front_controls_full_canvas()){p=self.outerLeftStick;p.y-=[self stickR:0]*K_STICK_GRAB+self.dpadR*K_DPAD_GRAB+8*u;}
++    if(self.wideCanvas)p=[self secondaryCenter:NO];
+     return [self moved:p group:@"dpad" radius:self.dpadR];}
+ - (CGFloat)dpadR { return _sideControls ? self.sideGeometry.dpad_r : K_DPAD_R*self.u; }
++- (CGFloat)dpadDistance:(CGPoint)p {
++    CGFloat radius=self.dpadR*K_DPAD_GRAB;
++    if(radius<=0 || (!self.wholeDpad && ![self dpadAt:p]))return CGFLOAT_MAX;
++    return dist(p,self.dpadCenter)/radius;
++}
+ static BOOL isDrop(int b) { return b == B_ZL || b == B_L || b == B_ZR || b == B_R; }
+ static BOOL isClick(int b) { return b == B_LS || b == B_RS; }
+ - (CGPoint)dropCenter:(int)b { CGRect s = self.safe; CGFloat u = self.u; BOOL z = b == B_ZL || b == B_ZR;
+@@ -410,7 +460,7 @@ - (CGFloat)swapR { return _sideControls ? self.sideGeometry.swap_r : K_SWAP_R*se
  - (int)btnAt:(CGPoint)p {   // locked keys (tested on touch-down only, then locked)
      CGFloat u = self.u;
      for (int i = 0; i < (int)(sizeof k_btns / sizeof *k_btns); i++) { int b = k_btns[i];
 -        if (fullOnly(b) && !_full) continue;
-+        if (fullOnly(b) && !self.secondaryControls) continue;
++        if (_key[b].hidden) continue;
          BOOL hit;
          if(isDrop(b))hit=dist(p,[self dropCenter:b])<=[self dropR:b]*1.35;
          else if(isClick(b))hit=dist(p,[self clickCenter:b])<=self.clickR*1.35;
-@@ -420,7 +442,7 @@ - (int)btnAt:(CGPoint)p {   // locked keys (tested on touch-down only, then lock
+@@ -420,18 +470,18 @@ - (int)btnAt:(CGPoint)p {   // locked keys (tested on touch-down only, then lock
  }
  - (BOOL)inSwap:(CGPoint)p { return _previewMode && dist(p, self.swapCenter) <= self.swapR * 1.6; }
  - (uint64_t)faceAt:(CGPoint)p {   // keys under the finger in the diamond (between two keys both count)
 -    uint64_t m = 0; CGFloat r = self.faceR * 1.25;
+-    for (int b = B_A; b <= B_Y; b++) if (dist(p, [self facePos:b]) <= r) m |= 1ull << b;
 +    uint64_t m = 0; CGFloat r = self.faceR * (_sideControls&&self.sideGeometry.face_grab>0?self.sideGeometry.face_grab:1.25);
-     for (int b = B_A; b <= B_Y; b++) if (dist(p, [self facePos:b]) <= r) m |= 1ull << b;
++    for (int b = B_A; b <= B_Y; b++) if (!_key[b].hidden && dist(p, [self facePos:b]) <= r) m |= 1ull << b;
      return m;
  }
-@@ -443,7 +465,7 @@ - (CGPoint)stickOffset:(int)i {   // complete HID throw, independent of knob art
+ - (uint64_t)dpadAt:(CGPoint)p {   // 8 directions: 45° each, diagonals press two keys; a small centre circle counts as none
+     CGPoint c = self.dpadCenter; CGFloat dx = p.x - c.x, dy = p.y - c.y;
+     if (hypot(dx, dy) < self.dpadR * 0.25) return 0;
+     double a = atan2(-dy, dx) * 180 / M_PI; uint64_t m = 0;
+-    if (a > -67.5 && a < 67.5) m |= 1ull << B_RIGHT;
+-    if (a > 22.5 && a < 157.5) m |= 1ull << B_UP;
+-    if (a > 112.5 || a < -112.5) m |= 1ull << B_LEFT;
+-    if (a < -22.5 && a > -157.5) m |= 1ull << B_DOWN;
++    if (!_key[B_RIGHT].hidden && a > -67.5 && a < 67.5) m |= 1ull << B_RIGHT;
++    if (!_key[B_UP].hidden && a > 22.5 && a < 157.5) m |= 1ull << B_UP;
++    if (!_key[B_LEFT].hidden && (a > 112.5 || a < -112.5)) m |= 1ull << B_LEFT;
++    if (!_key[B_DOWN].hidden && a < -22.5 && a > -157.5) m |= 1ull << B_DOWN;
+     return m;
+ }
+ - (CGPoint)stickOffset:(int)i {   // complete HID throw, independent of knob artwork
+@@ -443,7 +493,7 @@ - (CGPoint)stickOffset:(int)i {   // complete HID throw, independent of knob art
  - (CGPoint)knobOffset:(int)i {
      CGPoint p=[self stickOffset:i];CGFloat r=[self stickR:i];
      // Keep companion artwork inside the ring without shortening the HID throw.
@@ -421,8 +538,8 @@ index b649cf9979793cd4932fa05ade8e184add2990a9..f621df41d23f05d7c05c618ffb260ee5
 +    if(_sideControls && r>0){CGFloat knob=!i&&pixelStyle(_sideControls)?self.sideGeometry.knob_r:K_KNOB_R*self.u*(g_remote_phone?(i?.5:2):i&&tabletPriority(_sideControls)?.5:1);CGFloat travel=fmax(0,r-knob)/r;p.x*=travel;p.y*=travel;}
      return p;
  }
- 
-@@ -514,10 +536,10 @@ - (void)touchesBegan:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e {
+
+@@ -514,10 +564,14 @@ - (void)touchesBegan:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e {
          if (_tap) { game |= [self gameBegin:t]; continue; }
          // diamond, D-pad, left stick: take the one with the smallest distance / grab radius, if it is <= 1
          CGFloat best = 1; int kind = C_NONE, idx = 0;
@@ -431,13 +548,17 @@ index b649cf9979793cd4932fa05ade8e184add2990a9..f621df41d23f05d7c05c618ffb260ee5
 -        if (!_stick[0]) { CGFloat s = dist(p, self.stickHome) / ([self stickR:0] * K_STICK_GRAB); if (s < best) { best = s; kind = C_STICK; } }
 -        if (kind == C_NONE && _full && !_stick[1] && [self inRightArea:p]) { kind = C_STICK; idx = 1; _rCentre = p; }   // the right stick: centred where the touch lands
 +        CGFloat f=[self faceDistance:p];if(f<=best){best=f;kind=C_FACE;}
-+        if (self.secondaryControls) { CGFloat d = dist(p, self.dpadCenter) / (self.dpadR * K_DPAD_GRAB); if (d < best) { best = d; kind = C_DPAD; } }
-+        if (!_stick[0]) { CGFloat s = dist(p, self.stickHome) / ([self stickR:0] * self.stickGrab); if (s < best) { best = s; kind = C_STICK; } }
-+        if (kind == C_NONE && self.secondaryControls && !_stick[1] && [self inRightArea:p]) { kind = C_STICK; idx = 1; _rCentre = p; }   // the right stick: centred where the touch lands
++        CGFloat d=[self dpadDistance:p];
++        if(d<best){ best=d;kind=C_DPAD; }
++        for(int i=0;i<2;i++){
++            if(_stick[i] || (i ? _rightRing.hidden : _ring.hidden)) continue;
++            CGFloat s=dist(p,[self stickCentre:i])/([self stickR:i]*(i ? self.rightGrab : self.stickGrab));
++            if(s<best){best=s;kind=C_STICK;idx=i;}
++        }
          if (kind == C_FACE) { [_owner setObject:@(C_FACE) forKey:t]; [_faceOf setObject:@([self faceAt:p]) forKey:t]; }
          else if (kind == C_DPAD) [_owner setObject:@(C_DPAD) forKey:t];
          else if (kind == C_STICK) { [_owner setObject:@(C_STICK | (uint64_t)idx << 8) forKey:t]; _stick[idx] = t; _stickNow[idx] = p; }
-@@ -566,6 +588,13 @@ static CGPathRef pixelPath(CGRect r) {
+@@ -566,6 +620,13 @@ static CGPathRef pixelPath(CGRect r) {
          {x+2*s,y+h-s},{x+s,y+h-s},{x+s,y+h-2*s},{x,y+h-2*s},{x,y+2*s},{x+s,y+2*s},{x+s,y+s},{x+2*s,y+s}};
      CGMutablePathRef p=CGPathCreateMutable();CGPathAddLines(p,NULL,points,sizeof points/sizeof *points);CGPathCloseSubpath(p);return p;
  }
@@ -451,7 +572,7 @@ index b649cf9979793cd4932fa05ade8e184add2990a9..f621df41d23f05d7c05c618ffb260ee5
  static CGPathRef themedDisc(CGPoint c,CGFloat r,BOOL pixel) {
      if(!pixel)return circlePath(c,r);
      static const CGPoint outline[]={{6,0},{10,0},{10,1},{12,1},{12,2},{14,2},{14,4},{15,4},{15,6},{16,6},{16,10},{15,10},{15,12},{14,12},{14,14},{12,14},{12,15},{10,15},{10,16},{6,16},{6,15},{4,15},{4,14},{2,14},{2,12},{1,12},{1,10},{0,10},{0,6},{1,6},{1,4},{2,4},{2,2},{4,2},{4,1},{6,1}};
-@@ -606,6 +635,106 @@ static CGPathRef armPath(CGPoint c, CGFloat R, CGFloat w, CGFloat in, CGFloat an
+@@ -606,6 +667,106 @@ static CGPathRef armPath(CGPoint c, CGFloat R, CGFloat w, CGFloat in, CGFloat an
      CGPathCloseSubpath(p); return p;
  }
  static void setPath(CAShapeLayer *l, CGPathRef p) { l.path = p; l.shadowPath = p; CGPathRelease(p); }
@@ -558,7 +679,16 @@ index b649cf9979793cd4932fa05ade8e184add2990a9..f621df41d23f05d7c05c618ffb260ee5
  static void placeLabel(CATextLayer *t, CGPoint c, CGFloat fs,BOOL pixel) {
      CALayer *bitmap=nil;for(CALayer *l in t.superlayer.sublayers)if([l.name isEqual:@"bitmap-label"])bitmap=l;
      if(pixel && !bitmap)bitmap=namedLayer(t.superlayer,@"bitmap-label");id glyph=pixel?g_pixel_labels[t.string]:nil;
-@@ -647,24 +776,27 @@ - (void)layoutSubviews {
+@@ -630,7 +791,7 @@ - (void)updateArtwork {
+     }
+     float opacity=1;
+     if(_nativeSurface && !_sideControls)opacity=dm_control_fade_hidden(&_fade,CACurrentMediaTime()) ? 0:0.65;
+-    if(_previewMode)opacity=1;opacity*=[self customNumber:@"opacity" fallback:1 low:.25 high:1];
++    opacity*=[self customNumber:@"opacity" fallback:1 low:.25 high:1];
+     if(fabsf(_controls.opacity-opacity)<0.01)return;
+     [CATransaction begin];[CATransaction setAnimationDuration:0.16];_controls.opacity=opacity;[CATransaction commit];
+ }
+@@ -647,50 +808,63 @@ - (void)layoutSubviews {
      // The suppressed companion controls have an empty frame in landscape. Do not build
      // teardrop arcs with radius zero during that transition (acos(0 / 0)).
      if(self.bounds.size.width<=0 || self.bounds.size.height<=0)return;
@@ -588,11 +718,13 @@ index b649cf9979793cd4932fa05ade8e184add2990a9..f621df41d23f05d7c05c618ffb260ee5
      static const struct { int b; CGFloat angle; } arms[] = {{B_UP, 0}, {B_RIGHT, M_PI_2}, {B_DOWN, M_PI}, {B_LEFT, -M_PI_2}};   // the same arm in 90° steps
      for (int i = 0; i < 4; i++) {CAShapeLayer *arm=_key[arms[i].b];setPath(arm,pixel?pixelArm(self.dpadCenter,self.dpadR,arms[i].angle):armPath(self.dpadCenter, self.dpadR, K_ARM_W * u, K_ARM_IN * u, arms[i].angle,6*u));pixelArrow(arm,self.dpadCenter,self.dpadR,arms[i].angle,pixel);}
 -    _dpadBase.hidden=!pixel||!_full||_tap;if(pixel)setPath(_dpadBase,crossPath(self.dpadCenter,self.dpadR));
-+    _dpadBase.hidden=!pixel||!self.secondaryControls||_tap;if(pixel)setPath(_dpadBase,crossPath(self.dpadCenter,self.dpadR));
++    _dpadBase.hidden=!pixel||!self.wholeDpad;if(pixel)setPath(_dpadBase,crossPath(self.dpadCenter,self.dpadR));
      CGRect menu=self.settingsRect;CGPoint sc=CGPointMake(CGRectGetMidX(menu),CGRectGetMidY(menu));setPath(_swap,themedDisc(sc,menu.size.height/2,pixel));placeLabel(_swapLabel,sc,12*u,pixel);
      setPath(_ring, themedDisc(self.stickHome, [self stickR:0],pixel));
      if(_walkGuide){
-@@ -673,24 +805,34 @@ - (void)layoutSubviews {
+         double radius=[self customNumber:@"slowWalkRadius" fallback:0 low:0 high:.9];
+-        _walkGuide.hidden=radius<.35 || dm_touch_controls_default_walk_radius(K_DEAD)==0;
++        _walkGuide.hidden=_ring.hidden || radius<.35 || dm_touch_controls_default_walk_radius(K_DEAD)==0;
          if(!_walkGuide.hidden)setPath(_walkGuide,circlePath(self.stickHome,[self stickR:0]*radius));
      }
      CGFloat k=K_KNOB_R*u;
@@ -630,7 +762,16 @@ index b649cf9979793cd4932fa05ade8e184add2990a9..f621df41d23f05d7c05c618ffb260ee5
      UIColor *line=pixel?[UIColor colorWithRed:85/255.0 green:40/255.0 blue:28/255.0 alpha:1]:_sideControls ? [UIColor colorWithRed:0.45 green:0.55 blue:0.46 alpha:0.7] : k_line;
      for(int b=0;b<B_N;b++){_key[b].strokeColor=pixel?nil:line.CGColor;_key[b].lineWidth=pixel?0:1.5;if(pixel&&b>=B_LEFT)_key[b].shadowOpacity=0;}
      _swap.strokeColor=line.CGColor;_ring.strokeColor=_knob.strokeColor=_rightRing.strokeColor=_rightKnob.strokeColor=pixel?nil:line.CGColor;
-@@ -716,7 +858,7 @@ - (void)refresh {   // pressed state → fill, sticks → knob position
+@@ -707,7 +881,7 @@ - (void)refresh {   // pressed state → fill, sticks → knob position
+     UIColor *text=pixel?[UIColor colorWithRed:85/255.0 green:40/255.0 blue:28/255.0 alpha:1]:_sideControls ? [UIColor colorWithRed:0.28 green:0.34 blue:0.26 alpha:1] : k_text;
+     [CATransaction begin]; [CATransaction setDisableActions:YES];
+     for (int b = 0; b < B_N; b++) { BOOL on = (all >> b) & 1;
+-        _key[b].fillColor = (pixel?(b>=B_LEFT?(on?pixelColor(0xd5a865):UIColor.clearColor):pixelColor(0x472b21)):(on?pressed:idle)).CGColor; _label[b].foregroundColor = (pixel && _label[b] && g_pixel_labels[_label[b].string] ? UIColor.clearColor : on ? (_sideControls ? UIColor.whiteColor : k_textOn) : text).CGColor; }
++        _key[b].fillColor = (pixel?(b>=B_LEFT?(on?pixelColor(0xd5a865):self.wholeDpad?UIColor.clearColor:pixelColor(0xe7c48a)):pixelColor(0x472b21)):(on?pressed:idle)).CGColor; _label[b].foregroundColor = (pixel && _label[b] && g_pixel_labels[_label[b].string] ? UIColor.clearColor : on ? (_sideControls ? UIColor.whiteColor : k_textOn) : text).CGColor; }
+     _swap.fillColor = (_swapHeld ? pressed : idle).CGColor; _swapLabel.foregroundColor = (_swapHeld ? (_sideControls ? UIColor.whiteColor : k_textOn) : text).CGColor;
+     CGPoint h = self.stickHome, o = [self knobOffset:0];
+     _knob.position = CGPointMake(h.x + o.x, h.y + o.y); _knob.fillColor = (pixel?pixelColor(0x472b21):_stick[0] ? pressed : idle).CGColor;
+@@ -716,7 +890,7 @@ - (void)refresh {   // pressed state → fill, sticks → knob position
          _rightKnob.position=CGPointMake(r.x+o.x,r.y+o.y);_rightKnob.fillColor=(pixel?pixelColor(0x472b21):_stick[1] ? pressed : idle).CGColor;
          _rightLabel.foregroundColor=(pixel && g_pixel_labels[@"R"]?UIColor.clearColor:_stick[1] ? UIColor.whiteColor : text).CGColor;
      }
@@ -638,11 +779,11 @@ index b649cf9979793cd4932fa05ade8e184add2990a9..f621df41d23f05d7c05c618ffb260ee5
 +    if(pixel){for(int b=0;b<B_LEFT;b++)pixelPress(_key[b],pixelKeyColor(b),(all>>b)&1);pixelStickPress(_knob,_stick[0]!=nil);pixelPress(_rightKnob,pixelColor(0xf2d29a),_stick[1]!=nil);}
      [CATransaction commit];
  }
- 
-@@ -754,7 +896,11 @@ - (void)padsChanged {
+
+@@ -754,7 +928,11 @@ - (void)padsChanged {
  }
  @end
- 
+
 -void dm_gamepad_pixel_theme(int enabled) { g_pixel_theme=enabled!=0;[g_view setNeedsLayout]; }
 +void dm_gamepad_pixel_theme(int enabled) {
 +    BOOL pixel=enabled!=0;
@@ -652,7 +793,7 @@ index b649cf9979793cd4932fa05ade8e184add2990a9..f621df41d23f05d7c05c618ffb260ee5
  int dm_gamepad_pixel_theme_enabled(void) { return g_pixel_theme; }
  void dm_gamepad_pixel_art(CGImageRef image) { g_pixel_tile=(__bridge id)image;[g_view setNeedsLayout]; }
  void dm_gamepad_pixel_label(NSString *text,CGImageRef image) {
-@@ -769,6 +915,8 @@ void dm_gamepad_pixel_label(NSString *text,CGImageRef image) {
+@@ -769,6 +947,8 @@ void dm_gamepad_pixel_label(NSString *text,CGImageRef image) {
  void dm_gamepad_companion_frame(UIView *parent,CGRect frame) { [g_view companionCanvas:CGRectIsEmpty(frame)?CGRectZero:[g_view convertRect:frame fromView:parent]]; }
  void dm_gamepad_native_surface(BOOL enabled) { [g_view nativeSurface:enabled]; }
  void dm_gamepad_artwork_mode(int mode) { [g_view artworkMode:mode]; }
@@ -1643,28 +1784,38 @@ index b8d46e88414a38513cfddc7ec90cc40a714c1922..8836c90d4ce554a3c2da8657ce40dea7
 +int dm_gamepad_remote_phone_enabled(void);
 +void dm_gamepad_reset(void);
 diff --git a/dm/ios/Sources/TouchControlsConfiguration.inc b/dm/ios/Sources/TouchControlsConfiguration.inc
+index 58ccf251c1410f9822373972eba9879c340ba486..2fca3ad417a6e76e3185feff2ed0216aebbc7c09 100644
 --- a/dm/ios/Sources/TouchControlsConfiguration.inc
 +++ b/dm/ios/Sources/TouchControlsConfiguration.inc
-@@ -19,4 +19,13 @@
+@@ -17,8 +17,16 @@
+ - (void)configureProfile:(NSDictionary *)profile portrait:(BOOL)portrait {
+     if(!_previewMode)return;_sideControls=portrait;_custom=profile;[self applyLayout];[self updateArtwork];[self setNeedsLayout];
  }
 +// In the full-width layout the shoulder pairs run horizontally. Their inner
 +// buttons occupy the old stick-click positions. Keep explicit user offsets intact.
 +- (CGFloat)defaultClickOffset {
 +    CGSize size=self.bounds.size;
-+    if (_sideControls || g_remote_phone || !front_controls_full_canvas() ||
-+        size.width <= size.height || size.height <= 0) return 0;
++    if (!self.wideCanvas || size.height <= 0) return 0;
 +    return (K_L_Y - K_ZL_Y) * self.u / size.height;
 +}
  - (CGPoint)moved:(CGPoint)p group:(NSString *)group radius:(CGFloat)radius {
      id offsets=_custom[@"offsets"];id offset=[offsets isKindOfClass:NSDictionary.class] ? offsets[group] : nil;
 +    if (!offset && [group hasPrefix:@"click"]) p.y += self.defaultClickOffset * self.bounds.size.height;
      if(![offset isKindOfClass:NSDictionary.class]){if(self.controlScale==1)return p;offset=@{};}
-@@ -28,3 +37,3 @@
+     double x=[offset[@"x"]isKindOfClass:NSNumber.class] ? [offset[@"x"]doubleValue] : 0,y=[offset[@"y"]isKindOfClass:NSNumber.class] ? [offset[@"y"]doubleValue] : 0;
+     if(!isfinite(x)||!isfinite(y))return p;
+@@ -26,7 +34,7 @@
+         dm_companion_pad_layout g=self.sideGeometry;BOOL right=NO;CGRect box;
+         if([group isEqual:@"leftStick"])box=dm_companion_pad_disc(g.stick,dm_companion_pad_stick_extent(g,0));
          else if([group isEqual:@"rightStick"]){right=YES;box=dm_companion_pad_disc(g.right_stick,dm_companion_pad_stick_extent(g,1));}
 -        else if([group isEqual:@"face"]){right=YES;box=dm_companion_pad_disc(g.face,g.face_gap+g.face_r*1.25);}
 +        else if([group isEqual:@"face"]){right=YES;box=dm_companion_pad_face_box(g,g.face_grab>0?g.face_grab:1.25);}
          else if([group isEqual:@"dpad"])box=dm_companion_pad_disc(g.dpad,g.dpad_r*1.3);
-@@ -48,4 +57,19 @@
+         else if([group hasPrefix:@"shoulder"]){right=[group isEqual:@"shoulderR"];int i=right?2:0;box=CGRectUnion(dm_companion_pad_disc(g.shoulder[i],g.shoulder_r*1.45),dm_companion_pad_disc(g.shoulder[i+1],g.shoulder_r*1.45));}
+         else if([group hasPrefix:@"click"]){right=[group isEqual:@"clickR"];box=dm_companion_pad_disc(g.click[right],g.click_r*1.35);}
+@@ -46,6 +54,21 @@
+     NSMutableArray *rows=[NSMutableArray new];
+     NSArray *ids=@[@"leftStick",@"rightStick",@"face",@"dpad",@"shoulderL",@"shoulderR",@"clickL",@"clickR",@"minus",@"plus",@"layout"];
      NSArray *titles=@[@"L",@"R",@"ABXY",@"D-pad",@"ZL / L",@"ZR / R",@"L3",@"R3",@"−",@"+",@"Screen controls"];
 -    CGPoint p[]={self.stickHome,self.rightHome,self.faceCenter,self.dpadCenter,[self dropCenter:B_ZL],[self dropCenter:B_ZR],[self clickCenter:B_LS],[self clickCenter:B_RS],CGPointMake(CGRectGetMidX([self pillRect:B_MINUS]),CGRectGetMidY([self pillRect:B_MINUS])),CGPointMake(CGRectGetMidX([self pillRect:B_PLUS]),CGRectGetMidY([self pillRect:B_PLUS])),self.swapCenter};
 -    for(NSUInteger i=0;i<ids.count;i++)[rows addObject:@{@"id":ids[i],@"title":titles[i],@"x":@(p[i].x/MAX(1,self.bounds.size.width)),@"y":@(p[i].y/MAX(1,self.bounds.size.height))}];return rows;
@@ -1864,9 +2015,34 @@ diff --git a/dm/ios/Sources/zh-Hans.lproj/SaveSync.strings b/dm/ios/Sources/zh-H
  "Complete checkpoint verified in the selected folder. iCloud upload is confirmed separately." = "完整快照已写入并校验同步文件夹；iCloud 上传状态需单独确认。";
  "Local save matches a verified folder checkpoint. iCloud upload status is shown separately." = "本机存档与文件夹内的完整快照一致；iCloud 上传状态请看下方。";
 diff --git a/dm/ios/Sources/TouchControls.swift b/dm/ios/Sources/TouchControls.swift
+index 9ed5ac015b25a0051175dbd8c48216f91185d269..314b041e09cb93e132f74ee270627a19d9c98aa3 100644
 --- a/dm/ios/Sources/TouchControls.swift
 +++ b/dm/ios/Sources/TouchControls.swift
-@@ -42,19 +42,2 @@
+@@ -9,6 +9,13 @@ struct TouchControlProfile:Codable,Equatable {
+     var offsets:[String:TouchControlOffset]=[:]
+     // The optional field keeps saved profiles from before the slider readable.
+     var slowWalkRadius: Double?
++    // A missing list in an existing profile means all controls are visible.
++    var hiddenControls: Set<String>?
++    mutating func setVisible(_ visible: Bool, id: String) {
++        var hidden = hiddenControls ?? []
++        if visible { hidden.remove(id) } else { hidden.insert(id) }
++        hiddenControls = hidden.isEmpty ? nil : hidden
++    }
+     static let slowWalkRange = 0.35...0.90
+     mutating func validate() {
+         scale=scale.isFinite ? min(1.35,max(0.65,scale)):1
+@@ -26,6 +33,7 @@ struct TouchControlProfile:Codable,Equatable {
+     var dictionary:[String:Any] {
+         var result: [String: Any] = ["scale":scale,"opacity":opacity,"deadZone":deadZone,"offsets":offsets.mapValues{["x":$0.x,"y":$0.y]}]
+         if let slowWalkRadius { result["slowWalkRadius"] = slowWalkRadius }
++        if let hiddenControls { result["hiddenControls"] = Array(hiddenControls) }
+         return result
+     }
+     static func load(_ portrait:Bool,defaults:UserDefaults = .standard)->Self {
+@@ -40,100 +48,29 @@ struct TouchControlProfile:Codable,Equatable {
+ }
+
  #if os(iOS)
 -private struct TouchControlHandle:Identifiable {let id:String,title:String,x:Double,y:Double}
 -private struct TouchControlPreview:UIViewRepresentable {
@@ -1886,7 +2062,7 @@ diff --git a/dm/ios/Sources/TouchControls.swift b/dm/ios/Sources/TouchControls.s
 -    }
 -}
  struct TouchControlsEditor:View {
-@@ -62,6 +45,3 @@
+     @Environment(\.dismiss) private var dismiss
      @State private var portrait: Bool
 -    @State private var portraitProfile=TouchControlProfile.load(true)
 -    @State private var landscapeProfile=TouchControlProfile.load(false)
@@ -1894,7 +2070,9 @@ diff --git a/dm/ios/Sources/TouchControls.swift b/dm/ios/Sources/TouchControls.s
 -    @State private var dragOrigins:[String:TouchControlOffset]=[:]
 +    @State private var draft = TouchDraft()
      private let onClose: (() -> Void)?
-@@ -71,47 +51,5 @@
+     init(portrait: Bool? = nil, onClose: (() -> Void)? = nil) {
+         _portrait = State(initialValue: portrait ?? DMCompanion.shared().supported)
+         self.onClose = onClose
      }
 -    private var profile:Binding<TouchControlProfile> {portrait ? $portraitProfile:$landscapeProfile}
 -    private var walkRadius: Binding<Double> {
@@ -1943,7 +2121,7 @@ diff --git a/dm/ios/Sources/TouchControls.swift b/dm/ios/Sources/TouchControls.s
 -            }
 +            TouchLayoutForm(portrait: $portrait, portraitProfile: $draft.portrait, landscapeProfile: $draft.landscape)
              .navigationTitle(companionText("Touch controls"))
-@@ -119,6 +57,6 @@
+             .toolbar {
                  ToolbarItem(placement:.cancellationAction){Button(companionText("Cancel"), action: close)}
 -                ToolbarItem(placement:.confirmationAction){Button(companionText("Save")){portraitProfile.save(true);landscapeProfile.save(false);close()}.accessibilityIdentifier("controls.save")}
 +                ToolbarItem(placement:.confirmationAction){Button(companionText("Save")){draft.save();close()}.accessibilityIdentifier("controls.save")}
@@ -1952,9 +2130,9 @@ diff --git a/dm/ios/Sources/TouchControls.swift b/dm/ios/Sources/TouchControls.s
          }.presentationDetents([.large])
 +        .modifier(LayoutDismissGuard(changed: draft.changed, onDiscard: close))
      }
-@@ -126,11 +64,2 @@
+     private func close() {
          if let onClose { onClose() } else { dismiss() }
--    }
+     }
 -    private func slider(_ title:String,_ value:Binding<Double>,_ range:ClosedRange<Double>)->some View {
 -        VStack {
 -            HStack {
@@ -1963,4 +2141,7 @@ diff --git a/dm/ios/Sources/TouchControls.swift b/dm/ios/Sources/TouchControls.s
 -            }
 -            Slider(value: value, in: range, step: 0.01).accessibilityLabel(Text(companionText(title)))
 -        }
-     }
+-    }
+ }
+
+ @_cdecl("dm_show_touch_controls")

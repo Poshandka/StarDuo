@@ -161,6 +161,12 @@ static uint64_t inputEventCount;
 - (CGPoint)stickHome;
 - (CGFloat)stickR:(int)index;
 - (CGFloat)stickGrab;
+- (CGFloat)rightGrab;
+- (CGPoint)rightHome;
+- (CGPoint)dpadCenter;
+- (CGFloat)dpadR;
+- (CGFloat)dpadDistance:(CGPoint)point;
+- (BOOL)inRightArea:(CGPoint)point;
 - (CGPoint)dropCenter:(int)button;
 - (CGFloat)dropR:(int)button;
 - (CGPoint)clickCenter:(int)button;
@@ -179,7 +185,8 @@ static uint64_t inputEventCount;
 
 // Use the gamepad's actual touch radii in window points. The table is refreshed
 // during layout so the game draw can position its toolbar without querying UIKit.
-static struct { CGPoint center; CGFloat radius; } toolbarControls[5];
+enum { ToolbarControlCount = 7 };
+static struct { CGPoint center; CGFloat radius; } toolbarControls[ToolbarControlCount];
 static int toolbarControlCount;
 static CGSize toolbarCanvas;
 typedef struct { CGFloat min,max; } ToolbarSpan;
@@ -247,11 +254,24 @@ static void updateHudControlBounds(UIView *pad,UIView *game,BOOL landscape){
             2*extent/toolbarCanvas.width,2*extent/toolbarCanvas.height};
     }
     if(UIDevice.currentDevice.userInterfaceIdiom!=UIUserInterfaceIdiomPad)return;
-    for(int i=0;i<5;i++){
-        CGPoint point=i==0?[pad stickHome]:[pad facePos:i-1];
+    for(int i=0;i<ToolbarControlCount;i++){
+        CGPoint point;
+        CGFloat radius;
+        if(i==0){
+            point=home;radius=[pad stickR:0]*[pad stickGrab];
+        }else if(i==5){
+            point=[pad rightHome];radius=[pad stickR:1]*[pad rightGrab];
+            if(![pad inRightArea:point])continue;
+        }else if(i==6){
+            point=[pad dpadCenter];radius=[pad dpadR]*1.3;
+            if([pad dpadDistance:point]>1)continue;
+        }else{
+            point=[pad facePos:i-1];radius=[pad faceR]*1.25;
+            if(!([pad faceAt:point]&(1ull<<(i-1))))continue;
+        }
         if(![pad pointInside:point withEvent:nil])continue;
         toolbarControls[toolbarControlCount].center=[pad convertPoint:point toView:game];
-        toolbarControls[toolbarControlCount++].radius=(i==0?[pad stickR:0]*[pad stickGrab]:[pad faceR]*1.25)+2;
+        toolbarControls[toolbarControlCount++].radius=radius+2;
     }
 }
 void starduo_fit_tablet_toolbar(float *x,float *width,float bottom,float height,float left,float right){
@@ -263,7 +283,7 @@ void starduo_fit_tablet_toolbar(float *x,float *width,float bottom,float height,
         previousToolbar=row;previousLimits=limits;toolbarPositionCached=YES;
         previousFit=(ToolbarSpan){CGRectGetMinX(row),CGRectGetMaxX(row)};
         // Project each button's touch circle onto the toolbar's fixed vertical band.
-        ToolbarSpan blocked[5];int count=0;
+        ToolbarSpan blocked[ToolbarControlCount];int count=0;
         for(int i=0;i<toolbarControlCount;i++){
             CGPoint c=toolbarControls[i].center;CGFloat r=toolbarControls[i].radius;
             CGFloat dy=MAX(0,MAX(CGRectGetMinY(row)-c.y,c.y-CGRectGetMaxY(row)));
@@ -915,7 +935,6 @@ static UIMenu *moveItMenu(void) {
         hudSafeUnit=unit;
     }
     self.pad.hidden=self.hideDeviceControls || (!portrait && [NSUserDefaults.standardUserDefaults boolForKey:@"StarDuo.HideLandscapePad"]);
-    self.settings.hidden=self.hideDeviceControls;
     [self refreshMenu];
     UIWindow *window=self.view.window;
     toolbarBottomFraction=0;
@@ -931,6 +950,7 @@ static UIMenu *moveItMenu(void) {
     updateHudControlBounds(self.pad,self.game.view,hudLandscape);
     [self layoutHudActions];
     self.settings.frame=dm_gamepad_settings_rect(self.view);
+    self.settings.hidden=self.hideDeviceControls || CGRectIsEmpty(self.settings.frame);
     self.settings.layer.cornerRadius=self.settings.bounds.size.height/2;
     self.settings.backgroundColor=portrait?[UIColor colorWithRed:1 green:.98 blue:.88 alpha:1]:[UIColor colorWithWhite:0 alpha:.16];
     self.settings.tintColor=portrait?[UIColor colorWithRed:.28 green:.34 blue:.26 alpha:1]:[UIColor colorWithWhite:1 alpha:.7];

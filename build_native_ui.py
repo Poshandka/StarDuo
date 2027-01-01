@@ -27,7 +27,7 @@ out = (args.output_root or WORK/'NativeUI').resolve() / sdk
 out.mkdir(parents=True, exist_ok=True)
 generated = out / 'include'
 generated.mkdir(exist_ok=True)
-(generated / 'game_profile.h').write_text('#pragma once\n#include <stdint.h>\n#define DM_GAME_PAD_LAYOUT 0\n#define DM_GAME_PROGRAM_ID UINT64_C(0x5354445043434F52)\n')
+(generated / 'game_profile.h').write_text('#pragma once\n#include <stdint.h>\n#define DM_GAME_PAD_LAYOUT 1\n#define DM_GAME_PROGRAM_ID UINT64_C(0x5354445043434F52)\n')
 sdk_path = subprocess.check_output(['xcrun', '--sdk', sdk, '--show-sdk-path'], text=True).strip()
 includes = [generated, SOURCE / 'dm/host', SOURCE / 'dm/ios/Sources', ROOT / 'NativeUI', WORK / 'ANGLE-a92df08/include']
 clang = ['xcrun', '--sdk', sdk, 'clang', '-target', triple, '-isysroot', sdk_path, '-fobjc-arc', '-fblocks', '-O2']
@@ -105,7 +105,7 @@ pad_source = replace_once(pad_source, '    if(_fade.mode==2)return NO;', '''    
     if(!_previewMode && !_sideControls && !g_remote_phone && _nativeSurface && starduo_direct_menu_hit(self,point))return NO;''')
 pad_source = replace_once(pad_source, '- (void)updateArtwork {', '- (float)starduoControlsOpacity {return self.hidden||_controls.hidden ? 0 : _controls.opacity;}\n- (void)updateArtwork {')
 pad_source=replace_once(pad_source,'- (CGPoint)stickHome {CGRect s=self.corner;', '''- (CGPoint)stickHome {
-    if(!_sideControls && !g_remote_phone && front_controls_full_canvas() && self.bounds.size.width>self.bounds.size.height){
+    if(self.wideCanvas){
         CGRect safe=UIEdgeInsetsInsetRect(self.bounds,self.safeAreaInsets);
         CGFloat radius=[self stickR:0],r=radius+2;
         CGFloat leftGap=MIN(18,MAX(12,round(radius*.16)));
@@ -116,7 +116,7 @@ pad_source=replace_once(pad_source,'- (CGPoint)stickHome {CGRect s=self.corner;'
     }
     CGRect s=self.corner;''')
 pad_source=replace_once(pad_source,'    // Keep companion artwork inside the ring without shortening the HID throw.',
-    '''    if(!i && !_sideControls && !g_remote_phone && front_controls_full_canvas() && self.bounds.size.width>self.bounds.size.height && r>0){
+    '''    if(self.wideCanvas && r>0){
         CGFloat travel=MAX(0,r-K_KNOB_R*self.u)/r;
         return CGPointMake(p.x*travel,p.y*travel);
     }
@@ -133,7 +133,7 @@ pad_source = replace_once(pad_source, 'side(s,1,K_FACE_X*u,CGRectGetMaxY(s)-K_PA
     }
     return p;''')
 pad_source=replace_once(pad_source,'- (CGPoint)faceCenter {','''- (CGFloat)starduoHealthLeft {
-    if(_sideControls || g_remote_phone || !front_controls_full_canvas() || self.bounds.size.width<=self.bounds.size.height)return 0;
+    if(!self.wideCanvas)return 0;
     return starduo_hud_health_edge(self);
 }
 - (CGPoint)faceCenter {''')
@@ -141,7 +141,7 @@ pad_source=replace_once(pad_source,'- (CGFloat)faceDistance:(CGPoint)p {','''- (
     CGFloat edge=[self starduoHealthLeft];if(edge>0 && p.x>=edge)return CGFLOAT_MAX;''')
 pad_source=replace_once(pad_source,'- (uint64_t)faceAt:(CGPoint)p {','''- (uint64_t)faceAt:(CGPoint)p {
     CGFloat edge=[self starduoHealthLeft];if(edge>0 && p.x>=edge)return 0;''')
-pad_source = replace_once(pad_source, '#include "companion_layout.h"', '#include "RemoteLayout.h"\n#import "HudControls.h"')
+pad_source = replace_once(pad_source, '#include "companion_layout.h"', '#include "RemoteLayout.h"\n#include "TouchGeometry.h"\n#import "HudControls.h"')
 pad_source=replace_once(pad_source,
     'dm_companion_pad_primary_focus(dm_companion_pad_remote_phone(canvas.size,self.controlScale),self.controlScale,0)',
     'starduo_remote_phone_pad(canvas.size,self.controlScale,self.window.windowScene.interfaceOrientation==UIInterfaceOrientationLandscapeRight ? MAX(0,CGRectGetMaxX(self.bounds)-CGRectGetMaxX(canvas)-9):0)')
@@ -150,7 +150,7 @@ pad_source=replace_once(pad_source,'''    if(!_sideControls && front_controls_fu
         // middle-height strip. The left stick and D-pad have a separate lane.
         p.y=CGRectGetMaxY(s)-(K_L_R*1.05+8)*u;
         if(z)p.y-=((K_L_R+K_ZL_R)*1.05+12)*u;
-    }''','''    if(!_sideControls && !g_remote_phone && front_controls_full_canvas() && self.bounds.size.width>self.bounds.size.height){
+    }''','''    if(self.wideCanvas){
         BOOL right=b==B_R || b==B_ZR;
         CGFloat edge=MAX(self.safeAreaInsets.left,self.safeAreaInsets.right);
         CGRect safe=UIEdgeInsetsInsetRect(self.bounds,UIEdgeInsetsMake(self.safeAreaInsets.top,edge,self.safeAreaInsets.bottom,edge));
