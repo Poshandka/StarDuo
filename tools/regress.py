@@ -17,7 +17,7 @@ if __name__ == '__main__':
 from scripts.build_identity import clean_commit, release
 
 PROJECTS = ('DesktopModChecks', 'ModRecoveryChecks', 'HostedModPathChecks',
-            'FrameBudgetChecks', 'WindowsContentChecks')
+            'FrameBudgetChecks', 'WindowsContentChecks', 'InventoryTouchChecks')
 NOT_COVERED = (
     'Devices, simulators, FPS, signing and real application packages',
     'Steam, private Mods, native codecs, prepared assemblies and external fixtures',
