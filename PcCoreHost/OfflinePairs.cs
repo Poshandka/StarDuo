@@ -8,7 +8,10 @@ internal static class OfflinePairs
     {
         int count = changes.Count;
         if (count < 2) return 0;
-        Dictionary<TField,int>? starts = null;
+        // Only reference identity is needed. A key parameter from this generic
+        // method makes Mono AOT emit a shared-value TryInsert used even by the
+        // game's unrelated NetDictionary during player initialization.
+        Dictionary<object,int>? starts = null;
         bool[]? skip = null;
         for (int i = 0; i < count; i++)
         {
