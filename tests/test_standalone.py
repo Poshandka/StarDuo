@@ -70,6 +70,16 @@ class StandaloneTests(unittest.TestCase):
                 host.write_bytes(data)
                 self.assertEqual(build.embedded_sgen_major(host), expected)
 
+    def test_report_both_sdk_and_override_without_inferring_order(self):
+        host = self.app/'PcCoreHost'
+        sdk = b'\x00nursery-size=512k,major=marksweep-conc\x00'
+        device = b'\x00nursery-size=4m,major=marksweep-conc\x00'
+        for data in (sdk + device, device + sdk + device):
+            host.write_bytes(data)
+            self.assertEqual(build.embedded_sgen_profiles(host),
+                             [dict(nursery=k, major='marksweep-conc') for k in ('4m', '512k')])
+            self.assertEqual(build.embedded_sgen_major(host), 'marksweep-conc')
+
     def test_preserve_321_container_and_background_identifier(self):
         self.assertEqual(build.BUNDLE, 'org.nxnative.labs.steam413150')
         for key, value in [('CFBundleIdentifier', 'test.other'), ('UIDeviceFamily', [2]),

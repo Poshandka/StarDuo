@@ -289,7 +289,9 @@ def main():
                 validate_info(plistlib.loads((app/'Info.plist').read_bytes()), identity)
                 if args.standalone:
                     identity['resources'] = 'on-device'
-                    report['standaloneSgenMajor'] = mobile.embedded_sgen_major(app / 'PcCoreHost')
+                    profiles = mobile.embedded_sgen_profiles(app / 'PcCoreHost')
+                    report['standaloneSgenProfiles'] = profiles
+                    report['standaloneSgenMajor'] = mobile.sgen_major(profiles)
                 (app/STAMP).write_text(json.dumps(identity, sort_keys=True)+'\n')
             apps[rid] = str(app)
         report['apps'] = apps

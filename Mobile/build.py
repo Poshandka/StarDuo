@@ -59,16 +59,23 @@ def arguments(work, framework, sdk, source, run):
             '-p:UseSharedCompilation=false'] + (['-p:Registrar=managed-static'] if sdk=='iphonesimulator' else [])
 
 
-def embedded_sgen_major(executable):
-    """Report the linked SDK default, not a runtime pause or a build-time guess."""
-    # The current iOS SDK embeds the collector and nursery in one C string.
-    # Ignore help strings. Leave the value unknown for other SDK layouts.
-    pattern = rb'\x00nursery-size=[0-9]+[kKmMgG]?,major=(marksweep(?:-conc(?:-par)?)?)(?=[,\x00])'
+def embedded_sgen_profiles(executable):
+    """Linked settings only. The order of strings in a binary isn't startup order."""
+    pattern = rb'\x00nursery-size=([0-9]+[kKmMgG]?),major=(marksweep(?:-conc(?:-par)?)?)(?=[,\x00])'
     if not executable.stat().st_size:
-        return None
+        return []
     with executable.open('rb') as src, mmap.mmap(src.fileno(), 0, access=mmap.ACCESS_READ) as data:
-        values = set(re.findall(pattern, data))
-    return values.pop().decode('ascii') if len(values) == 1 else None
+        pairs = sorted(set(re.findall(pattern, data)))
+    return [dict(nursery=n.decode('ascii'), major=m.decode('ascii')) for n, m in pairs]
+
+
+def sgen_major(profiles):
+    values = {p['major'] for p in profiles}
+    return values.pop() if len(values) == 1 else None
+
+
+def embedded_sgen_major(executable):
+    return sgen_major(embedded_sgen_profiles(executable))
 
 
 def strip_build_inputs(app, work, framework, prepared):

@@ -35,15 +35,17 @@
   </PropertyGroup>
   <!-- The standalone app uses the portable interpreter list, but should share
        the source build's collector. Keep the offline template and serializers
-       separate. Respect both SDK overrides and the default nursery size. -->
+       separate. Respect explicit collector and environment overrides. -->
   <PropertyGroup Condition="'$(PrecompilePcCore)' == 'true' and ('$(PortablePcHost)' != 'true' or '$(StarDuoOnDevice)' == 'true')">
     <EnableSGenConc Condition="'$(RuntimeIdentifier)' == 'ios-arm64' and '$(EnableSGenConc)' == '' and '$(MtouchEnableSGenConc)' == ''">true</EnableSGenConc>
   </PropertyGroup>
-  <!-- Local A/B only. The iOS runtime sets MONO_GC_PARAMS during startup,
-       after launch variables. Use the bundler's later setenv for this test. -->
+  <!-- Standalone on device only. During a heavy day change the SDK's 512 KiB
+       nursery causes thousands of collections. Keep concurrent major GC.
+       The SDK sets MONO_GC_PARAMS after launch variables. Use the bundler's
+       later setenv, with StarDuoLargeNursery=false for the stock SDK profile. -->
   <PropertyGroup Condition="'$(StarDuoOnDevice)' == 'true' and '$(RuntimeIdentifier)' == 'ios-arm64'
                             and '$(EnableSGenConc)' == 'true' and '$(MtouchEnableSGenConc)' == ''
-                            and '$(StarDuoLargeNursery)' == 'true'
+                            and ('$(StarDuoLargeNursery)' == '' or '$(StarDuoLargeNursery)' == 'true')
                             and !$(AppBundleExtraOptions.Contains('MONO_GC_PARAMS'))
                             and !$(MtouchExtraArgs.Contains('MONO_GC_PARAMS'))">
     <AppBundleExtraOptions>$(AppBundleExtraOptions) --setenv=MONO_GC_PARAMS=nursery-size=4m,major=marksweep-conc</AppBundleExtraOptions>
