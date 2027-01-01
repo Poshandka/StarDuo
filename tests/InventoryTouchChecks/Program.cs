@@ -96,3 +96,36 @@ tool.Attached = previous;
 InventoryTouch.MoveSlot(player.Items, 0, 1);
 Check(player.Items[0] == previous && tool.Attached == bait && player.Items[1] == tool,
     "toolbar and companion return the displaced item to the source");
+
+// A tool can accept only part of the stack and leave the remainder on the cursor.
+var refill = PickUp();
+menu.AfterRight = () =>
+{
+    tool.Attached = new Attachment { Stack = 999 };
+    bait.Stack = 4;
+    player.CursorSlotItem = bait;
+};
+InventoryTouch.Finish(menu, refill, start, end);
+menu.AfterRight = null;
+Check(player.Items[0] == bait && bait.Stack == 4 && tool.Attached?.Stack == 999 &&
+    player.CursorSlotItem == null && menu.Clicks.SequenceEqual(["L0", "R1", "L0"]),
+    "return the partial stack once");
+
+var stack = new Attachment { Stack = 996 };
+player.Items[1] = stack;
+InventoryTouch.MoveSlot(player.Items, 0, 1);
+Check(player.Items[0] == bait && bait.Stack == 1 && player.Items[1] == stack && stack.Stack == 999,
+    "toolbar merge keeps the excess");
+stack.Stack = 10;
+InventoryTouch.MoveSlot(player.Items, 0, 1);
+Check(player.Items[0] == null && player.Items[1] == stack && stack.Stack == 11,
+    "toolbar merge clears the source only when exhausted");
+
+player.Items[0] = bait;
+player.Items[1] = tool;
+var custom = new CustomGameMenu();
+Game1.activeClickableMenu = custom;
+Check(InventoryTouch.Capture(custom, start) == null &&
+    !InventoryTouch.SecondaryTap(custom, end, end, true), "leave custom menus in control");
+
+internal sealed class CustomGameMenu : GameMenu;

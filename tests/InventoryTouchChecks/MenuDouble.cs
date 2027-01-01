@@ -28,8 +28,13 @@ namespace StardewValley
     internal class Item
     {
         public int Stack = 1;
-        public bool canStackWith(Item other) => false;
-        public int addToStack(Item other) => throw new NotSupportedException();
+        public bool canStackWith(Item other) => this is Object && other is Object;
+        public int addToStack(Item other)
+        {
+            int taken = Math.Min(999 - Stack, other.Stack);
+            Stack += taken;
+            return other.Stack - taken;
+        }
     }
 
     internal class Object : Item;
