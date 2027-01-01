@@ -39,6 +39,15 @@
   <PropertyGroup Condition="'$(PrecompilePcCore)' == 'true' and ('$(PortablePcHost)' != 'true' or '$(StarDuoOnDevice)' == 'true')">
     <EnableSGenConc Condition="'$(RuntimeIdentifier)' == 'ios-arm64' and '$(EnableSGenConc)' == '' and '$(MtouchEnableSGenConc)' == ''">true</EnableSGenConc>
   </PropertyGroup>
+  <!-- Local A/B only. The iOS runtime sets MONO_GC_PARAMS during startup,
+       after launch variables. Use the bundler's later setenv for this test. -->
+  <PropertyGroup Condition="'$(StarDuoOnDevice)' == 'true' and '$(RuntimeIdentifier)' == 'ios-arm64'
+                            and '$(EnableSGenConc)' == 'true' and '$(MtouchEnableSGenConc)' == ''
+                            and '$(StarDuoLargeNursery)' == 'true'
+                            and !$(AppBundleExtraOptions.Contains('MONO_GC_PARAMS'))
+                            and !$(MtouchExtraArgs.Contains('MONO_GC_PARAMS'))">
+    <AppBundleExtraOptions>$(AppBundleExtraOptions) --setenv=MONO_GC_PARAMS=nursery-size=4m,major=marksweep-conc</AppBundleExtraOptions>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(PrecompilePcCore)' == 'true' and '$(PortablePcHost)' != 'true'">
     <DefineConstants>$(DefineConstants);PRECOMPILED_CHECKPOINT_XML</DefineConstants>
     <MtouchInterpreter>$(MtouchInterpreter),-StarDuo.GameXmlSerializers</MtouchInterpreter>
