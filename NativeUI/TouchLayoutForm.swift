@@ -91,12 +91,15 @@ struct TouchLayoutForm: View {
     ]
 
     private var visibility: some View {
-        let hidden = profile.wrappedValue.hiddenControls ?? []
+        let hidden = profile.wrappedValue.effectiveHiddenControls
         return metrics("按键显示", icon: "eye") {
             HStack {
-                Text("点按可隐藏或恢复单个按键").foregroundStyle(.secondary)
+                Text("点按切换").foregroundStyle(.secondary)
                 Spacer()
-                Button("全部显示") { profile.wrappedValue.hiddenControls = nil }
+                Button("恢复默认显示") { profile.wrappedValue.hiddenControls = nil }
+                    .disabled(hidden == TouchControlProfile.defaultHiddenControls)
+                    .accessibilityIdentifier("controls.defaultVisibility")
+                Button("全部显示") { profile.wrappedValue.hiddenControls = [] }
                     .disabled(hidden.isEmpty)
                     .accessibilityIdentifier("controls.showAll")
             }.font(.footnote)
