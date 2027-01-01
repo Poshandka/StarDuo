@@ -337,6 +337,18 @@ internal sealed partial class PcCompanion : DrawableGameComponent
         {
             try
             {
+                if (ItemFieldNames.Target(typeof(Netcode.NetFields), typeof(Netcode.INetSerializable)) is { } add)
+                {
+                    var labels = typeof(ItemFieldNames).GetMethod(nameof(ItemFieldNames.Replace))!.MakeGenericMethod(instructionType);
+                    Install(add, transpiler: Activator.CreateInstance(patchType, [labels]), atLaunch: true);
+                }
+            }
+            catch (Exception ex) { Console.WriteLine("Skipping item field labels: " + ex.GetType().Name); }
+        });
+        worldHooks.Enqueue(() =>
+        {
+            try
+            {
                 if (SaveBuffer.Target(typeof(SaveGame)) is { } move)
                 {
                     var after = typeof(SaveBuffer).GetMethod(nameof(SaveBuffer.AfterMoveNext))!;
