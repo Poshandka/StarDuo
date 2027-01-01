@@ -29,6 +29,8 @@ internal static class MobileHud
     private static extern void NoticeStick(out UnitRect rect);
     [DllImport("__Internal",EntryPoint="starduo_fit_tablet_toolbar")]
     private static extern void FitTabletToolbar(ref float x,ref float width,float bottom,float height,float left,float right);
+    [DllImport("__Internal",EntryPoint="starduo_top_toolbar_y")]
+    private static extern float TopToolbarY(float left,float top,float width,float height);
     [DllImport("__Internal",EntryPoint="starduo_pad_health_left")]
     private static extern void NativeHealthLeft(float fraction);
     [DllImport("__Internal",EntryPoint="starduo_menu_bounds")]
@@ -157,6 +159,12 @@ internal static class MobileHud
                 factor=Math.Min(1.2f,viewport.Width/(float)width);
                 dx=(x+width*.5f)*(1-factor);
                 dy=(bottom?y+height:y)*(1-factor);
+            }
+            if (!bottom && !HideTouchActions && IsLandscape()!=0 && toolbarCanvasHeight>0)
+            {
+                float top=TopToolbarY((x*factor+dx)/viewport.Width,(y*factor+dy)/toolbarCanvasHeight,
+                    width*factor/viewport.Width,height*factor/toolbarCanvasHeight);
+                dy=top*toolbarCanvasHeight-y*factor;
             }
             ToolbarScale=factor;
             ToolbarOffset=new Vector2(MathF.Round(dx),MathF.Round(dy));
