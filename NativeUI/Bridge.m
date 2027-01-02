@@ -9,6 +9,14 @@
 #include <time.h>
 #include <mach/mach.h>
 
+int64_t starduo_config_footprint(void) {
+    task_vm_info_data_t info;
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &count) != KERN_SUCCESS ||
+        count < TASK_VM_INFO_REV1_COUNT) return -1;
+    return (int64_t)info.phys_footprint;
+}
+
 int64_t starduo_resident_bytes(void) {
     mach_task_basic_info_data_t info;
     mach_msg_type_number_t count=MACH_TASK_BASIC_INFO_COUNT;

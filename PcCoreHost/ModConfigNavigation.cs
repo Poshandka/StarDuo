@@ -66,7 +66,8 @@ internal static partial class ModConfigNavigation
             if (!list && LaunchSettings.Read<object>(leaf,"Ui",false) is { } uiRoot &&
                 Property(uiRoot,"Children") is object[] controlsForEditor)
             {
-                save ??= new ModConfigSave();
+                var guard = save ??= new ModConfigSave();
+                guard.Observe(LaunchSettings.Read<object>(leaf,"ModConfig",false));
                 string id = Property(leaf,"Manifest") is { } manifest
                     ? Property(manifest,"UniqueID") as string ?? "unknown" : "keybinds";
                 void Report(Exception error)
@@ -79,7 +80,8 @@ internal static partial class ModConfigNavigation
                 }
                 foreach (var label in controlsForEditor)
                     if (label.GetType().FullName == LabelType)
-                        save.Bind(label, Report, FarmRefresh.AfterConfigSave);
+                        guard.Bind(label, Report, (invoke,exit) =>
+                            Submit(guard,leaf,id,invoke,exit,Report));
             }
             frame = null;
             bool inline = CanEmbed && root is GameMenu && root!=leaf;
@@ -222,6 +224,7 @@ internal static partial class ModConfigNavigation
 
     internal static bool Tap(IClickableMenu page, Point from, Point to)
     {
+        if (Applying) return true;
         if (view != page || panel.IsEmpty || Game1.activeClickableMenu != owner ||
             page.GetChildMenu() != null || Game1.player.CursorSlotItem != null) return false;
         if (LaunchSettings.Read<object>(page,"ActiveKeybindOverlay",false) != null ||
@@ -270,6 +273,7 @@ internal static partial class ModConfigNavigation
 
     internal static void Draw(SpriteBatch batch)
     {
+        if (DrawProgress(batch)) return;
         if (frame != null || view == null || panel.IsEmpty || width <= 0 || height <= 0 ||
             LaunchSettings.Read<object>(view,"ActiveKeybindOverlay",false) != null) return;
         float scale = batch.GraphicsDevice.Viewport.Width / (float)width;

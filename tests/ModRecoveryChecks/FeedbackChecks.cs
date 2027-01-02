@@ -16,6 +16,26 @@ internal static class FeedbackChecks
         check(!File.Exists(path), "travel diagnostics wait for a healthy launch");
         log.Notify("", "ready", "", "");
         log.MarkHealthy();
+        string config = Path.Combine(folder,"config-save.json");
+        var stamp = DateTime.UtcNow;
+        void Stage(int i, string stage) => log.RecordConfigSave(stamp.AddSeconds(i), "Test.Mod",
+            new[] { "Roof_spring", "secret/name" }, true, stage, 3, 14, 502, 310,
+            1510L << 20, 1610L << 20, 320L << 20);
+        Stage(0,"write");
+        Stage(0,"refresh");
+        string saved = Report();
+        check(saved.Contains("刷新素材") && saved.Contains("Roof_spring") && saved.Contains("3/14")
+            && saved.Contains("峰值 1610 MiB") && !saved.Contains("调用 Mod 保存") && !Open().PreviousIncomplete
+            && !File.ReadAllText(config).Contains("secret"), "interrupted config survives relaunch without launch recovery");
+        Stage(0,"io");
+        Stage(1,"done");
+        check(Report().Contains("配置写入失败") && Report().Contains("已完成"), "preserve failure on retry");
+        for (int i = 2; i < 8; i++) Stage(i,"done");
+        check(Report().Split("Roof_spring").Length == 5 && !Report().Contains("配置写入失败"), "bound config history");
+        File.WriteAllText(config,File.ReadAllText(config).Replace("Roof_spring", "secret/path"));
+        check(!Report().Contains("secret"), "revalidate config identifiers on export");
+        File.WriteAllText(config,"{");
+        check(Report().Contains("设置保存记录无法读取"), "config corruption is isolated");
         log.RecordTravel("request", "Town", "Saloon", 1558, 330, 849);
         string interrupted = Report();
         check(interrupted.Contains("小镇 → 星之酒馆") && interrupted.Contains("可用 330 MiB")

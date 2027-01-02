@@ -907,6 +907,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
                         new Func<string, string, IDisposable?>(BeginStartupWork));
 #if PRECOMPILED_PC_CORE
 #if !MACOS_PC_CORE
+                ModConfigNavigation.Diagnostics = diagnostics;
                 var renderMenu = smapi.GetType("StardewModdingAPI.Framework.SModHooks")?.GetProperty("HostMenuContent");
                 if (renderMenu != null)
                 {

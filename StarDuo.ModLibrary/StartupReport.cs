@@ -120,6 +120,7 @@ public sealed partial class ModDiagnostics
         string device = deviceModel is "iPhone" or "iPad" ? deviceModel : "设备";
         Line($"导出环境  {device} · 系统 {Number(systemVersion)} · {Number(appVersion)} ({Number(build)})");
         DescribeSystemFacts(Line);
+        DescribeConfigSaves(Line);
         DescribeTravel(Line);
         DescribeCreation(Line);
         if (ReadError != null) Line("部分诊断记录无法读取，以下信息可能不完整。");

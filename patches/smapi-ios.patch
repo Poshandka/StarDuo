@@ -1379,6 +1379,114 @@ diff --git a/src/SMAPI/Framework/ContentCoordinator.cs b/src/SMAPI/Framework/Con
      {
 +        ModLoading.AnimationDrawNames.InvalidateLocales();
          // reset baseline cache
+@@ -367,5 +370,5 @@
+     /// <param name="dispose">Whether to dispose invalidated assets. This should only be <c>true</c> when they're being invalidated as part of a dispose, to avoid crashing the game.</param>
+     /// <returns>Returns the invalidated asset keys.</returns>
+-    public IEnumerable<IAssetName> InvalidateCache(Func<IAssetInfo, bool> predicate, bool dispose = false)
++    public IEnumerable<IAssetName> InvalidateCache(Func<IAssetInfo, bool> predicate, bool dispose = false, bool config = false)
+     {
+         string locale = this.GetLocale();
+@@ -375,5 +378,5 @@
+             IAssetInfo info = new AssetInfo(locale, assetName, type, this.MainContentManager.AssertAndNormalizeAssetName);
+             return predicate(info);
+-        }, dispose);
++        }, dispose, config);
+     }
+
+@@ -382,5 +385,5 @@
+     /// <param name="dispose">Whether to dispose invalidated assets. This should only be <c>true</c> when they're being invalidated as part of a dispose, to avoid crashing the game.</param>
+     /// <returns>Returns the invalidated asset names.</returns>
+-    public IEnumerable<IAssetName> InvalidateCache(Func<IContentManager, string, Type, bool> predicate, bool dispose = false)
++    public IEnumerable<IAssetName> InvalidateCache(Func<IContentManager, string, Type, bool> predicate, bool dispose = false, bool config = false)
+     {
+         // invalidate cache & track removed assets
+@@ -448,30 +451,62 @@
+             this.OnAssetsInvalidated(invalidatedAssets.Keys.ToArray());
+
+-            // propagate changes to the game
+-            this.CoreAssets.Propagate(
+-                contentManagers: this.ContentManagers,
+-                assets: invalidatedAssets.ToDictionary(p => p.Key, p => p.Value),
+-                ignoreWorld: Context.IsWorldFullyUnloaded,
+-                out Dictionary<IAssetName, bool> propagated,
+-                out bool updatedWarpRoutes
+-            );
+-
+-            // log summary
+-            StringBuilder report = new();
++            // Only a Content Patcher config refresh may span draws. Preserve
++            // original order, one invalidation event, and the final route rebuild.
++            bool ignoreWorld = Context.IsWorldFullyUnloaded;
++            var assets = invalidatedAssets.ToDictionary(p => p.Key, p => p.Value);
++            if (config && !dispose && !ignoreWorld && assets.Count > 1 && Context.IsWorldReady
++                && !Context.IsMultiplayer && Game1.IsOnMainThread()
++                && AppContext.GetData("StarDuo.ConfigRefresh") is Func<int, Func<bool>, bool> enqueue
++                && assets.Values.All(t => typeof(Texture2D).IsAssignableFrom(t) || t == typeof(Map)))
+             {
+-                IAssetName[] invalidatedKeys = invalidatedAssets.Keys.ToArray();
+-                IAssetName[] propagatedKeys = propagated.Where(p => p.Value).Select(p => p.Key).ToArray();
+-
+-                string FormatKeyList(IEnumerable<IAssetName> keys) => string.Join(", ", keys.Select(p => p.Name).OrderBy(p => p, StringComparer.OrdinalIgnoreCase));
+-
+-                report.AppendLine($"Invalidated {invalidatedKeys.Length} asset names ({FormatKeyList(invalidatedKeys)}).");
+-                report.AppendLine(propagated.Count > 0
+-                    ? $"Propagated {propagatedKeys.Length} core assets ({FormatKeyList(propagatedKeys)})."
+-                    : "Propagated 0 core assets."
+-                );
+-                if (updatedWarpRoutes)
+-                    report.AppendLine("Updated NPC warp route cache.");
++                var results = new Dictionary<IAssetName, bool>(assets.Count);
++                var steps = this.CoreAssets.PropagateSteps(this.ContentManagers, assets, ignoreWorld, results).GetEnumerator();
++                bool routes = false;
++                bool Next()
++                {
++                    bool more = false;
++                    try
++                    {
++                        more = steps.MoveNext();
++                        if (more)
++                        {
++                            routes = steps.Current;
++                            return true;
++                        }
++                        Report(results, routes);
++                        return false;
++                    }
++                    finally
++                    {
++                        if (!more)
++                            steps.Dispose();
++                    }
++                }
++                if (enqueue(assets.Count, Next))
++                    return invalidatedAssets.Keys;
++                steps.Dispose();
+             }
+-            this.Monitor.Log(report.ToString().TrimEnd());
++            this.CoreAssets.Propagate(this.ContentManagers, assets, ignoreWorld, out var changed, out var warps);
++            Report(changed, warps);
++            void Report(Dictionary<IAssetName, bool> propagated, bool updatedWarpRoutes)
++            {
++                // log summary
++                StringBuilder report = new();
++                {
++                    IAssetName[] invalidatedKeys = invalidatedAssets.Keys.ToArray();
++                    IAssetName[] propagatedKeys = propagated.Where(p => p.Value).Select(p => p.Key).ToArray();
++
++                    string FormatKeyList(IEnumerable<IAssetName> keys) => string.Join(", ", keys.Select(p => p.Name).OrderBy(p => p, StringComparer.OrdinalIgnoreCase));
++
++                    report.AppendLine($"Invalidated {invalidatedKeys.Length} asset names ({FormatKeyList(invalidatedKeys)}).");
++                    report.AppendLine(propagated.Count > 0
++                        ? $"Propagated {propagatedKeys.Length} core assets ({FormatKeyList(propagatedKeys)})."
++                        : "Propagated 0 core assets."
++                    );
++                    if (updatedWarpRoutes)
++                        report.AppendLine("Updated NPC warp route cache.");
++                }
++                this.Monitor.Log(report.ToString().TrimEnd());
++            }
+         }
+         else
 diff --git a/src/SMAPI/Framework/Translator.cs b/src/SMAPI/Framework/Translator.cs
 --- a/src/SMAPI/Framework/Translator.cs
 +++ b/src/SMAPI/Framework/Translator.cs
@@ -1406,3 +1514,54 @@ diff --git a/src/SMAPI/Framework/Translator.cs b/src/SMAPI/Framework/Translator.
 +        }
 
          // rebuild cache
+diff --git a/src/SMAPI/Framework/ModHelpers/GameContentHelper.cs b/src/SMAPI/Framework/ModHelpers/GameContentHelper.cs
+--- a/src/SMAPI/Framework/ModHelpers/GameContentHelper.cs
++++ b/src/SMAPI/Framework/ModHelpers/GameContentHelper.cs
+@@ -123,5 +123,5 @@
+     {
+         this.Monitor.Log("Requested cache invalidation for all assets matching a predicate.");
+-        return this.ContentCore.InvalidateCache(predicate).Any();
++        return this.ContentCore.InvalidateCache(predicate, config: this.ModID == "Pathoschild.ContentPatcher").Any();
+     }
+
+diff --git a/src/SMAPI/Metadata/CoreAssetPropagator.cs b/src/SMAPI/Metadata/CoreAssetPropagator.cs
+--- a/src/SMAPI/Metadata/CoreAssetPropagator.cs
++++ b/src/SMAPI/Metadata/CoreAssetPropagator.cs
+@@ -80,6 +80,12 @@
+         propagatedAssets = new Dictionary<IAssetName, bool>(assets.Count);
+
+-        // propagate each asset
+         changedWarpRoutes = false;
++        foreach (bool routes in this.PropagateSteps(contentManagers, assets, ignoreWorld, propagatedAssets))
++            changedWarpRoutes = routes;
++    }
++
++    internal IEnumerable<bool> PropagateSteps(IList<IContentManager> contentManagers, IDictionary<IAssetName, Type> assets, bool ignoreWorld, Dictionary<IAssetName, bool> propagatedAssets)
++    {
++        bool changedWarpRoutes = false;
+         {
+             Type imageType = typeof(Texture2D);
+@@ -114,4 +120,5 @@
+
+                 propagatedAssets[assetName] = changed;
++                yield return changedWarpRoutes;
+             }
+         }
+diff --git a/src/SMAPI/Framework/SGameRunner.cs b/src/SMAPI/Framework/SGameRunner.cs
+--- a/src/SMAPI/Framework/SGameRunner.cs
++++ b/src/SMAPI/Framework/SGameRunner.cs
+@@ -80,4 +80,5 @@
+     public SGameRunner(Monitor monitor, Reflector reflection, SModHooks modHooks, IGameLogger gameLogger, SMultiplayer multiplayer, Action<string> exitGameImmediately, Action onGameContentLoaded, Action<LoadStage> onLoadStageChanged, Action<GameTime, Action> onGameUpdating, Action<SGame, GameTime, Action> onPlayerInstanceUpdating, Action onGameExiting, Action<RenderTarget2D> onPlayerInstanceRendered)
+     {
++        AppDomain.CurrentDomain.SetData("StarDuo.ConfigFrames", true);
+         // init XNA
+         Game1.graphics.GraphicsProfile = GraphicsProfile.HiDef;
+@@ -168,4 +169,8 @@
+     protected override void Update(GameTime gameTime)
+     {
++        // While applying a queued config, draw between steps without
++        // advancing the world, SMAPI ticks, input, or the underlying menu.
++        if (AppContext.GetData("StarDuo.ConfigWork") is Func<bool> step && step())
++            return;
+         this.OnGameUpdating(gameTime, () => base.Update(gameTime));
+     }

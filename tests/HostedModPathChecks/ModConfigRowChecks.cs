@@ -37,6 +37,19 @@ internal static class ModConfigRowChecks
     public static void Run(Action<bool,string> check)
     {
         CheckSaving(check);
+        int moves = 0;
+        var batch = new ConfigBatch(5, () => ++moves <= 5);
+        check(batch.Advance(() => true) && batch.Completed == 1, "stop only between whole edits");
+        check(batch.Advance(() => moves == 4) && batch.Completed == 4, "short edits share a draw");
+        check(!batch.Advance(() => true) && moves == 6 && batch.Completed == batch.Total,
+            "perform final route rebuild and report before completion");
+        check(!batch.Advance(() => false) && moves == 6, "never replay a completed edit");
+        const long mb = 1L << 20;
+        check(!batch.Collect(0,1600*mb,0,7) && !batch.Collect(900,1700*mb,0,7) &&
+            !batch.Collect(1100,1700*mb,2200*mb,7) && batch.Collect(1300,1700*mb,0,7),
+            "require elapsed time and measured heap growth without excess headroom");
+        check(!batch.Collect(1500,1810*mb,340*mb,7) && !batch.Collect(4000,1810*mb,340*mb,8)
+            && batch.Collect(5200,1880*mb,340*mb,8), "respect cooldown and restart after an external major GC");
         int clicks = 0;
         object[] Item(string name) => new object[] { new Label(name, () => clicks++) };
         var menu = new object();

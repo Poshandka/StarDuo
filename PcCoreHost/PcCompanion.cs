@@ -405,6 +405,10 @@ internal sealed partial class PcCompanion : DrawableGameComponent
     }
     private static void QueueAction(string value,long argument)
     {
+#if !MACOS_PC_CORE
+        if (ModConfigNavigation.Applying && (value.StartsWith("menu.touch.",StringComparison.Ordinal) ||
+            value is "native_side_close" or "native_pointer" or "world.tap")) return;
+#endif
         instance?.actions.Enqueue((value,argument,value=="world.tap"?Stopwatch.GetTimestamp():0));
     }
     internal static void InterruptInput()
