@@ -13,6 +13,10 @@ static class Art
     public static UIColor Color(int c)=>UIColor.FromRGB((byte)(c>>16),(byte)(c>>8),(byte)c);
     public static UIFont Face(nfloat size)=>UIFont.FromName("Fusion-Pixel-12px-Prop-zh-Hans-Regular",size)
         ?? UIFont.SystemFontOfSize(size,UIFontWeight.Semibold)!;
+    // Use native semibold glyphs at fractional safe-area sizes. Keep the pixel
+    // typeface in the hanging subtitle and the existing modal sheets.
+    public static UIFont HomeFace(double size) =>
+        UIFont.SystemFontOfSize((nfloat)Math.Round(size), UIFontWeight.Semibold)!;
     public static UILabel Caption(string text,int lines=1,int color=Ink)=>new(){
         Text=text,TextAlignment=UITextAlignment.Center,TextColor=Color(color),Lines=lines,Font=Face(24),
         AdjustsFontSizeToFitWidth=true,MinimumScaleFactor=.72f,UserInteractionEnabled=false
@@ -286,6 +290,7 @@ sealed class WoodButton : UIButton {
     readonly UIImageView? icon,arrow;
     readonly bool small;
     bool docked, vertical;
+    public bool HomeStyle { get; init; }
     public void DockMode(bool active,bool stacked){
         if(docked==active && vertical==stacked)return;
         docked=active;vertical=stacked;
@@ -324,10 +329,10 @@ sealed class WoodButton : UIButton {
         var y=h*(Highlighted?.498:.465);
         if(docked && icon!=null){
             double edge=Math.Clamp(Math.Round(h*.42),18,34);
-            words.Font=Art.Face(Math.Clamp((int)Math.Round(vertical?h*.22:h*.34),14,24));
+            words.Font=Art.HomeFace(Math.Clamp(vertical?h*.225:h*.34,14,23));
             if(vertical){
                 icon.Frame=new CGRect((w-edge)/2,y-h*.31,edge,edge);
-                words.Frame=new CGRect(4,y+h*.084,Math.Max(0,w-8),h*.354);
+                words.Frame=new CGRect(4,y+h*.069,Math.Max(0,w-8),h*.335);
             }else{
                 double text=Math.Min(words.IntrinsicContentSize.Width,Math.Max(0,w-edge-19));
                 double x=(w-text-edge-6)/2;
@@ -348,7 +353,7 @@ sealed class WoodButton : UIButton {
         }
         if(arrow!=null)arrow.Frame=new CGRect(w-h*.57,y-h*.146,h*.17,h*.292);
         var pt=Math.Clamp((int)Math.Round(h*(small?.068:.066))*6,18,42);
-        words.Font=Art.Face(pt);
+        words.Font=HomeStyle?Art.HomeFace(Math.Clamp(h*(small?.365:.382),16,38)):Art.Face(pt);
         words.ShadowOffset=new CGSize(0,Math.Max(1,pt/16));
         words.Frame=new CGRect(x1,y-h*.35,Math.Max(0,w-x1-x2),h*.70);
     }

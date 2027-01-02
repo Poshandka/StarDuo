@@ -18,11 +18,11 @@ public sealed partial class MobileHome {
     readonly UIImageView meadow=new() {ContentMode=UIViewContentMode.ScaleAspectFill,ClipsToBounds=true};
     readonly UIView home=new(),sheet=new(),shade=new();
     readonly HangingSign sign=new();
-    readonly WoodButton play=new("从 Steam 下载",SurfaceKind.Moss,Sprite.Steam,true);
+    readonly WoodButton play=new("从 Steam 下载",SurfaceKind.Moss,Sprite.Steam,true) { HomeStyle = true };
     readonly ResumeButton resume = new();
-    readonly WoodButton mainMenu = new("进入主菜单",SurfaceKind.Pine,Sprite.Door);
-    readonly WoodButton open=new("导入本地文件",SurfaceKind.Honey,Sprite.Folder,true);
-    readonly WoodButton internet=new("检测网络",SurfaceKind.Small,Sprite.Planet);
+    readonly WoodButton mainMenu = new("进入主菜单",SurfaceKind.Pine,Sprite.Door) { HomeStyle = true };
+    readonly WoodButton open=new("导入本地文件",SurfaceKind.Honey,Sprite.Folder,true) { HomeStyle = true };
+    readonly WoodButton internet=new("检测网络",SurfaceKind.Small,Sprite.Planet) { HomeStyle = true };
     readonly WoodButton files=new("游戏文件",SurfaceKind.Pine,Sprite.Folder,true);
     readonly WoodButton cloud=new("云存档",SurfaceKind.Small,Sprite.Cloud);
     readonly WoodButton help=new("",SurfaceKind.Small,Sprite.Help);
@@ -32,7 +32,7 @@ public sealed partial class MobileHome {
     readonly UILabel authorCredit=Art.Caption("by Poshanka");
     readonly AuthorButton github=new("GitHub",Sprite.GitHub);
     readonly AuthorButton redBook=new("小红书",Sprite.RedBook);
-    readonly WoodButton history=new("已校验",SurfaceKind.Small,Sprite.Tick);
+    readonly WoodButton history=new("已校验",SurfaceKind.Small,Sprite.Tick) { HomeStyle = true };
     readonly Surface board=new(SurfaceKind.Paper),tab=new(SurfaceKind.Banner);
     readonly UILabel heading=Art.Caption(""),status=Art.Caption("",2),body=Art.Caption("",0,Art.Muted);
     readonly WoodButton primary=new("",SurfaceKind.Honey),other=new("");

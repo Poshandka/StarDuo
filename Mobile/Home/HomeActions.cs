@@ -33,7 +33,7 @@ public sealed partial class MobileHome
         CGRect Place(HomeBox r) => Frame(left + r.X, top + r.Y, r.Width, r.Height);
         titleArt.Frame = Place(layout.Logo);
         sign.Frame = Place(layout.Sign);
-        LayoutSparks(left + width / 2, top + layout.Logo.Y, layout.Logo.Width, layout.Logo.Width / 330);
+        LayoutSparks(left + layout.Logo.X + layout.Logo.Width / 2, top + layout.Logo.Y, layout.Logo.Width, layout.Logo.Width / 330);
         help.Frame = Place(layout.Help);
         history.IconOnly = layout.Receipt.Width <= layout.Receipt.Height;
         history.Frame = Place(layout.Receipt);
@@ -123,7 +123,7 @@ internal sealed class SetupPanel : UIView
         paper.Frame = Bounds;
         double w = Bounds.Width, h = Bounds.Height;
         heading.Frame = new CGRect(w * .24, h * .065, w * .52, h * .164);
-        heading.Font = Art.Face((int)Math.Min(w * .11, h * .124));
+        heading.Font = Art.HomeFace(Math.Min(w * .107, h * .119));
         double size = h * .102;
         wheat.Bounds = mirror.Bounds = new CGRect(0, 0, size, size);
         wheat.Center = new CGPoint(w * .244, h * .15);
@@ -159,6 +159,8 @@ internal sealed class ResumeButton : UIButton
         title.ShadowOffset = new CGSize(0, 1.5);
         farm.TextAlignment = time.TextAlignment = UITextAlignment.Left;
         farm.LineBreakMode = UILineBreakMode.MiddleTruncation;
+        farm.MinimumScaleFactor = .8f;
+        time.MinimumScaleFactor = .58f;
     }
 
     internal void Bind(HomeCheckpoint checkpoint)
@@ -196,14 +198,14 @@ internal sealed class ResumeButton : UIButton
         double bx = w - inset - bw, by = Stacked ? h * .594 : y - bh / 2;
         action.Frame = new CGRect(bx, by, bw, bh);
         double center = by + bh * (Highlighted ? .50 : .467);
-        title.Font = Art.Face((int)Math.Min(bh * .46, bw * .181));
+        title.Font = Art.HomeFace(Math.Min(bh * .451, bw * .17));
         title.Frame = new CGRect(bx + bw * .075, center - bh * .33, bw * .73, bh * .66);
         arrow.Frame = new CGRect(bx + bw * .83, center - bh * .14, bh * .16, bh * .28);
         picture.Frame = new CGRect(inset, y - side / 2, side, side);
         double left = inset + side + Math.Min(14, w * .028);
         double available = (Stacked ? w - inset : bx - 6) - left;
         double font = Math.Min(Stacked ? 33 : 39, Math.Min(side * .45, available / 4.2));
-        farm.Font = Art.Face((int)font);
+        farm.Font = Art.HomeFace(font);
         farm.Frame = new CGRect(left, y - (time.Hidden ? .31 : .58) * side, available, side * .65);
         double sunW = Math.Min(side * .28, available * .17);
         sun.Frame = new CGRect(left, y + side * .09, sunW, sunW);

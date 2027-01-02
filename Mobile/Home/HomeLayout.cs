@@ -19,7 +19,8 @@ internal readonly struct HomeLayout
         bool portrait = height >= width;
         Pendants = !broad;
         Stacked = portrait && !tablet && height >= 510;
-        VerticalDock = !broad || width < 760 && !shortView;
+        bool tight = Pendants && shortView;
+        VerticalDock = !shortView && (!broad || width < 760);
         HomeBox Mid(double y, double w, double h) => new((width - w) / 2, y, w, h);
 
         double inset = Math.Clamp(width * .035, 10, 38);
@@ -62,7 +63,7 @@ internal readonly struct HomeLayout
             double maxBoard = Math.Min(broad ? room : width - 2 * inset, tablet ? 520 : 392);
             double boardH = Math.Clamp(height * (shortView ? .58 : .41), 182, 363);
             double networkH = Math.Clamp(height * .055, 44, 55);
-            double limit = (broad ? bottom : sideY) - gap - networkH;
+            double limit = (broad || tight ? bottom : sideY) - gap - networkH;
             blockStart = Math.Min(limit - boardH, height * (broad ? .325 : .431));
             Setup = Mid(blockStart, maxBoard, boardH);
             Network = Mid(Setup.Bottom + gap, Math.Min(200, Math.Max(148, maxBoard * .36)), networkH);
@@ -87,13 +88,17 @@ internal readonly struct HomeLayout
             RedBook = new(x, Github.Bottom, plank, plankH);
         }
 
-        double start = Math.Max(ceiling, height * (shortView ? .015 : broad ? .05 : .116));
+        // A very short split window needs the logo beside the hanging
+        // badges, with Help alongside the network control on first run.
+        double start = tight ? 4 : Math.Max(ceiling, height * (shortView ? .015 : broad ? .05 : .116));
+        double anchor = tight ? Credit.X / 2 : width / 2;
         double span = Math.Max(0, blockStart - start - (shortView ? 4 : 13));
         double logo = Math.Min(Math.Min(width * (broad ? .37 : .84), 500), span / .44);
+        if (tight) logo = Math.Min(logo, Credit.X - 24);
         double sign = logo * .153;
         double logoY = start + Math.Max(0, span - logo * .44) * (broad ? .15 : .36);
-        Logo = Mid(logoY, logo, logo / 3);
-        Sign = Mid(logoY + .287 * logo, sign * 3.7, sign);
+        Logo = new(anchor - logo / 2, logoY, logo, logo / 3);
+        Sign = new(anchor - sign * 1.85, logoY + .287 * logo, sign * 3.7, sign);
     }
 
     internal HomeBox Tool(int index, int count)

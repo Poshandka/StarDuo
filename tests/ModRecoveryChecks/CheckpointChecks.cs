@@ -42,7 +42,7 @@ internal static class CheckpointChecks
               HomeCheckpoint.Read(documents) == null, "new player has no resume action");
         // Safe-area sizes, including split windows and short phone landscape.
         foreach (var (width, height) in new[] { (320, 548), (375, 647), (402, 778), (568, 320),
-                 (756, 382), (834, 1166), (1210, 790), (1024, 721), (660, 560), (516, 680),
+                 (320, 310), (421, 360), (756, 382), (834, 1166), (1210, 790), (1024, 721), (660, 560), (516, 680),
                  (380, 510), (680, 480), (744, 1070), (956, 418), (1376, 940) })
         foreach (bool resume in new[] { true, false })
         foreach (bool prepare in new[] { true, false })
