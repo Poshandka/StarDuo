@@ -107,7 +107,7 @@ public sealed partial class MobileHome : UIViewController
         bool checking=previous!=null && networkCheck;
         File.Move(tmp,Path.Combine(Docs,checking?"network.json":"result.json"),true);
     }
-    async Task Run(string mode){
+    async Task Run(string mode, string? selectedFolder = null){
         void Record(string kind,object data)=>Report(kind,data,networkCheck:mode=="network");
         bool steam=mode is "steam" or "password";
         if(busy || (steam && Simulator))return;
@@ -118,7 +118,7 @@ public sealed partial class MobileHome : UIViewController
         bool success=false;
         NSTimer? expiryWatch=null;
         string? staging=null;
-        string local=Path.Combine(Docs,"Stardew Valley");
+        string local=selectedFolder ?? Path.Combine(Docs,"Stardew Valley");
         Working(mode is "local" or "cancel"?"读取本地文件":"连接 Steam","请保持应用在前台。");
         phase="准备";
         try{

@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 namespace SteamLab.Farm;
 
 // Whole square pixels, no vector strokes. These assets are available before the first download.
-enum Sprite { Cloud, Chest, Folder, Planet, Star, Sprout, Arrow, Tick, Help, Drop, Warning, Book, Spark, GitHub, RedBook, Door }
+enum Sprite { Cloud, Chest, Folder, Planet, Star, Sprout, Arrow, Tick, Help, Drop, Warning, Book, Spark, GitHub, RedBook, Door, Steam, Gear, Sun, Wheat }
 static class Art
 {
     public const int Ink=0x562612, Dark=0x411c12, Paper=0xffdf9a, Muted=0x824420;
@@ -34,6 +34,30 @@ static class Art
         ['L']=0xb6ef3b,['p']=0x55305a,['i']=0x333570,['v']=0x78419b
     };
     static string[] Pattern(Sprite icon)=>icon switch {
+        Sprite.Steam=>[
+            "......dddddd......","....dddddddddd....","...dddddddddddd...",
+            "..ddddddddWWWddd..",".ddddddddWWdWWddd.",".dddddddWWdddWWdd.",
+            "ddddddddWWdddWWddd","dddddddddWWdWWdddd","ddddddddWWWWWddddd",
+            "WddddddWWWWddddddd","WWWdddWWWWdddddddd","ddWWWdWWWddddddddd",
+            ".dddWWWWddddddddd.",".dddWWdWddddddddd.","..ddWWWWdddddddd..",
+            "...dddddddddddd...","....dddddddddd....","......dddddd......"],
+        Sprite.Gear=>[
+            ".......####.......","...##..#ay#..##...","..#ay###yo###ay#..",
+            ".#yoyyyyyyyyyyyo#.",".#oooyooooooyoBo#.","..#oyoo####ooyo#..",
+            "..#yoo#ayya#ooy#..","##ayoo#y##y#ooya##","#yooo#y#..#y#oooy#",
+            "#oooo#y#..#y#oooo#","##BooB#y##y#BooB##","..#ooB#oyyo#Boo#..",
+            "..#oBoB####BoBo#..",".#ooBoooooooBBBo#.",".#oBooBBBBBBooBB#.",
+            "..#BB###oB###BB#..","...##..#oB#..##...",".......####......."],
+        Sprite.Sun=>[
+            ".......o.......","..o....o....o..","...o.......o...",".....bbbbb.....",
+            "....byyyyob....","...byaaayyob...","...byaayyyob...","oo.byyyyyyob.oo",
+            "...byyyyyyob...","...byyyyyoob...","....boooyob....",".....bbbbb.....",
+            "...o.......o...","..o....o....o..",".......o......."],
+        Sprite.Wheat=>[
+            "aa.............","yyo............",".yyo...a.......","..yo...yo......",
+            "....o..yo......",".ay..o..o......","..yyo.o.o..y...",
+            "...ooo.o...y...","........o..o...","....ayy..o.o...","......ooo.o....",
+            "...........o...","............o..",".............o.","..............o"],
         Sprite.Cloud=>[
             ".......dddd.......",
             "......dWWWWd......",
@@ -175,10 +199,11 @@ static class Art
     }
 }
 
-enum SurfaceKind { Honey, Pine, Small, Banner, Paper, Resume }
+enum SurfaceKind { Honey, Pine, Small, Banner, Paper, Moss, Dock }
 
 sealed class Surface : UIView {
     readonly SurfaceKind kind;
+    public int Sections { get; set; } = 3;
     public bool Down {get; private set;}
     public void Press(bool down){if(Down==down)return;Down=down;SetNeedsDisplay();}
     public Surface(SurfaceKind style) {
@@ -188,8 +213,8 @@ sealed class Surface : UIView {
     public override void Draw(CGRect bounds){
         var c=UIGraphics.GetCurrentContext()!;
         c.SetShouldAntialias(false);
-        bool panel=kind==SurfaceKind.Paper, small=kind is SurfaceKind.Small or SurfaceKind.Banner, gold=kind is SurfaceKind.Honey or SurfaceKind.Resume;
-        int h=panel?Math.Max(80,(int)Math.Round(Bounds.Height/2.6)):small?26:kind==SurfaceKind.Resume?39:34;
+        bool panel=kind==SurfaceKind.Paper, small=kind is SurfaceKind.Small or SurfaceKind.Banner, gold=kind==SurfaceKind.Honey;
+        int h=panel?Math.Max(80,(int)Math.Round(Bounds.Height/2.6)):small?26:34;
         int w=Math.Max(20,(int)Math.Round(Bounds.Width*h/Bounds.Height));
         c.ScaleCTM(Bounds.Width/w,Bounds.Height/h);
         void strip(int x,int y,int width,int ht,int rgb)=>Art.Block(c,x,y,width,ht,rgb);
@@ -204,7 +229,17 @@ sealed class Surface : UIView {
         layer(3,2,3,5,1,0xffd06a);
         layer(3,3,3,5,1,0x96401b);
         layer(4,4,4,6,1,0xdda14e);
-        if(panel){
+        if(kind==SurfaceKind.Moss){
+            layer(0,0,0,Down?1:2,4,0x2a240b);
+            layer(1,1,1,3,3,0x6e5515);
+            layer(2,1,2,4,3,0xb7d73a);
+            layer(3,2,3,5,2,0x305412);
+            layer(4,3,4,7,1,Down?0x407007:0x568a0a);
+            strip(5,3,w-10,1,0xc2e751);strip(6,4,w-12,1,0x91c72b);
+            strip(5,6,w-11,2,0x679912);strip(4,h-12,w-8,3,0x457806);
+            strip(5,h-9,w-10,2,0x326107);strip(4,h-6,w-8,1,0x4f360f);
+            strip(7,11,8,1,0x679912);strip(w-22,19,15,1,0x477903);
+        } else if(panel){
             layer(5,5,5,7,1,0xf1b761);
             layer(6,6,6,8,1,0xffdda0);
             layer(6,7,6,8,1,0xffe4a7);
@@ -227,6 +262,13 @@ sealed class Surface : UIView {
                 strip(w/2-12,h-9,17,1,grain);strip(w/2+11,6,8,1,grain);
             }
         }
+        if(kind==SurfaceKind.Dock){
+            for(int i=1;i<Sections;i++){
+                int x=w*i/Sections;
+                strip(x-1,2,1,h-6,0x823412);strip(x,3,1,h-8,0xffed9c);
+                Art.Nail(c,x-1,3);Art.Nail(c,x-1,h-6);
+            }
+        }
         if(kind==SurfaceKind.Banner) {
             Art.Nail(c,8,h/2-1);Art.Nail(c,w-10,h/2-1);
         } else if(panel || w>44){
@@ -238,40 +280,19 @@ sealed class Surface : UIView {
     }
 }
 
-// Only the glyph highlights when tapped, not the other link on the same sign.
-sealed class AuthorButton : UIButton {
-    readonly UIImageView glyph;
-    public AuthorButton(string name,Sprite sprite) {
-        glyph=Art.Glyph(sprite);
-        AddSubview(glyph);
-        AccessibilityLabel=name;
-        IsAccessibilityElement=true;
-        AccessibilityTraits=UIAccessibilityTrait.Button;
-    }
-    public override bool Highlighted {
-        get=>base.Highlighted;
-        set{base.Highlighted=value;SetNeedsLayout();}
-    }
-    public override void LayoutSubviews(){
-        base.LayoutSubviews();
-        double h=Bounds.Height, size=Math.Min(36,Math.Round(h*.60));
-        glyph.Frame=new CGRect((Bounds.Width-size)/2,h*.46-size/2+(Highlighted?2:0),size,size);
-    }
-}
-
 sealed class WoodButton : UIButton {
     readonly Surface board;
     readonly UILabel words;
     readonly UIImageView? icon,arrow;
     readonly bool small;
-    bool paired;
-    public bool Paired {
-        set {
-            if(paired==value)return;
-            paired=value;
-            if(arrow!=null)arrow.Hidden=value;
-            SetNeedsLayout();
-        }
+    bool docked, vertical;
+    public void DockMode(bool active,bool stacked){
+        if(docked==active && vertical==stacked)return;
+        docked=active;vertical=stacked;
+        board.Hidden=docked;
+        if(arrow!=null)arrow.Hidden=docked;
+        if(icon!=null)icon.Alpha=words.Alpha=1;
+        SetNeedsLayout();
     }
     // Compact controls retain their accessible label in narrow iPad windows.
     public bool IconOnly {
@@ -285,6 +306,10 @@ sealed class WoodButton : UIButton {
         if(glyph!=null){icon=Art.Glyph(glyph.Value);AddSubview(icon);}
         if(next){arrow=Art.Glyph(Sprite.Arrow);AddSubview(arrow);}
         words=Art.Caption(label);words.ShadowColor=Art.Color(0xffeeac);
+        if(style==SurfaceKind.Moss){
+            words.TextColor=Art.Color(0xfffbd6);
+            words.ShadowColor=Art.Color(0x243c10);
+        }
         AddSubview(words);
         IsAccessibilityElement=true;AccessibilityTraits=UIAccessibilityTrait.Button;
         AccessibilityLabel=label;
@@ -297,16 +322,19 @@ sealed class WoodButton : UIButton {
         base.LayoutSubviews();
         var w=Bounds.Width;var h=Bounds.Height;board.Frame=Bounds;
         var y=h*(Highlighted?.498:.465);
-        if(paired && icon!=null){
-            // In the half-width row the entire board is the target. Center the
-            // icon with its label, leaving the border clear even on a small phone.
-            double size=Math.Round(h*.45),gap=6;
-            words.Font=Art.Face(Math.Clamp((int)Math.Round(h*.31),16,22));
-            var natural=words.SizeThatFits(new CGSize(w,h)).Width;
-            double width=Math.Min(natural,Math.Max(0,w-size-gap-23));
-            double x=(w-size-gap-width)/2;
-            icon.Frame=new CGRect(x,y-size/2,size,size);
-            words.Frame=new CGRect(x+size+gap,y-h*.32,width,h*.64);
+        if(docked && icon!=null){
+            double edge=Math.Clamp(Math.Round(h*.42),18,34);
+            words.Font=Art.Face(Math.Clamp((int)Math.Round(vertical?h*.22:h*.34),14,24));
+            if(vertical){
+                icon.Frame=new CGRect((w-edge)/2,y-h*.31,edge,edge);
+                words.Frame=new CGRect(4,y+h*.084,Math.Max(0,w-8),h*.354);
+            }else{
+                double text=Math.Min(words.IntrinsicContentSize.Width,Math.Max(0,w-edge-19));
+                double x=(w-text-edge-6)/2;
+                icon.Frame=new CGRect(x,y-edge/2,edge,edge);
+                words.Frame=new CGRect(x+edge+6,y-h*.31,text,h*.62);
+            }
+            icon.Alpha=words.Alpha=Highlighted?.63f:1;
             return;
         }
         var thumb=icon!=null;
@@ -377,5 +405,97 @@ sealed class ProgressStrip : UIView {
         Art.Block(c,x,3,n,6,0x3c8b32);Art.Block(c,x,3,n,4,0x91c633);
         Art.Block(c,x,3,n,1,0xcbec67);
         for(int i=10;i<w-6;i+=8)if(i>=x&&i<x+n)Art.Block(c,i,3,1,6,0x5b9f36);
+    }
+}
+
+// These boards are purely decorative. Each link is an independent button.
+sealed class AuthorPost : UIView
+{
+    bool hanging;
+    public AuthorPost() {
+        Opaque=false; BackgroundColor=UIColor.Clear; UserInteractionEnabled=false;
+        ContentMode=UIViewContentMode.Redraw;
+    }
+    public void Hang(bool value) {
+        if(hanging==value)return;
+        hanging=value;SetNeedsDisplay();
+    }
+    public override void Draw(CGRect rect) {
+        var c=UIGraphics.GetCurrentContext()!;
+        c.SetShouldAntialias(false);
+        int w=(int)Bounds.Width,h=(int)Bounds.Height;
+        if(hanging){
+            foreach(int x in new[]{(w-8)/4,w-(w-8)/4}){
+                Art.Block(c,x-4,0,8,h,0x572612);
+                Art.Block(c,x-2,0,4,h,0xffb546);
+                for(int y=3;y<h;y+=8)Art.Block(c,x-3,y,6,2,0x9f461b);
+            }
+            return;
+        }
+        int post=w*2/5;
+        Art.Block(c,post-3,0,21,h,Art.Dark);
+        Art.Block(c,post,2,15,h-4,0x804123);
+        Art.Block(c,post+2,2,4,h-4,0xc3783f);
+        Art.Block(c,post+10,3,2,h-6,0x4d271c);
+        Art.Box(c,0,9,w,33,7,Art.Dark);
+        Art.Box(c,2,11,w-4,28,5,0xc58646);
+        Art.Box(c,3,13,w-6,25,4,0x764023);
+        Art.Block(c,8,14,w-16,2,0x955630);
+        Art.Nail(c,7,24);Art.Nail(c,w-9,24);
+        Art.Box(c,post-11,h-6,17,7,3,0x594931);
+        Art.Box(c,post-10,h-6,13,5,2,0xa08b6a);
+    }
+}
+
+sealed class AuthorButton : UIButton
+{
+    readonly UIImageView glyph;
+    readonly UILabel words;
+    bool hanging;
+    public AuthorButton(string name,Sprite sprite) {
+        Opaque=false;BackgroundColor=UIColor.Clear;ContentMode=UIViewContentMode.Redraw;
+        glyph=Art.Glyph(sprite);words=Art.Caption(name);
+        AddSubviews(glyph,words);
+        AccessibilityLabel=name; IsAccessibilityElement=true;
+        AccessibilityTraits=UIAccessibilityTrait.Button;
+    }
+    public void Hang(bool value){
+        if(hanging==value)return;
+        hanging=words.Hidden=value;SetNeedsDisplay();SetNeedsLayout();
+    }
+    public override bool Highlighted {
+        get=>base.Highlighted;
+        set{base.Highlighted=value;SetNeedsLayout();SetNeedsDisplay();}
+    }
+    public override void Draw(CGRect rect) {
+        var c=UIGraphics.GetCurrentContext()!;
+        c.SetShouldAntialias(false);
+        int w=(int)Bounds.Width,h=(int)Bounds.Height;
+        if(Highlighted)c.TranslateCTM(0,2);
+        if(hanging){
+            Art.Box(c,0,0,w,h-2,7,Art.Dark);
+            Art.Box(c,2,2,w-4,h-7,5,0xfb9f32);
+            Art.Box(c,4,4,w-8,h-10,4,0xffdf77);
+            Art.Box(c,6,6,w-12,h-14,3,Art.Dark);
+            Art.Nail(c,3,3);Art.Nail(c,w-5,3);
+            return;
+        }
+        for(int y=0;y<h-2;y++){
+            int edge=Math.Abs(2*y-(h-3))/3;
+            int border=Math.Min(y,h-3-y);
+            int left=Math.Max(0,6-border);
+            Art.Block(c,left,y,w-left-edge,1,Art.Dark);
+            if(border<2)continue;
+            int tint=border==2?0xb7551b:border==3?0xfff4a7:y>h-9?0xde7824:y<h/3?0xffdb74:0xffc14d;
+            Art.Block(c,left+2,y,w-left-edge-5,1,tint);
+        }
+        Art.Nail(c,6,h/2-1);
+    }
+    public override void LayoutSubviews(){
+        base.LayoutSubviews();
+        double h=Bounds.Height,w=Bounds.Width,size=Math.Round(h*(hanging?.715:.63));
+        glyph.Frame=new CGRect(hanging?(w-size)/2:11,(h-size)/2+(Highlighted?1:-1),size,size);
+        words.Font=UIFont.SystemFontOfSize((nfloat)Math.Min(h*.44,23),UIFontWeight.Bold)!;
+        words.Frame=new CGRect(size+14,Highlighted?1:-1,Math.Max(0,w-size-14-h*.38),h);
     }
 }

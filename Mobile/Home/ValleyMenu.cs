@@ -12,21 +12,23 @@ using System.Text.Json.Serialization;
 internal partial class ReceiptJson : JsonSerializerContext {}
 
 public sealed partial class MobileHome {
-    enum Choice { None, Back, Check, Probe, Consent, StartSteam, OpenSteam, Stop, Password, Discard, LocalFile, Repair, Actions, Rebuild, Sources }
+    enum Choice { None, Back, Check, Probe, Consent, StartSteam, OpenSteam, Stop, Password, Discard, LocalFile, ChooseFolder, Repair, Actions, Rebuild, Sources }
     enum Panel { Menu, Information, Progress, Scan, Login, Nodes }
     readonly UIImageView titleArt=Art.Picture("StarDuo.png");
     readonly UIImageView meadow=new() {ContentMode=UIViewContentMode.ScaleAspectFill,ClipsToBounds=true};
     readonly UIView home=new(),sheet=new(),shade=new();
     readonly HangingSign sign=new();
-    readonly WoodButton play=new("从 Steam 下载",SurfaceKind.Honey,Sprite.Cloud,true);
+    readonly WoodButton play=new("从 Steam 下载",SurfaceKind.Moss,Sprite.Steam,true);
     readonly ResumeButton resume = new();
-    readonly WoodButton mainMenu = new("进入主菜单",SurfaceKind.Pine,Sprite.Door,true);
-    readonly WoodButton open=new("本地校验",SurfaceKind.Pine,Sprite.Chest,true);
-    readonly WoodButton internet=new("检测网络",SurfaceKind.Pine,Sprite.Planet,true);
+    readonly WoodButton mainMenu = new("进入主菜单",SurfaceKind.Pine,Sprite.Door);
+    readonly WoodButton open=new("导入本地文件",SurfaceKind.Honey,Sprite.Folder,true);
+    readonly WoodButton internet=new("检测网络",SurfaceKind.Small,Sprite.Planet);
     readonly WoodButton files=new("游戏文件",SurfaceKind.Pine,Sprite.Folder,true);
     readonly WoodButton cloud=new("云存档",SurfaceKind.Small,Sprite.Cloud);
     readonly WoodButton help=new("",SurfaceKind.Small,Sprite.Help);
-    readonly Surface authorPlate=new(SurfaceKind.Small);
+    readonly AuthorPost authorPlate=new();
+    readonly Surface toolBar=new(SurfaceKind.Dock);
+    readonly SetupPanel setup=new();
     readonly UILabel authorCredit=Art.Caption("by Poshanka");
     readonly AuthorButton github=new("GitHub",Sprite.GitHub);
     readonly AuthorButton redBook=new("小红书",Sprite.RedBook);
@@ -55,10 +57,13 @@ public sealed partial class MobileHome {
         View!.BackgroundColor=Art.Color(0x36b8fc);
         View.AddSubviews(meadow,titleArt,home,shade,sheet);
         shade.BackgroundColor=UIColor.FromRGBA(23,34,52,76);
-        home.AddSubviews(sign,play,resume,mainMenu,open,internet,files,history,authorPlate,authorCredit,github,redBook,cloud,help);
+        home.AddSubviews(sign,setup,toolBar,play,resume,mainMenu,open,internet,files,history,authorPlate,authorCredit,github,redBook,cloud,help);
         authorCredit.AccessibilityIdentifier="StarDuo.Home.Author";
         authorCredit.AccessibilityLabel="StarDuo 作者 Poshanka";
-        authorCredit.ShadowColor=Art.Color(0xffeeac);
+        authorCredit.TextColor=Art.Color(0xfff5cc);
+        authorCredit.ShadowColor=Art.Color(Art.Dark);
+        help.AccessibilityIdentifier="StarDuo.Home.Help";
+        history.AccessibilityIdentifier="StarDuo.Home.Receipt";
         authorCredit.ShadowOffset=new CGSize(0,1);
         play.AccessibilityIdentifier="StarDuo.Home.Start";
         mainMenu.AccessibilityIdentifier="StarDuo.Home.Title";
@@ -143,6 +148,7 @@ public sealed partial class MobileHome {
         switch(action){
             case Choice.Back:Menu();break;
             case Choice.LocalFile:LocalInfo();break;
+            case Choice.ChooseFolder:PickLocalFolder();break;
             case Choice.Check:await Run("local");break;
             case Choice.Repair:await Maintain(false);break;
             case Choice.Rebuild:await Maintain(true);break;
@@ -168,19 +174,14 @@ public sealed partial class MobileHome {
         play.Caption=Resuming?"继续下载":"从 Steam 下载";
         if(previous!=null) {
             play.Caption="开始游戏";play.SetGlyph(Sprite.Sprout);
-            open.Caption="设置与模组";
         }
         if(FailedLaunchSettings!=null){
             play.Caption="请重开应用";
             play.Enabled=false;
-            open.Caption="设置与模组";
         }
         RefreshHomeActions();
         home.Hidden=false;sheet.Hidden=shade.Hidden=true;
-        internet.Hidden=previous!=null;
-        files.Hidden=previous==null;
-        cloud.Hidden=files.Hidden || FailedLaunchSettings!=null;
-        history.Hidden=previous==null;titleArt.Hidden=false;
+        titleArt.Hidden=false;
         View!.SetNeedsLayout();
     }
     void Show(Panel target,Sprite symbol,string title,string headline,string description,
@@ -214,8 +215,8 @@ public sealed partial class MobileHome {
     }
     void FilesMenu()=>Show(Panel.Information,Sprite.Chest,"游戏文件","Stardew 独立版 · "+NSBundle.MainBundle.ObjectForInfoDictionary("CFBundleShortVersionString")+" ("+NSBundle.MainBundle.ObjectForInfoDictionary("CFBundleVersion")+")",
         "先检查本机文件，只修复缺失或损坏的部分。\n存档、模组和设置会保留。","校验并修复",Choice.Repair,"更多方式",Choice.Actions);
-    void Guide()=>Show(Panel.Information,Sprite.Book,"使用说明","在 iPad 上玩星露谷物语",
-        "首次从 Steam 下载或校验本地文件，完成后进入游戏。有即时存档时可直接继续，点「进入主菜单」可新建或换档。\n\n点右下角问号左侧的云朵，比较 Steam 过夜进度。也可到「设置与模组」手动导入。两种安装各自保存数据。","知道了",Choice.Back);
+    void Guide()=>Show(Panel.Information,Sprite.Book,"使用说明","在设备上玩星露谷物语",
+        "首次从 Steam 下载或校验本地文件，完成后进入游戏。有即时存档时可直接继续，点「进入主菜单」可新建或换档。\n\n点底部「云存档」，比较 Steam 过夜进度。也可到「设置与模组」手动导入。两种安装各自保存数据。","知道了",Choice.Back);
     void Consent(){
         string details=previous!=null?"将先复用本机已验证文件。登录后由 Steam 核对分块并补齐差异。":Resuming?"上次进度已保留。重新验证购买许可后，将校验已有分块并补齐缺失内容。":
             "仅下载你已购买的游戏。建议预留 2 GB 空间。";
@@ -224,12 +225,29 @@ public sealed partial class MobileHome {
             "扫码登录",Choice.StartSteam,"账号登录",Choice.Password);
         if(Simulator) {
             primary.Enabled=other.Enabled=false;
-            body.Text="模拟器仅供界面预览，登录和下载请在 iPad 真机进行。";
+            body.Text="模拟器仅供界面预览，登录和下载请在真机进行。";
         }
     }
-    void LocalInfo()=>Show(Panel.Information,Sprite.Chest,"本地校验","放入原版游戏文件夹",
-        "在「文件」中打开「在我的设备上」\n找到独立版「Stardew」，放入整个\nStardew Valley 文件夹。\n\n中途暂停的任务请返回首页点「继续下载」。",
-        "开始校验",Choice.Check,"返回",Choice.Back);
+    void LocalInfo(){
+        bool staged = Directory.Exists(Path.Combine(Docs,"Stardew Valley"));
+        Show(Panel.Information,Sprite.Folder,"导入本地文件","选择 Stardew Valley 文件夹",
+            "请选择已下载到本机的 Windows Steam 游戏目录，包含 Content 和游戏程序。只读取原件，校验通过后才使用。"
+              + (staged ? "\n\n也可以直接校验本机 Stardew 文稿中的游戏目录。" : ""),
+            "选择文件夹",Choice.ChooseFolder,staged?"校验本机目录":"返回",staged?Choice.Check:Choice.Back);
+        loginBack.Hidden = !staged;
+    }
+    void PickLocalFolder(){
+        if(busy || opening || PresentedViewController != null)return;
+        var picker = new UIDocumentPickerViewController([UniformTypeIdentifiers.UTTypes.Folder], asCopy:false);
+        picker.DidPickDocumentAtUrls += async (_,args) => {
+            if (args.Urls is not [var folder] || !folder.IsFileUrl || folder.Path is not { } path)return;
+            bool scoped = folder.StartAccessingSecurityScopedResource();
+            try { await Run("local",path); }
+            finally { if(scoped)folder.StopAccessingSecurityScopedResource(); }
+        };
+        // Cancellation leaves the instructions and the installed resource pointer intact.
+        PresentViewController(picker,true,null);
+    }
     void Cancelled(){
         if(transfer && Resuming){
             Show(Panel.Information,Sprite.Sprout,"已暂停","下载进度已保留","下次登录后会重新核对文件，只补下载缺少或损坏的分块。","继续下载",Choice.Consent,"返回",Choice.Back);
@@ -253,14 +271,14 @@ public sealed partial class MobileHome {
             _=>error
         };
         Show(Panel.Information,Sprite.Warning,"校验未完成",step=="准备"?"检查游戏文件":step,message,
-            steam?"下载说明":"重新校验",steam?Choice.Consent:Choice.Check,"返回",Choice.Back);
+            steam?"下载说明":"重新校验",steam?Choice.Consent:Choice.LocalFile,"返回",Choice.Back);
     }
     static (string,string) DownloadIssue(int code,long ready,long tested,long tlsFailures){
         if(code==621)return ("暂时无法获取下载列表","请稍后重试，或先检测网络。");
         if(code==622 || ready==0 && tested>0 && tlsFailures==tested)
             return ("未能建立安全连接","请检查系统时间，或换用其他网络后重试。");
         if(ready>0)return ("下载地址未通过校验","已停止连接，请稍后重试。");
-        if(tested==0)return ("没有可用的下载节点","请稍后重试，或用「本地校验」导入游戏。");
+        if(tested==0)return ("没有可用的下载节点","请稍后重试，或用「导入本地文件」准备游戏。");
         return ("未能连接下载节点",$"已测试 {tested} 个节点，均未连通。请换用其他网络后重试。");
     }
     void NetworkError(int n,bool steam,int code){
@@ -344,20 +362,6 @@ public sealed partial class MobileHome {
     static double Clamp(double value,double low,double high)=>Math.Clamp(value,low,high);
     static CGRect Frame(double x,double y,double w,double h)=>new(Math.Round(x*2)/2,Math.Round(y*2)/2,
         Math.Max(0,Math.Round(w*2)/2),Math.Max(0,Math.Round(h*2)/2));
-    void LayoutFooter(double origin,double width,double by,double small,double pad){
-        var row=new HomeFooter(width,small,pad,!history.Hidden,!cloud.Hidden);
-        history.IconOnly=cloud.IconOnly=row.Compact;
-        history.Frame=Frame(origin+row.Edge,by,row.Side,small);
-        help.Frame=Frame(origin+row.HelpX,by,small,small);
-        cloud.Frame=Frame(origin+row.CloudX,by,row.Side,small);
-        double x=origin+row.AuthorX;
-        authorPlate.Frame=Frame(x,by,row.AuthorWidth,small);
-        authorCredit.Font=Art.Face((int)Math.Clamp(Math.Round(small*.36),15,23));
-        authorCredit.Frame=Frame(x+small*.21,by+small*.08,row.CreditWidth-small*.21,small*.76);
-        github.Frame=Frame(x+row.CreditWidth,by,small,small);
-        redBook.Frame=Frame(x+row.CreditWidth+small,by,small,small);
-    }
-
     public override void ViewDidLayoutSubviews(){
         base.ViewDidLayoutSubviews();
         var v=View!;var bounds=v.Bounds;double w=bounds.Width,h=bounds.Height;
@@ -374,29 +378,7 @@ public sealed partial class MobileHome {
         if(aw<=0 || ah<=0)return;
         double cx=safe.Left+aw*.5,cy=safe.Top+ah*.5;
         if(screen==Panel.Menu){
-            if(previous!=null && FailedLaunchSettings==null){
-                LayoutHomeActions(safe.Left,safe.Top,aw,ah);
-                return;
-            }
-            double scale=Clamp(Math.Min(aw/530,Math.Min(aw,ah)/810),.76,1.33);
-            double row=Math.Min(aw-32,338*scale),rh=Math.Min(Math.Max(52,80*scale),Math.Max(44,ah*.13));
-            double gap=Math.Clamp(13*scale,6,Math.Max(7,ah*.017));
-            double total=3*rh+2*gap;
-            double small=Clamp(58*scale,44,72),pad=Math.Max(12,Math.Min(ah*.025,aw*.045));
-            double by=h-safe.Bottom-small-pad*.75;
-            double y=Math.Min(safe.Top+ah*(tall?.606:.659)-total*.5,by-total-gap);
-            double plateH=Math.Min(71*scale,ah*.091);
-            double logoW=Math.Min(Math.Min(aw*(tall?.826:.566),ah*.845),962);
-            logoW=Math.Max(0,Math.Min(logoW,(y-safe.Top-plateH-32)*3.18));
-            double logoY=Math.Max(safe.Top+6,Math.Min(safe.Top+ah*(tall?.135:.056),y-logoW/3-plateH-9));
-            titleArt.Frame=Frame(cx-logoW/2,logoY,logoW,logoW/3);
-            double sw=plateH*3.62;
-            sign.Frame=Frame(cx-sw/2,logoY+logoW*.282,sw,plateH);
-            play.Frame=Frame(cx-row/2,y,row,rh);
-            open.Frame=Frame(cx-row/2,y+rh+gap,row,rh);
-            files.Frame=internet.Frame=Frame(cx-row/2,y+2*(rh+gap),row,rh);
-            LayoutFooter(safe.Left,aw,by,small,pad);
-            LayoutSparks(cx,logoY,logoW,scale);
+            LayoutHomeActions(safe.Left,safe.Top,aw,ah);
             return;
         }
         bool qr=screen==Panel.Scan,process=screen==Panel.Progress,login=screen==Panel.Login || !loginBack.Hidden;

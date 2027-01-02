@@ -40,35 +40,38 @@ internal static class CheckpointChecks
         List<CheckpointIndex.HistoryItem> History() => CheckpointIndex.History(documents);
         check(History().Count == 0 && CheckpointIndex.LaunchOptions(documents) == default &&
               HomeCheckpoint.Read(documents) == null, "new player has no resume action");
+        // Safe-area sizes, including split windows and short phone landscape.
         foreach (var (width, height) in new[] { (320, 548), (375, 647), (402, 778), (568, 320),
-                 (756, 382), (834, 1166), (1210, 790) })
+                 (756, 382), (834, 1166), (1210, 790), (1024, 721), (660, 560), (516, 680),
+                 (380, 510), (680, 480), (744, 1070), (956, 418), (1376, 940) })
         foreach (bool resume in new[] { true, false })
+        foreach (bool prepare in new[] { true, false })
         {
-            var layout = new HomeLayout(width, height, resume);
-            check(layout.Width <= width && (layout.Width - layout.ColumnGap) / 2 >= 128 &&
-                  layout.LogoY + layout.LogoWidth / 3 + layout.SignHeight < layout.PrimaryY &&
-                  layout.PrimaryHeight >= 44 && layout.PrimaryY + layout.PrimaryHeight <= layout.MenuY &&
-                  (resume ? layout.MenuHeight >= 44 : layout.MenuHeight == 0) &&
-                  layout.MenuY + layout.MenuHeight < layout.PairY && layout.PairHeight >= 44 &&
-                  layout.PairY + layout.PairHeight < layout.FooterY && layout.FooterHeight >= 44 &&
-                  layout.FooterY + layout.FooterHeight <= height,
-                  $"standalone launch actions fit {width}x{height}, resume {resume}");
-        }
-        foreach (var (width, height) in new[] { (320, 548), (375, 647), (402, 778), (568, 320),
-                 (756, 382), (834, 1166), (1210, 790) })
-        foreach (bool receipt in new[] { true, false })
-        foreach (bool cloud in new[] { true, false })
-        {
-            var layout = new HomeLayout(width, height, true);
-            foreach (double size in new[] { layout.FooterHeight, Math.Clamp(58 * Math.Max(.76,
-                         Math.Min(width / 530d, Math.Min(width, height) / 810d)), 44, 72) })
+            var layout = new HomeLayout(width, height, resume, prepare);
+            var buttons = new List<HomeBox> { layout.Github, layout.RedBook, layout.Help };
+            if (prepare)
             {
-                var footer = new HomeFooter(width, size, layout.FooterInset, receipt, cloud);
-                check(footer.AuthorX >= (receipt ? footer.Edge + footer.Side : 0) &&
-                      footer.AuthorX + footer.AuthorWidth <= (cloud ? footer.CloudX : footer.HelpX) + .001 &&
-                      footer.CreditWidth >= 66 && footer.AuthorWidth >= footer.CreditWidth + 2 * size &&
-                      footer.HelpX + size <= width && (!cloud || footer.CloudX + footer.Side <= footer.HelpX),
-                      $"author plate, history, cloud and help fit {width}x{height}, {size}pt");
+                buttons.AddRange([layout.Setup, layout.Network]);
+                check(layout.Sign.Bottom < layout.Setup.Y, "title leaves room for setup panel");
+            }
+            else
+            {
+                if (resume) buttons.Add(layout.Card);
+                buttons.AddRange([layout.Title, layout.Receipt, layout.Tool(0, 3), layout.Tool(1, 3), layout.Tool(2, 3)]);
+                check(layout.Sign.Bottom < (resume ? layout.Card : layout.Title).Y &&
+                      layout.Tool(2, 3).Right <= layout.Dock.Right + .01, "title and tools stay separate");
+            }
+            static bool Separate(HomeBox a, HomeBox b) =>
+                a.Right <= b.X + .01 || b.Right <= a.X + .01 ||
+                a.Bottom <= b.Y + .01 || b.Bottom <= a.Y + .01;
+            for (int i = 0; i < buttons.Count; ++i)
+            {
+                var r = buttons[i];
+                check(r.Width >= 44 && r.Height >= 44 && r.X >= 0 && r.Y >= 0 &&
+                      r.Right <= width + .01 && r.Bottom <= height + .01 &&
+                      Separate(r, layout.Credit) && Separate(r, layout.Logo) && Separate(r, layout.Sign) &&
+                      buttons.Skip(i + 1).All(b => Separate(r, b)),
+                      $"standalone target {i} fits {width}x{height}, resume {resume}, setup {prepare}, {r}");
             }
         }
         Save(1);
