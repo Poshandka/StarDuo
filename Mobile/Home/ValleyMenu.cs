@@ -26,8 +26,10 @@ public sealed partial class MobileHome {
     readonly WoodButton files=new("游戏文件",SurfaceKind.Pine,Sprite.Folder,true);
     readonly WoodButton cloud=new("云存档",SurfaceKind.Small,Sprite.Cloud);
     readonly WoodButton help=new("",SurfaceKind.Small,Sprite.Help);
-    readonly WoodButton github=new("GitHub",SurfaceKind.Small,Sprite.GitHub);
-    readonly WoodButton redBook=new("小红书",SurfaceKind.Small,Sprite.RedBook);
+    readonly Surface authorPlate=new(SurfaceKind.Small);
+    readonly UILabel authorCredit=Art.Caption("by Poshanka");
+    readonly AuthorButton github=new("GitHub",Sprite.GitHub);
+    readonly AuthorButton redBook=new("小红书",Sprite.RedBook);
     readonly WoodButton history=new("已校验",SurfaceKind.Small,Sprite.Tick);
     readonly Surface board=new(SurfaceKind.Paper),tab=new(SurfaceKind.Banner);
     readonly UILabel heading=Art.Caption(""),status=Art.Caption("",2),body=Art.Caption("",0,Art.Muted);
@@ -53,7 +55,11 @@ public sealed partial class MobileHome {
         View!.BackgroundColor=Art.Color(0x36b8fc);
         View.AddSubviews(meadow,titleArt,home,shade,sheet);
         shade.BackgroundColor=UIColor.FromRGBA(23,34,52,76);
-        home.AddSubviews(sign,play,resume,mainMenu,open,internet,files,history,github,redBook,cloud,help);
+        home.AddSubviews(sign,play,resume,mainMenu,open,internet,files,history,authorPlate,authorCredit,github,redBook,cloud,help);
+        authorCredit.AccessibilityIdentifier="StarDuo.Home.Author";
+        authorCredit.AccessibilityLabel="StarDuo 作者 Poshanka";
+        authorCredit.ShadowColor=Art.Color(0xffeeac);
+        authorCredit.ShadowOffset=new CGSize(0,1);
         play.AccessibilityIdentifier="StarDuo.Home.Start";
         mainMenu.AccessibilityIdentifier="StarDuo.Home.Title";
         mainMenu.AccessibilityHint="从主菜单新建游戏或选择存档";
@@ -339,32 +345,17 @@ public sealed partial class MobileHome {
     static CGRect Frame(double x,double y,double w,double h)=>new(Math.Round(x*2)/2,Math.Round(y*2)/2,
         Math.Max(0,Math.Round(w*2)/2),Math.Max(0,Math.Round(h*2)/2));
     void LayoutFooter(double origin,double width,double by,double small,double pad){
-        // Reserve the right edge for cloud and help. Compact the labels before
-        // moving the project links off centre, without shrinking tap targets.
-        double spacing=Math.Clamp(Math.Round(small*.20),8,14);
-        double edge=width<440?12:pad;
-        double left=origin+edge,right=origin+width-edge;
-        double wide=small*2.75,extra=cloud.Hidden?0:small+spacing;
-        bool compact=right-left<2*wide+2*small*2.90+extra+3*spacing;
-        history.IconOnly=cloud.IconOnly=compact;
-        double side=compact?small:wide;
-        double helpX=right-small,cloudX=helpX-spacing-side;
-        double start=left+side+spacing,end=(cloud.Hidden?helpX:cloudX)-spacing;
-        double linkWidth=Math.Min(small*2.90,(end-start-spacing)*.5);
-        bool icons=linkWidth<small*2.06;
-        github.IconOnly=redBook.IconOnly=icons;
-        double mid=Math.Min(origin+width/2,end-linkWidth-spacing/2);
-        if(icons){
-            linkWidth=small;
-            spacing=Math.Max(0,(right-left-(cloud.Hidden?4:5)*small)/(cloud.Hidden?3:4));
-            mid=left+2*small+1.5*spacing;
-            cloudX=helpX-spacing-small;
-        }
-        history.Frame=Frame(left,by,side,small);
-        github.Frame=Frame(mid-spacing/2-linkWidth,by,linkWidth,small);
-        redBook.Frame=Frame(mid+spacing/2,by,linkWidth,small);
-        cloud.Frame=Frame(cloudX,by,side,small);
-        help.Frame=Frame(helpX,by,small,small);
+        var row=new HomeFooter(width,small,pad,!history.Hidden,!cloud.Hidden);
+        history.IconOnly=cloud.IconOnly=row.Compact;
+        history.Frame=Frame(origin+row.Edge,by,row.Side,small);
+        help.Frame=Frame(origin+row.HelpX,by,small,small);
+        cloud.Frame=Frame(origin+row.CloudX,by,row.Side,small);
+        double x=origin+row.AuthorX;
+        authorPlate.Frame=Frame(x,by,row.AuthorWidth,small);
+        authorCredit.Font=Art.Face((int)Math.Clamp(Math.Round(small*.36),15,23));
+        authorCredit.Frame=Frame(x+small*.21,by+small*.08,row.CreditWidth-small*.21,small*.76);
+        github.Frame=Frame(x+row.CreditWidth,by,small,small);
+        redBook.Frame=Frame(x+row.CreditWidth+small,by,small,small);
     }
 
     public override void ViewDidLayoutSubviews(){

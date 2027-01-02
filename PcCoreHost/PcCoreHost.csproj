@@ -84,10 +84,12 @@
   <ItemGroup>
     <BundleResource Include="Loading/*.png" LogicalName="Loading/%(Filename)%(Extension)" />
   </ItemGroup>
+  <ItemGroup Condition="'$(UseStarDuoNativeUI)' == 'true' or '$(StarDuoOnDevice)' == 'true'">
+    <BundleResource Include="../packaging/builder-art/github.png;../packaging/builder-art/redbook.png" LogicalName="Author/%(Filename)%(Extension)" />
+  </ItemGroup>
   <ItemGroup Condition="'$(UseStarDuoNativeUI)' == 'true'">
     <!-- The standalone app already includes the valley scenes via Mobile/Download.targets. -->
     <BundleResource Include="../NativeUI/CheckpointArt/*.png" LogicalName="%(Filename)%(Extension)" />
-    <BundleResource Include="../packaging/builder-art/github.png;../packaging/builder-art/redbook.png" LogicalName="Author/%(Filename)%(Extension)" />
     <BundleResource Include="../Mobile/Art/Valley*.png" LogicalName="%(Filename)%(Extension)" Condition="'$(StarDuoOnDevice)' != 'true'" />
     <NativeReference Include="$(PcPrivateInputs)/Mobile/$(MobileSdk)/libNativeSteam.a">
       <Kind>Static</Kind><ForceLoad>true</ForceLoad><LinkWithSwiftSystemLibraries>true</LinkWithSwiftSystemLibraries>

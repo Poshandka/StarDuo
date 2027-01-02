@@ -129,7 +129,7 @@ static class Art
         if(Icons.TryGetValue(sprite,out var saved))return saved;
         if(sprite is Sprite.GitHub or Sprite.RedBook){
             var file=sprite==Sprite.GitHub?"github.png":"redbook.png";
-            return Icons[sprite]=UIImage.FromFile(Path.Combine(NSBundle.MainBundle.BundlePath,file))
+            return Icons[sprite]=UIImage.FromFile(Path.Combine(NSBundle.MainBundle.BundlePath,"Author",file))
                 ?? throw new InvalidOperationException(file);
         }
         var pixels=Pattern(sprite);
@@ -235,6 +235,27 @@ sealed class Surface : UIView {
                 Art.Nail(c,x+((x==2)?1:-1),h-6);
             }
         }
+    }
+}
+
+// Only the glyph highlights when tapped, not the other link on the same sign.
+sealed class AuthorButton : UIButton {
+    readonly UIImageView glyph;
+    public AuthorButton(string name,Sprite sprite) {
+        glyph=Art.Glyph(sprite);
+        AddSubview(glyph);
+        AccessibilityLabel=name;
+        IsAccessibilityElement=true;
+        AccessibilityTraits=UIAccessibilityTrait.Button;
+    }
+    public override bool Highlighted {
+        get=>base.Highlighted;
+        set{base.Highlighted=value;SetNeedsLayout();}
+    }
+    public override void LayoutSubviews(){
+        base.LayoutSubviews();
+        double h=Bounds.Height, size=Math.Min(36,Math.Round(h*.60));
+        glyph.Frame=new CGRect((Bounds.Width-size)/2,h*.46-size/2+(Highlighted?2:0),size,size);
     }
 }
 

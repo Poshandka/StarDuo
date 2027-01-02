@@ -110,10 +110,15 @@ def validate(app):
     for path in app.rglob('*'):
         if path.name.casefold() in banned or path.suffix.lower() in {'.xnb','.xwb','.xsb','.xgs'}:
             raise ValueError('Private game file in the on-device app: '+path.name)
-    required = {'Local.dll','PcCoreHost.dll','ios-framework.bin','StarDuo.png','github.png','redbook.png',
+    required = {'Local.dll','PcCoreHost.dll','ios-framework.bin','StarDuo.png',
                 'StarDuo.ModRuntime.dll','MonoGame.Framework.dll','dm/launcher.json','GameRuntime/StardewModdingAPI.dll'}
     if not all((app/name).is_file() for name in required):
         raise ValueError('Incomplete mobile host')
+    for icon in ('github.png', 'redbook.png'):
+        path = app/'Author'/icon
+        if (not path.is_file() or path.is_symlink()
+                or path.read_bytes() != (ROOT.parent/'packaging/builder-art'/icon).read_bytes()):
+            raise ValueError('Missing or mismatched author icon: ' + icon)
     validate_portable_tiles(app)
     loader = (app/'GameRuntime/StardewModdingAPI.dll').read_bytes()
     if not all(x in loader for x in (b'ReadSlice', b'PlainOperand')):

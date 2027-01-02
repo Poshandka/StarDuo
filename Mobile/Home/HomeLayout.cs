@@ -36,3 +36,29 @@ internal readonly struct HomeLayout
             logoSpace + 6 - SignHeight - LogoWidth / 3));
     }
 }
+
+// Keep the byline and both links on one sign. In narrow windows shorten
+// the outer controls before moving the sign away from the centre.
+internal readonly struct HomeFooter
+{
+    internal readonly double Edge, Side, AuthorX, AuthorWidth, CreditWidth, CloudX, HelpX;
+    internal readonly bool Compact;
+    internal HomeFooter(double width, double size, double inset, bool history, bool cloud)
+    {
+        int neighbours = 1 + (history ? 1 : 0) + (cloud ? 1 : 0);
+        double room = width - (neighbours + 2) * size;
+        Edge = Math.Clamp((room - 80) / 2, 0, width < 440 ? 12 : inset);
+        double gap = Math.Clamp((room - 2 * Edge - 72) / neighbours, 0, Math.Round(size * .20));
+        double sign = size * 4.7;
+        double wide = size * 2.75;
+        Compact = width - 2 * Edge < sign + size + (neighbours - 1) * wide + neighbours * gap;
+        Side = Compact ? size : wide;
+        HelpX = width - Edge - size;
+        CloudX = HelpX - gap - Side;
+        double left = Edge + (history ? Side + gap : 0);
+        double right = (cloud ? CloudX : HelpX) - gap;
+        AuthorWidth = Math.Min(sign, Math.Max(0, right - left));
+        AuthorX = Math.Max(left, Math.Min((width - AuthorWidth) / 2, right - AuthorWidth));
+        CreditWidth = Math.Max(0, AuthorWidth - 2 * size - size * .10);
+    }
+}

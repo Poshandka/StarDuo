@@ -24,11 +24,14 @@ class StandaloneTests(unittest.TestCase):
                          BGTaskSchedulerPermittedIdentifiers=[build.BUNDLE + '.transfer.game'],
                          UIBackgroundModes=['processing'])
         (self.app/'Info.plist').write_bytes(plistlib.dumps(self.info))
-        for name in ('Local.dll', 'PcCoreHost.dll', 'ios-framework.bin', 'StarDuo.png', 'github.png',
-                     'redbook.png', 'StarDuo.ModRuntime.dll', 'MonoGame.Framework.dll', 'dm/launcher.json'):
+        for name in ('Local.dll', 'PcCoreHost.dll', 'ios-framework.bin', 'StarDuo.png',
+                     'StarDuo.ModRuntime.dll', 'MonoGame.Framework.dll', 'dm/launcher.json'):
             target = self.app/name
             target.parent.mkdir(exist_ok=True)
             target.touch()
+        (self.app/'Author').mkdir()
+        for icon in ('github.png', 'redbook.png'):
+            (self.app/'Author'/icon).write_bytes((ROOT/'packaging/builder-art'/icon).read_bytes())
         for name in ('StarDuo.ModLibrary', 'ModManagement', 'Local', 'StarDuo.ModRuntime',
                      'MonoGame.Framework', 'System.Collections', 'System.Linq'):
             (self.app/(name + '.aotdata.arm64')).touch()
@@ -41,6 +44,19 @@ class StandaloneTests(unittest.TestCase):
         self.tmx.write_bytes(b'ResolveStaticGid\x00SetRotationValue\x00SetFlip\x00')
         self.index_runtime()
         build.validate(self.app)
+
+    def test_author_icons_must_match_the_builder(self):
+        for icon in ('github.png', 'redbook.png'):
+            path = self.app/'Author'/icon
+            data = path.read_bytes()
+            for wrong in (b'different', None):
+                if wrong is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(wrong)
+                with self.assertRaisesRegex(ValueError, 'author icon'):
+                    build.validate(self.app)
+            path.write_bytes(data)
 
     def index_runtime(self):
         entries = [dict(path=p.relative_to(self.loader.parent).as_posix(), bytes=p.stat().st_size,

@@ -54,6 +54,23 @@ internal static class CheckpointChecks
                   layout.FooterY + layout.FooterHeight <= height,
                   $"standalone launch actions fit {width}x{height}, resume {resume}");
         }
+        foreach (var (width, height) in new[] { (320, 548), (375, 647), (402, 778), (568, 320),
+                 (756, 382), (834, 1166), (1210, 790) })
+        foreach (bool receipt in new[] { true, false })
+        foreach (bool cloud in new[] { true, false })
+        {
+            var layout = new HomeLayout(width, height, true);
+            foreach (double size in new[] { layout.FooterHeight, Math.Clamp(58 * Math.Max(.76,
+                         Math.Min(width / 530d, Math.Min(width, height) / 810d)), 44, 72) })
+            {
+                var footer = new HomeFooter(width, size, layout.FooterInset, receipt, cloud);
+                check(footer.AuthorX >= (receipt ? footer.Edge + footer.Side : 0) &&
+                      footer.AuthorX + footer.AuthorWidth <= (cloud ? footer.CloudX : footer.HelpX) + .001 &&
+                      footer.CreditWidth >= 66 && footer.AuthorWidth >= footer.CreditWidth + 2 * size &&
+                      footer.HelpX + size <= width && (!cloud || footer.CloudX + footer.Side <= footer.HelpX),
+                      $"author plate, history, cloud and help fit {width}x{height}, {size}pt");
+            }
+        }
         Save(1);
         var card = HomeCheckpoint.Read(documents)!;
         var local = start.AddSeconds(1).ToLocalTime();
