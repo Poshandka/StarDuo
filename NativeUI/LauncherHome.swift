@@ -44,7 +44,7 @@ struct PcLauncherHome<Status: View, Rows: View>: View {
         return HStack(spacing: 0) {
             if hasHome { homeButton }
             Spacer(minLength: 4)
-            ProjectLinks().disabled(startRequested)
+            if !hasHome { ProjectLinks().disabled(startRequested) }
         }
         .padding(.leading, pad ? 12 : 0)
         .padding(.trailing, pad ? 10 : 6)
@@ -56,19 +56,39 @@ struct PcLauncherHome<Status: View, Rows: View>: View {
             let layout = LaunchLayout(size: space.size, packaged: packaged)
             HStack(spacing: 0) {
                 if !layout.compact {
-                    ScrollView {
-                        launchArea(layout)
-                            .padding(.horizontal, layout.sideInset)
-                            .padding(.top, layout.short ? 10 : 32)
-                            .padding(.bottom, layout.short ? 12 : (packaged ? 134 : 96))
-                            .frame(maxWidth: .infinity, minHeight: space.size.height)
+                    if hasHome {
+                        VStack(spacing: 0) {
+                            navigationRow
+                            GeometryReader { pane in
+                                ScrollView {
+                                    launchArea(layout)
+                                        .padding(.horizontal, layout.sideInset)
+                                        .padding(.vertical, layout.short ? 6 : 20)
+                                        .frame(maxWidth: .infinity, minHeight: pane.size.height)
+                                }
+                                .scrollBounceBehavior(.basedOnSize)
+                            }
+                            ProjectLinks()
+                                .disabled(startRequested)
+                                .padding(.bottom, layout.short ? 2 : 12)
+                        }
+                        .frame(width: layout.columnWidth)
+                        .background { ValleyBackground(compact: false).ignoresSafeArea() }
+                    } else {
+                        ScrollView {
+                            launchArea(layout)
+                                .padding(.horizontal, layout.sideInset)
+                                .padding(.top, layout.short ? 10 : 32)
+                                .padding(.bottom, layout.short ? 12 : (packaged ? 134 : 96))
+                                .frame(maxWidth: .infinity, minHeight: space.size.height)
+                        }
+                        .safeAreaInset(edge: .top, alignment: .leading, spacing: 0) {
+                            // Constrain the spacer as well as the scrollable column.
+                            navigationRow.frame(width: layout.columnWidth)
+                        }
+                        .frame(width: layout.columnWidth)
+                        .background { ValleyBackground(compact: false).ignoresSafeArea() }
                     }
-                    .safeAreaInset(edge: .top, alignment: .leading, spacing: 0) {
-                        // Constrain the spacer as well as the scrollable column.
-                        navigationRow.frame(width: layout.columnWidth)
-                    }
-                    .frame(width: layout.columnWidth)
-                    .background { ValleyBackground(compact: false).ignoresSafeArea() }
                 }
                 List {
                     if layout.compact {
@@ -84,7 +104,16 @@ struct PcLauncherHome<Status: View, Rows: View>: View {
                 }
                 .safeAreaInset(edge: .top, spacing: 0) {
                     if layout.compact {
-                        navigationRow.background(.ultraThinMaterial)
+                        if hasHome {
+                            navigationRow
+                                .background(alignment: .top) {
+                                    LinearGradient(colors: [Color(red: 0.04, green: 0.18, blue: 0.14).opacity(0.94), .clear],
+                                                   startPoint: .top, endPoint: .bottom)
+                                        .ignoresSafeArea(edges: .top)
+                                }
+                        } else {
+                            navigationRow.background(.ultraThinMaterial)
+                        }
                     }
                 }
                 .listStyle(.insetGrouped)
@@ -113,7 +142,8 @@ struct PcLauncherHome<Status: View, Rows: View>: View {
         let compact = metrics.compact
         let short = metrics.short && !compact
         let inline = compact || short
-        let side: CGFloat = compact ? (packaged ? 64 : 76) : (short ? 58 : 120)
+        let nameRow = compact && hasHome
+        let side: CGFloat = compact ? (nameRow || packaged ? 64 : 76) : (short ? 58 : 120)
         let layout = inline ? AnyLayout(HStackLayout(spacing: short ? 12 : 18))
                             : AnyLayout(VStackLayout(spacing: packaged ? 23 : 18))
         return VStack(spacing: metrics.actionGap) {
@@ -126,15 +156,29 @@ struct PcLauncherHome<Status: View, Rows: View>: View {
                         .background { if !inline { LaunchStars() } }
                         .accessibilityHidden(true)
                 }
-                VStack(alignment: inline ? .leading : .center, spacing: packaged ? 6 : 4) {
-                    Text(name).font(short ? .title2.bold() : (compact ? .title.bold() : .largeTitle.bold()))
-                        .lineLimit(1).minimumScaleFactor(0.6)
-                    if !version.isEmpty {
-                        Text("版本 \(version)").font(.subheadline).foregroundStyle(.white.opacity(0.7))
-                            .lineLimit(1).minimumScaleFactor(0.7)
+                if nameRow {
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(alignment: .firstTextBaseline, spacing: 7) {
+                            Text(name).font(.title2.bold()).layoutPriority(1)
+                            if !version.isEmpty {
+                                Text(verbatim: version).font(.subheadline).foregroundStyle(.white.opacity(0.7))
+                            }
+                        }
+                        .lineLimit(1).minimumScaleFactor(0.72)
+                        ProjectLinks().disabled(startRequested)
+                    }
+                } else {
+                    VStack(alignment: inline ? .leading : .center, spacing: packaged ? 6 : 4) {
+                        Text(name).font(short ? .title2.bold() : (compact ? .title.bold() : .largeTitle.bold()))
+                            .lineLimit(1).minimumScaleFactor(0.6)
+                        if !version.isEmpty {
+                            Text("版本 \(version)").font(.subheadline).foregroundStyle(.white.opacity(0.7))
+                                .lineLimit(1).minimumScaleFactor(0.7)
+                        }
                     }
                 }
             }
+            .background { if hasHome && inline { LaunchStars().offset(y: -14) } }
             VStack(spacing: short ? 6 : (compact ? 9 : 14)) {
                 LaunchActions(layout: metrics, play: play)
                     .disabled(startRequested)
@@ -150,6 +194,7 @@ struct PcLauncherHome<Status: View, Rows: View>: View {
 private struct ProjectLinks: View {
     @Environment(\.openURL) private var openURL
     @State private var failed: Site?
+    private let simple = starduo_launcher_has_home()
 
     private enum Site: String, Identifiable, CaseIterable {
         case github, redbook
@@ -179,15 +224,26 @@ private struct ProjectLinks: View {
                 } label: {
                     Group {
                         if let icon = UIImage(named: "Author/" + site.rawValue) {
-                            Image(uiImage: icon).renderingMode(.original)
-                                .resizable().interpolation(.none)
-                                .frame(width: 28, height: 28)
+                            if simple && site == .github {
+                                // Reuse the white mark from the bundled two-tone badge.
+                                Color.white
+                                    .mask {
+                                        Image(uiImage: icon).resizable().interpolation(.high)
+                                            .scaleEffect(1.22).clipShape(Circle())
+                                            .compositingGroup().luminanceToAlpha()
+                                    }
+                                    .frame(width: 21, height: 21)
+                            } else {
+                                Image(uiImage: icon).renderingMode(.original)
+                                    .resizable().interpolation(.none)
+                                    .frame(width: simple ? 23 : 28, height: simple ? 23 : 28)
+                            }
                         } else {
                             Text(verbatim: site.title).font(.caption.bold())
                                 .foregroundStyle(.white)
                         }
                     }
-                    .frame(minWidth: 44, minHeight: 44)
+                    .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -235,11 +291,11 @@ private struct LaunchLayout {
             // Keep the standalone app's shared settings screen at its original size.
             columnWidth = min(490, max(255, size.width * 0.357))
             sideInset = short ? 16 : 24
-            topInset = 2
+            topInset = small ? 0 : 6
             margin = compact ? 15 : (short ? 14 : min(36, size.width * 0.03))
             rowHeight = compact || short ? 48 : 52
             sectionGap = short ? 5 : (compact ? 4 : 8)
-            actionGap = compact ? 18 : (short ? 14 : 38)
+            actionGap = compact ? (small ? 22 : 42) : (short ? 26 : 38)
             actionWidth = compact ? 370 : (starduo_launcher_can_resume() ? 316 : 284)
             menuGap = 3
         }
@@ -384,6 +440,7 @@ private struct ResumeCard: View {
 
 private struct ValleyBackground: View {
     let compact: Bool
+    private let standalone = starduo_launcher_has_home()
 
     var body: some View {
         GeometryReader { space in
@@ -408,8 +465,8 @@ private struct ValleyBackground: View {
                                 : [.init(color: .clear, location: 0.39), .init(color: .white, location: 0.82)],
                                            startPoint: .top, endPoint: .bottom)
                         }
-                        .offset(y: compact ? 0 : imageHeight * 0.11)
-                        .opacity(compact ? 0.32 : 0.45)
+                        .offset(y: compact || standalone ? 0 : imageHeight * 0.11)
+                        .opacity(standalone ? (compact ? 0.41 : 0.52) : (compact ? 0.32 : 0.45))
                 }
                 if compact {
                     LinearGradient(colors: [.clear, Color(red: 0.035, green: 0.043, blue: 0.051)],
