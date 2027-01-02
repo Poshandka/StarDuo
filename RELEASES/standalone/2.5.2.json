@@ -1,0 +1,14 @@
+{
+  "tag_name": "v2.5.2",
+  "buildIdentity": {
+    "version": "2.5.2",
+    "build": "346",
+    "sourceId": "5e1e6f11d504106b19aa9f7101d617d88c9ff08c2f005c5acb477bdd0b8db249"
+  },
+  "asset": {
+    "name": "StarDuo-2.5.2-Standalone.ipa",
+    "digest": "sha256:4be58001fac111f39df8bdbc6afb0bd19fed80e4d0e480cb790a942b874b33ab",
+    "size": 37412990
+  },
+  "resources": "on-device"
+}
