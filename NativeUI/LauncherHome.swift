@@ -63,10 +63,11 @@ struct PcLauncherHome<Status: View, Rows: View>: View {
                             .padding(.bottom, layout.short ? 12 : (packaged ? 134 : 96))
                             .frame(maxWidth: .infinity, minHeight: space.size.height)
                     }
-                    .frame(width: layout.columnWidth)
                     .safeAreaInset(edge: .top, alignment: .leading, spacing: 0) {
-                        navigationRow
+                        // Constrain the spacer as well as the scrollable column.
+                        navigationRow.frame(width: layout.columnWidth)
                     }
+                    .frame(width: layout.columnWidth)
                     .background { ValleyBackground(compact: false).ignoresSafeArea() }
                 }
                 List {
