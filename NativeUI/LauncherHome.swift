@@ -23,13 +23,19 @@ struct PcLauncherHome<Status: View, Rows: View>: View {
             dismiss()
         } label: {
             Label("返回首页", systemImage: "chevron.left")
+                .labelStyle(.iconOnly)
                 .font(.body.weight(.semibold))
                 .foregroundStyle(.white)
-                .padding(.horizontal, 16)
-                .frame(minHeight: 44)
+                .frame(minWidth: 44, minHeight: 44)
+                .background {
+                    if UIDevice.current.userInterfaceIdiom == .pad {
+                        Circle().fill(.white.opacity(0.12)).frame(width: 40, height: 40)
+                    }
+                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .padding(.leading, UIDevice.current.userInterfaceIdiom == .pad ? 12 : 0)
         .disabled(startRequested)
         .accessibilityIdentifier("launcher.backHome")
     }
