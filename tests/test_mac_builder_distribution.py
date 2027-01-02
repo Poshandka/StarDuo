@@ -48,6 +48,16 @@ class DistributionTests(unittest.TestCase):
             z.writestr('local/StarDuoBuild.json', json.dumps(dict(**release.release(), method='template')))
             z.writestr('ios-host.zip', b'template')
             z.writestr('StarDuo Builder.exe', b'exe')
+            z.write(ROOT/release.author_links.WINDOWS, 'tools/StarDuoGui.cs')
+            for name in release.author_links.ART:
+                z.write(ROOT/'packaging/builder-art'/name, 'tools/art/' + name)
+        art = self.app/'Contents/Resources/Art'
+        art.mkdir(parents=True, exist_ok=True)
+        for name in release.author_links.ART:
+            (art/name).write_bytes((ROOT/'packaging/builder-art'/name).read_bytes())
+        binary = self.app/'Contents/MacOS/StarDuoBuilder'
+        binary.parent.mkdir(exist_ok=True)
+        binary.write_bytes(b'\0'.join(site[2].encode() for site in release.author_links.SITES))
         dest = self.private/'release'
         with self.assertRaises(ValueError):
             release.stage(dmg.with_suffix('.zip'), kit, dest)

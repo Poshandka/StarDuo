@@ -13,6 +13,7 @@ if __name__ == '__main__':
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(ROOT))
 
+from scripts import author_links
 from scripts.build_identity import clean_commit, release, validate_ipa
 from tools.regress import check_names, new_output
 
@@ -122,6 +123,8 @@ def check_standalone(path, stamp, asset):
             'Expected the original unsigned standalone IPA matching the published digest')
     require(validate_ipa(path, stamp, 'mac-source').get('resources') == 'on-device',
             'Only the on-device client can be published')
+    if identity_key(stamp)[0] >= (2, 5, 2):
+        author_links.check_ipa(path)
 
 
 def check_assets(pins, directory, standalone=None, *, mac_ipa=None, windows_ipa=None):
@@ -133,12 +136,18 @@ def check_assets(pins, directory, standalone=None, *, mac_ipa=None, windows_ipa=
     actual = {name: 'sha256:'+digest(directory / name) for name in names}
     require(len(pins['assets']) == 2 and actual == {p['name']: p['digest'] for p in pins['assets']},
             'Builder digest mismatch')
+    if identity_key(stamp)[0] >= (2, 5, 2):
+        with zipfile.ZipFile(directory / f"StarDuo-{stamp['version']}-Windows-x64.zip") as kit:
+            author_links.check_windows(kit)
     if standalone:
         check_standalone(directory / standalone['name'], stamp, standalone)
         # The two historical standalones through 2.5.0 shipped with the previous icon.
         if identity_key(stamp)[0] > (2, 5, 0):
             from tools.ipa_icons import sync_icons
             require(mac_ipa and windows_ipa, 'Supply both private builder IPAs for icon verification')
+            if identity_key(stamp)[0] >= (2, 5, 2):
+                for path in (mac_ipa, windows_ipa):
+                    author_links.check_ipa(path)
             sync_icons(directory / standalone['name'], mac_ipa, windows_ipa, None, stamp)
         actual[standalone['name']] = standalone['digest']
     return actual
@@ -193,6 +202,8 @@ def main():
         if args.command == 'status':
             return
         require(commit, 'Commit or set aside changes before checking this build')
+        author_links.check_sources()
+        print('Author credits, links and artwork checked offline.')
         check_published_history()
         pins = check_versions(stamp, ROOT/'RELEASES')
         prior = git('describe', '--tags', '--match', 'v[0-9]*', '--always', '--abbrev=0', 'HEAD')
@@ -213,6 +224,7 @@ def main():
             require(bool(args.ipa) == bool(args.method), 'Use --ipa and --method together')
             if args.ipa:
                 validate_ipa(args.ipa, stamp, args.method)
+                author_links.check_ipa(args.ipa)
                 report = dict(report, privateIpa=dict(method=args.method, sha256=digest(args.ipa)))
             if assets:
                 require((ROOT/'RELEASES'/(stamp['version']+'.md')).is_file(), 'Missing release notes')

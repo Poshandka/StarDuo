@@ -12,6 +12,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from scripts import author_links
 from scripts.build_mac_dmg import APP, mounted, verify_bundle
 from scripts.windows_kit import verify_template
 from scripts.check_latest import verify_windows
@@ -30,6 +31,7 @@ def stage(mac, windows, destination):
         if package.name != name or package.is_symlink() or not package.is_file():
             raise ValueError('Expected a regular file named ' + name)
 
+    author_links.check_sources()
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
         work = Path(tmp)
@@ -46,6 +48,7 @@ def stage(mac, windows, destination):
         current = release()
         with zipfile.ZipFile(kit) as z:
             verify_windows(z, current)
+            author_links.check_windows(z)
             if (z.read('VERSION').decode().strip() != version or 'StarDuo Builder.exe' not in z.namelist()
                     or z.testzip() is not None):
                 raise ValueError('Expected the complete matching Windows builder.')
@@ -58,6 +61,7 @@ def stage(mac, windows, destination):
         with mounted(image, writable=False) as volume:
             app = volume / APP
             verify_bundle(app)
+            author_links.check_mac(app)
             info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
             if (info['CFBundleIdentifier'] != 'org.starduo.builder.mac' or info['CFBundleVersion'] != build
                     or info['CFBundleShortVersionString'] != version or info.get('StarDuoSourceId') != current['sourceId']):
