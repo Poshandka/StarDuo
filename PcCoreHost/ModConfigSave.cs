@@ -5,6 +5,7 @@ using System.Reflection;
 internal sealed class ModConfigSave
 {
     private static readonly Guid Gmcm = new("567d4091-c2e8-4a12-ad8c-85234d6b25af");
+    private static readonly Guid ContentPatcher = new("d26326d5-5063-4482-a4b9-474ca1d7f1b1");
     private bool saving;
     internal enum Failure { None, Write, Callback }
     internal Failure Error { get; private set; }
@@ -47,11 +48,23 @@ internal sealed class ModConfigSave
                 while (type != null && !(type.IsGenericType && type.GetGenericTypeDefinition().FullName ==
                     "GenericModConfigMenu.Framework.ModOption.SimpleModOption`1"))
                     type = type.BaseType;
-                if (type?.GetField("CachedValue",flags) is not { } field ||
-                    field.GetValue(item) is not (bool or int or float or string)) continue;
+                if (type?.GetField("CachedValue",flags) is not { } field) continue;
+                var cached = field.GetValue(item);
+                if (cached is not (bool or int or float or string)) continue;
                 string? id = type.GetProperty("FieldId",flags)?.GetValue(item) as string;
-                if (string.IsNullOrEmpty(id) || Guid.TryParse(id,out _)) id = "option-" + index;
-                options.Add((item,field,id,field.GetValue(item)));
+                if (string.IsNullOrEmpty(id) || Guid.TryParse(id,out _))
+                {
+                    // CP 2.9.1 hands GMCM a generated ID. Its name delegate
+                    // captures the schema key separately from the user value.
+                    id = "option-" + index;
+                    if (type.GetProperty("Name",flags)?.GetValue(item) is Delegate name &&
+                        name.Method.Module.ModuleVersionId == ContentPatcher &&
+                        name.Method.Name == "<AddField>g__GetName|0" && name.Target is { } target &&
+                        target.GetType().FullName == "ContentPatcher.Framework.GenericModConfigMenuIntegrationForContentPack+<>c__DisplayClass5_0" &&
+                        target.GetType().GetField("name",flags)?.GetValue(target) is string key)
+                        id = key;
+                }
+                options.Add((item,field,id,cached));
             }
         }
         catch (Exception ex) when (ex is MemberAccessException or TargetException or TargetInvocationException

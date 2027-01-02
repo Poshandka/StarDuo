@@ -1436,7 +1436,7 @@ diff --git a/src/SMAPI/Framework/ContentCoordinator.cs b/src/SMAPI/Framework/Con
 -                if (updatedWarpRoutes)
 -                    report.AppendLine("Updated NPC warp route cache.");
 +                var results = new Dictionary<IAssetName, bool>(assets.Count);
-+                var steps = this.CoreAssets.PropagateSteps(this.ContentManagers, assets, ignoreWorld, results).GetEnumerator();
++                var steps = this.CoreAssets.PropagateSteps(this.ContentManagers, assets, ignoreWorld, results, paced: true).GetEnumerator();
 +                bool routes = false;
 +                bool Next()
 +                {
@@ -1527,7 +1527,7 @@ diff --git a/src/SMAPI/Framework/ModHelpers/GameContentHelper.cs b/src/SMAPI/Fra
 diff --git a/src/SMAPI/Metadata/CoreAssetPropagator.cs b/src/SMAPI/Metadata/CoreAssetPropagator.cs
 --- a/src/SMAPI/Metadata/CoreAssetPropagator.cs
 +++ b/src/SMAPI/Metadata/CoreAssetPropagator.cs
-@@ -80,6 +80,12 @@
+@@ -80,6 +80,13 @@
          propagatedAssets = new Dictionary<IAssetName, bool>(assets.Count);
 
 -        // propagate each asset
@@ -1536,27 +1536,71 @@ diff --git a/src/SMAPI/Metadata/CoreAssetPropagator.cs b/src/SMAPI/Metadata/Core
 +            changedWarpRoutes = routes;
 +    }
 +
-+    internal IEnumerable<bool> PropagateSteps(IList<IContentManager> contentManagers, IDictionary<IAssetName, Type> assets, bool ignoreWorld, Dictionary<IAssetName, bool> propagatedAssets)
++    internal IEnumerable<bool> PropagateSteps(IList<IContentManager> contentManagers, IDictionary<IAssetName, Type> assets, bool ignoreWorld, Dictionary<IAssetName, bool> propagatedAssets, bool paced = false)
 +    {
++        Color[]? pixels = paced ? Array.Empty<Color>() : null;
 +        bool changedWarpRoutes = false;
          {
              Type imageType = typeof(Texture2D);
-@@ -114,4 +120,5 @@
+@@ -95,5 +102,5 @@
+                     // image
+                     if (imageType.IsAssignableFrom(assetType))
+-                        changed = this.PropagateTexture(assetName, contentManagers, ignoreWorld);
++                        changed = this.PropagateTexture(assetName, contentManagers, ignoreWorld, ref pixels);
+
+                     // map
+@@ -114,4 +121,5 @@
 
                  propagatedAssets[assetName] = changed;
 +                yield return changedWarpRoutes;
              }
          }
+@@ -192,5 +200,5 @@
+     /// <param name="ignoreWorld">Whether the in-game world is fully unloaded (e.g. on the title screen), so there's no need to propagate changes into the world.</param>
+     /// <returns>Returns whether any assets were updated.</returns>
+-    private bool PropagateTexture(IAssetName assetName, IList<IContentManager> contentManagers, bool ignoreWorld)
++    private bool PropagateTexture(IAssetName assetName, IList<IContentManager> contentManagers, bool ignoreWorld, ref Color[]? pixels)
+     {
+         bool changed = false;
+@@ -239,5 +247,24 @@
+
+                     Texture2D texture = contentManager.LoadLocalized<Texture2D>(name, currentLanguage, useCache: true);
+-                    texture.CopyFromTexture(newTexture.Value);
++                    // MonoGame allocates an entire Color[] per copy. Keep one
++                    // scratch buffer for this refresh only, never cache pixels
++                    // or skip a read. Resizing and custom textures stay native.
++                    Texture2D source = newTexture.Value;
++                    long size = (long)source.Width * source.Height;
++                    if (pixels != null && size is > 0 and <= 4194304 &&
++                        texture.GetType() == typeof(Texture2D) && source.GetType() == typeof(Texture2D) &&
++                        texture.Format == SurfaceFormat.Color && source.Format == SurfaceFormat.Color &&
++                        texture.LevelCount == 1 && source.LevelCount == 1 &&
++                        texture.Width == source.Width && texture.Height == source.Height &&
++                        texture.Width == texture.ActualWidth && texture.Height == texture.ActualHeight &&
++                        source.Width == source.ActualWidth && source.Height == source.ActualHeight)
++                    {
++                        if (pixels.Length < size)
++                            pixels = new Color[(int)size];
++                        source.GetData(pixels, 0, (int)size);
++                        texture.SetData(pixels, 0, (int)size);
++                    }
++                    else
++                        texture.CopyFromTexture(source);
+                     changed = true;
+                 }
 diff --git a/src/SMAPI/Framework/SGameRunner.cs b/src/SMAPI/Framework/SGameRunner.cs
 --- a/src/SMAPI/Framework/SGameRunner.cs
 +++ b/src/SMAPI/Framework/SGameRunner.cs
-@@ -80,4 +80,5 @@
+@@ -79,6 +79,7 @@
+     /// <param name="onGameExiting">Raised before the game exits.</param>
      public SGameRunner(Monitor monitor, Reflector reflection, SModHooks modHooks, IGameLogger gameLogger, SMultiplayer multiplayer, Action<string> exitGameImmediately, Action onGameContentLoaded, Action<LoadStage> onLoadStageChanged, Action<GameTime, Action> onGameUpdating, Action<SGame, GameTime, Action> onPlayerInstanceUpdating, Action onGameExiting, Action<RenderTarget2D> onPlayerInstanceRendered)
      {
 +        AppDomain.CurrentDomain.SetData("StarDuo.ConfigFrames", true);
          // init XNA
          Game1.graphics.GraphicsProfile = GraphicsProfile.HiDef;
-@@ -168,4 +169,8 @@
+
+@@ -167,7 +168,20 @@
+     /// <param name="gameTime">A snapshot of the game timing state.</param>
      protected override void Update(GameTime gameTime)
      {
 +        // While applying a queued config, draw between steps without
@@ -1564,4 +1608,15 @@ diff --git a/src/SMAPI/Framework/SGameRunner.cs b/src/SMAPI/Framework/SGameRunne
 +        if (AppContext.GetData("StarDuo.ConfigWork") is Func<bool> step && step())
 +            return;
          this.OnGameUpdating(gameTime, () => base.Update(gameTime));
++    }
++
++    protected override void Draw(GameTime gameTime)
++    {
++        // During a paused refresh the host can present the retained scene
++        // and progress without invoking Mod draw handlers on partial assets.
++        if (AppContext.GetData("StarDuo.ConfigDraw") is Func<bool> present && present())
++            return;
++        base.Draw(gameTime);
      }
+
+     /// <summary>Update metadata when a split screen is added or removed.</summary>

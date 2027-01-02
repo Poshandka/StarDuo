@@ -37,7 +37,7 @@ internal sealed class ConfigBatch(int total, Func<bool> next)
         }
         bool tight = available > 0 && available <= 1024 * MiB;
         if (now < retry || available > 2048 * MiB || heap < (tight ? 768 : 1536) * MiB ||
-            heap - floor < (tight ? 64 : 96) * MiB) return false;
+            heap - floor < (tight ? 64 : 160) * MiB) return false;
         floor = heap;
         retry = now + 2000;
         return true;

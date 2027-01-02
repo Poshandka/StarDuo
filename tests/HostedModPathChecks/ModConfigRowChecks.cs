@@ -46,9 +46,10 @@ internal static class ModConfigRowChecks
         check(!batch.Advance(() => false) && moves == 6, "never replay a completed edit");
         const long mb = 1L << 20;
         check(!batch.Collect(0,1600*mb,0,7) && !batch.Collect(900,1700*mb,0,7) &&
-            !batch.Collect(1100,1700*mb,2200*mb,7) && batch.Collect(1300,1700*mb,0,7),
+            !batch.Collect(1100,1800*mb,2200*mb,7) && !batch.Collect(1200,1700*mb,0,7) &&
+            batch.Collect(1300,1770*mb,0,7),
             "require elapsed time and measured heap growth without excess headroom");
-        check(!batch.Collect(1500,1810*mb,340*mb,7) && !batch.Collect(4000,1810*mb,340*mb,8)
+        check(!batch.Collect(1500,1860*mb,340*mb,7) && !batch.Collect(4000,1810*mb,340*mb,8)
             && batch.Collect(5200,1880*mb,340*mb,8), "respect cooldown and restart after an external major GC");
         int clicks = 0;
         object[] Item(string name) => new object[] { new Label(name, () => clicks++) };

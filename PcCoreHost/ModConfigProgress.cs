@@ -37,6 +37,7 @@ internal static partial class ModConfigNavigation
         }
         job = new SaveJob(guard, editor, id, invoke, exit, report);
         AppContext.SetData("StarDuo.ConfigWork", (Func<bool>)job.Update);
+        AppContext.SetData("StarDuo.ConfigDraw", (Func<bool>)job.DrawPaused);
         job.Record("prepare");
     }
 
@@ -49,6 +50,7 @@ internal static partial class ModConfigNavigation
         private long initial, peak, least, longest, checkpoint;
         private bool committed;
         internal bool Presented;
+        internal SpriteBatch? Painter;
         internal ConfigBatch? Batch { get; private set; }
 
         private long Sample()
@@ -91,10 +93,40 @@ internal static partial class ModConfigNavigation
         private bool Finish(string stage)
         {
             AppContext.SetData("StarDuo.ConfigRefresh", null);
+            AppContext.SetData("StarDuo.ConfigDraw", null);
             AppContext.SetData("StarDuo.ConfigWork", null);
             job = null;
             Record(stage);
             return false;
+        }
+
+        // The previous complete frame still belongs to Game1. Present its
+        // original buffers without allocating a screenshot or touching world
+        // assets in the middle of a refresh. Fall back on any layout change.
+        internal bool DrawPaused()
+        {
+            if (job != this || Batch == null || !Solo || Painter is not { IsDisposed:false } painter ||
+                Game1.game1 is not { takingMapScreenshot:false,
+                    screen:{ IsDisposed:false, IsContentLost:false } scene,
+                    uiScreen:{ IsDisposed:false, IsContentLost:false } hud } game ||
+                !game.ShouldDrawOnBuffer()) return false;
+            var device = painter.GraphicsDevice;
+            var viewport = device.Viewport;
+            if (device.RenderTargetCount != 0 || viewport.Width <= 0 || viewport.Height <= 0 ||
+                Game1.uiViewport.Width <= 0 || Game1.uiViewport.Height <= 0 ||
+                hud.Width != (int)Math.Ceiling(viewport.Width/Game1.options.uiScale) ||
+                hud.Height != (int)Math.Ceiling(viewport.Height/Game1.options.uiScale)) return false;
+
+            FarmRefresh.FinishConfigSave();
+            device.Clear(Color.Black);
+            painter.Begin(samplerState:SamplerState.LinearClamp);
+            try
+            {
+                painter.Draw(scene,viewport.Bounds,Color.White);
+                painter.Draw(hud,viewport.Bounds,Color.White);
+            }
+            finally { painter.End(); }
+            return DrawProgress(painter);
         }
 
         // Called before SGameRunner.Update. Return true to draw without a game
@@ -133,7 +165,8 @@ internal static partial class ModConfigNavigation
                 using (FarmRefresh.Open(null))
                     more = Batch.Advance(() => clock.ElapsedMilliseconds - start >= 12);
                 long left = Sample();
-                if (more && Batch.Collect(clock.ElapsedMilliseconds, GC.GetTotalMemory(false), left,
+                if (more && clock.ElapsedMilliseconds - checkpoint >= 750 &&
+                    Batch.Collect(clock.ElapsedMilliseconds, GC.GetTotalMemory(false), left,
                         GC.CollectionCount(GC.MaxGeneration)))
                     GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false, compacting: false);
                 longest = Math.Max(longest,clock.ElapsedMilliseconds - start);
@@ -174,6 +207,7 @@ internal static partial class ModConfigNavigation
             }
         }
         finally { batch.End(); }
+        current.Painter = batch;
         current.Presented = true;
         return true;
     }
