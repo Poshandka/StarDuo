@@ -32,10 +32,22 @@ internal static class FeedbackChecks
         check(Report().Contains("配置写入失败") && Report().Contains("已完成"), "preserve failure on retry");
         for (int i = 2; i < 8; i++) Stage(i,"done");
         check(Report().Split("Roof_spring").Length == 5 && !Report().Contains("配置写入失败"), "bound config history");
-        File.WriteAllText(config,File.ReadAllText(config).Replace("Roof_spring", "secret/path"));
+        var savedConfig = File.ReadAllText(config);
+        // A directory at the temporary file name fails even on a privileged
+        // test runner. A diagnostics write failure must not abort a Mod save.
+        Directory.CreateDirectory(config + ".writing");
+        Stage(8,"callback");
+        check(log.ExportStartupReport("2.4.0", "322", "27", "iPhone").Contains("保存或退出回调异常")
+            && File.ReadAllText(config) == savedConfig && !Open().PreviousIncomplete, "keep prior diagnostics intact on write failure");
+        Directory.Delete(config + ".writing");
+        File.WriteAllText(config,savedConfig.Replace("Roof_spring", "secret/path"));
         check(!Report().Contains("secret"), "revalidate config identifiers on export");
         File.WriteAllText(config,"{");
         check(Report().Contains("设置保存记录无法读取"), "config corruption is isolated");
+        File.WriteAllText(config, new string('x', 32769));
+        check(Report().Contains("设置保存记录无法读取"), "reject oversized config diagnostics");
+        Stage(9,"done");
+        check(Report().Contains("Roof_spring") && !Report().Contains("设置保存记录无法读取"), "next save restores readable diagnostics");
         log.RecordTravel("request", "Town", "Saloon", 1558, 330, 849);
         string interrupted = Report();
         check(interrupted.Contains("小镇 → 星之酒馆") && interrupted.Contains("可用 330 MiB")
