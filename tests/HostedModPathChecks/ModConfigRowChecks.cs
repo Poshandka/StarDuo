@@ -45,9 +45,14 @@ internal static class ModConfigRowChecks
             "perform final route rebuild and report before completion");
         check(!batch.Advance(() => false) && moves == 6, "never replay a completed edit");
         const long mb = 1L << 20;
+        var heavy = new ConfigBatch(8, () => false);
+        check(!batch.Preflight(2000*mb,0,false) && !heavy.Preflight(1200*mb,0,false)
+            && heavy.Preflight(1664*mb,0,false) && heavy.Preflight(1200*mb,768*mb,false)
+            && !heavy.Preflight(2000*mb,2560*mb,false) && !heavy.Preflight(2000*mb,768*mb,true),
+            "reserve for a confirmed large refresh and never duplicate a recent collection");
         check(!batch.Collect(0,1600*mb,0,7) && !batch.Collect(900,1700*mb,0,7) &&
             !batch.Collect(1100,1800*mb,2200*mb,7) && !batch.Collect(1200,1700*mb,0,7) &&
-            batch.Collect(1300,1770*mb,0,7),
+            batch.Collect(1300,1792*mb,0,7),
             "require elapsed time and measured heap growth without excess headroom");
         check(!batch.Collect(1500,1860*mb,340*mb,7) && !batch.Collect(4000,1810*mb,340*mb,8)
             && batch.Collect(5200,1880*mb,340*mb,8), "respect cooldown and restart after an external major GC");

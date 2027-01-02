@@ -48,7 +48,9 @@ internal static partial class ModConfigNavigation
         private readonly Stopwatch clock = Stopwatch.StartNew();
         private readonly string[] fields = guard.Changes(false);
         private long initial, peak, least, longest, checkpoint;
-        private bool committed;
+        private readonly int generation = GC.CollectionCount(GC.MaxGeneration);
+        private static long nextPreflight;
+        private bool committed, requested;
         internal bool Presented;
         internal SpriteBatch? Painter;
         internal ConfigBatch? Batch { get; private set; }
@@ -84,9 +86,15 @@ internal static partial class ModConfigNavigation
             Batch = new ConfigBatch(count, next);
             Record("refresh");
             long heap = GC.GetTotalMemory(false);
-            if (count >= 8 && heap >= 1536L << 20 && least <= 2048L << 20)
+            int collections = GC.CollectionCount(GC.MaxGeneration);
+            long now = Environment.TickCount64;
+            if (now >= nextPreflight && Batch.Preflight(heap, least, requested || collections != generation))
+            {
                 HostedDynamicShader.ReleaseLightingSheets();
-            Batch.Collect(checkpoint, heap, least, GC.CollectionCount(GC.MaxGeneration));
+                nextPreflight = now + 5000;
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: false, compacting: false);
+            }
+            Batch.Collect(checkpoint, heap, least, collections);
             return true;
         }
 
@@ -104,6 +112,19 @@ internal static partial class ModConfigNavigation
         // original buffers without allocating a screenshot or touching world
         // assets in the middle of a refresh. Fall back on any layout change.
         internal bool DrawPaused()
+        {
+            try { return PresentPreviousFrame(); }
+            catch (Exception error) when (error is InvalidOperationException or ArgumentException)
+            {
+                // Layout/graphics resets can invalidate a buffer after the
+                // checks. Let the normal game renderer rebuild the scene.
+                AppContext.SetData("StarDuo.ConfigDraw", null);
+                Console.WriteLine($"[StarDuo GMCM] Redrawing scene after {error.GetType().Name}");
+                return false;
+            }
+        }
+
+        private bool PresentPreviousFrame()
         {
             if (job != this || Batch == null || !Solo || Painter is not { IsDisposed:false } painter ||
                 Game1.game1 is not { takingMapScreenshot:false,
@@ -142,7 +163,7 @@ internal static partial class ModConfigNavigation
                 {
                     if (!Solo || editor != view || Game1.activeClickableMenu != owner ||
                         editor.GetChildMenu() != null) return Finish("cancel");
-                    CoreSceneDelegate.RelievePressure(warning: false);
+                    requested = CoreSceneDelegate.RelievePressure(warning: false);
                     Record("write");
                     Game1.PushUIMode();
                     try { committed = invoke(); }
@@ -163,7 +184,7 @@ internal static partial class ModConfigNavigation
                 bool more;
                 using (var pool = new NSAutoreleasePool())
                 using (FarmRefresh.Open(null))
-                    more = Batch.Advance(() => clock.ElapsedMilliseconds - start >= 12);
+                    more = Batch.Advance(() => clock.ElapsedMilliseconds - start >= 45);
                 long left = Sample();
                 if (more && clock.ElapsedMilliseconds - checkpoint >= 750 &&
                     Batch.Collect(clock.ElapsedMilliseconds, GC.GetTotalMemory(false), left,
