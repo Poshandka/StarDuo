@@ -69,7 +69,14 @@ internal static partial class ModConfigNavigation
                 save ??= new ModConfigSave();
                 string id = Property(leaf,"Manifest") is { } manifest
                     ? Property(manifest,"UniqueID") as string ?? "unknown" : "keybinds";
-                void Report(Exception error) => Game1.log.Error("StarDuo: GMCM save or close failed for " + id, error);
+                void Report(Exception error)
+                {
+                    string message = "StarDuo: GMCM save or close failed for " + id;
+                    if (typeof(Game1).GetField("log",BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)
+                        ?.GetValue(null) is StardewValley.Logging.IGameLogger logger)
+                        logger.Error(message, error);
+                    else Console.Error.WriteLine(message + Environment.NewLine + error);
+                }
                 foreach (var label in controlsForEditor)
                     if (label.GetType().FullName == LabelType)
                         save.Bind(label, Report, FarmRefresh.AfterConfigSave);

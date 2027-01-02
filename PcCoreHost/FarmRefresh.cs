@@ -29,7 +29,7 @@ internal sealed class FarmRefresh : IDisposable
             StardewValley.Game1.gameMode != 3 || StardewValley.Game1.IsMultiplayer ||
             StardewValley.SaveGame.IsProcessing || StardewValley.Game1.currentLoader != null ||
             AppContext.GetData("StarDuo.MapTexture") == null) return;
-        config = Open(null) as FarmRefresh;
+        config = Open(null);
     }
 
     internal static void FinishConfigSave()
@@ -49,8 +49,12 @@ internal sealed class FarmRefresh : IDisposable
     }
 
     // A normal day change has no farm-creation timings to report.
-    internal static IDisposable? Open(ModDiagnostics? log, Action<NightEdits>? checkEdits = null)
+    internal static FarmRefresh? Open(ModDiagnostics? log, Action<NightEdits>? checkEdits = null)
     {
+#if PRECOMPILED_PC_CORE
+        // A load or a day transition has its own timing and cleanup.
+        FinishConfigSave();
+#endif
         if (active != null || !NSThread.IsMain) return null;
         if (!Original)
             AppContext.SetData("StarDuo.FarmTexture", (Func<Texture2D, IDisposable?>)Edit);
