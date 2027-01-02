@@ -35,9 +35,20 @@ struct PcLauncherHome<Status: View, Rows: View>: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding([.top, .leading], UIDevice.current.userInterfaceIdiom == .pad ? 12 : 0)
         .disabled(startRequested)
         .accessibilityIdentifier("launcher.backHome")
+    }
+
+    private var navigationRow: some View {
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        return HStack(spacing: 0) {
+            if hasHome { homeButton }
+            Spacer(minLength: 4)
+            ProjectLinks().disabled(startRequested)
+        }
+        .padding(.leading, pad ? 12 : 0)
+        .padding(.trailing, pad ? 10 : 6)
+        .padding(.top, pad ? 12 : 0)
     }
 
     var body: some View {
@@ -54,7 +65,7 @@ struct PcLauncherHome<Status: View, Rows: View>: View {
                     }
                     .frame(width: layout.columnWidth)
                     .safeAreaInset(edge: .top, alignment: .leading, spacing: 0) {
-                        if hasHome { homeButton }
+                        navigationRow
                     }
                     .background { ValleyBackground(compact: false).ignoresSafeArea() }
                 }
@@ -71,9 +82,8 @@ struct PcLauncherHome<Status: View, Rows: View>: View {
                     Group { rows() }.disabled(startRequested)
                 }
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    if hasHome && layout.compact {
-                        homeButton.frame(maxWidth: .infinity, alignment: .leading)
-                            .background(.ultraThinMaterial)
+                    if layout.compact {
+                        navigationRow.background(.ultraThinMaterial)
                     }
                 }
                 .listStyle(.insetGrouped)
@@ -131,6 +141,63 @@ struct PcLauncherHome<Status: View, Rows: View>: View {
             }
             .frame(maxWidth: metrics.actionWidth)
             .padding(.horizontal, compact && !packaged ? 12 : 0)
+        }
+    }
+}
+
+// Share the builder artwork and destinations. Nothing is fetched when settings open.
+private struct ProjectLinks: View {
+    @Environment(\.openURL) private var openURL
+    @State private var failed: Site?
+
+    private enum Site: String, Identifiable, CaseIterable {
+        case github, redbook
+        var id: String { rawValue }
+        var title: String { self == .github ? "GitHub" : "小红书" }
+        var url: URL {
+            switch self {
+            case .github: return URL(string: "https://github.com/Poshandka/StarDuo")!
+            case .redbook: return URL(string: "https://xhslink.com/o/3VwQf1aEJ3h")!
+            }
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Text(verbatim: "by Poshanka")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(.white.opacity(0.85))
+                .lineLimit(1).minimumScaleFactor(0.75)
+                .accessibilityLabel("StarDuo 作者 Poshanka")
+                .padding(.trailing, 6)
+            ForEach(Site.allCases) { site in
+                Button {
+                    openURL(site.url) { opened in
+                        if !opened { failed = site }
+                    }
+                } label: {
+                    Group {
+                        if let icon = UIImage(named: "Author/" + site.rawValue) {
+                            Image(uiImage: icon).renderingMode(.original)
+                                .resizable().interpolation(.none)
+                                .frame(width: 28, height: 28)
+                        } else {
+                            Text(verbatim: site.title).font(.caption.bold())
+                                .foregroundStyle(.white)
+                        }
+                    }
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(site == .github ? "StarDuo 的 GitHub 项目" : "作者的小红书主页")
+                .accessibilityIdentifier("launcher.author." + site.rawValue)
+            }
+        }
+        .alert(item: $failed) { site in
+            Alert(title: Text("无法打开\(site.title)"), message: Text("可以复制链接，稍后在浏览器中打开。"),
+                  primaryButton: .default(Text("复制链接")) { UIPasteboard.general.string = site.url.absoluteString },
+                  secondaryButton: .cancel(Text("取消")))
         }
     }
 }
