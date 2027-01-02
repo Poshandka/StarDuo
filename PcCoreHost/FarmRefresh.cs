@@ -3,7 +3,7 @@ using Foundation;
 using Microsoft.Xna.Framework.Graphics;
 using StarDuo.ModLibrary;
 
-// Only entered around SMAPI creation, load and overnight callbacks.
+// Shared by creation, load, overnight and the post-config CP refresh.
 // The optional memory check belongs to completed overnight edits only.
 internal sealed class FarmRefresh : IDisposable
 {
@@ -17,6 +17,31 @@ internal sealed class FarmRefresh : IDisposable
     private static readonly bool Original =
         Environment.GetEnvironmentVariable("STARDUO_ORIGINAL_FARM_REFRESH") == "1";
 
+#if PRECOMPILED_PC_CORE
+    // Content Patcher queues config changes for UpdateTicked, after GMCM
+    // returns. Share the existing per-image pool and bounded upload batches
+    // until the next draw. Never hold a graphics scope across two editors.
+    [ThreadStatic] private static FarmRefresh? config;
+
+    internal static void AfterConfigSave()
+    {
+        if (Original || active != null || !NSThread.IsMain ||
+            StardewValley.Game1.gameMode != 3 || StardewValley.Game1.IsMultiplayer ||
+            StardewValley.SaveGame.IsProcessing || StardewValley.Game1.currentLoader != null ||
+            AppContext.GetData("StarDuo.MapTexture") == null) return;
+        config = Open(null);
+    }
+
+    internal static void FinishConfigSave()
+    {
+        if (config is not { } scope) return;
+        config = null;
+        scope.Dispose();
+        if (scope.editors > 0)
+            Console.WriteLine($"[StarDuo GMCM] {scope.editors} image edits, {scope.uploads} uploads, {scope.waits} waits");
+    }
+#endif
+
     private FarmRefresh(ModDiagnostics? log, Action<NightEdits>? checkEdits)
     {
         diagnostics = log;
@@ -24,8 +49,12 @@ internal sealed class FarmRefresh : IDisposable
     }
 
     // A normal day change has no farm-creation timings to report.
-    internal static IDisposable? Open(ModDiagnostics? log, Action<NightEdits>? checkEdits = null)
+    internal static FarmRefresh? Open(ModDiagnostics? log, Action<NightEdits>? checkEdits = null)
     {
+#if PRECOMPILED_PC_CORE
+        // A load or a day transition has its own timing and cleanup.
+        FinishConfigSave();
+#endif
         if (active != null || !NSThread.IsMain) return null;
         if (!Original)
             AppContext.SetData("StarDuo.FarmTexture", (Func<Texture2D, IDisposable?>)Edit);

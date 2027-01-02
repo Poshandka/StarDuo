@@ -9,8 +9,34 @@ internal static class ModConfigRowChecks
         public HashSet<object>? MainMenuOnlyLabelSet;
     }
 
+    private static void CheckSaving(Action<bool,string> check)
+    {
+        var save = new ModConfigSave();
+        var button = new Label("Save", null);
+        var denied = new UnauthorizedAccessException();
+        var closed = new InvalidOperationException();
+        int calls = 0, exits = 0;
+        var failures = new List<Exception>();
+        Action<Label> click = element =>
+        {
+            if (element != button) throw new ArgumentException();
+            calls++;
+            if (calls == 1) throw denied;
+            if (calls == 2) throw closed;
+            save.Invoke((Action<Label>)(_ => calls++), element, failures.Add);
+            exits++;
+        };
+        save.Invoke(click, button, failures.Add);
+        check(exits == 0 && save.Error == ModConfigSave.Failure.Write && failures.Single() == denied, "write error stops close and reports original exception");
+        save.Invoke(click, button, failures.Add);
+        check(exits == 0 && save.Error == ModConfigSave.Failure.Callback && failures.Count == 2, "close error returns to menu");
+        save.Invoke(click, button, failures.Add);
+        check(exits == 1 && save.Error == ModConfigSave.Failure.None && calls == 3 && failures.Count == 2, "retry once without re-entry or stale error");
+    }
+
     public static void Run(Action<bool,string> check)
     {
+        CheckSaving(check);
         int clicks = 0;
         object[] Item(string name) => new object[] { new Label(name, () => clicks++) };
         var menu = new object();

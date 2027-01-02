@@ -1444,6 +1444,7 @@ public sealed partial class CoreSceneDelegate : UIWindowSceneDelegate
         {
             draws++;
 #if PRECOMPILED_PC_CORE
+            FarmRefresh.FinishConfigSave();
             if (draws is 10 or 30) FinishStartup();
             if (owner.nightDraws > 0) owner.RetireOvernightMaps();
             if (pressure.RefreshPending && owner.nightDraws == 0)
