@@ -1,18 +1,18 @@
-# StarDuo 2.5.1
+# StarDuo 2.5.2
 
-[构建 343](APP_BUILD) · [更新说明](RELEASES/2.5.1.md) · [下载独立版与打包助手](https://github.com/Poshandka/StarDuo/releases/tag/v2.5.1) · [English](README.en.md)
+[构建 346](APP_BUILD) · [更新说明](RELEASES/2.5.2.md) · [下载独立版与打包助手](https://github.com/Poshandka/StarDuo/releases/tag/v2.5.2) · [English](README.en.md)
 
 [开发手册](CONTRIBUTING.md) · [任务表](BACKLOG.md) · [已知问题](KNOWN_ISSUES.md) · [版本记录](CHANGELOG.md)
 
 在 iPad 或展开的 Duo 上竖着玩《星露谷物语》，上半屏看农场，下半屏整理背包、看地图、和村民对话，虚拟按键放在副屏两侧。普通 iPhone 可以横屏游玩，也可以给同一局域网里的 iPad、Mac 或 Windows 电脑当副屏。
 
-**2.5.1** 首页可直接继续最近的农场进度，横竖屏可以分别设置按键。单人读档时会先备份再修复越界位置，换日时会清理不再共用的旧地图。已经用打包助手的玩家可以继续按原方式更新。升级前请备份存档、Mod 和配置，沿用原应用标识与签名。两种安装分别保存数据，切换版本不会自动搬迁存档。
+**2.5.2** 独立版首页将「继续游戏」与「进入主菜单」分开。打开「设置与模组」时无需先加载游戏，点击左上角箭头即可返回。大批量刷新 Mod 贴图时会显示保存进度。更新前请备份存档、Mod 和配置，沿用原应用标识与签名。独立版和电脑打包版各自保存数据。
 
 ## 在设备上准备游戏
 
 已安装独立版的用户可从 StarDuo 首页登录自己的 Steam 账号，下载已购买的游戏，也可在「文件」中导入完整的 Windows Steam 游戏目录。校验完成后可离线启动。「游戏文件」里的校验与修复会优先复用本机文件。
 
-**[下载独立版 IPA（未签名）](https://github.com/Poshandka/StarDuo/releases/download/v2.5.1/StarDuo-2.5.1-Standalone.ipa)** · [SHA-256](RELEASES/standalone/2.5.1.json) · [Mac 源码构建](docs/UNIFIED-322.md)
+**[下载独立版 IPA（未签名）](https://github.com/Poshandka/StarDuo/releases/download/v2.5.2/StarDuo-2.5.2-Standalone.ipa)** · [SHA-256](RELEASES/standalone/2.5.2.json) · [Mac 源码构建](docs/UNIFIED-322.md)
 
 支持 iOS 和 iPadOS 18 及以上。请自行签名安装，桌面显示为 Stardew。独立下载包与打包助手生成的 IPA 使用同一款星空标题图标，包含 SMAPI，不含游戏本体、由游戏文件生成的离线百科或预装 Mod。需要 Content Patcher、GMCM 或 SpaceCore 时请单独导入。首次使用请准备已购买 Steam PC 版游戏的账号，或自己的 Windows Steam 游戏目录。
 
@@ -20,10 +20,10 @@
 
 先在电脑上安装 **Steam 版《星露谷物语》1.6.15.24356**。按电脑系统下载下表中的一个安装包即可。从 2.3 或更早的版本升级时，请先保留旧版备份，再手动安装一次新版助手。
 
-| 电脑 | 下载 2.5.1 | 如何打开 |
+| 电脑 | 下载 2.5.2 | 如何打开 |
 | --- | --- | --- |
-| macOS 15 及以上（Apple 芯片或 Intel） | [Mac 通用版 DMG](https://github.com/Poshandka/StarDuo/releases/download/v2.5.1/StarDuo-2.5.1-Mac-Universal.dmg) | 将 `StarDuo Builder.app` 拖到「应用程序」 |
-| Windows 10 或 11 x64（Intel 或 AMD） | [Windows 通用版 ZIP](https://github.com/Poshandka/StarDuo/releases/download/v2.5.1/StarDuo-2.5.1-Windows-x64.zip) | 完整解压后双击 `StarDuo Builder.exe` |
+| macOS 15 及以上（Apple 芯片或 Intel） | [Mac 通用版 DMG](https://github.com/Poshandka/StarDuo/releases/download/v2.5.2/StarDuo-2.5.2-Mac-Universal.dmg) | 将 `StarDuo Builder.app` 拖到「应用程序」 |
+| Windows 10 或 11 x64（Intel 或 AMD） | [Windows 通用版 ZIP](https://github.com/Poshandka/StarDuo/releases/download/v2.5.2/StarDuo-2.5.2-Windows-x64.zip) | 完整解压后双击 `StarDuo Builder.exe` |
 
 - **Mac** 可选择「完整 IPA」或「Mac 桌面版」。首次打开会展开对应处理器的工具，建议预留 4 GB。[Mac 分步说明](docs/BUILD.zh-CN.md)
 - **Windows** 请解压到新的可写文件夹，保留 EXE 旁的所有文件和原 ZIP。助手会自动选择 Windows 10 或 11 对应的程序。[Windows 分步说明与常见问题](docs/WINDOWS.zh-CN.md)
@@ -57,7 +57,7 @@
 
 **Windows 提示素材异常**　点「生成」后若出现「游戏素材检查」，可以复制清单或打开游戏目录。按提示处理后点「重新检查」，通过后再生成。检查不会改动游戏文件。[各类异常的处理方法](docs/WINDOWS.zh-CN.md)
 
-**安装到 iPhone 或 iPad**　`Stardew-2.5.1.ipa` 已包含游戏资源，需自行签名后安装到 iOS 或 iPadOS 18.0 及以上设备。手机端名称为 **Stardew**。更新前先备份存档和 Mod，保留原应用，沿用相同的签名身份与应用标识覆盖安装。进入[Mod 管理](#mod-update)检查启用状态和缺失的前置。
+**安装到 iPhone 或 iPad**　`Stardew-2.5.2.ipa` 已包含游戏资源，需自行签名后安装到 iOS 或 iPadOS 18.0 及以上设备。手机端名称为 **Stardew**。更新前先备份存档和 Mod，保留原应用，沿用相同的签名身份与应用标识覆盖安装。进入[Mod 管理](#mod-update)检查启用状态和缺失的前置。
 
 **在电脑上玩**　完整解压生成的桌面版 ZIP，打开 Mac 的 `Stardew.app` 或 Windows 的 `Stardew\Stardew.exe`。保留完整目录，桌面版通过 SMAPI 加载 iPhone 副屏组件。
 
@@ -69,7 +69,7 @@
 
 > 从 https://github.com/Poshandka/StarDuo 的最新 main 制作完整 IPA。请先读 AGENTS.md，按当前平台核对源码、安装包和成品。核对失败时停止，不复用以前的模板或 IPA。告诉我版本、构建号、构建方式和源码指纹。
 
-请让 AI 在新克隆的 [官方 main 分支](https://github.com/Poshandka/StarDuo/tree/main) 按 [AGENTS.md](AGENTS.md) 核对版本。在干净的 Git 目录中，Mac 源码命令加上 `--require-latest`，选择离线助手则先运行 `python3 scripts/check_latest.py --installer "下载的 ZIP 或 DMG 路径"`。网络或版本核对失败会停止。普通离线打包不需要此步骤。校验值随版本保存在 [发布记录](RELEASES/2.5.1.json) 中。
+请让 AI 在新克隆的 [官方 main 分支](https://github.com/Poshandka/StarDuo/tree/main) 按 [AGENTS.md](AGENTS.md) 核对版本。在干净的 Git 目录中，Mac 源码命令加上 `--require-latest`，选择离线助手则先运行 `python3 scripts/check_latest.py --installer "下载的 ZIP 或 DMG 路径"`。网络或版本核对失败会停止。普通离线打包不需要此步骤。校验值随版本保存在 [发布记录](RELEASES/2.5.2.json) 中。
 
 安装前可用 `python3 scripts/check_latest.py --ipa "成品路径" --method windows-offline` 检查实际文件。Mac 助手用 `mac-offline`，Mac 源码编译用 `mac-source`。安装后在 App 设置最下方查看打包版本、构建方式和源码指纹。干净的 Git 构建还会显示源码提交。反馈问题时只需截取这些行，无需提供游戏文件、证书或存档。
 
@@ -87,7 +87,7 @@
 python3 starduo.py "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"
 ```
 
-成品是 `~/Downloads/Stardew-2.5.1.ipa`。已有同名文件时可加 `-o` 指定新路径。仅在设备已单独导入游戏资源时，Mac 命令可加 `--update-only` 生成较小的更新包。一直使用包内资源的设备请用完整 IPA 更新。[Mac 构建与图标设置](docs/BUILD.zh-CN.md)
+成品是 `~/Downloads/Stardew-2.5.2.ipa`。已有同名文件时可加 `-o` 指定新路径。仅在设备已单独导入游戏资源时，Mac 命令可加 `--update-only` 生成较小的更新包。一直使用包内资源的设备请用完整 IPA 更新。[Mac 构建与图标设置](docs/BUILD.zh-CN.md)
 
 <a id="windows-11-x64"></a>
 
@@ -99,7 +99,7 @@ python3 starduo.py "$HOME/Library/Application Support/Steam/steamapps/common/Sta
 .\starduo.cmd "D:\SteamLibrary\steamapps\common\Stardew Valley"
 ```
 
-成品是 `output\Stardew-2.5.1.ipa`，重复运行会保留已有文件。工具会核对 11 个游戏程序文件与 3,561 个素材文件。[Windows 操作步骤](docs/WINDOWS.zh-CN.md)
+成品是 `output\Stardew-2.5.2.ipa`，重复运行会保留已有文件。工具会核对 11 个游戏程序文件与 3,561 个素材文件。[Windows 操作步骤](docs/WINDOWS.zh-CN.md)
 
 ### 制作桌面版
 
@@ -107,14 +107,14 @@ python3 starduo.py "$HOME/Library/Application Support/Steam/steamapps/common/Sta
 
 | 平台 | 在项目目录运行 | 解压成品后打开 |
 | --- | --- | --- |
-| Intel Mac 或 Apple 芯片 Mac | `python3 starduo.py --desktop "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"` | 「下载」里的 `Stardew-2.5.1-Mac.zip` → `Stardew.app` |
-| Windows x64 | `.\starduo.cmd --desktop "D:\SteamLibrary\steamapps\common\Stardew Valley"` | `output\Stardew-2.5.1-Windows-x64.zip` → `Stardew\Stardew.exe` |
+| Intel Mac 或 Apple 芯片 Mac | `python3 starduo.py --desktop "$HOME/Library/Application Support/Steam/steamapps/common/Stardew Valley"` | 「下载」里的 `Stardew-2.5.2-Mac.zip` → `Stardew.app` |
+| Windows x64 | `.\starduo.cmd --desktop "D:\SteamLibrary\steamapps\common\Stardew Valley"` | `output\Stardew-2.5.2-Windows-x64.zip` → `Stardew\Stardew.exe` |
 
 ## 游戏设置
 
 独立版从首页点「设置与模组」即可调整选项，无需先加载游戏。点左上角的返回箭头，保留设置并回到首页。打包助手版从启动页进入。
 
-独立版校验游戏文件后，可直接从首页启动游戏。若有即时存档，「继续游戏」下方会显示农场名称和保存时间，时间按设备所在时区显示。点木牌任意位置恢复进度，点「进入主菜单」可选其他存档或新建农场。
+独立版校验游戏文件后，可直接从首页启动游戏。若有即时存档，续玩卡片会显示农场名称和保存时间，时间按设备所在时区显示。点卡片任意位置恢复进度，点「进入主菜单」可选其他存档或新建农场。
 
 - 「常用功能」集中显示存档中心、按键设置和 Mod 管理。没有即时存档时点「开始游戏」。有进度时点「继续游戏」。两版的续玩卡片都显示农场名、本地保存时间和地点，整张卡片均可点按。要选其他角色或新建农场，点下方的「进入主菜单」。游戏仍在运行时点「返回游戏」。
 - 打开「存档中心 → 即时存档」，可切换农场，按保存时间、地点和游戏内日期选择旧进度。点「恢复」并确认后进入游戏。每个农场最多保留 3 份可用的本地即时存档。下次成功保存并校验后，自动清理该农场更早的记录。要长期保留的进度，请提前单独备份。清理不影响过夜存档或 Steam 云存档。
@@ -150,7 +150,7 @@ Mac 从源码构建的 iPhone 和 iPad 设备版默认启用 Mono 并发老年�
 
 ## 键盘鼠标
 
-请使用本版源码或配套的 2.5.1 离线助手。iPhone 支持外接键盘，iPad 另外支持鼠标和触控板。接好设备后直接操作，无需在游戏里配对。
+请使用本版源码或配套的 2.5.2 离线助手。iPhone 支持外接键盘，iPad 另外支持鼠标和触控板。接好设备后直接操作，无需在游戏里配对。
 
 | 操作 | 默认用法 |
 | --- | --- |
@@ -197,7 +197,7 @@ Mac 从源码构建的 iPhone 和 iPad 设备版默认启用 Mono 并发老年�
 
 ### 搬移物品
 
-[Let's Move It #20943](https://www.nexusmods.com/stardewvalley/mods/20943) 0.7.1 支持触屏操作。在「Mod 管理」导入并启用后，重启游戏。Windows 用户请使用本页的 2.5.1 离线助手。
+[Let's Move It #20943](https://www.nexusmods.com/stardewvalley/mods/20943) 0.7.1 支持触屏操作。在「Mod 管理」导入并启用后，重启游戏。Windows 用户请使用本页的 2.5.2 离线助手。
 
 - **iPad 键鼠**按住左 Option（左 Alt）点左键选取，松开 Option 后左键放置，Esc 取消。右 Option 打开或关闭选区历史。这里列的是 Mod 默认键位。
 - **触屏**在单人游戏打开「按键设置 → 搬移物品 → 开始搬移」。副屏也可以从「更多 → 搬移物品」进入。只有加载该 Mod 后才显示入口。拖动物品到绿框松手放下，红框表示不能放。也可以点选物品，再点目标格预览，最后点同一格确认。点原处或「取消搬移」退出。「连续搬移」开启时，放下后可直接选下一件。
@@ -218,7 +218,7 @@ Mac 从源码构建的 iPhone 和 iPad 设备版默认启用 Mono 并发老年�
 
 ### 导入和更新 Mod
 
-用 2.5.1 生成的 IPA 安装后，请在启动游戏前打开「Mod管理」。
+用 2.5.2 生成的 IPA 安装后，请在启动游戏前打开「Mod管理」。
 
 1. 在 App 设置中打开「Mod管理 → 可更新」。版本号旁的箭头表示从已装版本到 SMAPI 建议的版本。点开详情，有 N 网编号的条目可以直接进入作者的下载页。自行选择文件，部分下载需要登录。
 2. 点左上角「导入/更新」，选 ZIP 或进入含有 `manifest.json` 的解压文件夹后点「打开」。也可打开上级目录，同时勾选多个包。App 按 `UniqueID` 识别同一 Mod，文件名和文件夹名可以变化。
@@ -259,7 +259,7 @@ Mod 管理页不再显示「启动诊断」按钮。若上次启动失败，恢�
 
 ### Steam 云存档
 
-- **Steam 农场**　用新版助手重新生成 IPA，在启动器打开「存档中心 → Steam 云存档」。独立版校验游戏后，点首页右下角问号左侧的云朵。先退出电脑上的游戏并等待 Steam 同步，再比较一个农场，确认上传、下载或开启本次游玩的过夜上传。
+- **Steam 农场**　用新版助手重新生成 IPA，在启动器打开「存档中心 → Steam 云存档」。独立版校验游戏后，点首页底栏的「云存档」。先退出电脑上的游戏并等待 Steam 同步，再比较一个农场，确认上传、下载或开启本次游玩的过夜上传。
 - **补齐缺失的 SaveGameInfo**　含 SD-203 的版本中，点开标为「可修复」的农场可预览进度。核对日期和金币，逐个确认后才会补传缺失文件并回读。Steam 主存档和已有本机进度都会保留。
 - **使用 Mod 的农场**　Steam 只传输农场主存档和 `SaveGameInfo`。点左侧的「Mod 管理」进入列表，右侧开关决定下次启动是否加载已勾选的 Mod。也可以在电脑打包时选好 PC Mod。读档前核对两端的版本、配置和启用状态。
 
@@ -297,7 +297,7 @@ Mod 管理页不再显示「启动诊断」按钮。若上次启动失败，恢�
 
 **用 iPhone 当副屏。** 让两台设备连到同一局域网，在 iPad 上进入游戏，或在 Mac、Windows 游戏里按 **F8** 查看配对码。在 iPhone 的 Stardew 首页点「用 iPhone 作为副屏」，选择主机，首次连接按提示输入六位码。下次可直接选择已配对的主机。两块屏幕操作同一个角色。
 
-**两个人一起玩农场。** 两位玩家各自启动游戏，在游戏的合作菜单里由一方开房、另一方加入，各自控制一名农夫。早期 PC 核心适配版在 Mac 宿主和 Duo 模拟器间验证过双方轮流开房，两端都看到了两名玩家。2.5.1 版 Mac 与 iOS 真机农场联机，以及锁屏后重新加入农场，仍待实测。
+**两个人一起玩农场。** 两位玩家各自启动游戏，在游戏的合作菜单里由一方开房、另一方加入，各自控制一名农夫。早期 PC 核心适配版在 Mac 宿主和 Duo 模拟器间验证过双方轮流开房，两端都看到了两名玩家。2.5.2 版 Mac 与 iOS 真机农场联机，以及锁屏后重新加入农场，仍待实测。
 
 ## 机型、系统与验证情况
 
