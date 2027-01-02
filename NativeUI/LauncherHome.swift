@@ -35,7 +35,7 @@ struct PcLauncherHome<Status: View, Rows: View>: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.leading, UIDevice.current.userInterfaceIdiom == .pad ? 12 : 0)
+        .padding([.top, .leading], UIDevice.current.userInterfaceIdiom == .pad ? 12 : 0)
         .disabled(startRequested)
         .accessibilityIdentifier("launcher.backHome")
     }
