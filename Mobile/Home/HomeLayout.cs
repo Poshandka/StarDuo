@@ -73,7 +73,7 @@ internal readonly struct HomeLayout
             double cardH = Stacked ? Math.Clamp(height * .246, 148, 206)
                                    : Math.Clamp(height * .205, 78, 166);
             double group = menuH + (checkpoint ? cardH + gap : 0);
-            blockStart = Math.Min(lower - group, height * (broad ? .55 : .533) - group / 2);
+            blockStart = Math.Min(lower - group, height * (broad ? (shortView ? .55 : .578) : .533) - group / 2);
             if (checkpoint) Card = Mid(blockStart, cardW, cardH);
             Title = Mid(blockStart + (checkpoint ? cardH + gap : 0), menuW, menuH);
         }

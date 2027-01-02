@@ -447,7 +447,7 @@ private struct ValleyBackground: View {
             let height = space.size.height
             let width = space.size.width
             let dark = Color(red: 0.04, green: 0.12, blue: 0.10)
-            let scene = UIImage(named: compact ? "ValleyWide" : "ValleyTall")
+            let scene = UIImage(named: compact && !standalone ? "ValleyWide" : "ValleyTall")
             ZStack(alignment: .bottom) {
                 LinearGradient(colors: [Color(red: 0.11, green: 0.26, blue: 0.22), dark],
                                startPoint: .top, endPoint: .bottom)
@@ -460,7 +460,8 @@ private struct ValleyBackground: View {
                         .clipped()
                         .mask {
                             LinearGradient(stops: compact
-                                ? [.init(color: .clear, location: 0), .init(color: .white, location: 0.4),
+                                ? [.init(color: .clear, location: 0),
+                                   .init(color: .white, location: standalone ? 0.55 : 0.4),
                                    .init(color: .clear, location: 0.94)]
                                 : [.init(color: .clear, location: 0.39), .init(color: .white, location: 0.82)],
                                            startPoint: .top, endPoint: .bottom)

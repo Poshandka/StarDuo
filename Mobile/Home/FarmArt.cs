@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 namespace SteamLab.Farm;
 
 // Whole square pixels, no vector strokes. These assets are available before the first download.
-enum Sprite { Cloud, Chest, Folder, Planet, Star, Sprout, Arrow, Tick, Help, Drop, Warning, Book, Spark, GitHub, RedBook, Door, Steam, Gear, Sun, Wheat }
+enum Sprite { Cloud, Chest, Folder, Planet, Star, Sprout, Arrow, Tick, Help, Drop, Warning, Book, Spark, GitHub, RedBook, Door, Steam, Gear, Sun, Wheat, Leaves, Frond }
 static class Art
 {
     public const int Ink=0x562612, Dark=0x411c12, Paper=0xffdf9a, Muted=0x824420;
@@ -57,6 +57,14 @@ static class Art
             "....byyyyob....","...byaaayyob...","...byaayyyob...","oo.byyyyyyob.oo",
             "...byyyyyyob...","...byyyyyoob...","....boooyob....",".....bbbbb.....",
             "...o.......o...","..o....o....o..",".......o......."],
+        Sprite.Leaves=>[
+            "..............######","............##LLLLg#","...........#LLLwLGg#",
+            ".....####.#LLwLGGg#.","...##LLL##LLLGGGgg#.","..#LLwLG#LLGGgggg#..",
+            ".#LLLGGg#GGgggg##...","#LLGGgg#gg#####.....","#GGggg##s#..........",
+            "#ggg##.##...........","####................"],
+        Sprite.Frond=>[
+            "..........oo....","...oy.....oyo...","....oyo....oyo..",
+            "o....oo.....o...","..ooo....o.....o",".....oooo.ooooo."],
         Sprite.Wheat=>[
             "aa.............","yyo............",".yyo...a.......","..yo...yo......",
             "....o..yo......",".ay..o..o......","..yyo.o.o..y...",
@@ -180,6 +188,11 @@ static class Art
         var v=new UIImageView(Icon(sprite)){ContentMode=UIViewContentMode.ScaleAspectFit,UserInteractionEnabled=false};
         v.Layer.MinificationFilter=v.Layer.MagnificationFilter=CoreAnimation.CALayer.FilterNearest;
         return v;
+    }
+    // Non-interactive corner art can sit just outside the paper edge.
+    public static CGRect LeafFrame(double w, double h) {
+        double size = Math.Min(w * .094, h * .31);
+        return new CGRect(w - size * 1.53, -size * .21, size, size * .55);
     }
     public static void Block(CGContext c,int x,int y,int width,int height,int color){
         if(width<=0 || height<=0)return;
@@ -328,11 +341,11 @@ sealed class WoodButton : UIButton {
         var w=Bounds.Width;var h=Bounds.Height;board.Frame=Bounds;
         var y=h*(Highlighted?.498:.465);
         if(docked && icon!=null){
-            double edge=Math.Clamp(Math.Round(h*.42),18,34);
+            double edge=Math.Clamp(Math.Round(h*(vertical?.402:.494)),18,34);
             words.Font=Art.HomeFace(Math.Clamp(vertical?h*.225:h*.34,14,23));
             if(vertical){
-                icon.Frame=new CGRect((w-edge)/2,y-h*.31,edge,edge);
-                words.Frame=new CGRect(4,y+h*.069,Math.Max(0,w-8),h*.335);
+                icon.Frame=new CGRect((w-edge)/2,y-h*.332,edge,edge);
+                words.Frame=new CGRect(4,y+h*.055,Math.Max(0,w-8),h*.301);
             }else{
                 double text=Math.Min(words.IntrinsicContentSize.Width,Math.Max(0,w-edge-19));
                 double x=(w-text-edge-6)/2;

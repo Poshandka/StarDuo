@@ -93,6 +93,7 @@ public sealed partial class MobileHome
 internal sealed class SetupPanel : UIView
 {
     private readonly Surface paper = new(SurfaceKind.Paper);
+    private readonly UIImageView leaves = Art.Glyph(Sprite.Leaves);
     private readonly UILabel heading = Art.Caption("准备游戏");
     private readonly UILabel account = Art.Caption("使用已购买游戏的账号");
     private readonly UILabel verify = Art.Caption("选择已有文件并校验");
@@ -102,7 +103,7 @@ internal sealed class SetupPanel : UIView
     {
         UserInteractionEnabled = false;
         mirror.Transform = CGAffineTransform.MakeScale(-1, 1);
-        AddSubviews(paper, heading, wheat, mirror, account, verify);
+        AddSubviews(paper, heading, wheat, mirror, account, verify, leaves);
     }
 
     internal (CGRect Steam, CGRect Local) Choices
@@ -122,6 +123,7 @@ internal sealed class SetupPanel : UIView
         base.LayoutSubviews();
         paper.Frame = Bounds;
         double w = Bounds.Width, h = Bounds.Height;
+        leaves.Frame = Art.LeafFrame(w, h);
         heading.Frame = new CGRect(w * .24, h * .065, w * .52, h * .164);
         heading.Font = Art.HomeFace(Math.Min(w * .107, h * .119));
         double size = h * .102;
@@ -140,6 +142,8 @@ internal sealed class ResumeButton : UIButton
     private readonly Surface action = new(SurfaceKind.Moss);
     private readonly UIImageView picture = Art.Glyph(Sprite.Sprout);
     private readonly UIImageView arrow = Art.Glyph(Sprite.Arrow), sun = Art.Glyph(Sprite.Sun);
+    private readonly UIImageView leaves = Art.Glyph(Sprite.Leaves), star = Art.Glyph(Sprite.Star);
+    private readonly UIImageView frond = Art.Glyph(Sprite.Frond), mirror = Art.Glyph(Sprite.Frond);
     private readonly UILabel title = Art.Caption("继续游戏", color: 0xfffbd6);
     private readonly UILabel farm = Art.Caption(""), time = Art.Caption("");
     private string? artwork;
@@ -147,7 +151,8 @@ internal sealed class ResumeButton : UIButton
 
     internal ResumeButton()
     {
-        AddSubviews(board, picture, action, title, farm, sun, time, arrow);
+        mirror.Transform = CGAffineTransform.MakeScale(-1, 1);
+        AddSubviews(board, picture, action, title, farm, sun, time, arrow, leaves, star, frond, mirror);
         IsAccessibilityElement = true;
         AccessibilityIdentifier = "StarDuo.Home.Resume";
         AccessibilityTraits = UIAccessibilityTrait.Button;
@@ -190,6 +195,7 @@ internal sealed class ResumeButton : UIButton
         base.LayoutSubviews();
         board.Frame = Bounds;
         double w = Bounds.Width, h = Bounds.Height;
+        leaves.Frame = Art.LeafFrame(w, h);
         double inset = Math.Min(h * .17, w * .067);
         double side = Math.Min(h * (Stacked ? .393 : .653), w * .223);
         double y = h * (Stacked ? .311 : .485);
@@ -205,8 +211,23 @@ internal sealed class ResumeButton : UIButton
         double left = inset + side + Math.Min(14, w * .028);
         double available = (Stacked ? w - inset : bx - 6) - left;
         double font = Math.Min(Stacked ? 33 : 39, Math.Min(side * .45, available / 4.2));
+        // Restrict decoration to tall cards. Keep both text rows and
+        // the whole hit target available when split view is short.
+        bool trim = !time.Hidden && h >= 120 && available >= 100;
+        star.Hidden = frond.Hidden = mirror.Hidden = !trim;
+        if (trim)
+        {
+            double size = Math.Min(available * .15, h * (Stacked ? .085 : .105));
+            double x = left + Math.Min(available, font * 4.1) / 2;
+            double middle = h * (Stacked ? .51 : .775);
+            star.Frame = new CGRect(x - size / 2, middle - size / 2, size, size);
+            frond.Bounds = mirror.Bounds = new CGRect(0, 0, size * 1.42, size * .55);
+            frond.Center = new CGPoint(x - size * 1.46, middle);
+            mirror.Center = new CGPoint(x + size * 1.46, middle);
+            y -= side * .071;
+        }
         farm.Font = Art.HomeFace(font);
-        farm.Frame = new CGRect(left, y - (time.Hidden ? .31 : .58) * side, available, side * .65);
+        farm.Frame = new CGRect(left, y - (time.Hidden ? .31 : trim ? .532 : .58) * side, available, side * .65);
         double sunW = Math.Min(side * .28, available * .17);
         sun.Frame = new CGRect(left, y + side * .09, sunW, sunW);
         time.Font = UIFont.SystemFontOfSize((nfloat)Math.Min(22, side * .23), UIFontWeight.Medium)!;
