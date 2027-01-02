@@ -173,6 +173,7 @@ internal static partial class ModConfigNavigation
                 overlay.GetType().GetMethod("Draw",Flags,null,[typeof(SpriteBatch)],null)?.Invoke(overlay,[batch]);
             else if(owner is GameMenu game)
                 ModMenuTab.DrawEmbeddedTooltip(batch,area,game);
+            DrawSaveError(batch);
             if (HostedInputDevices.Active) page.drawMouse(batch);
         }
     }

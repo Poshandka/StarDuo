@@ -22,6 +22,7 @@ internal static partial class ModConfigNavigation
     private static ModConfigRows? options;
     private static int matches;
     private static FieldInfo? dropdown;
+    private static ModConfigSave? save;
     private static bool list;
     private static Point? mouseStart;
 
@@ -62,6 +63,17 @@ internal static partial class ModConfigNavigation
             var type = table.GetType();
             dropdown = type.Assembly.GetType("SpaceShared.UI.Dropdown")?
                 .GetField("ActiveDropdown", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+            if (!list && LaunchSettings.Read<object>(leaf,"Ui",false) is { } uiRoot &&
+                Property(uiRoot,"Children") is object[] controlsForEditor)
+            {
+                save ??= new ModConfigSave();
+                string id = Property(leaf,"Manifest") is { } manifest
+                    ? Property(manifest,"UniqueID") as string ?? "unknown" : "keybinds";
+                void Report(Exception error) => Game1.log.Error("StarDuo: GMCM save or close failed for " + id, error);
+                foreach (var label in controlsForEditor)
+                    if (label.GetType().FullName == LabelType)
+                        save.Bind(label, Report, FarmRefresh.AfterConfigSave);
+            }
             frame = null;
             bool inline = CanEmbed && root is GameMenu && root!=leaf;
             if (list && (inline || w >= 896 && h >= 400) && type.GetProperty("Size",Flags)?.CanWrite == true &&
@@ -143,6 +155,7 @@ internal static partial class ModConfigNavigation
         if (owner != root || root == null) query = "";
         owner = root;
         view = null;
+        save = null;
         mouseStart = null;
         // GMCM keeps the same list underneath an editor. Restore its entire
         // source before attaching to another view so Clear can find every row.
@@ -257,6 +270,7 @@ internal static partial class ModConfigNavigation
         try
         {
             Caption(batch,back,"返回");
+            DrawSaveError(batch);
             if (field != null)
             {
                 Caption(batch,search,query.Length==0 ? "搜索 Mod" : query,field.Selected);
@@ -265,6 +279,16 @@ internal static partial class ModConfigNavigation
             }
         }
         finally { batch.End(); }
+    }
+
+    private static void DrawSaveError(SpriteBatch batch)
+    {
+        if (save is not { Error: not ModConfigSave.Failure.None } state) return;
+        string text = state.Error == ModConfigSave.Failure.Write
+            ? "无法写入配置，请检查存储空间和权限后重试"
+            : "Mod 未完成保存或退出，请查看日志";
+        int w = Math.Min(680,width-24);
+        Caption(batch,new Rectangle((width-w)/2,Math.Max(0,panel.Top-78),w,68),text);
     }
 
     private static string countText = "";
